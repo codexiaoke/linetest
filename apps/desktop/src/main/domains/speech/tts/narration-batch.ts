@@ -42,14 +42,13 @@ export type BatchNarrationOptions<TBase extends ProposalBasePort = ProposalBaseP
   GenerateNarrationOptions & {
     clipIds?: string[] | undefined;
     textsByClip?: Readonly<Record<string, string>> | undefined;
+    emotionsByClip?: Readonly<Record<string, string>> | undefined;
+    speedsByClip?: Readonly<Record<string, number>> | undefined;
     takeLabel?: string | undefined;
     summary?: string | undefined;
     syncVisualTrack?: boolean;
-    /** 每完成一个片段时回传 0..1 进度，用于更新队列进度并重置看门狗。 */
     onProgress?: (fraction: number) => void;
-    /** 单片段内多自然句合成完成时的心跳回调。 */
     onHeartbeat?: () => void;
-    /** 导演返修时取代的旧待审卡（完整 ID 或 8 位短 ID）。 */
     supersedesCardId?: string | undefined;
     base?: TBase | undefined;
   };
@@ -165,6 +164,22 @@ interface SynthesizeBatchInput<TBase extends ProposalBasePort> {
   injected?: NarrationSynthesizer | undefined;
 }
 
+function clipSynthesisOptions<TBase extends ProposalBasePort>(
+  options: GenerateNarrationOptions,
+  batchInput: BatchNarrationOptions<TBase>,
+  clipId: string,
+): GenerateNarrationOptions {
+  const emotion = batchInput.emotionsByClip?.[clipId] ?? options.emotion;
+  const speed = batchInput.speedsByClip?.[clipId] ?? options.speed;
+  return {
+    ...options,
+    ...(emotion !== undefined && { emotion }),
+    ...(speed !== undefined && { speed }),
+    freshTake: Boolean(batchInput.takeLabel),
+    onSentenceComplete: () => batchInput.onHeartbeat?.(),
+  };
+}
+
 async function synthesizeSingleBatchClip<TBase extends ProposalBasePort>(
   input: SynthesizeBatchInput<TBase>,
   state: BatchSynthesisState,
@@ -182,11 +197,7 @@ async function synthesizeSingleBatchClip<TBase extends ProposalBasePort>(
         directory: editor.repo.directory,
         displayText: nextText,
         original: nextPayload,
-        options: {
-          ...options,
-          freshTake: Boolean(batchInput.takeLabel),
-          onSentenceComplete: () => batchInput.onHeartbeat?.(),
-        },
+        options: clipSynthesisOptions(options, batchInput, clip.id),
         injected,
       }));
   } catch (error) {

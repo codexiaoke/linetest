@@ -6,6 +6,7 @@ import {
   synthesizeWithSpeechGateway,
 } from '../tts/speech-gateway.js';
 import { retryOnRateLimit } from '../tts/narration-archive.js';
+import { tightenNarrationWav } from '../../../infra/media/narration-pcm-trim.js';
 import { narrationPcm } from '../../../infra/media/wav.js';
 
 const pcm = Buffer.from([0x42, 0, 0x20, 0, 0xf0, 0xff, 0x61, 0]);
@@ -463,4 +464,76 @@ it('遇到 rate_limit 频控自动退避重试，非频控错误与外部取消�
   await expect(retryOnRateLimit(async () => 'never', ac.signal, [1, 1])).rejects.toThrow(
     '用户取消',
   );
+});
+
+it('MiniMax 透传单次 emotion/pitch 覆盖，映射常见情绪别名并在 speech-2.8 上安全过滤不兼容标签', async () => {
+  const audio = wav.toString('hex');
+  const fetch = mockFetch(
+    Response.json({ data: { audio }, base_resp: { status_code: 0 } }),
+    Response.json({ data: { audio }, base_resp: { status_code: 0 } }),
+  );
+  const baseProfile = profile('minimax_tts', {
+    apiKey: 'mock-mini',
+    model: 'speech-2.8-hd',
+    voice: 'Chinese_casual_instructor_nv1',
+    speed: 1,
+    sampleRate: 24_000,
+  });
+  await synthesizeWithSpeechGateway(
+    { profile: baseProfile, text: '真的吗？', speed: 1.18, emotion: 'urgent', pitch: 2 },
+    { fetch },
+  );
+  expect(JSON.parse(requestAt(fetch, 0).body).voice_setting).toEqual({
+    voice_id: 'Chinese_casual_instructor_nv1',
+    speed: 1.18,
+    pitch: 2,
+    emotion: 'fearful',
+  });
+  await synthesizeWithSpeechGateway(
+    { profile: baseProfile, text: '测试忽略', emotion: 'whisper' },
+    { fetch },
+  );
+  expect(JSON.parse(requestAt(fetch, 1).body).voice_setting).toEqual({
+    voice_id: 'Chinese_casual_instructor_nv1',
+    speed: 1,
+  });
+});
+
+it('tightenNarrationWav 修剪段首尾冗余静音并收紧句内长停顿，同步映射词时间且不改动全静音夹具', () => {
+  const sr = 16_000;
+  const makeTone = (ms: number, amp: number) => {
+    const frames = Math.round((sr * ms) / 1000);
+    const buf = Buffer.alloc(frames * 2);
+    for (let i = 0; i < frames; i++) {
+      buf.writeInt16LE(Math.round(Math.sin((i / 20) * Math.PI * 2) * amp), i * 2);
+    }
+    return buf;
+  };
+  // 200ms 段首静音 + 200ms 语音 + 600ms 死停顿 + 200ms 语音 + 300ms 段尾静音 = 1500ms
+  const rawSamples = Buffer.concat([
+    Buffer.alloc(Math.round(sr * 0.2) * 2),
+    makeTone(200, 6000),
+    Buffer.alloc(Math.round(sr * 0.6) * 2),
+    makeTone(200, 6000),
+    Buffer.alloc(Math.round(sr * 0.3) * 2),
+  ]);
+  const rawWav = Buffer.from(pcm16ToWav(rawSamples, sr));
+  const tightened = tightenNarrationWav(rawWav, [
+    { id: 'w1', text: '开头', startTick: 12_000, endTick: 24_000 },
+    { id: 'w2', text: '结尾', startTick: 60_000, endTick: 72_000 },
+  ]);
+  const nextMs = (tightened.pcm.frames / sr) * 1000;
+  expect(nextMs).toBeLessThan(820);
+  expect(nextMs).toBeGreaterThan(600);
+  const [firstWord, secondWord] = tightened.words;
+  expect(firstWord).toBeDefined();
+  expect(secondWord).toBeDefined();
+  if (!firstWord || !secondWord) return;
+  expect(firstWord.startTick).toBeLessThan(6_000);
+  expect(secondWord.startTick).toBeGreaterThan(firstWord.endTick);
+  expect(secondWord.endTick).toBeLessThanOrEqual(tightened.pcm.durationTicks);
+
+  // 全静音合成占位夹具必须原样返回
+  const silentWav = Buffer.from(pcm16ToWav(Buffer.alloc(sr * 2), sr));
+  expect(tightenNarrationWav(silentWav).pcm.frames).toBe(sr);
 });

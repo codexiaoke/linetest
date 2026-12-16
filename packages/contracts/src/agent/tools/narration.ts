@@ -84,6 +84,29 @@ export const NarrationSynthesisInput = z
     voice: z.string().trim().min(1).optional(),
     profileId: IdSchema.optional(),
     speed: SpeechProfileSchema.shape.speed,
+    emotion: z
+      .string()
+      .trim()
+      .min(1)
+      .max(40)
+      .optional()
+      .describe(
+        '情感语气（如 MiniMax 支持 happy/surprised/angry/fearful/sad/calm；不支持的驱动忽略）',
+      ),
+    emotionsByClip: z
+      .record(IdSchema, z.string().trim().min(1).max(40))
+      .optional()
+      .describe('按片段 ID 指定情感语气，如 {"vo-1":"surprised","vo-2":"happy"}'),
+    speedsByClip: z
+      .record(IdSchema, z.number().min(0.5).max(2))
+      .optional()
+      .describe('按片段 ID 指定倍速（0.5–2.0），如 {"vo-1":1.2,"vo-4":1.1}'),
+    pitch: z
+      .int()
+      .min(-12)
+      .max(12)
+      .optional()
+      .describe('音调微调（-12 到 12，仅支持音调的驱动如 MiniMax 生效）'),
     retimeStrategy: NarrationRetimeStrategySchema.optional(),
     syncVisualTrack: z.boolean().optional(),
     text: z.string().trim().min(1).optional().describe('单句改稿，仅一个 clipIds 时可用'),

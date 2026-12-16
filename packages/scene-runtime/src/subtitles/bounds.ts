@@ -19,7 +19,7 @@ export const SUBTITLE_STYLE_METRICS: Readonly<
 > = {
   cinema: { fontShortSideRatio: 0.045, singleMainHeightMult: 1.6, secondaryFontRatio: 0.72 },
   bar: { fontShortSideRatio: 0.045, singleMainHeightMult: 1.6, secondaryFontRatio: 0.72 },
-  pill: { fontShortSideRatio: 0.04, singleMainHeightMult: 1.56, secondaryFontRatio: 0.8 },
+  pill: { fontShortSideRatio: 0.044, singleMainHeightMult: 1.56, secondaryFontRatio: 0.8 },
 };
 export const SUBTITLE_BAND_FONT_CAP_RATIO = 0.14;
 export const SUBTITLE_LINE_STEP_MULT = 1.28;

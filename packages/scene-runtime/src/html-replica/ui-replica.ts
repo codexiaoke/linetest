@@ -1,6 +1,7 @@
 import { clamp } from '../motion/math-sampling.js';
 import { MOTION_TOOLKIT, samplePointerPath, type PointerStep } from '../motion/motion-toolkit.js';
 import type {
+  HtmlPointerStyle,
   HtmlSceneClick,
   HtmlSceneHighlight,
   HtmlScenePointerContext,
@@ -8,6 +9,7 @@ import type {
   HtmlSceneUi,
 } from './types.js';
 export type {
+  HtmlPointerStyle,
   HtmlSceneClick,
   HtmlSceneHighlight,
   HtmlScenePointerStep,
@@ -113,11 +115,37 @@ function pointerPosition(
   return `anchor(--lt-${step.target} center, ${fallback})`;
 }
 
+function renderTouchPointer(
+  style: string,
+  size: HtmlScenePointerContext,
+  pressing: number,
+  clickRipple: number,
+): string {
+  // 移动端指尖触控点：半透明高亮圆环 + 深色描边适配明暗界面，点击时弹性缩圈并扩散双环涟漪。
+  const px = Math.min(size.width, size.height) / 15;
+  const touchStyle = `${style};transform:translate(-50%,-50%)`;
+  const outerRipple =
+    clickRipple > 0
+      ? `<circle data-lt-ripple="" cx="24" cy="24" r="${12 + 24 * clickRipple}" fill="none" stroke="#10b981" stroke-width="2.8" opacity="${(1 - clickRipple) * 0.92}"/>` +
+        `<circle cx="24" cy="24" r="${10 + 14 * clickRipple}" fill="none" stroke="#ffffff" stroke-width="2" opacity="${(1 - clickRipple) * 0.75}"/>`
+      : '';
+  const scale = 1 - pressing * 0.22;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" data-lt-pointer="touch" viewBox="0 0 48 48" width="${px}" height="${px}" style="${touchStyle}">` +
+    outerRipple +
+    `<g transform="translate(24 24) scale(${scale}) translate(-24 -24)">` +
+    '<circle cx="24" cy="24" r="14" fill="rgba(255,255,255,0.42)" stroke="rgba(17,24,39,0.55)" stroke-width="2.4"/>' +
+    '<circle cx="24" cy="24" r="8.5" fill="rgba(255,255,255,0.92)" stroke="rgba(16,185,129,0.85)" stroke-width="2"/>' +
+    '</g></svg>'
+  );
+}
+
 /** 只让浏览器排版解析锚点，缓动、按压和波纹全部由当前帧采样。光标与界面共用镜头坐标系。 */
 export function renderPointer(
   steps: readonly Step[],
   timeSec: number,
   size: HtmlScenePointerContext,
+  pointerStyle: HtmlPointerStyle = 'cursor',
 ): string {
   const { visible, pressing, clickRipple } = samplePointerPath(timeSec, steps);
   if (!visible) return '';
@@ -137,6 +165,9 @@ export function renderPointer(
   const style =
     'position:absolute;pointer-events:none;z-index:2147483647;overflow:visible;' +
     `left:${position('x', size.width)};top:${position('y', size.height)}`;
+  if (pointerStyle === 'touch') {
+    return renderTouchPointer(style, size, pressing, clickRipple);
+  }
   const px = Math.min(size.width, size.height) / 30;
   const ripple =
     clickRipple > 0

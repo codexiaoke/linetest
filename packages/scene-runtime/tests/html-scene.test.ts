@@ -415,3 +415,35 @@ it('保留纸卡造型时仍剥离脚本、事件、远程资源及非逐帧样�
     ]),
   );
 });
+
+it('竖屏 9:16 默认渲染移动端触控光圈指针，横屏默认鼠标指针且支持 pointerStyle 显式切换', () => {
+  const baseCode = `export function pointerPath(){return [{at:0,x:0.5,y:0.5},{at:0.4,x:0.5,y:0.5,click:true}]}
+    export function renderFrame(ctx){return {html:'<div class="box">开关</div>',...(ctx.props.style?{pointerStyle:ctx.props.style}:{})}}`;
+  const portrait = evaluateHtmlCustomScene(baseCode, {
+    ...ctx,
+    width: 1080,
+    height: 1920,
+    timeSec: 0.45,
+  });
+  expect(portrait.svg).toContain('data-lt-pointer="touch"');
+  expect(portrait.svg).toContain('data-lt-ripple=""');
+  expect(portrait.svg).not.toContain('M0 0L2 25');
+
+  const landscape = evaluateHtmlCustomScene(baseCode, {
+    ...ctx,
+    width: 1920,
+    height: 1080,
+    timeSec: 0.45,
+  });
+  expect(landscape.svg).toContain('data-lt-pointer=""');
+  expect(landscape.svg).toContain('M0 0L2 25');
+
+  const forcedTouch = evaluateHtmlCustomScene(baseCode, {
+    ...ctx,
+    width: 1920,
+    height: 1080,
+    timeSec: 0.45,
+    props: { style: 'touch' },
+  });
+  expect(forcedTouch.svg).toContain('data-lt-pointer="touch"');
+});

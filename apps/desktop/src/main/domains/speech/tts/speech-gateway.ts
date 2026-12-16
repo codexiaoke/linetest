@@ -88,12 +88,33 @@ function buildExposedGatewayError(
   return exposed;
 }
 
-function validateSynthesisRequest(profile: SpeechProfile, text: string, speed: number): void {
+function validateSynthesisRequest(
+  profile: SpeechProfile,
+  text: string,
+  speed: number,
+  pitch: number | undefined,
+): void {
   if (!text.trim()) throw new SpeechGatewayError('旁白文本为空');
   if (!profile.enabled) throw new SpeechGatewayError('语音配置已停用');
   if (!isSpeechProfileConfigured(profile)) throw new SpeechGatewayError('语音配置缺少必要参数');
   if (!Number.isFinite(speed) || speed < 0.5 || speed > 2)
     throw new SpeechGatewayError('语音倍速必须在 0.5 到 2 之间');
+  if (pitch !== undefined && (!Number.isInteger(pitch) || pitch < -12 || pitch > 12))
+    throw new SpeechGatewayError('语音音调必须在 -12 到 12 之间');
+}
+
+function buildProviderRequest(request: SpeechSynthesisRequest): SpeechProviderRequest {
+  const { profile } = request;
+  const requestSpeed =
+    profile.driver === 'mcp_speech' ? undefined : (request.speed ?? profile.speed);
+  return {
+    ...request,
+    voice: request.voice ?? profile.voice ?? '',
+    speed: requestSpeed ?? 1,
+    requestSpeed,
+    emotion: request.emotion?.trim() || profile.emotion?.trim() || undefined,
+    pitch: request.pitch,
+  };
 }
 
 /** 只在此处将服务和本机错误转成可展示信息，避免响应、命令参数或错误原因带出凭据。 */
@@ -102,14 +123,7 @@ export async function synthesizeWithSpeechGateway(
   deps: SpeechGatewayDependencies = {},
 ): Promise<SpeechSynthesisResult> {
   const { profile, text, signal } = request;
-  const requestSpeed =
-    profile.driver === 'mcp_speech' ? undefined : (request.speed ?? profile.speed);
-  const req: SpeechProviderRequest = {
-    ...request,
-    voice: request.voice ?? profile.voice ?? '',
-    speed: requestSpeed ?? 1,
-    requestSpeed,
-  };
+  const req = buildProviderRequest(request);
   const fetchImpl = boundedHttp(
     deps.fetch ?? globalThis.fetch,
     deps.httpTimeoutMs ?? 60_000,
@@ -117,7 +131,7 @@ export async function synthesizeWithSpeechGateway(
   );
   try {
     signal?.throwIfAborted();
-    validateSynthesisRequest(profile, text, req.speed);
+    validateSynthesisRequest(profile, text, req.speed, req.pitch);
     const provider = getSpeechProvider(profile.driver);
     const result = await provider.synthesize(req, { fetchImpl, deps });
     signal?.throwIfAborted();

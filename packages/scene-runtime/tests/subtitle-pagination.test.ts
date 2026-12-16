@@ -487,4 +487,24 @@ describe('字幕分屏渲染、确定性与最小字号约束', () => {
       }
     }
   });
+
+  it('9:16 竖屏按中文分词切屏，绝不拦腰截断“微信”“陌生人”“朋友圈”等常用词', () => {
+    const cases = [
+      { text: '这里管的是通过微信续费的项目。', intact: ['微信', '续费', '项目'] },
+      { text: '如果“允许陌生人查看十条朋友圈”开着，', intact: ['陌生人', '朋友圈'] },
+      { text: '不想别人用手机号搜到你的微信，', intact: ['手机号', '微信'] },
+    ];
+    for (const item of cases) {
+      const pages = paginateSubtitle({
+        text: item.text,
+        startTick: 0,
+        endTick: 4 * TICKS_PER_SECOND,
+        aspectRatio: '9:16',
+      });
+      expect(pages.map((p) => p.text).join('')).toBe(item.text);
+      for (const word of item.intact) {
+        expect(pages.some((p) => p.text.includes(word))).toBe(true);
+      }
+    }
+  });
 });

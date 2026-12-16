@@ -9,13 +9,15 @@ import type { McpSpeechConfig } from '../mcp-speech-client.js';
 /** 网关统一返回 16 位 PCM WAV，词时间以本段音频起点为零点。 */
 export type SpeechSynthesisResult = { wav: Uint8Array; words?: NarrationWord[] };
 
-/** 一次合成只使用主进程提供的语音配置，调用方可覆盖音色和倍速。 */
+/** 一次合成只使用主进程提供的语音配置，调用方可覆盖音色、倍速、情感与音调。 */
 export type SpeechSynthesisRequest = {
   text: string;
   profile: SpeechProfile;
-  voice?: string;
-  speed?: number;
-  signal?: AbortSignal;
+  voice?: string | undefined;
+  speed?: number | undefined;
+  emotion?: string | undefined;
+  pitch?: number | undefined;
+  signal?: AbortSignal | undefined;
 };
 
 /** 离线引擎只接收模型标识和本次朗读参数，不能将带云端凭据的配置档交给推理进程。 */
@@ -58,6 +60,8 @@ export type SpeechProviderRequest = SpeechSynthesisRequest & {
   voice: string;
   speed: number;
   requestSpeed: number | undefined;
+  emotion?: string | undefined;
+  pitch?: number | undefined;
 };
 
 export interface SpeechProviderContext {

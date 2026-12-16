@@ -1,7 +1,6 @@
 import {
   TICKS_PER_SECOND,
   type Clip,
-  type HtmlLayout,
   type ProposedCommand,
   type RationalFps,
   type ResolvedTimeline,
@@ -22,6 +21,12 @@ import {
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { synthesizeSfxPreset } from '../../../domains/speech/index.js';
 import { planAudioPackage } from './audio-package.js';
+import {
+  createSampleLayoutStats,
+  finalizeSampleLayoutDiagnostics,
+  observeSampleLayout,
+  type SampleLayoutStats,
+} from './html-layout-audit.js';
 import type { ToolContext } from '../tool-context.js';
 
 const MAX_SAMPLES = 24;
@@ -94,87 +99,6 @@ async function prepareCaptions(ctx: ToolContext, timeline: ResolvedTimeline, opa
     (t) => (t.kind === 'voice' || t.kind === 'cue') && t.clips.length,
   );
   if (tracks.length) return prepareWorkScenes({ ...ctx.work, tracks }, timeline);
-}
-
-const TOP_EDGE_MARGIN_PX = 20;
-const SIDE_EDGE_MARGIN_PX = 24;
-
-function visibleTextLines(
-  layout: HtmlLayout | null,
-  viewport: { readonly widthPx: number; readonly heightPx: number },
-) {
-  return (layout?.textBoxes ?? []).filter(
-    (line) =>
-      line.width >= 8 &&
-      line.height >= 8 &&
-      line.x + line.width > 0 &&
-      line.y + line.height > 0 &&
-      line.x < viewport.widthPx &&
-      line.y < viewport.heightPx,
-  );
-}
-
-/** 提案期检查顶部与左右边沿过近的在画文字，帮助导演首版即留足呼吸边距，减少返修抽帧。 */
-function edgeCrowdingDiagnostic(
-  lines: ReturnType<typeof visibleTextLines>,
-  timeSec: number,
-  viewport: { readonly widthPx: number; readonly heightPx: number },
-): HtmlSceneDiagnostic | undefined {
-  let worst: { selector: string; side: string; gap: number } | undefined;
-  for (const line of lines) {
-    const checks: Array<[string, number, number]> = [
-      ['顶边', line.y, TOP_EDGE_MARGIN_PX],
-      ['左边', line.x, SIDE_EDGE_MARGIN_PX],
-      ['右边', viewport.widthPx - (line.x + line.width), SIDE_EDGE_MARGIN_PX],
-    ];
-    for (const [side, gap, limit] of checks) {
-      if (gap < 0 || gap >= limit) continue;
-      if (!worst || gap < worst.gap) worst = { selector: line.selector, side, gap };
-    }
-  }
-  if (!worst) return undefined;
-  return {
-    code: 'edge_crowded',
-    message: `片段 ${Number(timeSec.toFixed(3))} 秒，「${worst.selector}」距画布${worst.side}仅 ${Math.round(worst.gap)}px，建议四周留出至少 40px 呼吸边距`,
-  };
-}
-
-interface SampleLayoutStats {
-  openingMeasured: boolean;
-  openingVisibleCount: number;
-  laterMaxVisibleCount: number;
-  edgeReported: boolean;
-}
-
-function observeSampleLayout(
-  stats: SampleLayoutStats,
-  measured: HtmlLayout,
-  input: {
-    readonly localFrame: number;
-    readonly fps: RationalFps;
-    readonly viewport: { readonly widthPx: number; readonly heightPx: number };
-    readonly hasOutOfBounds: boolean;
-    readonly hasScrolls: boolean;
-    readonly diagnostics: Map<string, HtmlSceneDiagnostic>;
-  },
-): void {
-  const lines = visibleTextLines(measured, input.viewport);
-  if (input.localFrame === 0) {
-    stats.openingMeasured = true;
-    stats.openingVisibleCount = lines.length;
-  } else if (lines.length > stats.laterMaxVisibleCount) {
-    stats.laterMaxVisibleCount = lines.length;
-  }
-  if (stats.edgeReported || input.hasOutOfBounds || input.hasScrolls) return;
-  const edge = edgeCrowdingDiagnostic(
-    lines,
-    (input.localFrame * input.fps.denominator) / input.fps.numerator,
-    input.viewport,
-  );
-  if (edge) {
-    stats.edgeReported = true;
-    input.diagnostics.set(edge.code, edge);
-  }
 }
 
 interface HtmlSampleRunOptions {
@@ -260,12 +184,7 @@ async function evaluateHtmlSampleFrames(
       heightPx: portrait ? 1920 : 1080,
     },
     diagnostics: new Map<string, HtmlSceneDiagnostic>(),
-    stats: {
-      openingMeasured: false,
-      openingVisibleCount: 0,
-      laterMaxVisibleCount: 0,
-      edgeReported: false,
-    },
+    stats: createSampleLayoutStats(),
   };
   let alwaysTransparent = true;
   for (const localFrame of sampleFrames(options.totalFrames, ctx.work.fps, options.clicks)) {
@@ -274,19 +193,12 @@ async function evaluateHtmlSampleFrames(
     // 净化器逐帧运行，只有所有采样均含零透明度声明才在提案里提示，避免把入场淡入当成错误。
     alwaysTransparent &&= hasHiddenOpacity;
   }
-  const { stats, diagnostics } = shared;
-  if (
-    options.totalFrames > 1 &&
-    stats.openingMeasured &&
-    stats.openingVisibleCount === 0 &&
-    stats.laterMaxVisibleCount >= 2
-  ) {
-    diagnostics.set('empty_opening', {
-      code: 'empty_opening',
-      message: '片段 0 秒尚未出现可见文字主体，建议开场即呈现标题或卡片骨架，避免首帧空屏等待',
-    });
-  }
-  return [...diagnostics.values()].filter(
+  finalizeSampleLayoutDiagnostics(shared.stats, {
+    totalFrames: options.totalFrames,
+    viewport: shared.viewport,
+    diagnostics: shared.diagnostics,
+  });
+  return [...shared.diagnostics.values()].filter(
     (item) => item.code !== 'hidden_opacity' || alwaysTransparent,
   );
 }

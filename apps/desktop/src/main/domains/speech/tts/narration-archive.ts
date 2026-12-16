@@ -47,6 +47,8 @@ export interface GenerateNarrationOptions {
   profileId?: string | undefined;
   profile?: SpeechProfile;
   speed?: number;
+  emotion?: string | undefined;
+  pitch?: number | undefined;
   keepPreviousTake?: boolean;
   /** 只读入口绑定发起会话。待审卡必须通过宿主投影的基线、锁和音频校验。 */
   review?: {
@@ -61,9 +63,7 @@ export interface GenerateNarrationOptions {
   retimeStrategy?: NarrationRetimeStrategy;
   gateway?: SpeechGatewayDependencies;
   signal?: AbortSignal;
-  /** 单句合成超时上限（毫秒）；超时后中止底层驱动调用并抛出 TimeoutError。 */
   sentenceTimeoutMs?: number;
-  /** 每完成一个自然句后的回调，用于推进看门狗进度或心跳。 */
   onSentenceComplete?: () => void;
 }
 
@@ -76,22 +76,44 @@ export const narrationAudioPath = (digest: string) =>
 export const draftNarrationId = (batchId: string, digest: string) =>
   `tts-draft-${batchId}-${digest}`;
 
-// 显式指定的音色和语速覆盖配置档默认值。索引只存指纹，不保存启动参数或凭据。
+// 显式指定的音色、语速、情感与音调覆盖配置档默认值。索引只存指纹，不保存启动参数或凭据。
 export function narrationSettingsHash(
   profile: SpeechProfile | undefined,
-  overrides: { voiceOverrideHash?: string | undefined; speedOverride?: number | undefined },
+  overrides: {
+    voiceOverrideHash?: string | undefined;
+    speedOverride?: number | undefined;
+    emotionOverride?: string | undefined;
+    pitchOverride?: number | undefined;
+    clipOverridesHash?: string | undefined;
+  },
 ) {
-  return sha256(
-    JSON.stringify([
-      profile && { ...profile, name: undefined, voice: undefined, speed: undefined },
-      overrides.voiceOverrideHash ?? sha256(profile?.voice ?? ''),
-      profile?.driver === 'mcp_speech' ? undefined : (overrides.speedOverride ?? profile?.speed),
-    ]),
-  );
+  const base: unknown[] = [
+    profile && { ...profile, name: undefined, voice: undefined, speed: undefined },
+    overrides.voiceOverrideHash ?? sha256(profile?.voice ?? ''),
+    profile?.driver === 'mcp_speech' ? undefined : (overrides.speedOverride ?? profile?.speed),
+  ];
+  if (
+    overrides.emotionOverride !== undefined ||
+    overrides.pitchOverride !== undefined ||
+    overrides.clipOverridesHash !== undefined
+  ) {
+    base.push(overrides.emotionOverride, overrides.pitchOverride, overrides.clipOverridesHash);
+  }
+  return sha256(JSON.stringify(base));
 }
 
 /** 记录本次生成所依赖的配置档与词典指纹，供审阅与依赖变更判定使用。 */
-export function generationBaseline(options: GenerateNarrationOptions, work: WorkDocument) {
+export function generationBaseline(
+  options: GenerateNarrationOptions & {
+    emotionsByClip?: Readonly<Record<string, string>> | undefined;
+    speedsByClip?: Readonly<Record<string, number>> | undefined;
+  },
+  work: WorkDocument,
+) {
+  const clipOverridesHash =
+    options.emotionsByClip || options.speedsByClip
+      ? sha256(JSON.stringify([options.emotionsByClip ?? null, options.speedsByClip ?? null]))
+      : undefined;
   const overrides = {
     voiceOverrideHash: options.voice === undefined ? undefined : sha256(options.voice),
     speedOverride: options.speed,
@@ -99,7 +121,12 @@ export function generationBaseline(options: GenerateNarrationOptions, work: Work
   return {
     profileId: options.profileId,
     ...overrides,
-    settingsHash: narrationSettingsHash(options.profile, overrides),
+    settingsHash: narrationSettingsHash(options.profile, {
+      ...overrides,
+      emotionOverride: options.emotion,
+      pitchOverride: options.pitch,
+      clipOverridesHash,
+    }),
     usesWorkDictionary: options.pronunciationDict === undefined,
     dictionaryHash: sha256(
       JSON.stringify(options.pronunciationDict ?? work.pronunciationDict ?? []),

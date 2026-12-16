@@ -1,4 +1,5 @@
 import { textEm } from '../core/geometry.js';
+import { segmentHanWords } from './zh-segment.js';
 
 /** 纯文本半开区间 `[start, end)`。 */
 export interface TextRange {
@@ -30,8 +31,10 @@ const SENTENCE_END_PUNCT_RE = /^[。！？；.!?;]$/;
 const CLAUSE_PUNCT_RE = /^[，、：,:—–]$/;
 const CLOSING_PUNCT_RE = /^[。！？；，、：.,!?;:）)】》」』”’\]}>…%]$/;
 const OPENING_PUNCT_RE = /^[（(【《「『“‘[{<]$/;
-// 英文单词、数字（含小数、千分位、比值、百分比、连字符与缩写）视作不可切分原子。
-const ATOM_TOKEN_RE = /\n|[ \t]+|[A-Za-z0-9]+(?:(?:[._:/,'’-]|:\/\/)[A-Za-z0-9]+)*%?|——|[\s\S]/gu;
+// 英文单词、数字（含小数、千分位、比值、百分比、连字符与缩写）与中文词组视作不可切分原子，避免拦腰截词。
+const ATOM_TOKEN_RE =
+  /\n|[ \t]+|[A-Za-z0-9]+(?:(?:[._:/,'’-]|:\/\/)[A-Za-z0-9]+)*%?|——|[\p{Script=Han}]+|[\s\S]/gu;
+const HAN_RUN_RE = /^[\p{Script=Han}]+$/u;
 const WRAP_TIER_PENALTY: Record<BreakTier, number> = { 0: 0, 1: 0.5, 2: 2, 3: 6, 4: 18 };
 
 /** 归一化换行并解析成对 `**高亮**` 区间，保留可见纯文本与高亮偏移以便无损重闭合。 */
@@ -181,12 +184,31 @@ function bindOpeningPunctuation(atoms: readonly SubtitleAtom[]): SubtitleAtom[] 
   return merged;
 }
 
-/** 将纯文本切分为不可拆原子，并绑定前置开括号与后置闭标点，避免行首/行尾出现孤立标点。 */
+function pushHanWordAtoms(raw: SubtitleAtom[], run: string, baseStart: number): void {
+  for (const unit of segmentHanWords(run)) {
+    const start = baseStart + unit.offset;
+    raw.push({
+      start,
+      end: start + unit.text.length,
+      text: unit.text,
+      em: textEm(unit.text),
+      isNewline: false,
+      isSpace: false,
+      breakTier: 4,
+    });
+  }
+}
+
+/** 将纯文本切分为不可拆原子，并绑定前置开括号与后置闭标点，避免行首/行尾孤立标点及中文腰斩断词。 */
 export function tokenizePlainText(plain: string): SubtitleAtom[] {
   const raw: SubtitleAtom[] = [];
   for (const match of plain.matchAll(ATOM_TOKEN_RE)) {
     const token = match[0];
     const start = match.index;
+    if (HAN_RUN_RE.test(token)) {
+      pushHanWordAtoms(raw, token, start);
+      continue;
+    }
     const isNewline = token === '\n';
     const isSpace = !isNewline && /^[ \t]+$/.test(token);
     raw.push({

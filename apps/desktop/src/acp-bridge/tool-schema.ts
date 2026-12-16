@@ -102,10 +102,12 @@ function cleanNarrationSynthesisInput(input: unknown): unknown {
   const record = input as Record<string, unknown>;
   if (record.mode !== 'synthesize') return input;
   const cleaned = { ...record };
-  for (const key of ['text', 'takeLabel', 'voice'] as const) {
+  for (const key of ['text', 'takeLabel', 'voice', 'emotion'] as const) {
     if (typeof cleaned[key] === 'string' && cleaned[key].trim() === '') delete cleaned[key];
   }
-  if (isEmptyRecord(cleaned.textsByClip)) delete cleaned.textsByClip;
+  for (const mapKey of ['textsByClip', 'emotionsByClip', 'speedsByClip'] as const) {
+    if (isEmptyRecord(cleaned[mapKey])) delete cleaned[mapKey];
+  }
   return cleaned;
 }
 

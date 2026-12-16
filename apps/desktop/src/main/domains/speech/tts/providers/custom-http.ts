@@ -69,7 +69,7 @@ export const customHttpProvider: SpeechProvider = {
       speed,
       model: profile.model ?? '',
       language: profile.language ?? '',
-      emotion: profile.emotion ?? '',
+      emotion: req.emotion ?? profile.emotion ?? '',
     };
     const json = /(?:\/|\+)json(?:\s*;|$)/i.test(headers.get('Content-Type') ?? '');
     const matchesJson = /^\s*[[{]/u.test(profile.bodyTemplate ?? '');

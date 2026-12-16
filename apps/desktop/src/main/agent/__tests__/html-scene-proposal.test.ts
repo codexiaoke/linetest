@@ -440,3 +440,62 @@ it('提案试跑检出首帧空屏与顶边贴边建议，不影响正常留白�
     ]),
   );
 });
+
+it('竖屏交互界面主体缩成小壳时给出 sparse_frame 构图建议', async () => {
+  const work = coreDomain.create('竖屏过空检查', '9:16');
+  const { propose } = fixture(work, {
+    ...unavailableFrames,
+    async measureHtml() {
+      return {
+        nodes: [
+          {
+            id: 'btn1',
+            x: 340,
+            y: 620,
+            width: 400,
+            height: 80,
+            ancestors: [],
+            clips: [],
+            scaleY: 1,
+            singleChild: false,
+            clientTop: 0,
+            clientHeight: 80,
+            scrollHeight: 80,
+          },
+          {
+            id: 'btn2',
+            x: 340,
+            y: 740,
+            width: 400,
+            height: 80,
+            ancestors: [],
+            clips: [],
+            scaleY: 1,
+            singleChild: false,
+            clientTop: 0,
+            clientHeight: 80,
+            scrollHeight: 80,
+          },
+        ],
+        overflow: [],
+        textBoxes: [
+          {
+            x: 350,
+            y: 520,
+            width: 360,
+            height: 44,
+            selector: 'div.title',
+            textIndex: 0,
+            ancestors: [],
+            clips: [],
+          },
+        ],
+      };
+    },
+  });
+  const code = `export default () => '<div class="title">设置</div><button data-lt-id="btn1">一</button><button data-lt-id="btn2">二</button>'`;
+  const result = await propose({ code });
+  expect(result.diagnostics).toEqual(
+    expect.arrayContaining([expect.objectContaining({ code: 'sparse_frame' })]),
+  );
+});

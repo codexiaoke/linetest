@@ -52,6 +52,9 @@ export interface HtmlSceneUi {
   readonly since: (id: string) => number;
 }
 
+/** 交互指示器外观：cursor 适合桌面软件演示，touch 为移动端半透明指尖光圈与点击波纹。 */
+export type HtmlPointerStyle = 'cursor' | 'touch';
+
 /** 局部强调以片段相对秒数指定有效区间，目标对应 data-lt-id。 */
 export interface HtmlSceneHighlight {
   readonly target: string;

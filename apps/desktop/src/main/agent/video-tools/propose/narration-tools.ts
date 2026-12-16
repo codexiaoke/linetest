@@ -62,6 +62,16 @@ interface NarrationJobCallbacks {
   readonly heartbeat: () => void;
 }
 
+function resolveSynthesisOverrides(p: SynthesizeNarrationInput) {
+  return {
+    ...(p.speed !== undefined && { speed: p.speed }),
+    ...(p.emotion !== undefined && { emotion: p.emotion }),
+    ...(p.pitch !== undefined && { pitch: p.pitch }),
+    ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
+    ...(p.supersedesCardId !== undefined && { supersedesCardId: p.supersedesCardId }),
+  };
+}
+
 function resolveSynthesisConfig(
   ctx: ToolContext,
   p: SynthesizeNarrationInput,
@@ -92,9 +102,7 @@ function resolveSynthesisConfig(
       signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
       sentenceTimeoutMs: options.sentenceTimeoutMs ?? sentenceTimeoutMs,
       summary: p.summary,
-      ...(p.speed !== undefined && { speed: p.speed }),
-      ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
-      ...(p.supersedesCardId !== undefined && { supersedesCardId: p.supersedesCardId }),
+      ...resolveSynthesisOverrides(p),
     },
   };
 }
@@ -133,6 +141,8 @@ async function runNarrationSynthesis(
         ...synthOptions,
         clipIds: p.clipIds,
         ...(batchTexts && { textsByClip: batchTexts }),
+        ...(p.emotionsByClip && { emotionsByClip: p.emotionsByClip }),
+        ...(p.speedsByClip && { speedsByClip: p.speedsByClip }),
         ...(p.takeLabel !== undefined && { takeLabel: p.takeLabel }),
         ...(p.syncVisualTrack !== undefined && { syncVisualTrack: p.syncVisualTrack }),
         onProgress: progress,
@@ -146,10 +156,12 @@ async function runNarrationSynthesis(
 /** 单句或批量配音：在任务队列中合成并生成非破坏性候选修改卡。 */
 export async function synthesizeNarrationTool(ctx: ToolContext, p: SynthesizeNarrationInput) {
   const { queue, services } = ctx;
-  // 省略 clipIds 时批量补配，多个 ID 或 textsByClip 或显式 syncVisualTrack（含 false）走批量；
-  // 仅一个 ID 且省略 syncVisualTrack 与 textsByClip 时走单句。
+  // 省略 clipIds 时批量补配，多个 ID、按片段映射或显式 syncVisualTrack（含 false）走批量；
+  // 仅一个 ID 且省略 syncVisualTrack 与按片段映射时走单句。
+  const hasPerClipMap =
+    p.textsByClip !== undefined || p.emotionsByClip !== undefined || p.speedsByClip !== undefined;
   const singleId =
-    p.clipIds?.length === 1 && p.syncVisualTrack === undefined && p.textsByClip === undefined
+    p.clipIds?.length === 1 && p.syncVisualTrack === undefined && !hasPerClipMap
       ? p.clipIds[0]
       : undefined;
   const sentenceTimeoutMs =

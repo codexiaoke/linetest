@@ -22,6 +22,7 @@ import {
   parsePointerPath,
   pointerClicks,
   renderPointer,
+  type HtmlPointerStyle,
   type HtmlSceneClick,
   type HtmlSceneHighlight,
   type HtmlSceneUi,
@@ -49,6 +50,8 @@ export interface HtmlSceneFrame {
   readonly css?: string;
   readonly camera?: HtmlCamera;
   readonly highlights?: readonly HtmlSceneHighlight[];
+  /** 交互指针样式：竖屏默认 touch（移动端触控光圈），横屏默认 cursor，也可显式覆盖。 */
+  readonly pointerStyle?: HtmlPointerStyle;
   /** 仅显式 false 声明透明叠层，宿主外壳不着色，构图检查只采样前景。 */
   readonly opaqueBackdrop?: boolean;
   /** 片段内的前景像素框，优先于同帧 measureElements(ctx)。透明叠层用 [] 声明空帧。 */
@@ -80,6 +83,14 @@ export function evaluateHtmlScenePointerClicks(
   return pointerClicks(sceneSteps(compileCustomSceneModule(jsSource, 'html'), ctx));
 }
 
+function resolvePointerStyle(
+  explicit: HtmlPointerStyle | undefined,
+  width: number,
+  height: number,
+): HtmlPointerStyle {
+  return explicit ?? (height > width ? 'touch' : 'cursor');
+}
+
 function cameraLayer(transform: string, content: string): string {
   return `<div data-lt-camera="" style="position:relative;width:100%;height:100%;transform-origin:0 0;transform:${transform}">${content}</div>`;
 }
@@ -101,13 +112,31 @@ function scopedStyles(clipId: string, css: string, interactions: string): string
 function renderHtmlFrame(mod: CompiledCustomSceneModule, input: HtmlSceneRenderContext) {
   const raw = mod.renderFrame(input);
   const result = typeof raw === 'string' ? { html: raw } : (raw as Partial<HtmlSceneFrame> | null);
-  const { html, css, highlights, elements: boxes, camera, opaqueBackdrop } = result ?? {};
+  const {
+    html,
+    css,
+    highlights,
+    pointerStyle,
+    elements: boxes,
+    camera,
+    opaqueBackdrop,
+  } = result ?? {};
   if (typeof html !== 'string') throw new Error('HTML 画面必须返回字符串或 { html } 对象');
   const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
   const elements = parseCustomSceneElementBoxes(boxes ?? mod.measureElements?.(input));
   const transparent = opaqueBackdrop === false;
   const hidden = transparent && elements?.length === 0;
-  return { clean, highlights, camera, elements, transparent, hidden };
+  const resolvedPointerStyle =
+    pointerStyle === 'cursor' || pointerStyle === 'touch' ? pointerStyle : undefined;
+  return {
+    clean,
+    highlights,
+    pointerStyle: resolvedPointerStyle,
+    camera,
+    elements,
+    transparent,
+    hidden,
+  };
 }
 
 /**
@@ -134,7 +163,8 @@ export function evaluateHtmlCustomScene(
     durationSec,
     ui,
   });
-  const { clean, highlights, camera, elements, transparent, hidden } = renderHtmlFrame(mod, input);
+  const { clean, highlights, pointerStyle, camera, elements, transparent, hidden } =
+    renderHtmlFrame(mod, input);
   // 透明导出时即便作者用 :scope 指定背景，也不能给宿主容器铺色。
   const background = transparent ? ';background:transparent!important' : '';
   const previous = steps.findLast((step) => step.at <= frame.timeSec);
@@ -157,7 +187,16 @@ export function evaluateHtmlCustomScene(
     `<div xmlns="http://www.w3.org/1999/xhtml" inert="" data-lt-scene="${escapeMarkup(ctx.clipId)}" ` +
     `style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all${background}">` +
     `${scopedStyles(ctx.clipId, clean.css, anchors + styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
-  const svg = envelope(effects, resolved.transform, renderPointer(steps, frame.timeSec, size));
+  const svg = envelope(
+    effects,
+    resolved.transform,
+    renderPointer(
+      steps,
+      frame.timeSec,
+      size,
+      resolvePointerStyle(pointerStyle, frame.width, frame.height),
+    ),
+  );
   // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
   const probe =
     layout === undefined

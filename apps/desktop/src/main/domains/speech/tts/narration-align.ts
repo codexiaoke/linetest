@@ -8,6 +8,7 @@ import {
   type SpeechProfile,
 } from '@linetest/contracts';
 import { workPath } from '../../../infra/acp-policy.js';
+import { tightenNarrationWav } from '../../../infra/media/narration-pcm-trim.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { joinNarrationPcm } from '../../../infra/media/wav.js';
 import {
@@ -28,21 +29,33 @@ import {
 
 const SENTENCES = new Intl.Segmenter('zh', { granularity: 'sentence' });
 const WORD_SEGMENTS = new Intl.Segmenter('zh', { granularity: 'word' });
+/** 具备自然语流上下文能力的云端 TTS 驱动：合理长度内整段一次合成，避免切碎短句打断情绪起伏并叠出死停顿。 */
+const PARAGRAPH_PROSODY_DRIVERS = new Set<SpeechProfile['driver']>([
+  'minimax_tts',
+  'doubao_tts',
+  'elevenlabs_tts',
+  'dashscope_cosyvoice',
+  'fish_audio',
+  'openai_compat',
+  'azure_speech',
+  'google_tts',
+]);
+const MAX_WHOLE_CLIP_CHARS = 220;
 
 type Reading = ReturnType<typeof applyPronunciation>;
 
-function cacheKey(
-  text: string,
-  voice: string | undefined,
-  profile?: SpeechProfile,
-  speed?: number,
-) {
+function cacheKey(text: string, voice: string | undefined, options: GenerateNarrationOptions) {
+  const { profile, emotion, pitch } = options;
+  const speed = options.speed ?? profile?.speed;
   // 注入合成器沿用历史缓存键。配置指纹只用于文件名，缓存文件不存凭据。
   if (profile?.driver === 'mcp_speech')
     return sha256(JSON.stringify([text, voice, undefined, { ...profile, speed: undefined }]));
-  return profile || speed !== undefined
-    ? sha256(JSON.stringify([text, voice, speed, profile]))
-    : sha256(text + '\0' + (voice ?? 'system-default'));
+  if (profile || speed !== undefined || emotion !== undefined || pitch !== undefined) {
+    const base: unknown[] = [text, voice, speed, profile];
+    if (emotion !== undefined || pitch !== undefined) base.push(emotion, pitch);
+    return sha256(JSON.stringify(base));
+  }
+  return sha256(text + '\0' + (voice ?? 'system-default'));
 }
 
 function findHistoricalPhrase(
@@ -209,7 +222,7 @@ function createSentenceSynthesizer(
   options: GenerateNarrationOptions,
   injected: NarrationSynthesizer | undefined,
 ) {
-  const { profile, speed } = options;
+  const { profile, speed, emotion, pitch } = options;
   const voice = options.voice ?? profile?.voice;
   if (injected) {
     const synthesize = (text: string, callSignal?: AbortSignal) =>
@@ -224,13 +237,7 @@ function createSentenceSynthesizer(
     retryOnRateLimit(
       () =>
         synthesizeWithSpeechGateway(
-          {
-            text,
-            profile,
-            ...(voice === undefined ? {} : { voice }),
-            ...(speed === undefined ? {} : { speed }),
-            ...(callSignal ? { signal: callSignal } : {}),
-          },
+          { text, profile, voice, speed, emotion, pitch, signal: callSignal },
           options.gateway,
         ),
       callSignal,
@@ -285,41 +292,67 @@ function finalizeAssembledNarration(
   return { bytes, durationTicks, words };
 }
 
-/** 按自然句切分、缓存并拼接整段旁白 WAV，同时将服务或估算词时间映射回原词锚点。 */
+function splitSynthesisUnits(
+  display: string,
+  profile: SpeechProfile | undefined,
+  injected: NarrationSynthesizer | undefined,
+): string[] {
+  const whole = !injected && profile && PARAGRAPH_PROSODY_DRIVERS.has(profile.driver);
+  if (whole && display.length <= MAX_WHOLE_CLIP_CHARS) return [display];
+  return [...SENTENCES.segment(display)].map((s) => s.segment.trim()).filter(Boolean);
+}
+
+type UnitSynthesizer = ReturnType<typeof createSentenceSynthesizer>['synthesize'];
+
+async function synthesizeAlignedUnit(input: {
+  directory: string;
+  text: string;
+  voice: string | undefined;
+  options: GenerateNarrationOptions;
+  shouldTighten: boolean;
+  synthesize: UnitSynthesizer;
+}): Promise<AssembledPart> {
+  const { directory, text, voice, options, shouldTighten, synthesize } = input;
+  const { pronunciationDict, signal, sentenceTimeoutMs } = options;
+  if (signal?.aborted) throw signalAbortError(signal);
+  const reading = applyPronunciation(text, pronunciationDict);
+  const key = cacheKey(reading.readingText, voice, options);
+  const { callSignal, clear } = withSentenceTimeout(signal, sentenceTimeoutMs);
+  try {
+    const rawAudio = await sentenceAudio({
+      directory,
+      key,
+      freshTake: options.freshTake,
+      text,
+      reading: reading.readingText,
+      synthesize: () => synthesize(reading.readingText, callSignal),
+      signal: callSignal,
+    });
+    if (callSignal?.aborted) throw signalAbortError(callSignal);
+    const audio = shouldTighten ? tightenNarrationWav(rawAudio.bytes, rawAudio.words) : rawAudio;
+    return { ...audio, text, reading };
+  } finally {
+    clear();
+  }
+}
+
+/** 合成、缓存并组装整段旁白 WAV；云端情感驱动在合理长度内整段一次合成并自动收紧死停顿，保留连贯语气。 */
 export async function assembleNarration(input: AssembleNarrationInput) {
   const { directory, displayText, original, options, injected } = input;
-  const { profile, speed, pronunciationDict, signal, sentenceTimeoutMs, onSentenceComplete } =
-    options;
+  const { profile, signal, onSentenceComplete } = options;
   const display = prepareReadingText(displayText).normalize('NFC').trim().replace(/\s+/gu, ' ');
   if (!display) throw new Error('旁白文本为空');
   if (profile && !profile.enabled) throw new Error('语音配置已停用');
-
   if (signal?.aborted) throw signalAbortError(signal);
   const { voice, synthesize } = createSentenceSynthesizer(options, injected);
   mkdirSync(workPath(directory, '.linetest/tts-cache'), { recursive: true });
+  const shouldTighten = Boolean(!injected && profile && profile.driver !== 'mcp_speech');
   const parts: AssembledPart[] = [];
-  for (const sentence of SENTENCES.segment(display)) {
-    if (signal?.aborted) throw signalAbortError(signal);
-    const text = sentence.segment.trim();
-    const reading = applyPronunciation(text, pronunciationDict);
-    const key = cacheKey(reading.readingText, voice, profile, speed ?? profile?.speed);
-    const { callSignal, clear } = withSentenceTimeout(signal, sentenceTimeoutMs);
-    try {
-      const audio = await sentenceAudio({
-        directory,
-        key,
-        freshTake: options.freshTake,
-        text,
-        reading: reading.readingText,
-        synthesize: () => synthesize(reading.readingText, callSignal),
-        signal: callSignal,
-      });
-      if (callSignal?.aborted) throw signalAbortError(callSignal);
-      parts.push({ ...audio, text, reading });
-      onSentenceComplete?.();
-    } finally {
-      clear();
-    }
+  for (const text of splitSynthesisUnits(display, profile, injected)) {
+    parts.push(
+      await synthesizeAlignedUnit({ directory, text, voice, options, shouldTighten, synthesize }),
+    );
+    onSentenceComplete?.();
   }
   return finalizeAssembledNarration(parts, original.words);
 }

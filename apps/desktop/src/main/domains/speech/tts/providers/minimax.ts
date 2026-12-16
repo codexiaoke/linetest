@@ -17,6 +17,43 @@ function miniMaxUrl(profile: SpeechProfile): URL {
   return endpoint(profile.baseUrl, base, '/t2a_v2');
 }
 
+const MINIMAX_CORE_EMOTIONS = new Set([
+  'happy',
+  'sad',
+  'angry',
+  'fearful',
+  'disgusted',
+  'surprised',
+  'calm',
+]);
+const MINIMAX_LEGACY_EMOTIONS = new Set(['fluent', 'whisper']);
+const MINIMAX_EMOTION_ALIASES: Readonly<Record<string, string>> = {
+  excited: 'happy',
+  cheerful: 'happy',
+  upbeat: 'happy',
+  enthusiastic: 'happy',
+  energetic: 'happy',
+  urgent: 'fearful',
+  tense: 'fearful',
+  anxious: 'fearful',
+  warning: 'angry',
+  serious: 'calm',
+  neutral: 'calm',
+  confident: 'calm',
+  shocked: 'surprised',
+  curious: 'surprised',
+};
+
+/** 归一化导演或配置档传入的情感词；speech-2.8 系列仅透传官方支持的 7 种情感，其余映射或安全省略，避免 2013 参数报错。 */
+function resolveMiniMaxEmotion(raw: string | undefined, model: string): string | undefined {
+  const key = raw?.trim().toLowerCase();
+  if (!key || key === 'auto') return undefined;
+  const mapped = MINIMAX_EMOTION_ALIASES[key] ?? key;
+  if (MINIMAX_CORE_EMOTIONS.has(mapped)) return mapped;
+  if (MINIMAX_LEGACY_EMOTIONS.has(mapped) && !model.startsWith('speech-2.8')) return mapped;
+  return undefined;
+}
+
 export const minimaxProvider: SpeechProvider = {
   driver: 'minimax_tts',
   endpointOrigin(profile) {
@@ -28,21 +65,24 @@ export const minimaxProvider: SpeechProvider = {
   },
   isConfigured: (profile) => Boolean(textValue(profile.apiKey)),
   async synthesize(req, { fetchImpl }) {
-    const { text, profile, voice, speed, signal } = req;
+    const { text, profile, voice, speed, emotion, pitch, signal } = req;
     const sampleRate = profile.sampleRate ?? 32_000;
+    const model = profile.model || 'speech-2.8-hd';
+    const resolvedEmotion = resolveMiniMaxEmotion(emotion ?? profile.emotion, model);
     const url = miniMaxUrl(profile);
     if (profile.groupId) url.searchParams.set('GroupId', profile.groupId);
     const response = await postJson(fetchImpl, {
       url,
       body: {
         text,
-        model: profile.model || 'speech-2.8-hd',
+        model,
         stream: false,
         output_format: 'hex',
         voice_setting: {
           voice_id: voice || 'female-shaonv',
           speed,
-          ...(profile.emotion ? { emotion: profile.emotion } : {}),
+          ...(pitch !== undefined && pitch !== 0 ? { pitch } : {}),
+          ...(resolvedEmotion ? { emotion: resolvedEmotion } : {}),
         },
         audio_setting: { format: 'wav', sample_rate: sampleRate, channel: 1 },
       },

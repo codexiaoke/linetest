@@ -461,3 +461,67 @@ export function renderFrame(ctx, state) {
 ## 风格 6：2.5D 倾斜时间轴与架构舞台（`isometric_stage` · `three` 或 `html` 运行时）
 
 利用 Three.js 空间景深与镜头推进展示「多层叠加 / 节点流转 / 立体对比」（已有 Three.js PBR 架构配方见同目录 `recipes.md` 第三节，调用 `read_skill(name: 'custom-scene', file: 'recipes.md')` 查看完整 Three.js 代码）。做时间轴/卡片层叠推进时，优先使用 `html` 的卡片层叠 + `cameraSequence`；需要真实光照、反光金属/玻璃块体和自由 3D 环绕时再用 `three`。
+
+---
+
+## 风格 7：竖屏爆款痛点与移动端特写舞台（`portrait_mobile_drama` · 9:16 `html` + `touch` 触控）
+
+专攻抖音/视频号/小红书的手机避坑、防扣费、隐私设置与实用技巧类竖屏短视频。**严禁 5 幕连续画缩小居中手机壳 + 灰条骨架屏 + PC 黑鼠标！**
+
+核心导演文法：**① 深炭警报红痛点开场（满屏扣款弹窗/偷窥红框 + 巨字红戳） → ② 去手机壳的 90% 屏宽超大局部开关卡（顶部动态面包屑 `我 › 服务 › 钱包 › 支付设置` 一秒带过前置路径） → ③ 移动端指尖触控光圈（`pointerStyle: 'touch'`）拨动开关瞬间，整张卡与状态徽章从「警报红」翻转为「翡翠绿安全盾」 → ④ 高对比双栏速查卡收尾**。
+
+```ts
+// 示例：9:16 竖屏「痛点警告 → 指尖关闭开关 → 安全绿盾翻转」（html 运行时 + touch 触控）
+export function pointerPath() {
+  return [
+    { at: 0.4, x: 0.78, y: 0.66 },
+    { at: 2.0, target: 'switch-btn' },
+    { at: 2.2, target: 'switch-btn', click: true },
+  ];
+}
+
+export function renderFrame(ctx) {
+  const { timeSec: t, width, motion } = ctx;
+  const s = width / 1080;
+  const clicked = ctx.ui.since('switch-btn');
+  const offP =
+    clicked >= 0.08 ? motion.ease('easeOutCubic', motion.clamp((clicked - 0.08) / 0.22)) : 0;
+  const shieldPop =
+    clicked >= 0.22 ? motion.springPop(t, ctx.ui.clickedAt('switch-btn') + 0.22) : 0;
+  const safe = offP > 0.5;
+  return {
+    pointerStyle: 'touch',
+    camera: motion.cameraSequence(t, [
+      { at: 0, x: 0.5, y: 0.48, zoom: 1 },
+      { at: 1.5, x: 0.5, y: 0.48, zoom: 1 },
+      { at: 2.0, x: 0.52, y: 0.48, zoom: 1.12, ease: 'easeOutCubic' },
+      { at: 3.2, x: 0.5, y: 0.48, zoom: 1, ease: 'easeOutCubic' },
+    ]),
+    css: `
+      .stage{position:relative;width:100%;height:100%;padding:${120 * s}px ${54 * s}px ${380 * s}px;
+        background:${safe ? 'radial-gradient(circle at 50% 24%,#0e3b2e,#0a1210 70%)' : 'radial-gradient(circle at 50% 24%,#3c1418,#100b0d 70%)'};
+        color:#f8fafc;font-family:-apple-system,"PingFang SC",sans-serif;display:flex;flex-direction:column;gap:${34 * s}px}
+      .crumb{display:inline-flex;align-self:flex-start;gap:${12 * s}px;padding:${14 * s}px ${26 * s}px;border-radius:999px;
+        background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);font-size:${28 * s}px;font-weight:700;color:#e2e8f0}
+      .title{font-size:${72 * s}px;font-weight:900;line-height:1.22;letter-spacing:-0.02em}
+      .card{width:100%;background:#181b20;border-radius:${34 * s}px;padding:${46 * s}px ${40 * s}px;
+        border:${3 * s}px solid ${safe ? '#10b981' : '#ef4444'};
+        box-shadow:0 ${28 * s}px ${70 * s}px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:space-between;gap:${24 * s}px}
+      .row-title{font-size:${44 * s}px;font-weight:800}.row-sub{margin-top:${10 * s}px;font-size:${30 * s}px;color:${safe ? '#6ee7b7' : '#fca5a5'}}
+      .sw{position:relative;width:${148 * s}px;height:${84 * s}px;border-radius:999px;flex:none;background:${safe ? '#3f4752' : '#ef4444'}}
+      .knob{position:absolute;top:${8 * s}px;left:${(72 - 64 * offP) * s}px;width:${68 * s}px;height:${68 * s}px;border-radius:50%;background:#fff}
+      .shield{align-self:center;padding:${22 * s}px ${42 * s}px;border-radius:999px;background:#059669;color:#fff;
+        font-size:${38 * s}px;font-weight:800;opacity:${Math.min(1, shieldPop * 1.5)};transform:scale(${0.86 + 0.14 * shieldPop})}
+    `,
+    html: `<div class="stage">
+      <div class="crumb">微信 › 我 › 设置 › 朋友权限 › 添加我的方式</div>
+      <div class="title">${safe ? '手机号搜不到你了' : '陌生人靠手机号就能加你'}</div>
+      <div class="card">
+        <div><div class="row-title">手机号</div><div class="row-sub">${safe ? '已关闭 · 隐私已锁紧' : '默认开启 · 正在暴露微信号'}</div></div>
+        <div class="sw" data-lt-id="switch-btn"><i class="knob"></i></div>
+      </div>
+      ${shieldPop > 0.01 ? '<div class="shield">隐私开关已关闭</div>' : ''}
+    </div>`,
+  };
+}
+```

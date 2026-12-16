@@ -10,6 +10,7 @@ export interface HtmlSceneDiagnostic {
     | 'text_occluded'
     | 'empty_opening'
     | 'edge_crowded'
+    | 'sparse_frame'
     | 'outside_safe_area'
     | 'overlap';
   readonly message: string;

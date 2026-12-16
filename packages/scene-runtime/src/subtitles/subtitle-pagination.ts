@@ -18,7 +18,7 @@ export { wrapSubtitleToTwoLines };
 export const SUBTITLE_PAGINATION_LIMITS = {
   /** 16:9 横屏每屏约 24 个中文字宽，最多 2 行；1080p 安全区内可保持 48.6px 影院字号。 */
   '16:9': { maxEmPerScreen: 24, maxLines: 2 },
-  /** 9:16 竖屏安全区约为横屏一半（885.6 / 1728），每屏约 13 个中文字宽，最多 2 行。 */
+  /** 9:16 竖屏安全区约为横屏一半（885.6 / 1728），每屏约 13 个中文字宽且按中文词边界切分，保持大字号且绝不腰斩词组。 */
   '9:16': { maxEmPerScreen: 13, maxLines: 2 },
 } as const;
 

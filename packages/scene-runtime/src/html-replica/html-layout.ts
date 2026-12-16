@@ -33,12 +33,13 @@ function isValidScrollOptions(at: number, duration: number, align: string): bool
 }
 
 function computeMovedNode(
-  node: NodeBox,
+  node: Box & Pick<NodeBox, 'ancestors' | 'clips'>,
   nodes: ReadonlyMap<string, NodeBox>,
   offsets: ReadonlyMap<string, number>,
 ): MovedResult | undefined {
   const movement = (id: string) => (offsets.get(id) ?? 0) * (nodes.get(id)?.scaleY ?? 1);
-  const displacement = (item: NodeBox) => item.ancestors.reduce((sum, id) => sum + movement(id), 0);
+  const displacement = (item: Pick<NodeBox, 'ancestors'>) =>
+    item.ancestors.reduce((sum, id) => sum + movement(id), 0);
   const dy = displacement(node);
   const box = dy ? { ...node, y: node.y - dy } : node;
   let visible: Box | null = box;
@@ -135,22 +136,7 @@ function describeOverflow(item: HtmlLayout['overflow'][number], snippet?: string
   );
 }
 
-function auditTextOverflow(
-  overflow: HtmlLayout['overflow'],
-  html: string,
-  offsets: ReadonlyMap<string, number>,
-  report: ReportFn,
-) {
-  if (!overflow.length) return;
-  const snippets = sceneTextSnippets(html);
-  for (const item of overflow) {
-    if (offsets.has(item.id)) continue;
-    const kind = item.x?.clipped || item.y?.clipped ? 'text_truncated' : 'text_overflow';
-    report(kind, item.id, describeOverflow(item, snippets[item.textIndex]));
-  }
-}
-
-function auditLayoutNodes(params: {
+interface LayoutAudit {
   readonly html: string;
   readonly layout: HtmlLayout | null | undefined;
   readonly nodes: ReadonlyMap<string, NodeBox>;
@@ -158,8 +144,59 @@ function auditLayoutNodes(params: {
   readonly view: ViewTransform;
   readonly pointer: string | undefined;
   readonly report: ReportFn;
-}): void {
-  auditTextOverflow(params.layout?.overflow ?? [], params.html, params.offsets, params.report);
+  readonly subtitleBands: readonly Box[];
+}
+
+function auditText(params: LayoutAudit) {
+  const { layout, html, offsets, report, subtitleBands } = params;
+  const lines = subtitleBands.length ? layout?.textBoxes : undefined;
+  if (!layout || (!layout.overflow.length && !lines?.length)) return;
+  const snippets = sceneTextSnippets(html);
+  for (const item of layout.overflow) {
+    if (offsets.has(item.id)) continue;
+    const kind = item.x?.clipped || item.y?.clipped ? 'text_truncated' : 'text_overflow';
+    report(kind, item.id, describeOverflow(item, snippets[item.textIndex]));
+  }
+  if (lines?.length) auditSubtitleOverlap(params, lines, snippets);
+}
+
+function auditSubtitleOverlap(
+  { view, nodes, offsets, subtitleBands, report }: LayoutAudit,
+  lines: NonNullable<HtmlLayout['textBoxes']>,
+  snippets: readonly string[],
+) {
+  // 行框先随列表滚动并裁切，再套用与成片一致的量化镜头。每个文字节点只报告最深的一处。
+  const hits = new Map<number, { selector: string; depth: number }>();
+  for (const line of lines) {
+    const rect = computeMovedNode(line, nodes, offsets)?.visible;
+    if (!rect) continue;
+    const projected = {
+      x: view.dx + rect.x * view.scale,
+      y: view.dy + rect.y * view.scale,
+      width: rect.width * view.scale,
+      height: rect.height * view.scale,
+    };
+    for (const band of subtitleBands) {
+      const overlap = intersection(projected, band);
+      if (!overlap || overlap.height <= 4 || overlap.width <= 8) continue;
+      if (overlap.height > (hits.get(line.textIndex)?.depth ?? 0)) {
+        hits.set(line.textIndex, { selector: line.selector, depth: overlap.height });
+      }
+    }
+  }
+  for (const [index, { selector, depth }] of hits) {
+    const snippet = snippets[index];
+    report(
+      'text_occluded',
+      selector,
+      (snippet ? ` “${snippet}” ` : ' ') +
+        `与底部字幕区重叠 ${Math.round(depth)}px，请将底部文字上移至画布底部安全线上方`,
+    );
+  }
+}
+
+function auditLayoutNodes(params: LayoutAudit): void {
+  auditText(params);
   for (const node of params.nodes.values()) {
     const box = computeMovedNode(node, params.nodes, params.offsets)?.box;
     if (!box) continue;
@@ -173,7 +210,10 @@ function auditLayoutNodes(params: {
 
 function layoutIssue({ code, message, elementIds }: Problem): LayoutIssue {
   const kind =
-    code === 'overlap' || code === 'text_truncated' || code === 'text_overflow'
+    code === 'overlap' ||
+    code === 'text_occluded' ||
+    code === 'text_truncated' ||
+    code === 'text_overflow'
       ? code
       : 'outside_safe_area';
   return { kind, message, elementIds };
@@ -220,7 +260,7 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
     camera: HtmlCamera | undefined,
     pointer: string | undefined,
     clipId: string,
-    html: string,
+    content: { html: string; subtitleBands: readonly Box[] },
   ) {
     const target = camera && 'target' in camera ? camera.target : undefined;
     const required = target !== undefined || offsets.size > 0;
@@ -241,7 +281,7 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
     const dy = Math.round(size.height * (0.5 - raw.centerY * scale) * 16) / 16;
     auditLayoutNodes({
       layout,
-      html,
+      ...content,
       nodes,
       offsets,
       view: { dx, dy, scale, size },

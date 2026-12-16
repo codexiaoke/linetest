@@ -7,6 +7,7 @@ export interface HtmlSceneDiagnostic {
     | 'layout_unavailable'
     | 'text_truncated'
     | 'text_overflow'
+    | 'text_occluded'
     | 'outside_safe_area'
     | 'overlap';
   readonly message: string;

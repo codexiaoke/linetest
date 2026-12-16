@@ -14,6 +14,8 @@ import {
 import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
 import {
   acceptCardRequest,
+  applyFixture,
+  voiceClip,
   callDirector,
   currentWork,
   withMediaWork,
@@ -157,6 +159,98 @@ async function diagnostics(host: WorkbenchHostController) {
     issues.some((d) => d.code === 'text_overflow' && /large.*大溢出.*8px.*可见/u.test(d.message)),
   );
   assert(!issues.some((d) => d.code === 'text_truncated' && d.message.includes('large')));
+}
+
+async function checkSubtitlePreview(host: WorkbenchHostController) {
+  const clip = currentWork(host).tracks[0]?.clips[0];
+  assert(clip);
+  const response = await host.readCustomScene({
+    clipId: clip.id,
+    takeId: clip.activeTakeId,
+    frameIndex: 30,
+  });
+  assert(response && typeof response !== 'string');
+  assert(response.layout.textBoxes?.some((line) => line.selector === 'div.footer-note'));
+  assert(!JSON.stringify(response.layout).includes('文档里的'));
+  const preview = VideoToolSchemas.preview.output.parse(
+    await callDirector(host, 'preview', {
+      mode: 'frames',
+      aspectRatio: '16:9',
+      frameIndices: [29, 30],
+    }),
+  );
+  assert('frames' in preview);
+  const hits = preview.frames.map((frame) =>
+    frame.issues.filter((i) => i.kind === 'text_occluded'),
+  );
+  assert.deepEqual(
+    hits.map((items) => items.length),
+    [0, 3],
+  );
+  assert(hits[1]?.some((i) => i.message.includes('文档里的「实体」&关系')));
+}
+
+/** 复用截字场景的真实测量通道，验证隐藏、空白和 SVG 节点不会把后续诊断指向别的文案。 */
+async function subtitleDiagnostics(host: WorkbenchHostController, dir: string) {
+  const clip = currentWork(host).tracks[0]?.clips[0];
+  assert(clip);
+  applyFixture(host, {
+    type: 'add_clip',
+    trackId: 'voice',
+    clip: voiceClip('speech', '这里是一段需要避让的旁白字幕', 60_000),
+  });
+  const markup = `<pre hidden>
+<span>跳过首个换行</span></pre><textarea hidden>甲<span>乙</span>丙</textarea>
+    <svg width="300" height="45" title="2 > 1"><title>图题</title><path d="M0 0"/>
+    <text x="0" y="30">矢量<tspan>标记</tspan></text></svg>
+    <table><tr><td>单元格</td></tr><div class="cut">表格外的截字</div></table>
+    <div class="cut"><span><span title="x > y">截字&lt;&gt;&amp;</span></span></div>
+    <div class="footer-note" title="a > b">文档里的<!-- 合并 -->「实体」&amp;关系</div>
+    <div class="hidden"><span>隐藏脚注</span></div><div class="clear">透明脚注</div>
+    <div class="above">安全脚注</div><div class="left">左</div>`;
+  const code = `export function renderFrame({width,height}) {
+    const top = width > height ? 974 : 1484;
+    return {html:${JSON.stringify(markup)},css:
+      'div,svg{position:absolute;left:35%;font:22px/30px sans-serif;top:'+top+'px}'+
+      'svg{left:54%}.cut{top:100px;height:5px;overflow:hidden}.hidden{opacity:0}'+
+      '.clear{color:transparent}.above{top:220px}.left{left:0;width:100%}'};
+  }`;
+  const issues = await add(host, code, clip.id);
+  assert(
+    issues.some((d) => d.code === 'text_truncated' && /div\.cut.*截字<>&/u.test(d.message)),
+    JSON.stringify(issues),
+  );
+  assert(
+    issues.some((d) => d.code === 'text_truncated' && d.message.includes('表格外的截字')),
+    JSON.stringify(issues),
+  );
+  const hits = issues.filter((d) => d.code === 'text_occluded');
+  assert.equal(hits.length, 6, JSON.stringify(hits));
+  for (const time of ['1.5', '2.967']) {
+    const at = hits.filter((d) => d.message.includes('片段 ' + time + ' 秒'));
+    assert(
+      at.some((d) =>
+        /div\.footer-note.*“文档里的「实体」&关系”.*与底部字幕区重叠 \d+px.*上移/u.test(d.message),
+      ),
+    );
+    assert(at.some((d) => /「text」.*“矢量”/u.test(d.message)));
+    assert(at.some((d) => /「tspan」.*“标记”/u.test(d.message)));
+  }
+  await checkSubtitlePreview(host);
+  for (const viewport of [view, { aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 } as const]) {
+    inspector.clearHtmlLayouts();
+    const frames = await prepareOffscreenFrames(currentWork(host), viewport, signal, {
+      directory: dir,
+    });
+    await withRasterizer(viewport, signal, async (raster) => {
+      const before = await frames.at(29, 'inspect', raster.callPage);
+      assert(!before.issues.some((i) => i.kind === 'text_occluded'));
+      const frame = await frames.at(30, 'export', raster.callPage);
+      const overlaps = frame.issues.filter((i) => i.kind === 'text_occluded');
+      assert.equal(overlaps.length, 3, JSON.stringify(frame.issues));
+      assert(overlaps.some((i) => i.message.includes('文档里的「实体」&关系')));
+    });
+  }
 }
 
 async function random(host: WorkbenchHostController, dir: string) {
@@ -328,7 +422,11 @@ app
   .then(() =>
     withMediaWork(
       async (host, dir) => {
-        if (scenario === 'cover' || scenario === 'ellipsis') return diagnostics(host);
+        if (scenario === 'cover') return diagnostics(host);
+        if (scenario === 'ellipsis') {
+          await diagnostics(host);
+          return subtitleDiagnostics(host, dir);
+        }
         if (scenario === 'random') return random(host, dir);
         if (scenario === 'compare' || scenario === 'cancel' || scenario === 'reuse') {
           await add(

@@ -254,14 +254,45 @@ function cleanMarkup(source: string, diagnostics: HtmlDiagnostics, svg: boolean)
   return output.join('');
 }
 
-/** 净化稿已转义标签外的尖括号。保留空白节点的顺序，与离屏测量的文字序号对应。 */
-export function sceneTextSnippets(cleanHtml: string) {
-  return cleanHtml
-    .split(/<[^>]+>/u)
-    .filter(Boolean)
-    .map((part) =>
-      Array.from(decodeEntities(part).trim().replace(/\s+/gu, ' ')).slice(0, 16).join(''),
-    );
+/** 诊断只显示前 16 个码点，测量时仍用完整文字定位，避免相同前缀错配。 */
+export function sceneTextSnippets(cleanHtml: string): string[] {
+  return sceneTextNodes(cleanHtml).map((text) =>
+    Array.from(text.trim().replace(/\s+/gu, ' ')).slice(0, 16).join(''),
+  );
+}
+
+/** 与 TreeWalker 一样按节点计数，空白、隐藏节点和 SVG 文字也占序号。净化已合并注释两侧的正文。 */
+export function sceneTextNodes(cleanHtml: string): string[] {
+  const texts: string[] = [];
+  // Chromium 在建树前归一化换行，并吞掉 pre / textarea 开头的一个换行。
+  const source = cleanHtml.replace(/\r\n?/gu, '\n').replaceAll('\0', '');
+  let pos = 0;
+  const append = (end: number) => {
+    if (end <= pos) return;
+    texts.push(decodeEntities(source.slice(pos, end)));
+  };
+  while (pos < source.length) {
+    const start = source.indexOf('<', pos);
+    if (start < 0) {
+      append(source.length);
+      break;
+    }
+    append(start);
+    const tag = readTag(source, start);
+    // 复用净化器的引号规则，属性值里的 > 不能切出额外的文字节点。
+    pos = tag?.end ?? start + 1;
+    if (!tag || tag.closing) continue;
+    if ((tag.name === 'pre' || tag.name === 'textarea') && source[pos] === '\n') pos++;
+    if (tag.name === 'textarea') {
+      // textarea 内部是单个可解实体的文本节点，嵌套标签也按字面显示。
+      const end = source.indexOf('</textarea>', pos);
+      if (end >= 0) {
+        append(end);
+        pos = end + '</textarea>'.length;
+      }
+    }
+  }
+  return texts;
 }
 
 /** 不依赖 DOM 的界面净化入口，返回安全标记、普通 CSS 规则与本帧去重诊断。 */

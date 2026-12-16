@@ -21,7 +21,7 @@ import { evaluatePrimitives } from '../primitives/index.js';
 import { textPart } from '../primitives/parts.js';
 import { evaluateSubtitle } from '../subtitles/subtitles.js';
 import { evaluateEffects } from './effects.js';
-import { clipLayout, evaluateMedia } from './media.js';
+import { clipLayout, evaluateMedia, frameTick } from './media.js';
 
 export interface EvaluateLayerInput {
   readonly work: PreparedWorkScenes;
@@ -141,6 +141,36 @@ function populateSurfaceCustomScene(
   layer.elements = customSceneElements(layer, reportedElements);
 }
 
+/** 字幕轨可排在画面之后，不能依赖已求值的图层。按合成顺序和本帧分屏计算实际胶囊。 */
+function subtitleBands(input: EvaluateLayerInput, probing: boolean, opacity: number): Box[] {
+  if (opacity <= 0) return [];
+  const { work, view, frameIndex } = input;
+  const bands: Box[] = [];
+  let bottomOffset = 0;
+  const tick = frameTick(frameIndex, work.fps);
+  for (const clip of work.clips) {
+    if (clip.trackKind !== 'voice' && clip.trackKind !== 'cue') continue;
+    const { startFrame, endFrame, range } = clip.timing;
+    if (frameIndex < startFrame || frameIndex >= endFrame) continue;
+    // 工作台请求测量时只投影目标片段，仍需发现探针。绑定快照后仅检查真实参与合成的轨道。
+    if (!probing && view.overlayClipIds && !view.overlayClipIds.has(clip.id)) continue;
+    const { box, transform } = clipLayout(clip, view);
+    const [subtitle] = evaluateSubtitle({
+      clip,
+      tick: clamp(tick, range.startTick, range.endTick - 1),
+      layer: box,
+      view,
+      bottomOffset,
+      theme: work.theme,
+    });
+    if (!subtitle) continue;
+    if (transform.opacity > 0) bands.push(subtitle.box);
+    bottomOffset +=
+      subtitle.height + (work.theme.subtitleStyle === 'pill' ? subtitle.height * 0.16 : 0);
+  }
+  return bands;
+}
+
 function populateMarkupCustomScene(
   layer: FrameLayer,
   payload: Extract<PreparedClip['payload'], { kind: 'custom_scene' }>,
@@ -192,6 +222,8 @@ function populateMarkupCustomScene(
           {
             ...context,
             clipId: clip.id,
+            origin: box,
+            subtitleBands: subtitleBands(input, clipLayoutSnapshot === undefined, layer.opacity),
             durationSec:
               (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,
           },

@@ -20,6 +20,11 @@ const layoutRect = z.strictObject({
   height: z.number().nonnegative(),
 });
 
+const clippedRect = layoutRect.extend({
+  ancestors: z.array(IdSchema),
+  clips: z.array(layoutRect.extend({ scrollId: IdSchema.optional() })),
+});
+
 const overflowAxis = z.strictObject({
   scroll: z.int().positive(),
   client: z.int().positive(),
@@ -29,10 +34,8 @@ const overflowAxis = z.strictObject({
 /** 离屏测得的镜头变换前 CSS 像素。只传文字节点序号，诊断文案由求值端从本帧净化稿取得。 */
 export const HtmlLayoutSchema = z.strictObject({
   nodes: z.array(
-    layoutRect.extend({
+    clippedRect.extend({
       id: IdSchema,
-      ancestors: z.array(IdSchema),
-      clips: z.array(layoutRect.extend({ scrollId: IdSchema.optional() })),
       scaleY: z.number().positive(),
       clientHeight: z.number().nonnegative(),
       scrollHeight: z.number().nonnegative(),
@@ -42,6 +45,15 @@ export const HtmlLayoutSchema = z.strictObject({
       coveredAfterScroll: IdSchema.optional(),
     }),
   ),
+  /** 每行只回传字形范围和定位信息，旧测量快照没有行框时跳过字幕审计。 */
+  textBoxes: z
+    .array(
+      clippedRect.extend({
+        selector: IdSchema,
+        textIndex: z.int().nonnegative(),
+      }),
+    )
+    .optional(),
   overflow: z.array(
     z.strictObject({
       id: IdSchema,

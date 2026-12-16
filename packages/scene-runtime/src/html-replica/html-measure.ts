@@ -1,5 +1,6 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import { scrollDestination, type HtmlLayoutProbe } from './html-layout.js';
+import { sceneTextNodes } from './html-sanitizer.js';
 import { intersection } from '../core/geometry.js';
 import type { Box } from '../core/frame-types.js';
 
@@ -21,11 +22,12 @@ function visible(element: Element, root: Element): boolean {
   return true;
 }
 
+// Chromium 会保留透明色的 RGB 分量，广色域颜色则以斜杠分隔透明度。
+const transparent = /^rgba\(.*,[ ]*0\)$|\/\s*0\)$/;
+
 // 只遵循视觉层次：背景完全透明且没有文字或图像的空壳不遮挡其下方内容。
 function paintsContent(element: Element): boolean {
   const style = getComputedStyle(element);
-  // Chromium 会保留透明色的 RGB 分量，广色域颜色则以斜杠分隔透明度。
-  const transparent = /^rgba\(.*,[ ]*0\)$|\/\s*0\)$/;
   return (
     !transparent.test(style.backgroundColor) ||
     style.backgroundImage !== 'none' ||
@@ -50,18 +52,14 @@ function occluder(element: Element, root: Element, shadow: ShadowRoot, rect: Box
 }
 
 function collectAncestorClips(
-  element: Element,
+  first: Element | null,
   root: Element,
   scrollIds: ReadonlySet<string>,
 ): { ancestors: string[]; clips: HtmlLayout['nodes'][number]['clips'] } {
   const ancestors: string[] = [];
   const clips: HtmlLayout['nodes'][number]['clips'] = [];
   let clip: Box | undefined;
-  for (
-    let parent = element.parentElement;
-    parent && parent !== root;
-    parent = parent.parentElement
-  ) {
+  for (let parent = first; parent && parent !== root; parent = parent.parentElement) {
     const name = parent.getAttribute('data-lt-id');
     if (name?.trim()) ancestors.push(name);
     // 内部行框随列表内容移动，列表自己的裁切口保持不动。跨越滚动边界后另算交集。
@@ -87,7 +85,7 @@ function measureNode(
   if (!id?.trim() || !visible(element, root)) return;
   const rect = box(element);
   if (!rect.width || !rect.height) return;
-  const { ancestors, clips } = collectAncestorClips(element, root, scrollIds);
+  const { ancestors, clips } = collectAncestorClips(element.parentElement, root, scrollIds);
   const scaleY =
     element instanceof HTMLElement && element.offsetHeight ? rect.height / element.offsetHeight : 1;
   return {
@@ -132,23 +130,69 @@ function textOverflow(el: Element, textIndex: number): HtmlLayout['overflow'][nu
   return { id, selector, textIndex, x, y };
 }
 
-function overflowingText(root: Element): HtmlLayout['overflow'] {
-  const results: HtmlLayout['overflow'] = [];
+function paintsText(el: Element): boolean {
+  const style = getComputedStyle(el);
+  if (el instanceof SVGElement) {
+    const painted = (color: string, opacity: string) =>
+      color !== 'none' && opacity !== '0' && !transparent.test(color);
+    return (
+      painted(style.fill, style.fillOpacity) ||
+      (style.strokeWidth !== '0px' && painted(style.stroke, style.strokeOpacity))
+    );
+  }
+  return (
+    !transparent.test(style.webkitTextFillColor) ||
+    (style.webkitTextStrokeWidth !== '0px' && !transparent.test(style.webkitTextStrokeColor))
+  );
+}
+
+function textIndexLookup(svg: string) {
+  // 探针中正文之后只有宿主闭合标签；作者不能生成 data-lt-content，故不会误读样式或光标。
+  const texts = sceneTextNodes(svg.slice(svg.lastIndexOf('<div data-lt-content=')));
+  const indices = new Map<string, number[]>();
+  for (let index = texts.length - 1; index >= 0; index--) {
+    const text = texts[index];
+    if (!text?.trim()) continue;
+    const matches = indices.get(text);
+    if (matches) matches.push(index);
+    else indices.set(text, [index]);
+  }
+  // Chromium 纠正表格嵌套时会重排文字。按相同文案的出现次序匹配，合并后无法还原的节点不引用别人的文案。
+  let unmatched = texts.length;
+  return (text: string) => indices.get(text)?.pop() ?? unmatched++;
+}
+
+function measureText(content: Element, root: Element, scrollIds: ReadonlySet<string>, svg: string) {
+  const overflow: HtmlLayout['overflow'] = [];
+  const textBoxes: NonNullable<HtmlLayout['textBoxes']> = [];
   const seen = new Set<Element>();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  // 按文字节点找实际行框，不把外层滚动列表的整个滚动范围误当成截字。
-  let index = 0;
+  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const indexOf = textIndexLookup(svg);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const textIndex = index++;
-    if (!node.textContent?.trim()) continue;
-    let el = node.parentElement;
-    while (el && el !== root && getComputedStyle(el).display === 'inline') el = el.parentElement;
-    if (!el || el === root || seen.has(el)) continue;
+    const text = node.textContent;
+    if (!text?.trim()) continue;
+    // 隐藏节点也消耗同文案的序号，空白节点已在净化稿的序号中保留。
+    const textIndex = indexOf(text);
+    const parent = node.parentElement;
+    if (!parent || !visible(parent, root)) continue;
+    // 只量实际排字的行，不能让全宽容器的空白部分触发字幕遮挡。
+    if (paintsText(parent)) {
+      range.selectNodeContents(node);
+      const clips = collectAncestorClips(parent, root, scrollIds);
+      const selector = textSelector(parent);
+      for (const { x, y, width, height } of range.getClientRects()) {
+        textBoxes.push({ selector, textIndex, x, y, width, height, ...clips });
+      }
+    }
+    let el: Element | null = parent;
+    while (el && el !== content && getComputedStyle(el).display === 'inline') el = el.parentElement;
+    if (!el || el === content || seen.has(el)) continue;
     seen.add(el);
     const issue = textOverflow(el, textIndex);
-    if (issue && visible(el, root)) results.push(issue);
+    if (issue) overflow.push(issue);
   }
-  return results;
+  return { overflow, textBoxes };
 }
 
 function enablePointerEventsForProbe(content: Element): void {
@@ -225,9 +269,9 @@ export async function measureHtmlLayout({ svg, scrolls }: HtmlLayoutProbe): Prom
       elements.set(node.id, element);
       nodes.set(node.id, node);
     }
-    const overflow = overflowingText(content);
+    const text = measureText(content, root, scrollIds, svg);
     measurePostScrollOcclusion({ scrolls, nodes, elements, root, shadow });
-    return { nodes: [...nodes.values()], overflow };
+    return { nodes: [...nodes.values()], ...text };
   } finally {
     host.remove();
   }

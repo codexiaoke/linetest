@@ -3,12 +3,16 @@ import {
   type Clip,
   type ProposedCommand,
   type RationalFps,
+  type ResolvedTimeline,
   type TickRange,
   type VideoToolInput,
   type WorkDocument,
 } from '@linetest/contracts';
 import { tickRangeToFrameBounds } from '@linetest/core';
 import {
+  evalFrame,
+  prepareWorkScenes,
+  type PreparedWorkScenes,
   evaluateHtmlCustomScene,
   evaluateHtmlScenePointerClicks,
   type HtmlSceneClick,
@@ -45,6 +49,7 @@ function sampleFrames(total: number, fps: RationalFps, clicks: readonly HtmlScen
 }
 
 interface HtmlSampleSize {
+  readonly origin: { readonly x: number; readonly y: number };
   readonly width: number;
   readonly height: number;
   readonly durationSec: number;
@@ -56,15 +61,29 @@ function resolveHtmlSampleSize(
   range: TickRange,
   props: VideoToolInput<'propose_custom_scene'>['props'],
   clip?: Clip,
-): HtmlSampleSize {
+) {
   const portrait = work.aspectRatio === '9:16';
   const override = portrait ? clip?.aspectOverrides['9:16'] : undefined;
-  return {
-    width: (portrait ? 1080 : 1920) * (override?.width ?? clip?.transform?.width ?? 1),
-    height: (portrait ? 1920 : 1080) * (override?.height ?? clip?.transform?.height ?? 1),
+  const { x = 0, y = 0, width = 1, height = 1, opacity = 1 } = { ...clip?.transform, ...override };
+  const widthPx = portrait ? 1080 : 1920;
+  const heightPx = portrait ? 1920 : 1080;
+  const size = {
+    origin: { x: widthPx * x, y: heightPx * y },
+    width: widthPx * width,
+    height: heightPx * height,
     durationSec: (range.endTick - range.startTick) / TICKS_PER_SECOND,
     props,
   };
+  return { size, opacity };
+}
+
+// 沿用完整时间轴的锚点解析结果，只准备字幕轨，避免试跑执行其他画面或重复实现分屏。
+async function prepareCaptions(ctx: ToolContext, timeline: ResolvedTimeline, opacity: number) {
+  if (!ctx.inspector.measureHtml || opacity <= 0) return;
+  const tracks = ctx.work.tracks.filter(
+    (t) => (t.kind === 'voice' || t.kind === 'cue') && t.clips.length,
+  );
+  if (tracks.length) return prepareWorkScenes({ ...ctx.work, tracks }, timeline);
 }
 
 async function evaluateHtmlSampleFrames(
@@ -76,6 +95,7 @@ async function evaluateHtmlSampleFrames(
     startFrame: number;
     totalFrames: number;
     clicks: readonly HtmlSceneClick[];
+    captions: PreparedWorkScenes | undefined;
   },
 ): Promise<HtmlSceneDiagnostic[]> {
   const { work, inspector, request } = ctx;
@@ -92,7 +112,13 @@ async function evaluateHtmlSampleFrames(
   for (const localFrame of samples) {
     const frameIndex = startFrame + localFrame;
     try {
+      const subtitleBands = options.captions
+        ? evalFrame(options.captions, frameIndex, viewport).layers.flatMap((layer) =>
+            layer.opacity > 0 ? layer.elements.map((element) => element.box) : [],
+          )
+        : [];
       const context = {
+        subtitleBands,
         ...size,
         clipId,
         fps: work.fps,
@@ -158,9 +184,10 @@ export async function planHtmlScene(ctx: ToolContext, options: PlanHtmlSceneInpu
   const range = target?.range ?? newRange;
   const { startFrame, endFrame } = target ?? tickRangeToFrameBounds(range, work.fps);
   const totalFrames = Math.max(1, endFrame - startFrame);
-  const size = resolveHtmlSampleSize(work, range, input.props, clip);
+  const { size, opacity } = resolveHtmlSampleSize(work, range, input.props, clip);
   const clicks = evaluateHtmlScenePointerClicks(source, size);
   const diagnostics = await evaluateHtmlSampleFrames(ctx, {
+    captions: await prepareCaptions(ctx, timeline, opacity),
     source,
     clipId,
     size,

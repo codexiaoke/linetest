@@ -1,5 +1,6 @@
 import type { HtmlLayout } from '@linetest/contracts';
-import type { LayoutIssue } from '../core/frame-types.js';
+import { intersection } from '../core/geometry.js';
+import type { Box, LayoutIssue, Point } from '../core/frame-types.js';
 import { frameLayout, type HtmlCamera, type HtmlLayoutProbe } from './html-layout.js';
 import { fontName } from '../compositor/render-html.js';
 import {
@@ -30,6 +31,9 @@ import {
 export interface HtmlSceneContext extends CustomSceneContext {
   readonly clipId: string;
   readonly durationSec?: number;
+  /** 片段原点和当前帧实际字幕框使用画布输出像素，仅供宿主审计，不向作者脚本暴露。 */
+  readonly origin?: Point;
+  readonly subtitleBands?: readonly Box[];
 }
 
 /** 宿主传入 renderFrame 的只读参数，已补齐秒数、工具库和当前帧的交互状态。 */
@@ -101,7 +105,9 @@ function renderHtmlFrame(mod: CompiledCustomSceneModule, input: HtmlSceneRenderC
   if (typeof html !== 'string') throw new Error('HTML 画面必须返回字符串或 { html } 对象');
   const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
   const elements = parseCustomSceneElementBoxes(boxes ?? mod.measureElements?.(input));
-  return { clean, highlights, camera, elements, transparent: opaqueBackdrop === false };
+  const transparent = opaqueBackdrop === false;
+  const hidden = transparent && elements?.length === 0;
+  return { clean, highlights, camera, elements, transparent, hidden };
 }
 
 /**
@@ -113,7 +119,8 @@ export function evaluateHtmlCustomScene(
   ctx: HtmlSceneContext,
   layout?: HtmlLayout | null,
 ): HtmlSceneResult {
-  const frame = freezeCustomSceneContext(ctx);
+  const { subtitleBands = [], origin = { x: 0, y: 0 }, ...scene } = ctx;
+  const frame = freezeCustomSceneContext(scene);
   const durationSec =
     ctx.durationSec ?? (ctx.totalFrames * ctx.fps.denominator) / ctx.fps.numerator;
   const size = { width: frame.width, height: frame.height, props: frame.props, durationSec };
@@ -127,11 +134,21 @@ export function evaluateHtmlCustomScene(
     durationSec,
     ui,
   });
-  const { clean, highlights, camera, elements, transparent } = renderHtmlFrame(mod, input);
+  const { clean, highlights, camera, elements, transparent, hidden } = renderHtmlFrame(mod, input);
   // 透明导出时即便作者用 :scope 指定背景，也不能给宿主容器铺色。
   const background = transparent ? ';background:transparent!important' : '';
   const previous = steps.findLast((step) => step.at <= frame.timeSec);
-  const resolved = geometry.resolve(camera, previous?.target, ctx.clipId, clean.html);
+  // 显式空帧在合成时隐藏整个外壳，不应对其中的残留文字报警。
+  const localBands = hidden
+    ? []
+    : subtitleBands.flatMap((band) => {
+        const hit = intersection(band, { ...origin, width: ctx.width, height: ctx.height });
+        return hit ? [{ ...hit, x: hit.x - origin.x, y: hit.y - origin.y }] : [];
+      });
+  const resolved = geometry.resolve(camera, previous?.target, ctx.clipId, {
+    html: clean.html,
+    subtitleBands: localBands,
+  });
   // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
   const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%${background}">${clean.html}</div>`;
   const { anchors, effects } = interactionStyles(clean.html, highlights, ui, frame.timeSec);
@@ -145,7 +162,7 @@ export function evaluateHtmlCustomScene(
   const probe =
     layout === undefined
       ? {
-          required: resolved.required,
+          required: resolved.required || localBands.length > 0,
           scrolls: resolved.scrolls,
           svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(frame.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
         }

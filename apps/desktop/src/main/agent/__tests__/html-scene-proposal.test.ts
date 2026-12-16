@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { VideoToolSchemas, type WorkDocument } from '@linetest/contracts';
+import { ClipSchema, VideoToolSchemas, type WorkDocument } from '@linetest/contracts';
 import * as runtime from '@linetest/scene-runtime';
 import { runExportPreflight } from '../../domains/export/export-preflight.js';
 import { JobQueue } from '../../infra/job-queue.js';
@@ -31,7 +31,7 @@ export function renderFrame({ui, width, height}) {
   };
 }`;
 const repos: WorkRepository[] = [];
-function fixture(work = coreDomain.create('界面复刻', '16:9')) {
+function fixture(work = coreDomain.create('界面复刻', '16:9'), frames = unavailableFrames) {
   const repo = WorkRepository.create(mkdtempSync(join(tmpdir(), 'lt-html-')), work);
   repos.push(repo);
   const editor = new WorkEditor(repo, new SessionLog(repo.index, () => {}), coreDomain, () => {});
@@ -41,7 +41,7 @@ function fixture(work = coreDomain.create('界面复刻', '16:9')) {
       await videoTool({
         editor,
         queue,
-        frames: unavailableFrames,
+        frames,
         name: 'propose_custom_scene',
         input: {
           runtime: 'html',
@@ -342,3 +342,55 @@ it('返修未锁定片段时同名 takeId 自动顺延 -v2/-v3，不再丢弃已
   expect(updated?.takes.map((t) => t.id)).toEqual(['t02-vector', 't02-vector-v2', 't02-vector-v3']);
   expect(updated?.activeTakeId).toBe('t02-vector-v3');
 });
+
+it.each(['16:9', '9:16'] as const)(
+  '提案按 %s 绝对采样帧检查字幕，复用同一份几何也不污染无字幕帧',
+  async (aspect) => {
+    const work = coreDomain.create('脚注', aspect);
+    const voice = work.tracks.find((t) => t.kind === 'voice');
+    assert(voice);
+    voice.clips.push(
+      ClipSchema.parse({
+        id: 'speech',
+        title: '旁白',
+        range: { startTick: 120000, endTick: 132000 },
+        activeTakeId: 'spoken',
+        takes: [
+          {
+            id: 'spoken',
+            label: '已采用',
+            payload: { kind: 'narration', text: '旁白字幕', words: [] },
+          },
+        ],
+      }),
+    );
+    const line = {
+      x: aspect === '16:9' ? 940 : 500,
+      y: aspect === '16:9' ? 980 : 1490,
+      width: 90,
+      height: 26,
+      selector: 'div.footer-note',
+      textIndex: 2,
+      ancestors: [],
+      clips: [],
+    };
+    const { propose } = fixture(work, {
+      ...unavailableFrames,
+      async measureHtml() {
+        return { nodes: [], overflow: [], textBoxes: [line] };
+      },
+    });
+    const code = `export default () => '<svg><text>矢量</text></svg>  <div class="footer-note">文档里的「实体」</div>'`;
+    const result = await propose({ code });
+    expect(result.diagnostics).toEqual([
+      {
+        code: 'text_occluded',
+        message: expect.stringMatching(
+          /片段 0\.5 秒.*div\.footer-note.*文档里的「实体」.*与底部字幕区重叠 26px.*上移/u,
+        ),
+      },
+    ]);
+    line.y = 180;
+    expect((await propose({ code })).diagnostics).toBeUndefined();
+  },
+);

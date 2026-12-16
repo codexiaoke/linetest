@@ -88,6 +88,9 @@ export const cardConditionsSchema = z.strictObject({
           profileId: z.string().optional(),
           voiceOverrideHash: z.hash('sha256').optional(),
           speedOverride: z.number().optional(),
+          emotionOverride: z.string().optional(),
+          pitchOverride: z.number().optional(),
+          clipOverridesHash: z.hash('sha256').optional(),
           settingsHash: z.hash('sha256'),
         })
         .optional(),

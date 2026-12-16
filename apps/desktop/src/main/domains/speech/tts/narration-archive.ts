@@ -110,23 +110,28 @@ export function generationBaseline(
   },
   work: WorkDocument,
 ) {
+  const hasEmotions = Boolean(options.emotionsByClip && Object.keys(options.emotionsByClip).length);
+  const hasSpeeds = Boolean(options.speedsByClip && Object.keys(options.speedsByClip).length);
   const clipOverridesHash =
-    options.emotionsByClip || options.speedsByClip
-      ? sha256(JSON.stringify([options.emotionsByClip ?? null, options.speedsByClip ?? null]))
+    hasEmotions || hasSpeeds
+      ? sha256(
+          JSON.stringify([
+            hasEmotions ? options.emotionsByClip : null,
+            hasSpeeds ? options.speedsByClip : null,
+          ]),
+        )
       : undefined;
   const overrides = {
     voiceOverrideHash: options.voice === undefined ? undefined : sha256(options.voice),
     speedOverride: options.speed,
+    ...(options.emotion === undefined ? {} : { emotionOverride: options.emotion }),
+    ...(options.pitch === undefined ? {} : { pitchOverride: options.pitch }),
+    ...(clipOverridesHash === undefined ? {} : { clipOverridesHash }),
   };
   return {
     profileId: options.profileId,
     ...overrides,
-    settingsHash: narrationSettingsHash(options.profile, {
-      ...overrides,
-      emotionOverride: options.emotion,
-      pitchOverride: options.pitch,
-      clipOverridesHash,
-    }),
+    settingsHash: narrationSettingsHash(options.profile, overrides),
     usesWorkDictionary: options.pronunciationDict === undefined,
     dictionaryHash: sha256(
       JSON.stringify(options.pronunciationDict ?? work.pronunciationDict ?? []),

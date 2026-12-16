@@ -36,6 +36,9 @@ function pendingProjection(
       !baseline ||
       baseline.profileId !== generation.profileId ||
       baseline.speedOverride !== generation.speedOverride ||
+      baseline.emotionOverride !== generation.emotionOverride ||
+      baseline.pitchOverride !== generation.pitchOverride ||
+      baseline.clipOverridesHash !== generation.clipOverridesHash ||
       baseline.settingsHash !== generation.settingsHash ||
       baseline.dictionaryHash !== generation.dictionaryHash
     )

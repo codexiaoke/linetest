@@ -512,3 +512,54 @@ it('批量配音从工作台取消后停止后续合成，保留原稿且没有�
   expect(f.synthesizer).toHaveBeenCalledTimes(1);
   expect(f.manifest()).toBe(before);
 });
+
+it('携带情绪、音调与分句语速覆盖的批量与单句配音卡能通过配置基线核验并正常接受', async () => {
+  const auto = await openWork('full_access');
+  await auto.command([
+    narration('n1', '软件删了怎么还在扣钱？', 0, 60_000),
+    narration('n2', '快去检查自动续费。', 60_000, 120_000),
+  ]);
+  const batch = BatchNarration.output.parse(
+    await auto.call('propose_narration', {
+      mode: 'synthesize',
+      speed: 1.15,
+      emotion: 'calm',
+      pitch: 1,
+      emotionsByClip: { n1: 'surprised', n2: 'happy' },
+      speedsByClip: { n1: 1.2, n2: 1.15 },
+    }),
+  );
+  expect(batch.card.status).toBe('accepted');
+  expect(batch.synthesizedClipIds).toEqual(['n1', 'n2']);
+
+  const reviewed = await openWork();
+  await reviewed.command([
+    narration('r1', '第一句带情绪。', 0, 60_000),
+    narration('r2', '第二句提速。', 60_000, 120_000),
+  ]);
+  const pending = BatchNarration.output.parse(
+    await reviewed.call('propose_narration', {
+      mode: 'synthesize',
+      emotionsByClip: { r1: 'fearful', r2: 'happy' },
+      speedsByClip: { r1: 1.18, r2: 1.15 },
+    }),
+  );
+  expect(pending.card.status).toBe('pending');
+  await reviewed.review(pending.card.cardId, 'accept');
+  const voiceClips = () => reviewed.work().tracks.find((t) => t.kind === 'voice')?.clips ?? [];
+  expect(voiceClips().every((c) => c.takes.length === 2)).toBe(true);
+
+  const single = SingleNarration.output.parse(
+    await reviewed.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['r1'],
+      speed: 1.2,
+      emotion: 'surprised',
+      pitch: 1,
+      takeLabel: '情绪重抽',
+    }),
+  );
+  expect(single.card.status).toBe('pending');
+  await reviewed.review(single.card.cardId, 'accept');
+  expect(voiceClips().find((c) => c.id === 'r1')?.takes).toHaveLength(3);
+});

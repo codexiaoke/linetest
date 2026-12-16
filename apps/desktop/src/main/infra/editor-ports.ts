@@ -21,6 +21,9 @@ export interface NarrationGenerationBaseline {
   profileId?: string | undefined;
   voiceOverrideHash?: string | undefined;
   speedOverride?: number | undefined;
+  emotionOverride?: string | undefined;
+  pitchOverride?: number | undefined;
+  clipOverridesHash?: string | undefined;
   settingsHash: string;
 }
 

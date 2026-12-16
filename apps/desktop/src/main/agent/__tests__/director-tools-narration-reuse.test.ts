@@ -1,3 +1,5 @@
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SpeechService } from '../../domains/speech/index.js';
 import { BatchNarration, SingleNarration } from '@linetest/contracts';
@@ -124,4 +126,19 @@ it('自动接受后同档录音直接复用，切换配置档即使返回完全�
   } finally {
     profiles.mockRestore();
   }
+});
+
+it('旧待审音频缺失时不阻断重配，自动回退重新合成新卡', async () => {
+  const f = await openWork();
+  await f.command(narration('voice', '测试缺失回退。', 0, 60_000));
+  const run = async () =>
+    SingleNarration.output.parse(
+      await f.call('propose_narration', { mode: 'synthesize', clipIds: ['voice'] }),
+    );
+  const first = await run();
+  rmSync(join(f.directory, '.linetest/pending-audio'), { recursive: true, force: true });
+  rmSync(join(f.directory, '.linetest/tts-cache'), { recursive: true, force: true });
+  const second = await run();
+  expect(second.card.cardId).not.toBe(first.card.cardId);
+  expect(f.synthesizer).toHaveBeenCalledTimes(2);
 });

@@ -68,14 +68,20 @@ function takeAudio(input: Lookup, work: WorkDocument, current: Target, draftId?:
   const asset = work.assets.find((a) => a.id === payload.assetId);
   if (asset?.kind !== 'audio' || asset.durationTicks !== clip.range.endTick - clip.range.startTick)
     return;
-  const audio = draftId
-    ? readNarrationDraft(input.directory, draftId)
-    : loadTakeAudio(input.directory, {
-        takeId: take.id,
-        text: payload.text,
-        asset,
-        generation: input.generation,
-      });
+  let audio;
+  try {
+    audio = draftId
+      ? readNarrationDraft(input.directory, draftId)
+      : loadTakeAudio(input.directory, {
+          takeId: take.id,
+          text: payload.text,
+          asset,
+          generation: input.generation,
+        });
+  } catch {
+    // 暂存或归档音频缺失、损坏时回退重新合成，不阻断本次配音。
+    return;
+  }
   if (audio && audio.durationTicks === asset.durationTicks && audio.digest === asset.sha256)
     return { bytes: audio.wav, durationTicks: audio.durationTicks, words: payload.words };
 }

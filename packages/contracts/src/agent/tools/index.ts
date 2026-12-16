@@ -79,7 +79,16 @@ export {
 
 const skillFile = z.string().regex(/^[^/\\\0]+\.md$/u, '请传 references 目录中的 Markdown 文件名');
 const skillRequest = z
-  .strictObject({ name: IdSchema.optional(), file: skillFile.optional() })
+  .strictObject({
+    name: IdSchema.optional(),
+    file: skillFile.optional(),
+    items: z
+      .array(z.strictObject({ name: IdSchema, file: skillFile.optional() }))
+      .min(1)
+      .max(12)
+      .optional(),
+  })
+  .refine((p) => !p.items || (!p.name && !p.file), '批读 items 时请将 name 和 file 放入对应条目')
   .refine((p) => !p.file || p.name, '读取参考文件时请同时传 name 和 file');
 
 /** 当前会话注册的全部核心工具。联合分支在宿主执行前严格校验。 */
@@ -88,8 +97,7 @@ export const VideoToolSchemas = {
   get_work_outline: getWorkOutlineTool,
   ...TemplateToolSchemas,
   inspect_clip: {
-    description:
-      '三选一：clipId/clipIds(≤32) 查候选、锁与点击，可加 include*；path 读 scenes/ 源码；否则按 source 查出处。',
+    description: '用大纲的 clipId/clipIds(≤32) 查片段，path 读源码，或按 source 查出处。',
     input: z.union(
       [SceneSource.input, clipInspectionInput, z.strictObject({ source: IdSchema.optional() })],
       {
@@ -106,7 +114,7 @@ export const VideoToolSchemas = {
   },
   preview: {
     description:
-      'frames 抽帧查排版，storyboard 抽胶片（2–16 张，strategy=review 查落点、切点、静止），video 小样≤30秒。传 cardId 看待审效果。',
+      'frames 按全局帧号抽帧，禁传 clipId。storyboard 抽胶片（2–16 张，strategy=review 查切点与静止），video 小样≤30秒。仅待审传 cardId。',
     input: z
       .discriminatedUnion('mode', [
         PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
@@ -123,7 +131,7 @@ export const VideoToolSchemas = {
   inspect_asset: inspectAssetTool,
   search_assets: searchAssetsTool,
   read_skill: {
-    description: '列技能，传 name 读正文，加 file 读参考文件。',
+    description: '列技能或读 name、file；批读传 items:[{name,file?}]。',
     input: skillRequest,
     output: z.strictObject({ markdown: z.string() }),
   },
@@ -140,8 +148,7 @@ export const VideoToolSchemas = {
     }),
   },
   propose_scene: {
-    description:
-      'primitive 加原语候选，template 套画件（clipId 替换或 startTick/anchor 插入），refresh_templates 刷新旧模板。',
+    description: 'primitive 加原语，template 套画件，refresh_templates 仅更新旧版模板。',
     input: z.discriminatedUnion('kind', [
       SceneBranches.primitive.input.safeExtend({ kind: z.literal('primitive') }),
       SceneBranches.template.input.safeExtend({ kind: z.literal('template') }),
@@ -183,7 +190,7 @@ export const VideoToolSchemas = {
   },
   propose_narration: {
     description:
-      'text 改旁白/双语/词时间，align 对齐音频词与停顿，synthesize 配音（单 clipId 可改 text，多句或 syncVisualTrack 同步伸缩画面）。',
+      'text 只改已有旁白，新建先用时间轴 add_clip。align 对齐词，synthesize 配音。批量禁传 text、takeLabel。',
     input: z.discriminatedUnion('mode', [
       NarrationText.input.extend({ mode: z.literal('text') }),
       z.strictObject({

@@ -2,7 +2,12 @@ import { z } from 'zod';
 import { BgmPresetIdSchema, PronunciationRuleSchema } from '../../media/speech.js';
 import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from '../../media/vlog-montage.js';
 import { IdSchema, StagingScenePathSchema } from '../../shared/fields.js';
-import { AspectRatioSchema, TickRangeSchema, TickSchema } from '../../shared/time.js';
+import {
+  AspectRatioSchema,
+  TickRangeSchema,
+  TickSchema,
+  TICKS_PER_SECOND,
+} from '../../shared/time.js';
 import { hasVariableReference } from '../../shared/variables-schema.js';
 import {
   DirectorPackIdSchema,
@@ -55,13 +60,24 @@ function buildAudioPackageInput() {
         .array(segment)
         .min(1)
         .max(16)
-        .refine((segments) => {
-          const sorted = [...segments].sort((a, b) => a.startTick - b.startTick);
-          return sorted.every((part, i) => part.startTick >= (sorted[i - 1]?.endTick ?? 0));
-        }, '底乐段落不能重叠，可在段间留白')
+        .superRefine((segments, ctx) => {
+          const sorted = segments.toSorted((a, b) => a.startTick - b.startTick);
+          for (const [i, part] of sorted.entries()) {
+            const prev = sorted[i - 1];
+            if (!prev || prev.endTick <= part.startTick) continue;
+            const overlap = Math.min(prev.endTick, part.endTick) - part.startTick;
+            const index = segments.indexOf(part);
+            ctx.addIssue({
+              code: 'custom',
+              path: [index, 'startTick'],
+              message: `底乐第 ${segments.indexOf(prev) + 1} 段与第 ${index + 1} 段重叠 ${overlap} 刻度（${Number((overlap / TICKS_PER_SECOND).toFixed(6))} 秒），后段 startTick 应 ≥ ${prev.endTick}`,
+            });
+            break;
+          }
+        })
         .optional()
         .describe(
-          '与 bgm 互斥，≤16 段不重叠，可留白。每段同 bgm，必填 startTick,endTick，loop 替代 loopToEnd，默认循环',
+          '与 bgm 互斥，≤16 段。后段 startTick ≥ 前段 endTick，淡入淡出在段内，loop 默认开',
         ),
       sfx: z
         .array(

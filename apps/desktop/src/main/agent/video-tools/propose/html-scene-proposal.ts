@@ -87,7 +87,9 @@ async function evaluateHtmlSampleFrames(
     heightPx: portrait ? 1920 : 1080,
   };
   const diagnostics = new Map<string, HtmlSceneDiagnostic>();
-  for (const localFrame of sampleFrames(totalFrames, work.fps, clicks)) {
+  const samples = sampleFrames(totalFrames, work.fps, clicks);
+  let alwaysTransparent = true;
+  for (const localFrame of samples) {
     const frameIndex = startFrame + localFrame;
     try {
       const context = {
@@ -106,6 +108,8 @@ async function evaluateHtmlSampleFrames(
           (await inspector.measureHtml?.(source, viewport, result.probe, request)) ?? null;
         result = evaluateHtmlCustomScene(source, context, layout);
       }
+      // 净化器逐帧运行，只有所有采样均含零透明度声明才在提案里提示，避免把入场淡入当成错误。
+      alwaysTransparent &&= result.diagnostics.some((item) => item.code === 'hidden_opacity');
       for (const item of result.diagnostics) diagnostics.set(item.code + item.message, item);
     } catch (error) {
       throw new Error(
@@ -114,7 +118,9 @@ async function evaluateHtmlSampleFrames(
       );
     }
   }
-  return [...diagnostics.values()];
+  return [...diagnostics.values()].filter(
+    (item) => item.code !== 'hidden_opacity' || alwaysTransparent,
+  );
 }
 
 function collectPreviousClickAudioIds(work: WorkDocument, prefix: string): Set<string> {

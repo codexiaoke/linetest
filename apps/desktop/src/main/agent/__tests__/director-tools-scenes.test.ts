@@ -84,6 +84,26 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
   ).rejects.toThrow('待审修改卡');
 });
 
+it('入场淡入不触发持续透明提醒，始终透明仍提示', async () => {
+  const f = await openWork();
+  const propose = (opacity: string) =>
+    f.call('propose_custom_scene', {
+      summary: '透明度抽检',
+      runtime: 'html',
+      fileName: 'fade.ts',
+      takeId: 'fade',
+      label: '淡入',
+      durationTicks: 60_000,
+      code: `export function renderFrame({ progress }) {
+        return {html:'<div>标题</div>',css:'div{opacity:'+(${opacity})+'}'}
+      }`,
+    });
+  const fade = await propose('progress');
+  expect(fade.diagnostics ?? []).toEqual([]);
+  await f.review(fade.card.cardId, 'reject');
+  expect((await propose('0')).diagnostics?.map((d) => d.code)).toEqual(['hidden_opacity']);
+});
+
 it('界面复刻通过导演桥回传跨帧去重诊断，试看和抽帧只渲染净化后的内容', async () => {
   const f = await openWork();
   const code = `
@@ -106,7 +126,6 @@ it('界面复刻通过导演桥回传跨帧去重诊断，试看和抽帧只渲�
   });
   const { card, stagingPath, diagnostics } = result;
   expect(diagnostics?.map((d) => d.code).sort()).toEqual([
-    'hidden_opacity',
     'transform_3d',
     'unsafe_attribute',
     'unsafe_tag',

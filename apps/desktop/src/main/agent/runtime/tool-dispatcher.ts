@@ -5,7 +5,7 @@ import {
   type VideoToolName,
 } from '@linetest/contracts';
 import { z } from 'zod';
-import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
+import { directorInput } from './director-input.js';
 import type { DirectorWorkPort } from './director-runtime.js';
 import {
   compactContent,
@@ -15,7 +15,7 @@ import {
   type ToolBlock,
   type DirectorTool,
 } from './tool-content.js';
-import { extractQualitySignals } from './quality-signals.js';
+import { extractQualitySignals, QualityTracker } from './quality-signals.js';
 
 const reads = new Set([
   'read_skill',
@@ -71,6 +71,7 @@ function checked(schema: z.ZodType, input: unknown) {
 export class ToolDispatcher {
   readonly tools;
   private readonly results = new Map<string, Promise<DirectorToolResult>>();
+  private readonly revisions = new QualityTracker();
   private writeBarrier = Promise.resolve();
   private readBatch: Promise<DirectorToolResult>[] = [];
   constructor(
@@ -113,8 +114,11 @@ export class ToolDispatcher {
     try {
       signal.throwIfAborted();
       const video = Object.hasOwn(VideoToolSchemas, name);
-      const value = video
-        ? await this.video(name as VideoToolName, args, signal)
+      const prepared = video
+        ? directorInput(name as VideoToolName, args, this.work, this.conversationId)
+        : undefined;
+      const value = prepared
+        ? await this.video(name as VideoToolName, prepared.input, signal)
         : await this.extra(name, args, signal);
       const quality = extractQualitySignals(name, args, value);
       const compact =
@@ -125,6 +129,8 @@ export class ToolDispatcher {
       const content = remoteWeb
         ? compactRemoteContent(compact, this.clean)
         : compactContent(compact, this.clean, video);
+      if (prepared?.note) content.push({ type: 'text', text: prepared.note });
+      if (name === 'propose_custom_scene') this.revisions.observe(quality);
       if (quality.hard.length)
         content.push({
           type: 'text',
@@ -149,8 +155,11 @@ export class ToolDispatcher {
       };
     }
   }
-  private async video(name: VideoToolName, args: unknown, signal: AbortSignal) {
-    const input = parseVideoToolInput(name, args);
+  private async video(
+    name: VideoToolName,
+    input: ReturnType<typeof directorInput>['input'],
+    signal: AbortSignal,
+  ) {
     if (
       name === 'request_from_user' &&
       'kind' in input &&

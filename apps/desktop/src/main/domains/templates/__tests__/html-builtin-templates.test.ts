@@ -417,7 +417,7 @@ it.skipIf(!electron)(
        await win.loadFile(require('node:path').join(__dirname,'index.html'));
        for(const {key,probe,elements} of require('./cases.json')){
          const layout=await win.webContents.executeJavaScript('runtime.measureHtmlLayout('+JSON.stringify(probe)+')');
-         if(layout.overflow.length)throw Error(key+' 截字 '+layout.overflow);
+         if(layout.overflow.length)throw Error(key+' 截字 '+JSON.stringify(layout.overflow));
          for(const {id,box} of elements){
            const node=layout.nodes.find(n=>n.id===id);
            if(!node||Object.keys(box).some(k=>Math.abs(box[k]-node[k])>.5))throw Error(key+' 测量不符 '+id);

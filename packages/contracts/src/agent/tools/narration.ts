@@ -83,13 +83,13 @@ export const NarrationSynthesisInput = z
     speed: SpeechProfileSchema.shape.speed,
     retimeStrategy: NarrationRetimeStrategySchema.optional(),
     syncVisualTrack: z.boolean().optional(),
-    text: z.string().trim().min(1).optional().describe('仅单句配音传'),
-    takeLabel: z.string().trim().min(1).optional().describe('仅单句配音传'),
+    text: z.string().trim().min(1).optional().describe('仅一个 clipIds 且省略 syncVisualTrack'),
+    takeLabel: z.string().trim().min(1).optional().describe('与 text 同限，批量勿传'),
     ...proposalOptions,
   })
   .refine(
     (p) =>
       (p.clipIds?.length === 1 && p.syncVisualTrack === undefined) ||
       (p.text === undefined && p.takeLabel === undefined),
-    'text 和 takeLabel 仅适用于单句配音，请传一个 clipIds 并省略 syncVisualTrack',
+    'text 和 takeLabel 仅适用于单句配音，批量请删除这两个字段。单句请传 clipIds: [片段ID] 并省略 syncVisualTrack（包括 false）',
   );

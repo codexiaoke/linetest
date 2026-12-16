@@ -138,15 +138,25 @@ async function diagnostics(host: WorkbenchHostController) {
     return;
   }
   const code = `export function renderFrame(){return {
-    html:'<div data-lt-id="normal">正常省略</div><div data-lt-id="bad">意外截字</div><div data-lt-id="short">高度不够</div>',
-    css:'div{width:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:24px}[data-lt-id="bad"]{text-overflow:clip}[data-lt-id="short"]{height:5px}'
+    html:'<div data-lt-id="normal">正常省略</div><div data-lt-id="bad">意外截字</div><div data-lt-id="short">高度不够</div>'+
+      '<p class="stamp"><b>负责人</b></p><p class="slight">可见</p><p class="cut">真裁切</p><p class="large">大溢出</p>',
+    css:'div{width:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:24px}[data-lt-id="bad"]{text-overflow:clip}[data-lt-id="short"]{height:5px}'+
+      'p{height:18px;line-height:20px;font-size:12px}.stamp{height:6px;overflow:hidden}.cut{overflow:clip}.large{height:12px}'
   }}`;
-  const issues = (await add(host, code)).filter((d) => d.code === 'text_truncated');
+  const issues = await add(host, code);
   assert(
     issues.some((d) => d.message.includes('bad')) &&
       issues.some((d) => d.message.includes('short')),
   );
   assert(!issues.some((d) => d.message.includes('normal')), JSON.stringify(issues));
+  assert(issues.some((d) => /bad.*意外截字.*横向.*\d+px/u.test(d.message)));
+  assert(issues.some((d) => /p\.stamp.*负责人.*纵向.*14px/u.test(d.message)));
+  assert(!issues.some((d) => d.message.includes('slight')));
+  assert(issues.some((d) => /cut.*真裁切.*2px/u.test(d.message)));
+  assert(
+    issues.some((d) => d.code === 'text_overflow' && /large.*大溢出.*8px.*可见/u.test(d.message)),
+  );
+  assert(!issues.some((d) => d.code === 'text_truncated' && d.message.includes('large')));
 }
 
 async function random(host: WorkbenchHostController, dir: string) {

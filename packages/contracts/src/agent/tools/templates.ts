@@ -28,7 +28,7 @@ const summary = z.strictObject({
 /** 仅供接入方复用契约，待宿主有真实处理器再注册到会话。 */
 export const TemplateToolSchemas = {
   search_templates: {
-    description: '按关键词、层级、题材、画幅和来源检索模板，返回来源及用户优先标记。',
+    description: '检索画件、风格包与配方，按返回的 kind 和 id 查看。',
     input: z.strictObject({
       query: z.string().optional(),
       kind: TemplateKindSchema.optional(),
@@ -40,7 +40,7 @@ export const TemplateToolSchemas = {
     output: z.strictObject({ items: z.array(summary).max(12), total: z.int().nonnegative() }),
   },
   inspect_template: {
-    description: '按层级与标识查看画件参数、风格包配置或成片配方的完整元数据。',
+    description: '按检索结果查看模板，禁止传粗剪 packId。',
     input: z.strictObject({ kind: TemplateKindSchema, id: TemplateIdSchema }),
     output: z.union([ComponentTemplateMetaSchema, StyleKitSchema, DirectorBlueprintSchema]),
   },

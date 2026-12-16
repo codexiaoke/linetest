@@ -123,7 +123,10 @@ function cropNarrationPayload(
   const { start, end, oldDuration } = window;
   const source = payload.sourceRange;
   const origin = source?.startTick ?? 0;
-  if (payload.assetId && origin + start < 0) throw new Error('旁白无法向左超出原录音起点');
+  if (payload.assetId && origin + start < 0)
+    throw new Error(
+      '旁白无法向左超出原录音起点。移动整句请用 move_clip 保留录音，缩短口播请精简文案后重配。',
+    );
   // 旧旁白只改出点时由片段时长限播，保留隐式源尾供再次拉长；左裁才记录取段。
   const shouldRecordRange =
     Boolean(payload.assetId) &&

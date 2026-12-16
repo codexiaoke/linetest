@@ -53,8 +53,18 @@ function videoSound(payload: ClipPayload | undefined, isVideo: boolean) {
 
 /** 从当前作品宿主的技能快照按需读取。 */
 export function readSkillTool(ctx: ToolContext, input: VideoToolInput<'read_skill'>) {
-  const { name, file } = input;
-  return { markdown: (ctx.services.skills ?? builtInDirectorSkills()).readSkill(name, file) };
+  const { name, file, items } = input;
+  const skills = ctx.services.skills ?? builtInDirectorSkills();
+  if (!items) return { markdown: skills.readSkill(name, file) };
+  // 单项仍走登记目录和文件身份校验。仅本批内去重，不缓存可热更新的技能。
+  const sections = new Map<string, string>();
+  for (const item of items) {
+    const key = JSON.stringify([item.name, item.file]);
+    if (sections.has(key)) continue;
+    const title = item.file ? item.name + ' · ' + item.file : item.name;
+    sections.set(key, '## ' + title + '\n\n' + skills.readSkill(item.name, item.file));
+  }
+  return { markdown: [...sections.values()].join('\n\n') };
 }
 
 function collectVariableClipMap(work: WorkDocument): Map<string, Set<string>> {
@@ -273,7 +283,12 @@ async function inspectSingleClip(
 ) {
   const { work } = ctx;
   const rawClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-  if (!rawClip) throw new Error('片段不存在：' + clipId);
+  if (!rawClip)
+    throw new Error(
+      '片段不存在：' +
+        clipId +
+        '。请从 get_work_outline 或修改卡 affectedClipIds 取实际片段 ID，勿传占位符。',
+    );
   const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
   const active = activeTakeObj?.payload;
   const asset =

@@ -254,6 +254,16 @@ function cleanMarkup(source: string, diagnostics: HtmlDiagnostics, svg: boolean)
   return output.join('');
 }
 
+/** 净化稿已转义标签外的尖括号。保留空白节点的顺序，与离屏测量的文字序号对应。 */
+export function sceneTextSnippets(cleanHtml: string) {
+  return cleanHtml
+    .split(/<[^>]+>/u)
+    .filter(Boolean)
+    .map((part) =>
+      Array.from(decodeEntities(part).trim().replace(/\s+/gu, ' ')).slice(0, 16).join(''),
+    );
+}
+
 /** 不依赖 DOM 的界面净化入口，返回安全标记、普通 CSS 规则与本帧去重诊断。 */
 export function sanitizeCustomSceneHtml(html: string, css = ''): SanitizedSceneHtml {
   const diagnostics = new HtmlDiagnostics();

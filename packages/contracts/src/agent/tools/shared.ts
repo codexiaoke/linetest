@@ -51,7 +51,7 @@ export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
 /** 可选参数：以本次新卡取代当前会话中一张仍待审的旧卡（支持完整 cardId 或 8 位短 ID）。 */
 export const proposalOptions = {
   plan: PlanTitleSchema.optional(),
-  supersedesCardId: IdSchema.optional().describe('返修自己的待审卡时传旧卡 ID，旧卡自动失效'),
+  supersedesCardId: IdSchema.optional().describe('仅取代待审卡，已接受勿传'),
 };
 
 export const takeProposal = {
@@ -66,6 +66,7 @@ export const takeProposal = {
 export const LayoutIssueSchema = z.strictObject({
   kind: z.enum([
     'text_truncated',
+    'text_overflow',
     'overlap',
     'outside_safe_area',
     'font_too_small',

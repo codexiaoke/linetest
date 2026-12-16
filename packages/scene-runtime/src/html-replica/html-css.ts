@@ -6,6 +6,7 @@ export interface HtmlSceneDiagnostic {
     | 'scroll_target'
     | 'layout_unavailable'
     | 'text_truncated'
+    | 'text_overflow'
     | 'outside_safe_area'
     | 'overlap';
   readonly message: string;

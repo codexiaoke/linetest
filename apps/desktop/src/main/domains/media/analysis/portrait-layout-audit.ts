@@ -25,6 +25,7 @@ function mapIssueReason(
       return 'small_text';
     case 'outside_safe_area':
     case 'text_truncated':
+    case 'text_overflow':
       return 'overflow';
   }
 }

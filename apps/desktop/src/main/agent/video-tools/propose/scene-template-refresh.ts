@@ -237,7 +237,11 @@ export function proposeRefreshSceneTemplatesTool(
       unidentifiedClips,
       stagingScenePaths: [],
       message: formatRefreshMessage(
-        '没有需要刷新的模板片段',
+        skippedClips.length &&
+          !unidentifiedClips.length &&
+          skippedClips.every((clip) => clip.reason === 'not_template')
+          ? '所选片段均非内置模板，未修改。自定义画面请用 propose_custom_scene 给原片段添加新候选'
+          : '没有需要刷新的模板片段',
         skippedClips.length,
         unidentifiedClips.length,
       ),

@@ -78,6 +78,31 @@ it('经工作台工具套接字检索并应用风格，接受前保持原作，�
   }
 });
 
+it('区分粗剪套件和风格包，技能批读按顺序去重且沿用文件白名单', async () => {
+  const { call } = fixture();
+  await expect(
+    call('inspect_template', { kind: 'component', id: 'editorial_paper_essay' }),
+  ).rejects.toThrow(/storyboard_draft.*packId/u);
+  await expect(call('inspect_template', { kind: 'component', id: styleKitId })).rejects.toThrow(
+    /style_kit.*styleKitId/u,
+  );
+  const guide = { name: 'voice-audio' };
+  const file = { name: 'voice-audio', file: 'audio.md' };
+  const { markdown } = await call('read_skill', { items: [guide, file, guide] });
+  const body = (await call('read_skill', guide)).markdown;
+  expect(markdown.split(body)).toHaveLength(2);
+  expect(markdown.indexOf(body)).toBeLessThan(
+    markdown.indexOf((await call('read_skill', file)).markdown),
+  );
+  await expect(
+    call('read_skill', { items: [guide, { ...file, file: '../audio.md' }] }),
+  ).rejects.toThrow();
+  await expect(call('read_skill', { ...guide, items: [file] })).rejects.toThrow();
+  await expect(call('inspect_clip', { clipId: 'placeholder-nope' })).rejects.toThrow(
+    /get_work_outline/u,
+  );
+});
+
 it('未装配目录时只检索六个真实风格包，按题材、来源和关键词过滤后再截断', async () => {
   const { call } = fixture();
   const defaults = await call('search_templates', {});

@@ -1,5 +1,6 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import type { HtmlSceneDiagnostic } from './html-css.js';
+import { sceneTextSnippets } from './html-sanitizer.js';
 import type { Box, LayoutIssue } from '../core/frame-types.js';
 import { intersection } from '../core/geometry.js';
 import { clamp, sampleEase } from '../motion/math-sampling.js';
@@ -122,7 +123,35 @@ function outside(box: Box, view: ViewTransform): boolean {
   );
 }
 
+function describeOverflow(item: HtmlLayout['overflow'][number], snippet?: string) {
+  const axis = (direction: string, value: typeof item.x) =>
+    value &&
+    `${direction}超出 ${value.scroll - value.client}px（${value.scroll} > ${value.client}，${value.clipped ? '容器裁切' : '溢出可见，抽帧核对'}）`;
+  const label = item.selector === item.id ? '' : ` ${item.selector}`;
+  return (
+    label +
+    (snippet ? ` “${snippet}” ` : ' ') +
+    [axis('横向', item.x), axis('纵向', item.y)].filter(Boolean).join('、')
+  );
+}
+
+function auditTextOverflow(
+  overflow: HtmlLayout['overflow'],
+  html: string,
+  offsets: ReadonlyMap<string, number>,
+  report: ReportFn,
+) {
+  if (!overflow.length) return;
+  const snippets = sceneTextSnippets(html);
+  for (const item of overflow) {
+    if (offsets.has(item.id)) continue;
+    const kind = item.x?.clipped || item.y?.clipped ? 'text_truncated' : 'text_overflow';
+    report(kind, item.id, describeOverflow(item, snippets[item.textIndex]));
+  }
+}
+
 function auditLayoutNodes(params: {
+  readonly html: string;
   readonly layout: HtmlLayout | null | undefined;
   readonly nodes: ReadonlyMap<string, NodeBox>;
   readonly offsets: ReadonlyMap<string, number>;
@@ -130,9 +159,7 @@ function auditLayoutNodes(params: {
   readonly pointer: string | undefined;
   readonly report: ReportFn;
 }): void {
-  for (const id of params.layout?.overflow ?? []) {
-    if (!params.offsets.has(id)) params.report('text_truncated', id, '文字被裁切或超出容器');
-  }
+  auditTextOverflow(params.layout?.overflow ?? [], params.html, params.offsets, params.report);
   for (const node of params.nodes.values()) {
     const box = computeMovedNode(node, params.nodes, params.offsets)?.box;
     if (!box) continue;
@@ -142,6 +169,14 @@ function auditLayoutNodes(params: {
       params.report('overlap', node.id, `光标目标被「${coveredBy}」遮挡`);
     }
   }
+}
+
+function layoutIssue({ code, message, elementIds }: Problem): LayoutIssue {
+  const kind =
+    code === 'overlap' || code === 'text_truncated' || code === 'text_overflow'
+      ? code
+      : 'outside_safe_area';
+  return { kind, message, elementIds };
 }
 
 /** 只在本次求值内记住滚动请求；没有可变 scrollTop，倒放和跨帧跳转都重新按秒数计算。 */
@@ -181,7 +216,12 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
       ([id, px]) =>
         `[data-lt-id="${id}"]{overflow:hidden!important}[data-lt-id="${id}"]>:only-child{position:relative!important;top:${-px}px!important}`,
     ).join('');
-  function resolve(camera: HtmlCamera | undefined, pointer: string | undefined, clipId: string) {
+  function resolve(
+    camera: HtmlCamera | undefined,
+    pointer: string | undefined,
+    clipId: string,
+    html: string,
+  ) {
     const target = camera && 'target' in camera ? camera.target : undefined;
     const required = target !== undefined || offsets.size > 0;
     const found = isTarget(target) ? nodes.get(target) : undefined;
@@ -199,17 +239,20 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
     const scale = Math.max(1, Math.round(raw.scale * 2000) / 2000);
     const dx = Math.round(size.width * (0.5 - raw.centerX * scale) * 16) / 16;
     const dy = Math.round(size.height * (0.5 - raw.centerY * scale) * 16) / 16;
-    auditLayoutNodes({ layout, nodes, offsets, view: { dx, dy, scale, size }, pointer, report });
-    const issues: LayoutIssue[] = problems.map(({ code, message, elementIds }) => ({
-      kind: code === 'overlap' || code === 'text_truncated' ? code : 'outside_safe_area',
-      message,
-      elementIds,
-    }));
+    auditLayoutNodes({
+      layout,
+      html,
+      nodes,
+      offsets,
+      view: { dx, dy, scale, size },
+      pointer,
+      report,
+    });
     return {
       required,
       scrolls: [...scrolls.values()],
       transform: `translate(${dx}px,${dy}px) scale(${scale})`,
-      issues,
+      issues: problems.map(layoutIssue),
       diagnostics: problems.map(({ code, message }) => ({ code, message })),
     };
   }

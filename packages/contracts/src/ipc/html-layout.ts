@@ -20,7 +20,13 @@ const layoutRect = z.strictObject({
   height: z.number().nonnegative(),
 });
 
-/** 离屏测得的镜头变换前 CSS 像素。只返回坐标、容器关系和排版信号，不传 DOM 或界面文本。 */
+const overflowAxis = z.strictObject({
+  scroll: z.int().positive(),
+  client: z.int().positive(),
+  clipped: z.boolean(),
+});
+
+/** 离屏测得的镜头变换前 CSS 像素。只传文字节点序号，诊断文案由求值端从本帧净化稿取得。 */
 export const HtmlLayoutSchema = z.strictObject({
   nodes: z.array(
     layoutRect.extend({
@@ -36,7 +42,15 @@ export const HtmlLayoutSchema = z.strictObject({
       coveredAfterScroll: IdSchema.optional(),
     }),
   ),
-  overflow: z.array(IdSchema),
+  overflow: z.array(
+    z.strictObject({
+      id: IdSchema,
+      selector: IdSchema,
+      textIndex: z.int().nonnegative(),
+      x: overflowAxis.optional(),
+      y: overflowAxis.optional(),
+    }),
+  ),
 });
 export type HtmlLayout = z.infer<typeof HtmlLayoutSchema>;
 

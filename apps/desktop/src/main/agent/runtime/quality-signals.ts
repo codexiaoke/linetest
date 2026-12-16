@@ -19,7 +19,13 @@ const hard = new Set([
   'smoke_failed',
   'smoke_test_failed',
 ]);
-const advice = new Set(['small_text', 'font_too_small', 'static', 'no_transition']);
+const advice = new Set([
+  'small_text',
+  'font_too_small',
+  'text_overflow',
+  'static',
+  'no_transition',
+]);
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -67,6 +73,12 @@ function collectScenes(
     const id = clip.id ?? command.clipId;
     if (typeof id !== 'string') continue;
     const takes = [...records(clip.takes), record(command.take)];
+    // 自定义画面可能同卡创建点击音效，不能把音效片段计为新的画面版本。
+    if (
+      name === 'propose_custom_scene' &&
+      !takes.some((t) => record(t.payload).kind === 'custom_scene')
+    )
+      continue;
     if (
       scene ||
       command.trackId === 'main' ||
@@ -120,36 +132,24 @@ export function extractQualitySignals(name: string, input: unknown, output: unkn
   return { ...result, hard: [...new Set(result.hard)], advice: [...new Set(result.advice)] };
 }
 
-/** 每轮独立预算。只要求经正常制卡流程修复，风险建议随回执展示，不触发重写。 */
+/** 每轮按片段累计同类排版问题。只在当前回执给出建议，不追加回合或强停创作。 */
 export class QualityTracker {
-  private readonly scenes = new Set<string>();
-  private readonly errors = new Set<string>();
-  private checked = false;
-  private fixes = 0;
-  constructor(private readonly limit = 2) {}
+  private readonly streaks = new Map<string, Map<string, number>>();
   observe(signals: Signals) {
-    if (signals.previewed) {
-      this.checked = true;
-      // 抽帧复核已无硬伤时清空此前挂起的错误，避免已修复的问题再次触发返修。
-      if (!signals.hard.length) this.errors.clear();
-    }
-    for (const id of signals.scenes) this.scenes.add(id);
-    for (const error of signals.hard) this.errors.add(error);
-  }
-  finishTurn(hasToolResults = false) {
-    if (this.errors.size && this.fixes < Math.min(2, this.limit)) {
-      this.fixes++;
-      const issues = [...this.errors].join('、');
-      this.errors.clear();
-      return (
-        '请核查并修复明确的质量问题（' +
-        issues +
-        '），通过新修改卡处理，尊重定稿锁，不要撤销已接受卡。无法修复时如实告知。'
-      );
-    }
-    if (!hasToolResults && !this.checked && this.scenes.size >= 2) {
-      this.checked = true;
-      return '本轮涉及多幕画面，建议用 preview 抽帧自检一次。只修明确硬伤，不要撤销已接受卡。';
+    for (const id of signals.scenes) {
+      const previous = this.streaks.get(id);
+      const current = new Map<string, number>();
+      const codes = [...signals.hard, ...signals.advice.filter((code) => code === 'text_overflow')];
+      for (const code of codes) {
+        const count = (previous?.get(code) ?? 0) + 1;
+        current.set(code, count);
+        if (count === 3 || count === 5)
+          signals.advice.push(
+            `该片段连续 ${count} 版出现 ${code}。可见溢出且未遮挡时保留当前版，确有裁切再简化布局、留足行高，勿继续提交探针。`,
+          );
+      }
+      if (current.size) this.streaks.set(id, current);
+      else this.streaks.delete(id);
     }
   }
 }

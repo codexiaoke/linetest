@@ -9,7 +9,7 @@
 | `add_clip`                                 | `trackId`、`clip`                                | 新建片段，`clip` 结构见下方示例                                              |
 | `remove_clip`                              | `clipId`                                         | 删除片段；主画面轨后面的片段自动补位                                         |
 | `move_clip`                                | `clipId`、`trackId`、`startTick`                 | 移动到某条轨道的某个时刻                                                     |
-| `trim_clip`                                | `clipId`、`range`                                | 改片段在时间轴上的范围 `{ startTick, endTick }`                              |
+| `trim_clip`                                | `clipId`、`range`                                | 裁剪源内容。整句移动请用 `move_clip`，口播超时先压稿重配。                   |
 | `split_clip`                               | `clipId`、`atTick`、`newClipId`                  | 在全片时刻 `atTick` 切成两段，后半段用 `newClipId`                           |
 | `add_take` / `switch_take` / `remove_take` | `clipId`，`take` 或 `takeId`                     | 新增、切换、删除候选                                                         |
 | `edit_take`                                | `clipId`、`takeId`、`text`，可选 `secondaryText` | 原地改旁白或字幕的正文、副文（改错字），见下方“原地改字”                     |

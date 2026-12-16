@@ -103,40 +103,52 @@ function measureNode(
   };
 }
 
-function hasDirectOrInlineText(el: Element): boolean {
-  return [...el.childNodes].some(
-    (child) =>
-      Boolean(child.textContent?.trim()) &&
-      (child.nodeType === Node.TEXT_NODE ||
-        (child instanceof HTMLElement && getComputedStyle(child).display === 'inline')),
-  );
+function overflowAxis(scroll: number, client: number, overflow: string) {
+  // 可见字形的小幅延伸并不截字。真正裁切的轴即使只差一个像素也保留。
+  const clipped = overflow !== 'visible';
+  if (scroll > client + (clipped ? 0 : 2)) return { scroll, client, clipped };
 }
 
-function isEllipsisTruncatedSingleLine(el: Element): boolean {
-  if (el.scrollHeight > el.clientHeight) return false;
+function textSelector(el: Element) {
+  const classes = [...el.classList].join('.');
+  const suffix = el.id ? '#' + el.id : classes ? '.' + classes : '';
+  return el.localName + suffix.slice(0, 64);
+}
+
+function textOverflow(el: Element, textIndex: number): HtmlLayout['overflow'][number] | undefined {
+  if (!el.clientWidth || !el.clientHeight) return;
+  if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return;
   const style = getComputedStyle(el);
-  return (
+  const ellipsis =
     style.whiteSpace === 'nowrap' &&
     style.overflowX === 'hidden' &&
-    style.textOverflow === 'ellipsis'
-  );
+    style.textOverflow === 'ellipsis';
+  const x = ellipsis ? undefined : overflowAxis(el.scrollWidth, el.clientWidth, style.overflowX);
+  const y = overflowAxis(el.scrollHeight, el.clientHeight, style.overflowY);
+  if (!x && !y) return;
+  const selector = textSelector(el);
+  const id =
+    el.closest('[data-lt-id]')?.getAttribute('data-lt-id')?.trim() || el.id.trim() || selector;
+  return { id, selector, textIndex, x, y };
 }
 
-function overflowingText(root: Element): string[] {
-  const ids = new Set<string>();
-  for (const el of root.querySelectorAll('*')) {
-    const overflows = el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
-    if (!el.clientWidth || !el.clientHeight || !overflows) continue;
-    // 列表本身的滚动范围不是截字；检查直接文本与嵌套在行内标签中的文案。
-    if (!hasDirectOrInlineText(el) || !visible(el, root)) continue;
-    if (isEllipsisTruncatedSingleLine(el)) continue;
-    ids.add(
-      el.closest('[data-lt-id]')?.getAttribute('data-lt-id')?.trim() ||
-        el.id.trim() ||
-        el.localName,
-    );
+function overflowingText(root: Element): HtmlLayout['overflow'] {
+  const results: HtmlLayout['overflow'] = [];
+  const seen = new Set<Element>();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  // 按文字节点找实际行框，不把外层滚动列表的整个滚动范围误当成截字。
+  let index = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const textIndex = index++;
+    if (!node.textContent?.trim()) continue;
+    let el = node.parentElement;
+    while (el && el !== root && getComputedStyle(el).display === 'inline') el = el.parentElement;
+    if (!el || el === root || seen.has(el)) continue;
+    seen.add(el);
+    const issue = textOverflow(el, textIndex);
+    if (issue && visible(el, root)) results.push(issue);
   }
-  return [...ids];
+  return results;
 }
 
 function enablePointerEventsForProbe(content: Element): void {

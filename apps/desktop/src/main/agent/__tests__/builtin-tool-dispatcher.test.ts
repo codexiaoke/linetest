@@ -3,16 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { VideoToolSchemas } from '@linetest/contracts';
+import { ModificationCardSchema, VideoToolSchemas } from '@linetest/contracts';
 import { SessionLog, WorkRepository } from '../../domains/work/index.js';
 import { coreDomain } from '../../infra/ports.js';
 import { builtInDirectorSkills } from '../session/skills-loader.js';
-import {
-  ToolDispatcher,
-  extractQualitySignals,
-  QualityTracker,
-  type DirectorWorkPort,
-} from '../runtime/index.js';
+import { ToolDispatcher, extractQualitySignals, type DirectorWorkPort } from '../runtime/index.js';
 
 let work: DirectorWorkPort;
 let repository: WorkRepository;
@@ -248,29 +243,180 @@ it('计划写回发起对话，插件只用宿主入口，路径、二进制和�
   expect(JSON.stringify(await run.dispatch(call('read_skill'), signal))).not.toContain('秘密');
 });
 
-it('结构化质检区分建议和硬伤，修复两轮封顶；多幕只提示一次', () => {
+const scene = {
+  summary: '标题',
+  runtime: 'html',
+  clipId: 'intro',
+  fileName: 'next.ts',
+  takeId: 'next',
+  label: '下一版',
+  code: 'export function renderFrame(){return "<p>标题</p>"}',
+};
+function sceneCard() {
+  return ModificationCardSchema.parse({
+    cardId: 'd57fe37f-old',
+    status: 'accepted',
+    autoAccepted: true,
+    summary: '标题',
+    commands: [
+      {
+        type: 'add_take',
+        clipId: scene.clipId,
+        take: {
+          id: 'prev',
+          label: '前版',
+          payload: { kind: 'custom_scene', runtime: 'html', path: 'scenes/intro.ts', props: {} },
+        },
+      },
+    ],
+  });
+}
+it('同一片段自动接受后误传旧卡号，按新候选制卡，手动模式和跨片段不改写', async () => {
+  const card = sceneCard();
+  work.log.add('agent', { kind: 'modification', card });
+  const args = { ...scene, supersedesCardId: '#d57fe37f' };
+  const run = (clipId: string, callId: string) =>
+    dispatcher.dispatch(call('propose_custom_scene', { ...args, clipId }, callId), signal);
+  const execute = vi.fn(async (_name: string, input: unknown) => input);
+  work.executeVideoTool = execute;
+  expect(JSON.stringify(await run('intro', 'a'))).toContain('自动接受');
+  expect(execute.mock.calls[0]?.[1]).not.toHaveProperty('supersedesCardId');
+  await run('other', 'b');
+  work.getPermissionMode = () => 'approval_required';
+  await run('intro', 'c');
+  for (const [, input] of execute.mock.calls.slice(1))
+    expect(input).toHaveProperty('supersedesCardId', '#d57fe37f');
+});
+
+it('批量配音回执明确区分本批发声时长、实际终点和全片秒数', async () => {
+  work.executeVideoTool = async (name) =>
+    name === 'get_work_outline'
+      ? { totalDurationTicks: 3_790_942 }
+      : {
+          rangesByClip: {
+            last: { startTick: 3_730_942, endTick: 3_790_942 },
+            first: { startTick: 60_000, endTick: 120_000 },
+          },
+        };
+  const outline = await dispatcher.dispatch(call('get_work_outline'), signal);
+  expect(JSON.stringify(outline.content)).toContain('63.182');
+  const batch = await dispatcher.dispatch(
+    call('propose_narration', { mode: 'synthesize' }),
+    signal,
+  );
+  expect(JSON.stringify(batch.content)).toContain('本批配音合计 2.000 秒，最晚结束于 63.182 秒');
+  expect(JSON.stringify(batch.content)).toContain('重配');
+});
+
+it('已自动接受的卡改为抽取当前正式时间轴，待审卡保留投影', async () => {
+  const card = sceneCard();
+  work.log.add('agent', { kind: 'modification', card });
+  work.log.add('agent', {
+    kind: 'modification',
+    card: { ...card, cardId: 'pending', status: 'pending', autoAccepted: false },
+  });
+  const run = (cardId: string) =>
+    dispatcher.dispatch(
+      call('preview', { mode: 'frames', cardId, frameIndices: [3] }, cardId),
+      signal,
+    );
+  const result = await run(card.cardId);
+  expect(JSON.stringify(result)).toContain('正式时间轴');
+  expect(work.executeVideoTool).toHaveBeenCalledWith(
+    'preview',
+    { mode: 'frames', frameIndices: [3] },
+    signal,
+    id,
+  );
+  await run('pending');
+  expect(work.executeVideoTool).toHaveBeenLastCalledWith(
+    'preview',
+    expect.objectContaining({ cardId: 'pending' }),
+    signal,
+    id,
+  );
+});
+
+it('反复排版失败按片段提示，成功后清零，不增加回合也不拦截后续版本', async () => {
+  let broken = true;
+  work.executeVideoTool = async () => ({
+    card: sceneCard(),
+    diagnostics: broken ? [{ code: 'text_truncated', message: '标题' }] : [],
+  });
+  const propose = async (callId: string) =>
+    JSON.stringify(await dispatcher.dispatch(call('propose_custom_scene', scene, callId), signal));
+  expect(await propose('1')).not.toContain('连续');
+  expect(await propose('2')).not.toContain('连续');
+  expect(await propose('3')).toContain('连续 3 版');
+  expect(await propose('4')).not.toContain('连续');
+  expect(await propose('5')).toContain('连续 5 版');
+  broken = false;
+  expect(await propose('6')).not.toContain('连续');
+  broken = true;
+  expect(await propose('7')).not.toContain('连续');
+});
+
+it('内置导演只吸附 0.2 秒内的底乐接缝，包含、重复和明显重叠仍报错', async () => {
+  const segment = { startTick: 0, endTick: 60_000, presetId: 'minimal_focus' };
+  const run = (startTick: number, endTick: number) =>
+    dispatcher.dispatch(
+      call(
+        'propose_auto_edit',
+        {
+          kind: 'audio_package',
+          summary: '底乐',
+          bgmSegments: [{ ...segment, startTick, endTick }, segment],
+        },
+        String(startTick),
+      ),
+      signal,
+    );
+  const result = await run(48_000, 100_000);
+  expect(result.isError).toBe(false);
+  expect(JSON.stringify(result)).toContain('底乐');
+  expect(work.executeVideoTool).toHaveBeenCalledWith(
+    'propose_auto_edit',
+    expect.objectContaining({
+      bgmSegments: [
+        expect.objectContaining({ startTick: 48_000 }),
+        expect.objectContaining({ endTick: 48_000 }),
+      ],
+    }),
+    signal,
+    id,
+  );
+  for (const [a, b] of [
+    [47_999, 100_000],
+    [50_000, 55_000],
+    [0, 60_000],
+  ] as const)
+    expect((await run(a, b)).isError).toBe(true);
+  expect(work.executeVideoTool).toHaveBeenCalledTimes(1);
+});
+
+it('结构化质检区分建议和硬伤，按类别去重', () => {
   const tips = extractQualitySignals(
     'preview',
     {},
     {
-      frames: [{ issues: [{ kind: 'font_too_small' }] }, { issues: [] }],
+      frames: [{ issues: [{ kind: 'font_too_small' }] }, { issues: [{ kind: 'text_overflow' }] }],
       review: { staticWarnings: ['停顿'], transitionOverlapSec: 0 },
     },
   );
-  expect(tips.advice).toHaveLength(3);
-  const tracker = new QualityTracker();
-  tracker.observe(tips);
-  expect(tracker.finishTurn()).toBeUndefined();
-  for (let i = 0; i < 3; i++) {
-    tracker.observe(
-      extractQualitySignals(
-        'preview',
-        {},
-        { frames: [{ issues: [{ kind: 'face_occluded' }, { kind: 'overflow' }] }] },
-      ),
-    );
-    expect(Boolean(tracker.finishTurn())).toBe(i < 2);
-  }
+  expect(tips.advice).toHaveLength(4);
+  expect(tips.hard).toEqual([]);
+  expect(tips.advice).toContain('text_overflow');
+  expect(
+    extractQualitySignals(
+      'preview',
+      {},
+      {
+        frames: [
+          { issues: [{ kind: 'overflow' }, { kind: 'overflow' }, { kind: 'face_occluded' }] },
+        ],
+      },
+    ).hard,
+  ).toEqual(['overflow', 'face_occluded']);
   expect(
     extractQualitySignals(
       'export',
@@ -281,16 +427,4 @@ it('结构化质检区分建议和硬伤，修复两轮封顶；多幕只提示�
   expect(
     extractQualitySignals('propose_custom_scene', {}, { message: '冒烟测试失败' }).hard,
   ).toHaveLength(1);
-  const multi = new QualityTracker();
-  for (const cardId of ['a', 'a', 'b'])
-    multi.observe(extractQualitySignals('propose_custom_scene', {}, { card: { cardId } }));
-  expect(multi.finishTurn()).toContain('preview');
-  expect(multi.finishTurn()).toBeUndefined();
-  // 抽帧复核无硬伤后自动清空既有挂起错误，避免已修问题反复返修。
-  const cleared = new QualityTracker();
-  cleared.observe(
-    extractQualitySignals('preview', {}, { frames: [{ issues: [{ kind: 'overflow' }] }] }),
-  );
-  cleared.observe(extractQualitySignals('preview', {}, { frames: [{ issues: [] }] }));
-  expect(cleared.finishTurn()).toBeUndefined();
 });

@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { BuiltinDirectorToolSchemas, VideoToolSchemas } from '@linetest/contracts';
+import {
+  BatchNarration,
+  BuiltinDirectorToolSchemas,
+  TICKS_PER_SECOND,
+  VideoToolSchemas,
+} from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import {
   buildCompactMcpToolResult,
@@ -85,6 +90,21 @@ export function compactRemoteContent(value: unknown, clean: (text: string) => st
   ];
 }
 
+/** 秒数只供导演对照目标，剪辑仍用整数刻度。部分重配的最晚终点不等于整片时长。 */
+function timingNote(data: Record<string, unknown>) {
+  const seconds = (ticks: number) => (ticks / TICKS_PER_SECOND).toFixed(3);
+  if (typeof data.totalDurationTicks === 'number')
+    return `全片时长 ${seconds(data.totalDurationTicks)} 秒。\n`;
+  if (!data.rangesByClip) return '';
+  const ranges = Object.values(
+    BatchNarration.output.shape.rangesByClip.parse(data.rangesByClip) ?? {},
+  );
+  if (!ranges.length) return '';
+  const end = ranges.reduce((last, range) => Math.max(last, range.endTick), 0);
+  const duration = ranges.reduce((total, range) => total + range.endTick - range.startTick, 0);
+  return `本批配音合计 ${seconds(duration)} 秒，最晚结束于 ${seconds(end)} 秒。铺画前核对目标时长，超时请压稿重配，别用 trim_clip 裁掉语音。\n`;
+}
+
 /** 仅核心工具经契约识别的独立图片块可以原样转交。其他数据一律先脱敏再序列化。 */
 export function compactContent(
   value: unknown,
@@ -103,6 +123,8 @@ export function compactContent(
   const images = content.filter((item) => item.type === 'image');
   const safe = publicValue(structuredContent, clean);
   const text =
-    typeof data.markdown === 'string' ? publicText(clean(data.markdown)) : JSON.stringify(safe);
+    typeof data.markdown === 'string'
+      ? publicText(clean(data.markdown))
+      : timingNote(data) + JSON.stringify(safe);
   return [...images, { type: 'text', text }];
 }

@@ -131,7 +131,7 @@ export function evaluateHtmlCustomScene(
   // 透明导出时即便作者用 :scope 指定背景，也不能给宿主容器铺色。
   const background = transparent ? ';background:transparent!important' : '';
   const previous = steps.findLast((step) => step.at <= frame.timeSec);
-  const resolved = geometry.resolve(camera, previous?.target, ctx.clipId);
+  const resolved = geometry.resolve(camera, previous?.target, ctx.clipId, clean.html);
   // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
   const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%${background}">${clean.html}</div>`;
   const { anchors, effects } = interactionStyles(clean.html, highlights, ui, frame.timeSec);

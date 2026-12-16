@@ -7,6 +7,8 @@ description: 出片检查：抽帧看画面、排版问题（溢出、重叠、�
 
 改完不看就交付，是剪辑师最大的失职。每次交给用户之前，至少用 `preview` 看一遍你改过的地方。
 
+导出前对照用户给的时长和幕数，核对最后一段画面与配音的实际结束时间。逐幕比对旁白、字幕、图中文字和箭头，数值条要在落稳帧显示正确比例，避免末尾孤字。重点检查贯穿案例的结论能否回答开场问题。
+
 ## 怎么看
 
 - **一键叙事审片（首选）**：全片交付前先调用 1 次 `preview`（`mode: storyboard`，`strategy: "review"`，`sampleCount: 12–16`）。它会自动抓取**每幕动作落稳点（约 78%，不漏尾拍印章/弹窗）+ 每处切点前/中/后帧**，同步返回 `review` 诊断（`staticWarnings` 死静止/PPT 风险、`seamWarnings` 零转场与切点异常、`mobileLegibilityWarnings` 小屏可读性、`transitionOverlapSec` 重叠总长）。

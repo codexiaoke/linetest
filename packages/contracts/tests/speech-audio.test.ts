@@ -204,7 +204,7 @@ describe('作品混音', () => {
       parse({
         bgmSegments: [{ ...part, startTick: 59_999, endTick: 70_000, trackId: 'other' }, part],
       }),
-    ).toThrow('重叠');
+    ).toThrow(/第 2 段.*第 1 段.*重叠 1 刻度/u);
     for (const fields of [
       { endTick: 0 },
       { startTick: 60_000 },

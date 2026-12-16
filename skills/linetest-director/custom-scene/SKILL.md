@@ -11,7 +11,8 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
 
 - 新画面：`propose_custom_scene` 提交 `summary`、`label`、纯文件名 `fileName`（仅安全字符加 `.ts`/`.tsx`，如 `scene-01-hook.ts`，**勿含 `scenes/` 目录前缀**）、`runtime`、`code` 和 JSON `props`。新镜头填目标轨 `trackId`、`startTick`、`durationTicks`；替换已有镜头传 `clipId`，会新建一个候选，旧的保留。
 - **按幕拆片段（禁止全片塞进单个巨型文件）**：一条 45–90 秒视频应拆成 **4–7 个独立主画轨片段**（每幕 6–15 秒），这样时间轴里每幕独立可控、易返修、且能按幕混用 `html` / `canvas2d` / `three`。不要把整条片子硬揉进一个超长 `canvas2d` 文件。
-- 返修：先用 `inspect_clip`（`includeSource: true`）读当前采用候选的源码，只改有问题的部分。还没挂到片段上的暂存文件用 `inspect_clip`（`path`）读取。
+- 返修时复用刚提交的源码，缺少源码才用 `inspect_clip`（`includeSource: true`）读取。已接受的画面用原 `clipId` 加新候选，省略 `supersedesCardId`。`refresh_templates` 仅用于旧版内置模板。
+- 文字溢出时按诊断的选择器、文案、方向和像素差定位。先给文本留足行高与换行空间，连续出错就简化嵌套布局。溢出可见时先抽帧确认是否遮挡，不提交空白探针。标题和关键数字避免末尾孤字。
 - 宿主会编译校验，并放进 `scenes/.staging/` 暂存，在待审卡里试看。
 - 只是想把已有画面换成内置模板时，直接用 `propose_scene`（`kind: template`，传 `clipId`），不要先读源码再重写。
 
@@ -26,6 +27,8 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
 - **`svg`**：仅用于轻量矢量线条、几何图解和简洁 HUD。导出 `evalFrame(ctx)` 返回 SVG 片段或 `{ svg, elements }`。
 
 ## 运镜、物理动效与反 PPT 规范
+
+`ctx.motion.cameraSequence(timeSec, keyframes)` 同步返回 `{ x, y, zoom }`，直接赋给 `camera`，不要调用 `.then()`。HTML 中文大字优先用自然高度和充足行高，避免固定框与文字等高。
 
 - **用物理动效替代匀速淡入**：
   - `ctx.motion.cameraSequence(timeSec, keyframes)`：按时间点做镜头推拉与摇移。**四条镜头铁律：① 一次干脆滑移直接精准落死在目标绝对中心，讲解停顿期间 `x / y` 必须绝对锁死不动（严禁先歪着停下、再慢慢挪一点点居中）；② 无限画布大世界（如 `8400×3600`）务必先把坐标归一化为 `worldX / WORLD_W`、`worldY / WORLD_H` 传入 `cameraSequence`，返回值再乘回世界坐标（因为内置 `cameraSequence` 会将 `x / y` 钳位在 `[0, 1]`）；③ 无限画布相邻区域中心间距必须留足（水平 ≥ `2400px`、垂直 ≥ `1400px`，以 `1920×1080` 为基准），确保任何停靠或拉远帧的画面边缘绝不露出一半残字或半截隔壁卡片；④ 平述时静止或仅做原地 1.00→1.02 居中呼吸缩放。**

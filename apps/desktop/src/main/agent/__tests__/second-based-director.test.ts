@@ -11,6 +11,7 @@ import {
   testFfmpeg,
 } from '../../__tests__/fixtures/asset-analysis-fixtures.js';
 import {
+  openAudioPreview,
   openWork,
   importScreenshot,
   png,
@@ -298,6 +299,27 @@ it('同卡新建并合成多句旁白，真实时长覆盖估算，审阅前不�
   ).rejects.toThrow('分批');
 });
 
+it('底乐简写生成带增益的修改卡，空底乐提示两种来源字段', async () => {
+  const f = await openWork();
+  await f.command(add('main', clip('main-clip', primitive, 0, 180000)));
+  await expect(f.edit({ ops: [{ op: 'set_audio', bgm: {} }] })).rejects.toThrow(
+    /presetId.*assetId/,
+  );
+  const { card } = await f.edit({
+    ops: [{ op: 'set_audio', bgm: { preset: 'pulse_investigation', volume: 0.16 } }],
+  });
+  expect(card.status).toBe('pending');
+  await f.review(card.cardId, 'accept');
+  const bgm = f
+    .work()
+    .tracks.flatMap((track) => track.clips)
+    .find((c) => c.id.startsWith('bgm-'));
+  expect(bgm).toMatchObject({
+    title: '悬疑推理脉冲',
+    effects: [{ kind: 'gain', gainDb: -15.92 }],
+  });
+});
+
 it('清空背景音乐保留微音效，拒绝超出内核范围的闪避', async () => {
   const f = await openWork();
   await f.command(add('main', clip('main-clip', primitive, 0, 180000)));
@@ -354,6 +376,29 @@ it('仅能读授权目录内文稿或图片，按文件名入库且不自动排�
       importFrom: { ...input.importFrom, relativePath: '../bridge.json' },
     }),
   ).rejects.toThrow();
+});
+
+it.skipIf(!testFfmpeg)('显式包含旁白字幕可通过预检并导出标准 MP4', async () => {
+  const f = await openAudioPreview();
+  await f.command(add('main', clip('intro', primitive, 0, 30000)));
+  const result = await f.call('export_work', {
+    kind: 'video',
+    resolution: '1080p',
+    fps: 30,
+    normalizeLoudness: true,
+    includeSubtitles: true,
+  });
+  assert('outputPath' in result);
+  expect(result).toMatchObject({ preflight: { ok: true } });
+  expect(result.outputPath).toMatch(/\.mp4$/);
+  expect(existsSync(join(f.directory, result.outputPath))).toBe(true);
+});
+
+it('标准成片请求关闭字幕时明确提示仅包装层支持', async () => {
+  const f = await openWork();
+  await expect(f.call('export_work', { kind: 'video', includeSubtitles: false })).rejects.toThrow(
+    /标准 MP4 成片导出默认包含旁白字幕.*layer: "overlay".*includeSubtitles: false/,
+  );
 });
 
 it('封面候选以作品秒数返回，显式选帧拒绝片外时间', async () => {

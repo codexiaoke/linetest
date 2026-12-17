@@ -60,11 +60,61 @@ function atTime(value: unknown) {
   return { ...value, atSec: value.startSec };
 }
 
-function cleanOperation(value: unknown) {
+function linearVolumeToGainDb(volume: number, minDb = -48, maxDb = 12): number {
+  if (volume <= 0) return minDb;
+  const raw = 20 * Math.log10(volume);
+  return Math.min(maxDb, Math.max(minDb, Number(raw.toFixed(2))));
+}
+
+function cleanAudioSource(source: PlainRecord) {
+  const next = { ...source };
+  if (next.trackId === undefined && next.track !== undefined) next.trackId = next.track;
+  if (next.gainDb === undefined && typeof next.volume === 'number' && Number.isFinite(next.volume))
+    next.gainDb = linearVolumeToGainDb(next.volume);
+  return next;
+}
+
+function cleanBgm(value: unknown) {
+  if (typeof value === 'string' && value.trim()) return { presetId: value.trim() };
   if (!isPlainRecord(value)) return value;
-  if (value.op === 'set_audio' && Array.isArray(value.sfx))
-    return { ...value, sfx: value.sfx.map(atTime) };
-  return atTime(value);
+  const bgm = cleanAudioSource(value);
+  // 素材和预设互斥，任一正式字段存在时都不能再从别名补另一种来源。
+  if (bgm.presetId === undefined && bgm.assetId === undefined) {
+    if (bgm.preset !== undefined) bgm.presetId = bgm.preset;
+    else if (bgm.bgmId !== undefined) bgm.presetId = bgm.bgmId;
+    else if (bgm.id !== undefined) bgm.presetId = bgm.id;
+    else if (bgm.asset !== undefined) bgm.assetId = bgm.asset;
+  }
+  if (bgm.loopToEnd === undefined && typeof bgm.loop === 'boolean') bgm.loopToEnd = bgm.loop;
+  return bgm;
+}
+
+function cleanSoundCue(value: unknown) {
+  const timed = atTime(value);
+  if (!isPlainRecord(timed)) return timed;
+  const cue = cleanAudioSource(timed);
+  if (cue.sfxId === undefined) {
+    const alias = cue.preset ?? cue.presetId ?? cue.id;
+    // 内置点击音效登记为 click，显式 sfxId 仍由契约原样校验。
+    if (alias !== undefined) cue.sfxId = alias === 'soft_click' ? 'click' : alias;
+  }
+  return cue;
+}
+
+function cleanOperation(value: unknown) {
+  if (!isPlainRecord(value) || value.op !== 'set_audio') return atTime(value);
+  const next = { ...value };
+  if (next.bgm !== undefined) next.bgm = cleanBgm(next.bgm);
+  if (Array.isArray(next.sfx)) next.sfx = next.sfx.map(cleanSoundCue);
+  if (isPlainRecord(next.ducking)) {
+    const ducking = { ...next.ducking };
+    if (ducking.enabled === undefined) ducking.enabled = true;
+    const { volume } = ducking;
+    if (ducking.gainDb === undefined && typeof volume === 'number' && Number.isFinite(volume))
+      ducking.gainDb = linearVolumeToGainDb(volume, -24, 0);
+    next.ducking = ducking;
+  }
+  return next;
 }
 
 function cleanTimelineInput(record: PlainRecord) {
@@ -109,6 +159,10 @@ function cleanPreviewInput(record: PlainRecord) {
   if (next.rangeSec === undefined && (next.startSec !== undefined || next.endSec !== undefined))
     next.rangeSec = [next.startSec, next.endSec];
   if (isPlainRecord(next.rangeSec)) next.rangeSec = [next.rangeSec.startSec, next.rangeSec.endSec];
+  if (typeof next.maxEdge === 'number' && Number.isFinite(next.maxEdge))
+    next.maxEdge = Math.min(960, Math.max(320, Math.round(next.maxEdge)));
+  if (typeof next.fps === 'number' && Number.isFinite(next.fps))
+    next.fps = Math.min(30, Math.max(10, Math.round(next.fps)));
   return next;
 }
 
@@ -134,7 +188,7 @@ const TOOL_NORMALIZERS: Partial<Record<VideoToolName, (record: PlainRecord) => u
   export_work: cleanExportInput,
 };
 
-/** 只补齐缺省字段，显式传入的无效值仍交给契约拒绝。桥与宿主重复执行时保持相同结果。 */
+/** 兼容参数简写并限制预览开销，预设等业务字段仍由契约校验。桥与宿主重复执行时保持相同结果。 */
 export function normalizeVideoToolInput(name: VideoToolName, input: unknown): unknown {
   if (!isPlainRecord(input)) return input;
   return TOOL_NORMALIZERS[name]?.(input) ?? input;

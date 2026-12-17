@@ -126,7 +126,12 @@ export function addSound(
 }
 
 function musicAsset(draft: EditDraft, bgm: Bgm) {
-  if (Boolean(bgm.assetId) === Boolean(bgm.presetId)) throw new Error('底乐请指定一种素材或预设');
+  if (bgm.assetId && bgm.presetId)
+    throw new Error('底乐只能指定一种素材或预设，bgm.presetId 与 bgm.assetId 不能同时填写');
+  if (!bgm.assetId && !bgm.presetId)
+    throw new Error(
+      '底乐请在 bgm 中二选一指定 presetId（内置预设，如 "pulse_investigation"）或 assetId（作品已登记音频素材）',
+    );
   if (bgm.presetId) {
     const preset = synthesizeBgmPreset(bgm.presetId);
     return {

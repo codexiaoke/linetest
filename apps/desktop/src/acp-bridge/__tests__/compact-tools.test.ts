@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ModificationCardSchema, VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { z } from 'zod';
+import { normalizeVideoToolInput } from '../tool-normalize.js';
 import { buildQualityNote, buildTimingNote } from '../tool-notes.js';
 import {
   buildCompactMcpToolResult,
@@ -341,6 +342,87 @@ it('素材、画面与时间轴的秒数别名在重复校验时不改变，非�
   expect(() => parseVideoToolInput('inspect_media', { assetId: 'a', frameAtSec: -1 })).toThrow(
     /framesAtSec/,
   );
+});
+
+it('底乐、音效与闪避简写经过两次归一化仍只换算一次音量', () => {
+  const presetId = 'pulse_investigation';
+  const ops = [
+    { op: 'set_audio', bgm: presetId },
+    { op: 'set_audio', bgm: { bgmId: presetId, volume: 0.16 } },
+    {
+      op: 'set_audio',
+      bgm: { preset: presetId, volume: 0.16, loop: true },
+      sfx: [{ preset: 'soft_click', startSec: 1.2, volume: 0.5 }],
+      ducking: { volume: 0.35 },
+    },
+  ];
+  const normalized = normalizeVideoToolInput('edit_timeline', { ops });
+  expect(normalizeVideoToolInput('edit_timeline', normalized)).toStrictEqual(normalized);
+  const parsed = VideoToolSchemas.edit_timeline.input.parse(normalized);
+  expect(parsed.ops).toEqual([
+    { op: 'set_audio', bgm: { presetId } },
+    { op: 'set_audio', bgm: { presetId, gainDb: -15.92 } },
+    {
+      op: 'set_audio',
+      bgm: { presetId, gainDb: -15.92, loopToEnd: true },
+      sfx: [{ sfxId: 'click', atSec: 1.2, gainDb: -6.02 }],
+      ducking: { enabled: true, gainDb: -9.12 },
+    },
+  ]);
+  expect(parseVideoToolInput('edit_timeline', parsed)).toStrictEqual(parsed);
+  expect(ops[1]?.bgm).not.toHaveProperty('gainDb');
+});
+
+it('混音保留显式字段和清空语义，线性音量按声源限制，未知预设仍报错', () => {
+  const op = 'set_audio';
+  const bgm = { assetId: 'a', trackId: 'audio', loopToEnd: false, gainDb: -8 };
+  const sfx = { sfxId: 'pop', atSec: 0, trackId: 'fx', gainDb: 0 };
+  const ducking = { enabled: false, gainDb: -5 };
+  const ops = [
+    {
+      op,
+      bgm: { ...bgm, preset: 'bad', track: 'b', loop: true, volume: 1 },
+      sfx: [{ ...sfx, preset: 'bad', startSec: 1, track: 'b', volume: 0 }],
+      ducking: { ...ducking, volume: 1 },
+    },
+    {
+      op,
+      bgm: { asset: 'a', track: 'audio', volume: 0 },
+      sfx: [{ id: 'ding', startSec: 2, track: 'fx', volume: 10 }],
+      ducking: { volume: 0.001 },
+    },
+    { op, bgm: { id: 'tech_pulse', volume: 1 }, ducking: { volume: 2 } },
+    { op, bgm: null },
+  ];
+  expect(parseVideoToolInput('edit_timeline', { ops }).ops).toEqual([
+    { op, bgm, sfx: [sfx], ducking },
+    {
+      op,
+      bgm: { assetId: 'a', trackId: 'audio', gainDb: -48 },
+      sfx: [{ sfxId: 'ding', atSec: 2, trackId: 'fx', gainDb: 12 }],
+      ducking: { enabled: true, gainDb: -24 },
+    },
+    { op, bgm: { presetId: 'tech_pulse', gainDb: 0 }, ducking: { enabled: true, gainDb: 0 } },
+    { op, bgm: null },
+  ]);
+  expect(() => parseVideoToolInput('edit_timeline', { op, bgm: ' bad ' })).toThrow(/presetId/);
+  expect(() =>
+    parseVideoToolInput('edit_timeline', { op, sfx: [{ preset: 'bad', atSec: 0 }] }),
+  ).toThrow(/sfxId/);
+});
+
+it.each([
+  [1250, 60, 960, 30],
+  [200, 5, 320, 10],
+  [640.5, 24.4, 641, 24],
+])('预览长边 %i、帧率 %i 取整后限制在抽帧预算内', (maxEdge, fps, edge, rate) => {
+  const normalized = normalizeVideoToolInput('preview_canvas', { atSec: [4.72], maxEdge, fps });
+  expect(normalizeVideoToolInput('preview_canvas', normalized)).toStrictEqual(normalized);
+  expect(VideoToolSchemas.preview_canvas.input.parse(normalized)).toMatchObject({
+    atSec: [4.72],
+    maxEdge: edge,
+    fps: rate,
+  });
 });
 
 it('预览秒数和区间简写、单句旁白及导出大小写直接通过桥接入口', () => {

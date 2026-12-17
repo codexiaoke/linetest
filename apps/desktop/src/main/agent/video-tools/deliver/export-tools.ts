@@ -193,8 +193,10 @@ async function verifyExportedFile(
 export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
   const { editor, queue, request, services, work } = ctx;
   const { outputPath, cutId } = input;
-  if (!input.layer && input.includeSubtitles !== undefined)
-    throw new Error('includeSubtitles 仅适用于包装层导出');
+  if (!input.layer && input.includeSubtitles === false)
+    throw new Error(
+      '标准 MP4 成片导出默认包含旁白字幕；仅透明包装层导出（layer: "overlay"）支持设置 includeSubtitles: false',
+    );
   if (input.layer && cutId) throw new Error('精华版暂不支持只导出透明包装层');
   const cut = cutId ? resolveCut(work, cutId) : undefined;
   const title = cut ? work.metadata.title + '-' + cut.title : work.metadata.title;

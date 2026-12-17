@@ -26,6 +26,7 @@ import type { chooseRequestFiles } from '../agent/session/user-requests.js';
 import type { CaptureRunner } from '../domains/capture/index.js';
 import type { exportWorkToMp4 } from '../domains/export/index.js';
 import type {
+  AssetAnalysisServiceOptions,
   GlobalAnalysisCache,
   ensureVideoProxy,
   hashFileHandle,
@@ -150,6 +151,8 @@ export interface HostOptions {
   openProxyFileForRead?: typeof openProxyFileForRead;
   /** 可注入测试替身以覆盖 WorkEditor 构造（用于验证构造期间同步回调不触发暂时性死区）。 */
   createWorkEditor?: (...args: ConstructorParameters<typeof WorkEditor>) => WorkEditor;
+  /** 按需注入视觉场记描述器；默认不向外部传递任何素材。 */
+  describeVisual?: AssetAnalysisServiceOptions['describeVisual'];
   exportWork?: typeof exportWorkToMp4;
 }
 

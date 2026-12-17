@@ -130,6 +130,7 @@ export function assembleOpenWork(ctx: WorkbenchHostContext, repo: WorkRepository
       ffmpegPath: () => ctx.preferences.ffmpegPath,
       waitForProxies: (signal) => mediaSession.waitForVideoProxies(signal),
       changed: ctx.broadcast,
+      ...(ctx.options.describeVisual && { describeVisual: ctx.options.describeVisual }),
     }),
   };
   acp = makeAcpHost(ctx, work);

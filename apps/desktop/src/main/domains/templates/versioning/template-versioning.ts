@@ -342,5 +342,5 @@ export function formatOutdatedTemplatesNotice(outdated: readonly OutdatedTemplat
     })
     .join('、');
   const suffix = outdated.length > 3 ? ` 等 ${outdated.length} 个片段` : '';
-  return `${outdated.length} 个模板可刷新（${sample}${suffix}，可调用 propose_scene({ kind: "refresh_templates" }) 升级至当前最新运行时）`;
+  return `${outdated.length} 个模板可刷新（${sample}${suffix}，可调用 write_scene({ clipId, templateId, props }) 升级至当前最新运行时）`;
 }

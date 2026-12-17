@@ -199,15 +199,7 @@ export async function executeVideoTool(
   assertLive(ctx, work);
   const { name, input, signal, conversationId } = call;
   const request = AbortSignal.any([signal, work.media.signal]);
-  if (
-    [
-      'search_templates',
-      'inspect_template',
-      'apply_style_kit',
-      'propose_scene',
-      'propose_auto_edit',
-    ].includes(name)
-  ) {
+  if (['inspect_work', 'write_scene', 'edit_timeline'].includes(name)) {
     await awaitWithAbort(ensureTemplatesLoaded(ctx), request);
     assertLive(ctx, work);
   }
@@ -230,9 +222,9 @@ export async function executeVideoTool(
       request,
       services: buildVideoToolServices(ctx, work, editor, conversationId),
     });
-  if (name !== 'preview' && name !== 'inspect_asset') return run();
+  if (name !== 'preview_canvas' && name !== 'inspect_media') return run();
   return ctx.scheduler.run(
-    name === 'preview' ? 'offscreen' : 'analysis',
+    name === 'preview_canvas' ? 'offscreen' : 'analysis',
     ctx.pool.get(work.workDirectory) ? 'background' : 'foreground',
     request,
     run,

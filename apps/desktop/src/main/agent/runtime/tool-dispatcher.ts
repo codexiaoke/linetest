@@ -20,6 +20,8 @@ import { extractQualitySignals, QualityTracker } from './quality-signals.js';
 const reads = new Set([
   'read_skill',
   'get_work_outline',
+  'search_templates',
+  'inspect_template',
   'inspect_asset',
   'search_assets',
   'inspect_clip',

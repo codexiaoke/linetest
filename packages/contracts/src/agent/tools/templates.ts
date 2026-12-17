@@ -45,16 +45,21 @@ export const TemplateToolSchemas = {
     output: z.strictObject({ items: z.array(summary).max(12), total: z.int().nonnegative() }),
   },
   inspect_template: {
-    description: '按检索结果查看模板，禁止传粗剪 packId。',
-    input: z.strictObject({ kind: TemplateKindSchema, id: TemplateIdSchema }),
+    description: '按检索结果查看模板详情（kind 可省略自动识别），禁止传旧粗剪 packId。',
+    input: z.strictObject({
+      kind: TemplateKindSchema.optional(),
+      id: TemplateIdSchema,
+    }),
     output: z.union([ComponentTemplateMetaSchema, StyleKitSchema, DirectorBlueprintSchema]),
   },
   apply_style_kit: {
     description: '提交整片换肤修改卡，可同时调整已有转场与人声闪避。',
     input: z.strictObject({
       styleKitId: TemplateIdSchema,
+      blueprintId: TemplateIdSchema.optional(),
       summary: IdSchema.optional(),
       applyTransitions: z.boolean().optional(),
+      preserveTransitionKinds: z.boolean().optional(),
       applyAudioMix: z.boolean().optional(),
       ...proposalOptions,
     }),

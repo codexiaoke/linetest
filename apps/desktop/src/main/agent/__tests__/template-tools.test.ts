@@ -416,3 +416,22 @@ it('目录缺失、源码语法错误、沙箱拒绝或 HTML 试跑失败都不�
     expect(readdirSync(join(dir, 'scenes/.staging'))).toEqual([]);
   }
 });
+
+it('inspect_template 省略 kind 时自动按画件/风格/配方识别，apply_style_kit 透传配方与保留转场开关', async () => {
+  const { call } = fixture();
+  expect(await call('inspect_template', { id: styleKitId })).toEqual(
+    findBuiltinStyleKit(styleKitId),
+  );
+  const styled = await call('apply_style_kit', {
+    styleKitId,
+    blueprintId: 'bp_explainer_keynote',
+    applyTransitions: true,
+    preserveTransitionKinds: true,
+  });
+  expect(styled.card.commands[0]).toMatchObject({
+    type: 'apply_style_kit',
+    styleKitId,
+    blueprintId: 'bp_explainer_keynote',
+    preserveTransitionKinds: true,
+  });
+});

@@ -88,15 +88,40 @@ function resolveBaseExportPreset(
   };
 }
 
+const RESOLUTION_LONG_EDGE: Readonly<Record<'720p' | '1080p' | '4k', readonly [number, number]>> = {
+  '720p': [1280, 720],
+  '1080p': [1920, 1080],
+  '4k': [3840, 2160],
+};
+
 function resolveVideoPresetAndOverlay(
   ctx: ToolContext,
   input: ReturnType<typeof ExportBranches.video.input.parse>,
   cut: WorkCut | undefined,
 ) {
   let base = resolveBaseExportPreset(ctx.work, input.preset, ctx.services.defaultExportPreset?.());
-  const aspectRatio = exportAspectRatio(ctx.work, cut, input.preset?.aspectRatio, base.aspectRatio);
-  if (aspectRatio !== base.aspectRatio) {
+  const aspectRatio = exportAspectRatio(
+    ctx.work,
+    cut,
+    input.aspectRatio ?? input.preset?.aspectRatio,
+    base.aspectRatio,
+  );
+  if (input.resolution) {
+    const [longPx, shortPx] = RESOLUTION_LONG_EDGE[input.resolution];
+    base = {
+      ...base,
+      aspectRatio,
+      widthPx: aspectRatio === '9:16' ? shortPx : longPx,
+      heightPx: aspectRatio === '9:16' ? longPx : shortPx,
+    };
+  } else if (aspectRatio !== base.aspectRatio) {
     base = { ...base, aspectRatio, widthPx: base.heightPx, heightPx: base.widthPx };
+  }
+  if (input.fps !== undefined) {
+    base = { ...base, fps: { numerator: input.fps, denominator: 1 } };
+  }
+  if (input.normalizeLoudness !== undefined) {
+    base = { ...base, normalizeLoudness: input.normalizeLoudness };
   }
   const preset = input.layer ? overlayPreset(ctx.work, base, Boolean(input.preset)) : base;
   const overlay = input.layer

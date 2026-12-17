@@ -102,6 +102,18 @@ export const ExportBranches = {
   video: {
     input: z.strictObject({
       preset: ExportPresetSchema.optional(),
+      aspectRatio: AspectRatioSchema.optional().describe(
+        '顶层快捷画幅（16:9 / 9:16），无需手写完整 preset',
+      ),
+      resolution: z
+        .enum(['720p', '1080p', '4k'])
+        .optional()
+        .describe('顶层快捷清晰度，缺省按作品默认 1080p'),
+      fps: z
+        .union([z.literal(24), z.literal(25), z.literal(30), z.literal(60)])
+        .optional()
+        .describe('顶层快捷帧率，缺省沿用作品帧率'),
+      normalizeLoudness: z.boolean().optional(),
       cutId: IdSchema.optional(),
       /** 仅包装层使用透明 ProRes 4444；字幕默认关闭。 */
       layer: z.enum(['overlay']).optional(),

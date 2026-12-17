@@ -258,7 +258,7 @@ export const VideoToolSchemas = {
   },
   export: {
     description:
-      'preflight 预检。仅按用户要求导出：subtitles 字幕 SRT/VTT，video 成片 MP4（layer=overlay 透明包装 MOV ProRes 4444，无声，默认无字幕），两者可传 cutId 出精华版。cover 封面省略 atTick 只列候选，publish_text 写发布文案。',
+      'preflight 预检。仅按用户要求导出：subtitles 字幕 SRT/VTT，video 成片 MP4（aspectRatio/resolution 可直接传顶层；layer=overlay 透明包装 MOV ProRes 4444，无声，默认无字幕），两者可传 cutId 出精华版。cover 封面省略 atTick 只列候选，publish_text 写发布文案。',
     input: z.discriminatedUnion('kind', [
       ExportBranches.preflight.input.safeExtend({ kind: z.literal('preflight') }),
       ExportBranches.subtitles.input.safeExtend({ kind: z.literal('subtitles') }),

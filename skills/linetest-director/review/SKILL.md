@@ -37,7 +37,7 @@ description: 当用户要出片检查、导出、做精华版或封面，或需�
 
 ## 导出
 
-- 用户没有明确要导出文件时，检查完即可交付试看。导出前先 `export`（`kind: preflight`）处理所有阻断错误，把未确认授权的素材告诉用户；再 `export`（`kind: video` 或 `subtitles`），回执的 `verification`（分辨率、帧率、响度、真峰值、黑场与告警）一并告知用户，有异常先修再重导。
+- 用户没有明确要导出文件时，检查完即可交付试看。导出前先 `export`（`kind: preflight`）处理所有阻断错误，把未确认授权的素材告诉用户；再 `export`（`kind: video` 或 `subtitles`，视频导出可直接传顶层 `aspectRatio` / `resolution` / `fps`，无需手拼完整 `preset`），回执的 `verification`（分辨率、帧率、响度、真峰值、黑场与告警）一并告知用户，有异常先修再重导。
 - 透明包装层导出（`layer: "overlay"`）：带透明通道的 ProRes 4444 `.mov`，无声音、不含主画面，字幕默认不带。先告诉用户文件很大（看 `estimatedBytes`，1080p 每分钟约 2.5 GB）；`warnings` 点名的不透明底板会挡住下方素材，照实转告；失败如实说明。
 - 导出失败或编码器不可用时如实说明，建议用户点右上角「导出」重试或检查 FFmpeg 设置，不自行用脚本合成。
 

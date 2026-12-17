@@ -542,3 +542,28 @@ it('单句和批量按录音实长及正文字符数报告字数与语速，单�
   expect(batchText).toContain('如需缩时');
   expect(batchText).toContain('只重配改动句');
 });
+
+it('search_templates 与 inspect_template 按只读并发执行，不互相阻塞写锁', async () => {
+  let active = 0;
+  let peak = 0;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  work.executeVideoTool = async () => {
+    active += 1;
+    peak = Math.max(peak, active);
+    if (peak >= 2) release?.();
+    await gate;
+    active -= 1;
+    return { items: [], total: 0 };
+  };
+  await dispatcher.dispatchBatch(
+    [
+      call('search_templates', {}, 's1'),
+      call('inspect_template', { id: 'style_deep_space' }, 'i1'),
+    ],
+    signal,
+  );
+  expect(peak).toBe(2);
+});

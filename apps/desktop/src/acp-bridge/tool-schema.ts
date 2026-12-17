@@ -1,42 +1,10 @@
 import type { Tool } from '@modelcontextprotocol/server';
-import {
-  AutoEditBranches,
-  TICKS_PER_SECOND,
-  VideoToolSchemas,
-  type VideoToolInput,
-  type VideoToolName,
-} from '@linetest/contracts';
+import { VideoToolSchemas, type VideoToolInput, type VideoToolName } from '@linetest/contracts';
 import { z } from 'zod';
 import { richDirectorParameters } from './rich-schema.js';
+import { alignMusicOverlap, normalizeVideoToolInput } from './tool-normalize.js';
 
-const musicSegment = AutoEditBranches.audio_package.input.shape.bgmSegments.unwrap().element;
-const musicSegmentsInput = z.looseObject({
-  kind: z.literal('audio_package'),
-  bgmSegments: z.array(musicSegment).min(2).max(16),
-});
-
-/** 仅缩短前段的尾部（≤ 0.2s 接缝微重叠）。包含、同起点、大幅交叠和无效区间仍交给正式契约拒绝。 */
-export function alignMusicOverlap(args: unknown): { args: unknown; note: string } | undefined {
-  const parsed = musicSegmentsInput.safeParse(args);
-  if (!parsed.success) return undefined;
-  const sorted = parsed.data.bgmSegments.toSorted((a, b) => a.startTick - b.startTick);
-  const adjustments: string[] = [];
-  for (const [i, part] of sorted.entries()) {
-    const previous = sorted[i - 1];
-    if (!previous || previous.endTick <= part.startTick) continue;
-    if (
-      previous.startTick === part.startTick ||
-      previous.endTick >= part.endTick ||
-      previous.endTick - part.startTick > TICKS_PER_SECOND / 5
-    ) {
-      return undefined;
-    }
-    adjustments.push(`${previous.endTick} → ${part.startTick}`);
-    previous.endTick = part.startTick;
-  }
-  if (!adjustments.length) return undefined;
-  return { args: parsed.data, note: '已对齐底乐接缝，前段 endTick ' + adjustments.join('、') };
-}
+export { alignMusicOverlap };
 
 /**
  * 与内置导演共用完整嵌套 JSON Schema：保留子对象字段名、必填项、枚举值（含 sfxId 17 项等）及分支说明，
@@ -54,6 +22,17 @@ function hasUnrecognizedKey(issue: z.ZodIssue, key: string): boolean {
     issue.keys.includes(key)
   );
 }
+
+const TOOL_FIX_HINTS: Partial<Record<VideoToolName, string>> = {
+  read_skill: '示例：{ name: "packaging", file: "templates.md" }',
+  propose_auto_edit:
+    '示例：{ kind: "audio_package", summary: "配底乐与闪避", bgm: { presetId: "cosmic_pad", gainDb: -12, loopToEnd: true }, audioMix: { duckingEnabled: true, duckingGainDb: -9 } }',
+  export: '示例：{ kind: "video", aspectRatio: "16:9", resolution: "1080p" }',
+  propose_narration:
+    '示例：{ mode: "synthesize", clipIds: ["vo-1", "vo-2"], syncVisualTrack: true }（批量改稿传 textsByClip）',
+  propose_scene:
+    '示例：{ kind: "template", summary: "插入画件", templateId: "html_kinetic_headline", startTick: 0, props: { ... } }',
+};
 
 function formatSchemaIssue(name: VideoToolName, issue: z.ZodIssue): string {
   const path = issue.path.join('.');
@@ -76,66 +55,27 @@ function formatSchemaIssue(name: VideoToolName, issue: z.ZodIssue): string {
       '（新建自定义画面请直接调用 propose_custom_scene 传 trackId/startTick/durationTicks，不要先用 propose_timeline_edit 建空 custom_scene 占位片段）'
     );
   }
+  if (
+    name === 'propose_timeline_edit' &&
+    (hasUnrecognizedKey(issue, 'applyTransitions') || hasUnrecognizedKey(issue, 'applyAudioMix'))
+  ) {
+    return (
+      (path ? path + '：' : '') +
+      issue.message +
+      '（整片应用风格包请直接调用 apply_style_kit 工具，无需在 propose_timeline_edit 里手写该命令）'
+    );
+  }
   return path ? path + '：' + issue.message : issue.message;
 }
 
-/** 提供字段位置及中文纠错说明；错分支和未识别字段同样经此入口返回。 */
+/** 提供字段位置、中文纠错说明及对应工具的合法入参示例；错分支和未识别字段同样经此入口返回。 */
 export function formatToolInputError(name: VideoToolName, error: z.ZodError): string {
   const details = error.issues
     .slice(0, 6)
     .map((issue) => formatSchemaIssue(name, issue))
     .join('；');
-  return '工具 ' + name + ' 参数校验失败：' + details;
-}
-
-function isEmptyRecord(value: unknown): boolean {
-  return (
-    Boolean(value) &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.keys(value as Record<string, unknown>).length === 0
-  );
-}
-
-function cleanNarrationSynthesisInput(input: unknown): unknown {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-  const record = input as Record<string, unknown>;
-  if (record.mode !== 'synthesize') return input;
-  const cleaned = { ...record };
-  for (const key of ['text', 'takeLabel', 'voice', 'emotion'] as const) {
-    if (typeof cleaned[key] === 'string' && cleaned[key].trim() === '') delete cleaned[key];
-  }
-  for (const mapKey of ['textsByClip', 'emotionsByClip', 'speedsByClip'] as const) {
-    if (isEmptyRecord(cleaned[mapKey])) delete cleaned[mapKey];
-  }
-  return cleaned;
-}
-
-function cleanAutoEditInput(input: unknown): unknown {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
-  const record = input as Record<string, unknown>;
-  if (record.kind !== 'audio_package') return input;
-  let next: unknown = record;
-  const dropAudio =
-    typeof record.audioTrackId === 'string' &&
-    (record.audioTrackId.trim() === '' || record.audioTrackId === 'audio');
-  const dropVoice =
-    typeof record.voiceTrackId === 'string' &&
-    (record.voiceTrackId.trim() === '' || record.voiceTrackId === 'voice');
-  if (dropAudio || dropVoice) {
-    const cleaned = { ...record };
-    if (dropAudio) delete cleaned.audioTrackId;
-    if (dropVoice) delete cleaned.voiceTrackId;
-    next = cleaned;
-  }
-  return alignMusicOverlap(next)?.args ?? next;
-}
-
-/** 清理无害空占位与默认轨道提示并对齐底乐 ≤ 0.2s 微接缝，内置导演与外部 ACP 桥共享同一容错边界。 */
-function normalizeVideoToolInput(name: VideoToolName, input: unknown): unknown {
-  if (name === 'propose_auto_edit') return cleanAutoEditInput(input);
-  if (name === 'propose_narration') return cleanNarrationSynthesisInput(input);
-  return input;
+  const hint = TOOL_FIX_HINTS[name];
+  return '工具 ' + name + ' 参数校验失败：' + details + (hint ? `（${hint}）` : '');
 }
 
 /** 桥接端和宿主分别校验完整输入契约，并给出相同的中文纠错说明。 */

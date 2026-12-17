@@ -453,3 +453,139 @@ it('audio_package 自动清理默认 audioTrackId/voiceTrackId 提示，且自�
   const customSceneSchema = JSON.stringify(mcpInputSchemaFor('propose_custom_scene'));
   expect(customSceneSchema).toContain('不支持作品变量');
 });
+
+it('read_skill 与 audio_package 容错常见路径/简写/秒换算，同时严守路径穿越拦截', () => {
+  expect(
+    parseVideoToolInput('read_skill', { name: 'voice-audio', file: 'references/audio.md' }),
+  ).toEqual({ name: 'voice-audio', file: 'audio.md' });
+  expect(parseVideoToolInput('read_skill', { name: 'packaging/references/templates.md' })).toEqual({
+    name: 'packaging',
+    file: 'templates.md',
+  });
+  expect(
+    parseVideoToolInput('read_skill', {
+      items: [
+        { name: 'explainer', file: '' },
+        { name: 'voice-audio', file: 'voice-audio/references/audio.md' },
+        { name: 'packaging', file: 'effects' },
+      ],
+    }),
+  ).toEqual({
+    items: [
+      { name: 'explainer' },
+      { name: 'voice-audio', file: 'audio.md' },
+      { name: 'packaging', file: 'effects.md' },
+    ],
+  });
+  expect(() =>
+    parseVideoToolInput('read_skill', { name: 'voice-audio', file: '../secret.md' }),
+  ).toThrow(/示例：/u);
+
+  expect(
+    parseVideoToolInput('propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '底乐字符串简写与顶层参数收口',
+      bgm: 'cosmic_pad',
+      gainDb: -12,
+      loopToEnd: true,
+      fadeInSec: 0.5,
+      fadeOutTicks: 36_000,
+      duckingEnabled: true,
+      duckingGainDb: -9,
+      sfx: [
+        { sfxId: 'impact', atTick: 6_000 },
+        { sfxId: 'whoosh', startSec: 2.5 },
+      ],
+    }),
+  ).toMatchObject({
+    bgm: {
+      presetId: 'cosmic_pad',
+      gainDb: -12,
+      loopToEnd: true,
+      fadeInTicks: 30_000,
+      fadeOutTicks: 36_000,
+    },
+    audioMix: { duckingEnabled: true, duckingGainDb: -9 },
+    sfx: [
+      { sfxId: 'impact', startTick: 6_000 },
+      { sfxId: 'whoosh', startTick: 150_000 },
+    ],
+  });
+  expect(
+    parseVideoToolInput('propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '整片循环带多余 durationTicks 自动清理',
+      bgm: { presetId: 'cosmic_pad', loopToEnd: true, durationTicks: 1_200_000 },
+    }),
+  ).toMatchObject({ bgm: { presetId: 'cosmic_pad', loopToEnd: true } });
+  expect(
+    parseVideoToolInput('propose_auto_edit', {
+      kind: 'audio_package',
+      summary: 'bgm 传起止时间自动转 bgmSegments',
+      bgm: { presetId: 'editorial_groove', startSec: 1, durationSec: 10, gainDb: -12 },
+    }),
+  ).toMatchObject({
+    bgmSegments: [
+      {
+        presetId: 'editorial_groove',
+        startTick: 60_000,
+        endTick: 660_000,
+        gainDb: -12,
+        loop: true,
+      },
+    ],
+  });
+});
+
+it('export、narration、preview、scene、templates 与 inspect_clip 容错高频别名并附带纠错示例', () => {
+  expect(
+    parseVideoToolInput('export', {
+      kind: 'video',
+      aspectRatio: '16:9',
+      resolution: '1080P',
+      fps: 30,
+      preset: null,
+    }),
+  ).toMatchObject({ kind: 'video', aspectRatio: '16:9', resolution: '1080p', fps: 30 });
+  expect(
+    parseVideoToolInput('propose_narration', { mode: 'synthesize', clipId: 'vo-1' }),
+  ).toMatchObject({ mode: 'synthesize', clipIds: ['vo-1'] });
+  expect(
+    parseVideoToolInput('propose_narration', { mode: 'align', clipIds: ['vo-1'] }),
+  ).toMatchObject({ mode: 'align', clipId: 'vo-1' });
+  expect(parseVideoToolInput('preview', { mode: 'frames', frameIndex: 15 })).toMatchObject({
+    mode: 'frames',
+    frameIndices: [15],
+  });
+  expect(parseVideoToolInput('preview', { mode: 'frames', clipId: 'c1' })).toMatchObject({
+    mode: 'storyboard',
+    clipId: 'c1',
+  });
+  expect(
+    parseVideoToolInput('propose_scene', {
+      summary: '省略 kind 与 label 别名',
+      templateId: 'html_kinetic_headline',
+      title: '开场大字',
+      label: '第 1 版',
+      startSec: 2,
+      durationSec: 4,
+      props: null,
+    }),
+  ).toMatchObject({
+    kind: 'template',
+    clipTitle: '开场大字',
+    takeLabel: '第 1 版',
+    startTick: 120_000,
+    durationTicks: 240_000,
+  });
+  expect(parseVideoToolInput('inspect_template', { templateId: 'html_kinetic_headline' })).toEqual({
+    id: 'html_kinetic_headline',
+  });
+  expect(parseVideoToolInput('apply_style_kit', { id: 'style_deep_space' })).toEqual({
+    styleKitId: 'style_deep_space',
+  });
+  expect(parseVideoToolInput('inspect_clip', { clipId: 'c1', clipIds: ['c1'] })).toMatchObject({
+    clipId: 'c1',
+  });
+  expect(() => parseVideoToolInput('export', { kind: 'video', badKey: 1 })).toThrow(/示例：/u);
+});

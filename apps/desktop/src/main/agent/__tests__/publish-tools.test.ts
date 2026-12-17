@@ -369,6 +369,21 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
       };
       await callDirector(host, 'export', { kind: 'video', ...target, preset });
       expect(jobs[2]).toMatchObject(preset);
+      await callDirector(host, 'export', {
+        kind: 'video',
+        ...target,
+        aspectRatio: '16:9',
+        resolution: '720p',
+        fps: 60,
+        normalizeLoudness: false,
+      });
+      expect(jobs[3]).toMatchObject({
+        aspectRatio: '16:9',
+        widthPx: 1280,
+        heightPx: 720,
+        fps: { numerator: 60, denominator: 1 },
+        normalizeLoudness: false,
+      });
       expect(
         await callDirector(host, 'export', { ...subtitle, aspectRatio: '16:9' }),
       ).toMatchObject({ cueCount: 1 });

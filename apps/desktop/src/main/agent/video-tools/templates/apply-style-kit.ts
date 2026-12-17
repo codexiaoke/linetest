@@ -16,11 +16,15 @@ export function applyStyleKitTool(ctx: ToolContext, input: VideoToolInput<'apply
     type: 'apply_style_kit',
     styleKitId: kit.id,
     styleKitName: kit.name,
+    ...(input.blueprintId && { blueprintId: input.blueprintId }),
     visualTheme: kit.visualTheme,
     ...(input.applyAudioMix !== false && { audioMix: { duckingEnabled, duckingGainDb } }),
     ...(input.applyTransitions && {
       preferredTransition: kit.preferredTransition,
       ...(kit.transitionPalette && { transitionPalette: kit.transitionPalette }),
+      ...(input.preserveTransitionKinds !== undefined && {
+        preserveTransitionKinds: input.preserveTransitionKinds,
+      }),
     }),
   };
   return ctx.propose(

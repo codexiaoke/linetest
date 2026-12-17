@@ -159,8 +159,11 @@ export class TemplateRegistry {
     return searchTemplateCatalog(this.current, input);
   }
 
-  /** 只有显式查看才复制完整参数与配方，目录本身保持不可变。 */
-  inspect(kind: TemplateKind, id: TemplateId) {
+  /** 只有显式查看才复制完整参数与配方，目录本身保持不可变；缺省 kind 时依次按画件/风格/配方解析。 */
+  inspect(kind: TemplateKind | undefined, id: TemplateId) {
+    if (!kind) {
+      return this.resolveComponent(id) ?? this.resolveStyleKit(id) ?? this.resolveBlueprint(id);
+    }
     switch (kind) {
       case 'component':
         return this.resolveComponent(id);

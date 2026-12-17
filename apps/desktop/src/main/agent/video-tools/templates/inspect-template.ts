@@ -20,7 +20,7 @@ export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'ins
   const { templates } = ctx.services;
   const template = templates
     ? templates.inspect(input)
-    : input.kind === 'style_kit'
+    : !input.kind || input.kind === 'style_kit'
       ? findBuiltinStyleKit(input.id)
       : undefined;
   if (template) return stripThumbnail(template);
@@ -31,11 +31,23 @@ export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'ins
         '。旧版粗剪 packId 已并入统一风格包，请用 search_templates(kind="style_kit") 检索，并传 styleKitId 给 apply_style_kit 或 storyboard_draft。',
     );
   if (
+    input.kind &&
     input.kind !== 'style_kit' &&
     (templates ? templates.resolveStyleKit(input.id) : findBuiltinStyleKit(input.id))
   )
     throw new Error(
-      message + '。请用 kind=style_kit 查看风格包，整片换肤用 apply_style_kit 的 styleKitId。',
+      message +
+        '。请用 kind=style_kit（或省略 kind）查看风格包，整片换肤用 apply_style_kit 的 styleKitId。',
     );
-  throw new Error(message + '。请从 search_templates 成对取 kind 和 id。');
+  if (input.kind && templates) {
+    const actual = templates.inspect({ id: input.id });
+    if (actual) {
+      const actualKind =
+        'visualTheme' in actual ? 'style_kit' : 'beats' in actual ? 'blueprint' : 'component';
+      throw new Error(
+        `${message}。该 ID 属于 kind="${actualKind}"，请传 kind="${actualKind}" 或省略 kind。`,
+      );
+    }
+  }
+  throw new Error(message + '。请从 search_templates 取有效 id。');
 }

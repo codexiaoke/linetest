@@ -304,7 +304,7 @@ for await (const line of createInterface({input:process.stdin})){
 
         // 正式 4 秒，单卡和方案都延长到 8 秒。在同一个十秒标尺上拖选第 5–7 秒。
         const checkPreviewRangeVoice = async (plan: string | undefined) => {
-          const result = await callDirector(host, 'propose_timeline_edit', {
+          const result = await callDirector(host, 'edit_timeline', {
             summary: '延长片尾',
             ...(plan && { plan }),
             commands: [

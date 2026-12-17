@@ -4,9 +4,9 @@ import { copyFileSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app, nativeImage } from 'electron';
 import {
+  VideoToolSchemas,
   ClipSchema,
   CONTAINER_TEMPLATE_IDS,
-  ExportBranches,
   type SceneTemplateId,
 } from '@linetest/contracts';
 import { containerLayout } from '@linetest/scene-runtime';
@@ -91,6 +91,83 @@ function template(
   });
 }
 
+function verifyStreams(path: string) {
+  const streams = JSON.parse(
+    execFileSync(
+      join(dirname(ffmpeg ?? ''), 'ffprobe'),
+      ['-v', 'error', '-show_streams', '-of', 'json', path],
+      { encoding: 'utf8' },
+    ),
+  ).streams;
+  assert.equal(streams.length, 1);
+  const [stream] = streams;
+  assert.equal(stream.codec_name, 'prores');
+  assert.equal(stream.profile, '4444');
+  assert.equal(stream.color_space, 'bt709');
+  assert.equal(stream.color_primaries, 'bt709');
+  assert.equal(stream.color_transfer, 'bt709');
+  assert.match(stream.pix_fmt, /^yuva444p/);
+  assert.equal(stream.avg_frame_rate, '24000/1001');
+  assert.equal(stream.width, preset.widthPx);
+  assert.equal(stream.height, preset.heightPx);
+  assert.equal(Number(stream.nb_frames), 29);
+}
+
+function verifyEdges(pixels: Buffer, normal: Buffer) {
+  const bg = normal.subarray(0, 3);
+  assert.deepEqual([...bg], [104, 67, 35]);
+  // 用直通颜色乘一次透明度，叠回已知原片。逐个比对所有半透明像素，含描边、阴影和字形边缘。
+  // ProRes 是有损 DCT，高对比边缘允许个别像素多 1 级量化误差。
+  let solid = 0,
+    edges = 0,
+    loose = 0,
+    worst = 0;
+  for (let at = 0; at < pixels.length; at += 4) {
+    const a = pixels.readUInt8(at + 3);
+    if (!a) continue;
+    assert(at < 960 * 4 * 120, '包装外出现主画或字幕');
+    if (a === 255) {
+      solid++;
+      continue;
+    }
+
+    edges++;
+    for (let channel = 0; channel < 3; channel++) {
+      const color = Math.round(
+        (a * pixels.readUInt8(at + channel) + (255 - a) * bg.readUInt8(channel)) / 255,
+      );
+      const d = Math.abs(color - normal.readUInt8(at + channel));
+      if (d > 2) loose++;
+      worst = Math.max(worst, d);
+    }
+  }
+  console.info({ bg, solid, edges, worst });
+  assert(solid > 0 && edges > 0 && worst <= 3 && loose <= edges / 1000);
+}
+
+async function exportOverlay(
+  fixture: ReturnType<typeof containerFixture>,
+  queue: JobQueue,
+  includeSubtitles = false,
+) {
+  const { editor, signal } = fixture;
+  const result = VideoToolSchemas.export_work.output.parse(
+    await videoTool({
+      editor,
+      queue,
+      frames: unavailableFrames,
+      name: 'export_work',
+      input: { kind: 'video', layer: 'overlay', preset, includeSubtitles },
+      request: signal,
+      services: {
+        exportWork: exportWorkToMp4,
+      },
+    }),
+  );
+  assert('overlay' in result && result.overlay && result.preflight.ok);
+  return { overlay: result.overlay, outputPath: result.outputPath };
+}
+
 async function run() {
   const image = nativeImage
     .createFromBitmap(Buffer.alloc(160 * 90 * 4, Buffer.from([104, 67, 35, 255])), {
@@ -101,22 +178,9 @@ async function run() {
   const directory = join(process.cwd(), 'work');
   const fixture = containerFixture(directory, [image]);
   const queue = new JobQueue();
-  const { editor, repo, signal } = fixture;
+  const { repo, signal } = fixture;
   async function render(includeSubtitles?: boolean, opaque = false) {
-    const result = ExportBranches.video.output.parse(
-      await videoTool({
-        editor,
-        queue,
-        frames: unavailableFrames,
-        name: 'export',
-        input: { kind: 'video', layer: 'overlay', preset, includeSubtitles },
-        request: signal,
-        services: {
-          exportWork: exportWorkToMp4,
-        },
-      }),
-    );
-    assert(result.overlay);
+    const result = await exportOverlay(fixture, queue, includeSubtitles);
     assert.equal(result.overlay.includeSubtitles, !!includeSubtitles);
     assert.equal(result.overlay.estimatedBytes, 9968750);
     if (opaque) assert.match(result.overlay.warnings.join(''), /principle_token_stream.*不透明/);
@@ -147,25 +211,7 @@ async function run() {
     assert(path.endsWith('样机-包装层.mov'));
     const sample = process.env.LINETEST_ALPHA_SAMPLE;
     if (sample) copyFileSync(path, join(sample, '海边-包装层.mov'));
-    const streams = JSON.parse(
-      execFileSync(
-        join(dirname(ffmpeg ?? ''), 'ffprobe'),
-        ['-v', 'error', '-show_streams', '-of', 'json', path],
-        { encoding: 'utf8' },
-      ),
-    ).streams;
-    assert.equal(streams.length, 1);
-    const [stream] = streams;
-    assert.equal(stream.codec_name, 'prores');
-    assert.equal(stream.profile, '4444');
-    assert.equal(stream.color_space, 'bt709');
-    assert.equal(stream.color_primaries, 'bt709');
-    assert.equal(stream.color_transfer, 'bt709');
-    assert.match(stream.pix_fmt, /^yuva444p/);
-    assert.equal(stream.avg_frame_rate, '24000/1001');
-    assert.equal(stream.width, preset.widthPx);
-    assert.equal(stream.height, preset.heightPx);
-    assert.equal(Number(stream.nb_frames), 29);
+    verifyStreams(path);
     const pixels = decode(path, 12);
     assert.equal(pixels.length, 960 * 540 * 4);
     assert.equal(pixels[3], 0);
@@ -175,35 +221,7 @@ async function run() {
       const { html } = await scenes.at(12, 'export', raster.callPage);
       return nativeImage.createFromBuffer(await raster.capture(html)).toBitmap();
     });
-    const bg = normal.subarray(0, 3);
-    assert.deepEqual([...bg], [104, 67, 35]);
-    // 用直通颜色乘一次透明度，叠回已知原片。逐个比对所有半透明像素，含描边、阴影和字形边缘。
-    // ProRes 是有损 DCT，高对比边缘允许个别像素多 1 级量化误差。
-    let solid = 0,
-      edges = 0,
-      loose = 0,
-      worst = 0;
-    for (let at = 0; at < pixels.length; at += 4) {
-      const a = pixels.readUInt8(at + 3);
-      if (!a) continue;
-      assert(at < 960 * 4 * 120, '包装外出现主画或字幕');
-      if (a === 255) {
-        solid++;
-        continue;
-      }
-
-      edges++;
-      for (let channel = 0; channel < 3; channel++) {
-        const color = Math.round(
-          (a * pixels.readUInt8(at + channel) + (255 - a) * bg.readUInt8(channel)) / 255,
-        );
-        const d = Math.abs(color - normal.readUInt8(at + channel));
-        if (d > 2) loose++;
-        worst = Math.max(worst, d);
-      }
-    }
-    console.info({ bg, solid, edges, worst });
-    assert(solid > 0 && edges > 0 && worst <= 3 && loose <= edges / 1000);
+    verifyEdges(pixels, normal);
     const repeated = await render(false);
     assert(repeated.endsWith('样机-包装层-2.mov'));
     assert(readFileSync(path).equals(readFileSync(repeated)));
@@ -221,8 +239,13 @@ async function run() {
     queue.close();
     fixture.close();
   }
+  await verifyContainerAlpha(image);
+}
+
+async function verifyContainerAlpha(image: Buffer) {
   for (const id of CONTAINER_TEMPLATE_IDS) {
-    const slots = containerLayout(id, {})['16:9'];
+    const layout = containerLayout(id, {});
+    const slots = layout['16:9'];
     const split = containerFixture(
       join(process.cwd(), id),
       [image, nativeImage.createFromBuffer(image).resize({ width: 80 }).toPNG()].slice(
@@ -232,24 +255,13 @@ async function run() {
     );
     const jobs = new JobQueue();
     try {
+      split.positionMedia(layout);
       const { card } = await split.propose(id);
       split.editor.review(card.cardId, 'accept');
       // 分屏与画中画的第二个槽在叠加轨，原图离线也不应阻断预检。
       for (const { clipId } of split.media)
         unlinkSync(join(split.repo.directory, 'assets', clipId + '.png'));
-      const result = ExportBranches.video.output.parse(
-        await videoTool({
-          editor: split.editor,
-          queue: jobs,
-          frames: unavailableFrames,
-          name: 'export',
-          input: { kind: 'video', layer: 'overlay', preset },
-          request: signal,
-          services: {
-            exportWork: exportWorkToMp4,
-          },
-        }),
-      );
+      const result = await exportOverlay(split, jobs);
       const frame = decode(join(split.repo.directory, result.outputPath), 1);
       assert.equal(frame[3], id === 'overlay_picture_in_picture' ? 0 : 255);
       assert(frame.some((v, i) => i % 4 === 3 && v === 255));

@@ -28,15 +28,15 @@ const inspector = new OffscreenFrameInspector();
 
 async function add(host: WorkbenchHostController, code: string, clipId?: string) {
   const takeId = clipId ? 'take' + currentWork(host).tracks[0]?.clips[0]?.takes.length : 'first';
-  const { card, diagnostics } = VideoToolSchemas.propose_custom_scene.output.parse(
-    await callDirector(host, 'propose_custom_scene', {
+  const { card, diagnostics } = VideoToolSchemas.write_scene.output.parse(
+    await callDirector(host, 'write_scene', {
       runtime: 'html',
       code,
       summary: '演示保存',
       fileName: takeId + '.ts',
       label: takeId,
       takeId,
-      ...(clipId ? { clipId } : { durationTicks: 180000 }),
+      ...(clipId ? { clipId } : { durationSec: 3 }),
       clickSound: false,
     }),
   );
@@ -172,11 +172,10 @@ async function checkSubtitlePreview(host: WorkbenchHostController) {
   assert(response && typeof response !== 'string');
   assert(response.layout.textBoxes?.some((line) => line.selector === 'div.footer-note'));
   assert(!JSON.stringify(response.layout).includes('文档里的'));
-  const preview = VideoToolSchemas.preview.output.parse(
-    await callDirector(host, 'preview', {
-      mode: 'frames',
+  const preview = VideoToolSchemas.preview_canvas.output.parse(
+    await callDirector(host, 'preview_canvas', {
       aspectRatio: '16:9',
-      frameIndices: [29, 30],
+      atSec: [29 / 30, 1],
     }),
   );
   assert('frames' in preview);

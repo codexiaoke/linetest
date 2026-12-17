@@ -39,20 +39,22 @@ async function run() {
       editor,
       queue,
       frames: inspector,
-      name: 'propose_timeline_edit',
+      name: 'edit_timeline',
       input: {
         summary: '修改售价',
-        commands: [{ type: 'set_variable', variable: { id: 'price', label: '售价', value } }],
+        ops: [{ op: 'set_style', variables: [{ id: 'price', label: '售价', value }] }],
       },
       request: signal,
     });
-    return VideoToolSchemas.propose_timeline_edit.output.parse(result).card;
+    const edit = VideoToolSchemas.edit_timeline.output.parse(result);
+    assert('card' in edit);
+    return edit.card;
   };
   try {
     editor.review((await setPrice(99)).cardId, 'accept');
     const spec = await fixture.propose('overlay_spec_card', {
-      clipTitle: '参数卡',
-      durationTicks: 20000,
+      title: '参数卡',
+      durationSec: 1 / 3,
       props: {
         title: '产品参数',
         rows: [
@@ -64,9 +66,9 @@ async function run() {
     editor.review(spec.card.cardId, 'accept');
     for (const fixed of [false, true]) {
       const tag = await fixture.propose('overlay_price_tag', {
-        clipTitle: fixed ? '不变价签' : '价签',
-        startTick: fixed ? 40000 : 20000,
-        durationTicks: 20000,
+        title: fixed ? '不变价签' : '价签',
+        atSec: fixed ? 2 / 3 : 1 / 3,
+        durationSec: 1 / 3,
         props: { price: fixed ? 99 : ref },
       });
       editor.review(tag.card.cardId, 'accept');

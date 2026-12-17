@@ -48,13 +48,12 @@ async function run() {
       await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
       await wait(`document.querySelector('[role="textbox"][aria-label="智能体指令"]')`);
       if (process.env.LINETEST_CARD_CASE === 'scene') {
-        const result = await callDirector(host, 'propose_scene', {
-          kind: 'template',
+        const result = await callDirector(host, 'write_scene', {
           templateId: 'overlay_vlog_title',
           summary: '加片名',
-          trackId: 'overlay',
-          startTick: 0,
-          durationTicks: 180000,
+          track: 'overlay',
+          atSec: 0,
+          durationSec: 3,
           props: { title: '海边旅行' },
         });
         assert('card' in result && result.card);

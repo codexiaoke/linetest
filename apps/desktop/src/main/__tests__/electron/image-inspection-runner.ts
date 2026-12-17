@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, nativeImage } from 'electron';
-import { PreviewBranches, VideoToolSchemas } from '@linetest/contracts';
+import { VideoToolSchemas } from '@linetest/contracts';
 import { ingestAsset } from '../../domains/media/ingest/asset-ingest.js';
 import { JobQueue } from '../../infra/job-queue.js';
 import { OffscreenFrameInspector } from '../../domains/export/offscreen-renderer.js';
@@ -52,42 +52,39 @@ async function run() {
       type: 'import_asset',
     });
     editor.command(commands);
-    const { image, imageSize } = VideoToolSchemas.inspect_asset.output.parse(
-      await call('inspect_asset', { assetId: asset.id, frameAtSec: [28] }),
+    const inspected = VideoToolSchemas.inspect_media.output.parse(
+      await call('inspect_media', { assetId: asset.id, framesAtSec: [28] }),
     );
-    assert(image);
+    assert('image' in inspected && inspected.image);
+    const { image, imageSize } = inspected;
     assert.deepEqual(imageSize, { width: 2400, height: 1200 });
     assert.deepEqual(checkPixels(image.data, true), { width: 2000, height: 1000 });
     const small = await inspector.inspectImage(screenshot(48, 96), signal);
     assert.deepEqual(checkPixels(small.data, true), { width: 48, height: 96 });
-    const range = { startTick: 0, endTick: 60_000 };
-    const payload = { kind: 'media', assetId: asset.id, sourceRange: range };
-    const clip = {
-      id: 'pic',
-      title: '截图',
-      range,
-      activeTakeId: 'a',
-      takes: [{ id: 'a', label: '截图', payload }],
-    };
-    const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await call('propose_timeline_edit', {
+    const edit = VideoToolSchemas.edit_timeline.output.parse(
+      await call('edit_timeline', {
         summary: '检查截图',
-        commands: [{ type: 'add_clip', trackId: 'main', clip }],
+        ops: [{ op: 'place_media', assetId: asset.id, title: '截图', durationSec: 1, zoom: false }],
       }),
     );
+    assert('card' in edit);
+    const { card } = edit;
     async function checkFrame(cardId: string) {
-      const { frames } = PreviewBranches.frames.output.parse(
-        await call('preview', { mode: 'frames', frameIndices: [28], aspectRatio: '16:9', cardId }),
+      const preview = VideoToolSchemas.preview_canvas.output.parse(
+        await call('preview_canvas', { atSec: [28 / 30], aspectRatio: '16:9', cardId }),
       );
+      assert('frames' in preview && preview.mode === 'frames');
+      const { frames } = preview;
+      assert.equal(frames[0]?.frameIndex, 28);
       assert(frames[0]?.image);
       checkPixels(frames[0].image.data, false);
     }
     await checkFrame(card.cardId);
     editor.review(card.cardId, 'accept');
-    const board = PreviewBranches.storyboard.output.parse(
-      await call('preview', { mode: 'storyboard', sampleCount: 2 }),
+    const board = VideoToolSchemas.preview_canvas.output.parse(
+      await call('preview_canvas', { sampleCount: 2 }),
     );
-    assert(board.contactSheet);
+    assert('frames' in board && board.mode === 'storyboard' && board.contactSheet);
     checkPixels(board.contactSheet.data, false, 0.25, 0.63);
     assert(
       board.frames.every((frame) =>
@@ -95,12 +92,12 @@ async function run() {
       ),
     );
     editor.history('undo');
-    const scene = VideoToolSchemas.propose_custom_scene.output.parse(
-      await call('propose_custom_scene', {
+    const scene = VideoToolSchemas.write_scene.output.parse(
+      await call('write_scene', {
         summary: '用截图绘制画面',
         label: '截图',
-        clipTitle: '示例',
-        durationTicks: 60_000,
+        title: '示例',
+        durationSec: 1,
         takeId: 'draw',
         fileName: 'draw.ts',
         runtime: 'canvas2d',

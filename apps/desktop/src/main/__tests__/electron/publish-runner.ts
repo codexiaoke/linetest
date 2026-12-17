@@ -7,8 +7,6 @@ import {
   AssetUnderstandingSchema,
   ClipSchema,
   DEFAULT_SPEECH_RECOGNITION_SUMMARY,
-  ExportBranches,
-  PreviewBranches,
   VideoToolSchemas,
 } from '@linetest/contracts';
 import { AssetAnalysisService } from '../../domains/media/analysis/asset-analysis-service.js';
@@ -168,12 +166,12 @@ async function run() {
     const understanding = prepareMedia(editor, directory);
     analysis.understanding = (id) => (id === 'video' ? understanding : undefined);
     const before = repo.work;
-    const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
+    const edit = VideoToolSchemas.edit_timeline.output.parse(
       await videoTool({
         editor,
         queue,
         frames: unavailableFrames,
-        name: 'propose_timeline_edit',
+        name: 'edit_timeline',
         input: {
           summary: '剪辑',
           commands: [
@@ -193,18 +191,19 @@ async function run() {
         request: signal,
       }),
     );
-    const preview = PreviewBranches.video.output.parse(
+    assert('card' in edit);
+    const { card } = edit;
+    const preview = VideoToolSchemas.preview_canvas.output.parse(
       await videoTool({
         editor,
         queue,
         frames: unavailableFrames,
-        name: 'preview',
+        name: 'preview_canvas',
         input: {
-          mode: 'video',
+          video: true,
           cardId: card.cardId,
           cutId: 'highlights',
-          startSec: 0.5,
-          endSec: 1,
+          rangeSec: [0.5, 1],
           fps: 30,
           maxEdge: 320,
           includeAudio: true,
@@ -216,6 +215,7 @@ async function run() {
         },
       }),
     );
+    assert('hasAudio' in preview && preview.hasAudio);
     checkFrames(join(directory, preview.previewPath), 6, 9);
     assert.deepEqual(repo.work, before);
     editor.review(card.cardId, 'accept');
@@ -225,7 +225,7 @@ async function run() {
         editor,
         queue,
         frames: unavailableFrames,
-        name: 'export',
+        name: 'export_work',
         input,
         request: signal,
         services: {
@@ -241,21 +241,22 @@ async function run() {
       });
     const files = () => readdirSync(join(directory, 'exports'));
     const prior = files();
-    const suggestions = ExportBranches.cover.output.parse(await deliver({ kind: 'cover' }));
+    const suggestions = VideoToolSchemas.export_work.output.parse(await deliver({ kind: 'cover' }));
     assert('candidates' in suggestions);
     assert.equal(suggestions.candidates.length, 3);
     assert.deepEqual(suggestions.candidates[0], {
-      atTick: 90000,
+      atSec: 1.5,
       reason: '画质良好、有人脸、有标题留白',
     });
     assert.deepEqual(files(), prior);
     const request = {
       kind: 'cover',
-      atTick: 90000,
+      atSec: 1.5,
+      aspectRatios: ['16:9', '9:16'],
       title: '追一场海上落日',
       subtitle: '沿着海岸线，等天色慢下来',
     };
-    const covers = ExportBranches.cover.output.parse(await deliver(request));
+    const covers = VideoToolSchemas.export_work.output.parse(await deliver(request));
     assert('outputPaths' in covers);
     assert.deepEqual(covers.outputPaths, [
       'exports/海上落日-封面-16x9.png',
@@ -278,8 +279,8 @@ async function run() {
     assert.deepEqual(await deliver({ ...request, aspectRatios: ['16:9'] }), {
       outputPaths: ['exports/海上落日-封面-16x9-2.png'],
     });
-    const video = async (cutId: string, web: boolean, outputPath?: string) =>
-      ExportBranches.video.output.parse(
+    const video = async (cutId: string, web: boolean, outputPath?: string) => {
+      const result = VideoToolSchemas.export_work.output.parse(
         await deliver(
           {
             kind: 'video',
@@ -295,7 +296,10 @@ async function run() {
           },
           web,
         ),
-      ).outputPath;
+      );
+      assert('preflight' in result);
+      return result.outputPath;
+    };
     for (const web of [false, true]) {
       const file = await video('highlights', web, web ? 'web.mp4' : 'ffmpeg.mp4');
       measure(join(directory, file));

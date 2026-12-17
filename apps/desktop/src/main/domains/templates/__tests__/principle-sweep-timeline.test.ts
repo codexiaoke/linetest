@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { computeSubtitleOccupiedBounds } from '@linetest/scene-runtime';
 import {
-  SceneBranches,
+  VideoToolSchemas,
   type PrincipleParamSweepProps,
   type PrincipleTimelineBarsProps,
 } from '@linetest/contracts';
@@ -367,7 +367,7 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
     expect(narrowCheck.lanes[1]?.segments[1]?.labelMode).toBe('inside');
   });
 
-  it('propose_scene(template) 工具对 P3 两个模板返回字段级中文报错并在合法参数下产出待审修改卡', async () => {
+  it('write_scene 工具对 P3 两个模板返回字段级中文报错并在合法参数下产出待审修改卡', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lt-principle-p3-'));
     const work = coreDomain.create('P3 原理模板工具测试', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -382,8 +382,8 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
         editor,
         queue,
         frames: inspector,
-        name: 'propose_scene',
-        input: { kind: 'template', ...input },
+        name: 'write_scene',
+        input,
         request: new AbortController().signal,
       });
 
@@ -392,7 +392,7 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
         call({
           summary: '非法曲线参数',
           templateId: 'principle_param_sweep',
-          startTick: 0,
+          atSec: 0,
           props: { title: '只有标题' },
         }),
       ).rejects.toThrow(/原理模板 principle_param_sweep 参数校验失败.*xAxis.*series/);
@@ -401,34 +401,34 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
         call({
           summary: '非法时间线参数',
           templateId: 'principle_timeline_bars',
-          startTick: 0,
+          atSec: 0,
           props: { title: '只有标题' },
         }),
       ).rejects.toThrow(/原理模板 principle_timeline_bars 参数校验失败.*lanes/);
 
       expect(inspector.smokeRenderSurface).not.toHaveBeenCalled();
 
-      const okSweep = SceneBranches.template.output.parse(
+      const okSweep = VideoToolSchemas.write_scene.output.parse(
         await call({
           summary: '插入参数扫描曲线',
           templateId: 'principle_param_sweep',
-          startTick: 0,
+          atSec: 0,
           props: PRINCIPLE_PARAM_SWEEP_DEFAULTS,
         }),
       );
       expect(okSweep.card.status).toBe('pending');
-      expect(okSweep.stagingPath).toMatch(/^scenes\/\.staging\/principle_param_sweep-/);
+      expect(okSweep.stagingPath).toMatch(/^scenes\/\.staging\/scene-[a-f0-9]{8}\.ts$/);
 
-      const okTimeline = SceneBranches.template.output.parse(
+      const okTimeline = VideoToolSchemas.write_scene.output.parse(
         await call({
           summary: '插入时间线对比',
           templateId: 'principle_timeline_bars',
-          startTick: 360_000,
+          atSec: 6,
           props: PRINCIPLE_TIMELINE_BARS_DEFAULTS,
         }),
       );
       expect(okTimeline.card.status).toBe('pending');
-      expect(okTimeline.stagingPath).toMatch(/^scenes\/\.staging\/principle_timeline_bars-/);
+      expect(okTimeline.stagingPath).toMatch(/^scenes\/\.staging\/scene-[a-f0-9]{8}\.ts$/);
       expect(inspector.smokeRenderSurface).toHaveBeenCalledTimes(2);
 
       expect(buildSceneTemplate('principle_param_sweep').meta.category).toBe('principle');

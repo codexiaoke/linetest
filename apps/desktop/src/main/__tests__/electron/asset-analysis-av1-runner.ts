@@ -153,7 +153,7 @@ async function run() {
     const proxy = readReadyVideoProxy(directory, asset);
     assert(proxy, JSON.stringify(host.getSnapshot().videoProxies));
     checkFrames(proxy.proxyPath);
-    await acceptEdit(host, 'propose_timeline_edit', {
+    await acceptEdit(host, 'edit_timeline', {
       summary: '加入合成 AV1 片段',
       commands: [
         {

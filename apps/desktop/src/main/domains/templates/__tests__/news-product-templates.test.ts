@@ -137,12 +137,11 @@ it.each(NEWS_PRODUCT_OVERLAY_IDS)(
           : [...overrides, {}];
       for (const fields of cases) {
         const props = { ...limits[id], ...fields, accentColor: '#ff0' };
-        await acceptEdit(host, 'propose_scene', {
-          kind: 'template',
+        await acceptEdit(host, 'write_scene', {
           templateId: id,
           props,
-          startTick: 0,
-          trackId: 'overlay',
+          atSec: 0,
+          track: 'overlay',
           summary: '包装',
         });
         const work = currentWork(host);

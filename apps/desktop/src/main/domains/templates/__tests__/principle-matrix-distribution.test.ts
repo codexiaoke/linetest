@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  SceneBranches,
+  VideoToolSchemas,
   type PrincipleDistributionCompareProps,
   type PrincipleMatrixGridProps,
 } from '@linetest/contracts';
@@ -241,7 +241,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
     expect(d5.texts.some((s) => s.includes('归一化总和 = 100%'))).toBe(true);
   });
 
-  it('propose_scene(template) 工具对两个新模板严格校验并在合法时产出待审修改卡', async () => {
+  it('write_scene 工具对两个新模板严格校验并在合法时产出待审修改卡', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lt-principle-p2-tool-'));
     const work = coreDomain.create('P2 原理模板工具测试', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -256,8 +256,8 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
         editor,
         queue,
         frames: inspector,
-        name: 'propose_scene',
-        input: { kind: 'template', ...input },
+        name: 'write_scene',
+        input,
         request: new AbortController().signal,
       });
 
@@ -266,7 +266,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
         call({
           summary: '矩阵维度错误',
           templateId: 'principle_matrix_grid',
-          startTick: 0,
+          atSec: 0,
           props: {
             title: '维度错误',
             rows: ['R0', 'R1'],
@@ -280,7 +280,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
         call({
           summary: '分布概率和越界',
           templateId: 'principle_distribution_compare',
-          startTick: 0,
+          atSec: 0,
           props: {
             title: '概率和越界',
             categories: ['A', 'B'],
@@ -291,11 +291,11 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
 
       expect(inspector.smokeRenderSurface).not.toHaveBeenCalled();
 
-      const okMatrix = SceneBranches.template.output.parse(
+      const okMatrix = VideoToolSchemas.write_scene.output.parse(
         await call({
           summary: '插入矩阵掩码模板',
           templateId: 'principle_matrix_grid',
-          startTick: 0,
+          atSec: 0,
           props: {
             title: '注意力因果掩码',
             rows: ['T1', 'T2', 'T3'],
@@ -306,13 +306,13 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
         }),
       );
       expect(okMatrix.card.status).toBe('pending');
-      expect(okMatrix.stagingPath).toMatch(/^scenes\/\.staging\/principle_matrix_grid-/);
+      expect(okMatrix.stagingPath).toMatch(/^scenes\/\.staging\/scene-[a-f0-9]{8}\.ts$/);
 
-      const okDist = SceneBranches.template.output.parse(
+      const okDist = VideoToolSchemas.write_scene.output.parse(
         await call({
           summary: '插入分布对比模板',
           templateId: 'principle_distribution_compare',
-          startTick: 360000,
+          atSec: 6,
           props: {
             title: '目标与草稿分布',
             categories: ['晴', '阴'],
@@ -326,7 +326,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
         }),
       );
       expect(okDist.card.status).toBe('pending');
-      expect(okDist.stagingPath).toMatch(/^scenes\/\.staging\/principle_distribution_compare-/);
+      expect(okDist.stagingPath).toMatch(/^scenes\/\.staging\/scene-[a-f0-9]{8}\.ts$/);
       expect(inspector.smokeRenderSurface).toHaveBeenCalledTimes(2);
 
       expect(buildSceneTemplate('principle_matrix_grid').meta.category).toBe('principle');

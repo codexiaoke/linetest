@@ -43,15 +43,15 @@ export function renderFrame({ui,timeSec,localFrame}){
  }
 }`;
 async function propose(host: WorkbenchHostController, source: string) {
-  return VideoToolSchemas.propose_custom_scene.output.parse(
-    await callDirector(host, 'propose_custom_scene', {
+  return VideoToolSchemas.write_scene.output.parse(
+    await callDirector(host, 'write_scene', {
       runtime: 'html',
       code: source,
       summary: '演示发布',
       fileName: 'publish.ts',
       label: '发布',
       takeId: 'first',
-      durationTicks: 600000,
+      durationSec: 10,
       clickSound: false,
     }),
   );
@@ -59,11 +59,10 @@ async function propose(host: WorkbenchHostController, source: string) {
 async function checkDiagnostics(host: WorkbenchHostController) {
   const { card, diagnostics } = await propose(host, issuesCode);
   assert.equal(card.status, 'pending');
-  const result = VideoToolSchemas.preview.output.parse(
-    await callDirector(host, 'preview', {
-      mode: 'frames',
+  const result = VideoToolSchemas.preview_canvas.output.parse(
+    await callDirector(host, 'preview_canvas', {
       aspectRatio: '16:9',
-      frameIndices: [0],
+      atSec: [0],
       cardId: card.cardId,
     }),
   );

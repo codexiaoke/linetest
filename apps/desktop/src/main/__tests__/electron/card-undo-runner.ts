@@ -28,7 +28,7 @@ async function run() {
     );
     const stop = host.subscribe((snapshot) => win.webContents.send('workbench:changed', snapshot));
     const edit = (summary: string, command: unknown) =>
-      acceptEdit(host, 'propose_timeline_edit', { summary, commands: [command] });
+      acceptEdit(host, 'edit_timeline', { summary, commands: [command] });
     const render = async (name: string) => {
       const work = currentWork(host);
       const output = join(directory, 'exports', name + '.mp4');

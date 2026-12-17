@@ -111,6 +111,7 @@ async function run() {
     );
     const { editor, repo, signal } = fixture;
     try {
+      if (layout) fixture.positionMedia(layout);
       const { card } = await fixture.propose(id, layout ? { props } : {});
       const preview = editor.previewCard(card.cardId);
       editor.review(card.cardId, 'accept');

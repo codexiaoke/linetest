@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WorkDocumentSchema } from '@linetest/contracts';
+import { VideoToolSchemas, WorkDocumentSchema } from '@linetest/contracts';
 import { ingestAsset } from '../../media/ingest/asset-ingest.js';
 import { JobQueue } from '../../../infra/job-queue.js';
 import { prepareOffscreenFrames } from '../../export/offscreen-renderer.js';
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe('Canvas 2D / Three.js 可编程表面全链路（提案、3D 资产入库与离屏导出）', () => {
-  it('propose_custom_scene 支持 runtime="three"、调用冒烟校验、转正落盘，并在离屏导出时加载 3D 模型与光栅化表面', async () => {
+  it('write_scene 支持 runtime="three"、调用冒烟校验、转正落盘，并在离屏导出时加载 3D 模型与光栅化表面', async () => {
     const dir = tempDir();
     const work = coreDomain.create('Three.js 测试作品', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -48,7 +48,7 @@ describe('Canvas 2D / Three.js 可编程表面全链路（提案、3D 资产入�
     expect(modelAsset?.location).toEqual({ kind: 'archived', path: 'assets/chip.glb' });
     if (!modelAsset) throw new Error('expected model asset');
 
-    // 2. propose_custom_scene 提交 Three.js 场景，触发冒烟校验并在接受后转正保留 runtime="three"。
+    // 2. write_scene 提交 Three.js 场景，触发冒烟校验并在接受后转正保留 runtime="three"。
     const smokeSpy = vi.fn(async () => {});
     const framesPort: FrameInspectorPort = {
       async inspect() {
@@ -57,21 +57,22 @@ describe('Canvas 2D / Three.js 可编程表面全链路（提案、3D 资产入�
       smokeRenderSurface: smokeSpy,
     };
 
-    const res = (await videoTool({
-      editor,
-      queue,
-      frames: framesPort,
-      name: 'propose_custom_scene',
-      input: {
-        summary: '添加 3D 芯片展示镜头',
-        clipTitle: '3D 芯片镜头',
-        durationTicks: 120_000,
-        takeId: 'three-take-1',
-        label: '3D 镜头 v1',
-        fileName: 'chip-stage.ts',
-        runtime: 'three',
-        code: `
-          export async function setup(env: any) {
+    const res = VideoToolSchemas.write_scene.output.parse(
+      await videoTool({
+        editor,
+        queue,
+        frames: framesPort,
+        name: 'write_scene',
+        input: {
+          summary: '添加 3D 芯片展示镜头',
+          title: '3D 芯片镜头',
+          durationSec: 2,
+          takeId: 'three-take-1',
+          label: '3D 镜头 v1',
+          fileName: 'chip-stage.ts',
+          runtime: 'three',
+          code: `
+          export async function setup(env) {
             const { THREE, scene, assets, props } = env;
             const geo = new THREE.BoxGeometry(1, 1, 1);
             const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });
@@ -79,15 +80,16 @@ describe('Canvas 2D / Three.js 可编程表面全链路（提案、3D 资产入�
             scene.add(cube);
             return { cube, assetId: props.modelId, hasLoader: typeof assets.loadGltf === 'function' };
           }
-          export function renderFrame(ctx: any, state: any) {
+          export function renderFrame(ctx, state) {
             state.cube.rotation.y = ctx.progress * Math.PI * 2;
             ctx.render();
           }
         `,
-        props: { modelId: modelAsset.id },
-      },
-      request: controller.signal,
-    })) as unknown as { stagingPath: string; card: { cardId: string; status: string } };
+          props: { modelId: modelAsset.id },
+        },
+        request: controller.signal,
+      }),
+    );
 
     expect(smokeSpy).toHaveBeenCalledTimes(1);
     expect(res.stagingPath).toBe('scenes/.staging/chip-stage.ts');

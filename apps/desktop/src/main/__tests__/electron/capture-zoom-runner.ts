@@ -51,37 +51,25 @@ async function run() {
       editor,
       queue,
       frames: unavailableFrames,
-      name: 'propose_timeline_edit',
+      name: 'edit_timeline',
       input: {
         summary: '录屏演示',
-        commands: [
+        ops: [
           {
-            type: 'add_clip',
-            trackId: 'main',
-            clip: {
-              id: 'demo',
-              title: '点击',
-              activeTakeId: 'recording',
-              range: { startTick: 0, endTick: 120000 },
-              takes: [
-                {
-                  id: 'recording',
-                  label: '录屏',
-                  payload: {
-                    kind: 'media',
-                    assetId: asset.id,
-                    sourceAudio: { mode: 'off' },
-                    sourceRange: { startTick: 60000, endTick: 180000 },
-                  },
-                },
-              ],
-            },
+            op: 'place_media',
+            assetId: asset.id,
+            title: '点击',
+            inSec: 1,
+            outSec: 3,
+            keepAudio: false,
           },
         ],
       },
       request: signal,
     });
-    const { card, autoZoomClicks } = VideoToolSchemas.propose_timeline_edit.output.parse(result);
+    const edit = VideoToolSchemas.edit_timeline.output.parse(result);
+    assert('card' in edit);
+    const { card, autoZoomClicks } = edit;
     assert.equal(autoZoomClicks, 1);
     assert.equal(repo.work.tracks[0]?.clips.length, 0);
     editor.review(card.cardId, 'accept');

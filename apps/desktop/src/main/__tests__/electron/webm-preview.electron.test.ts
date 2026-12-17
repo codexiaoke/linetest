@@ -6,7 +6,7 @@ import { testFfmpeg } from '../fixtures/asset-analysis-fixtures.js';
 const electron = process.env.LINETEST_TEST_DESKTOP_ELECTRON;
 
 it.skipIf(!electron || !testFfmpeg)(
-  'VP9 和 Opus 的 WebM 原片、代理和口播精剪卡可以抽帧',
+  'VP9 和 Opus 的 WebM 原片、代理和双片段精剪卡可以抽帧',
   async () => {
     if (!electron || !testFfmpeg) return;
     const { stdout } = await runElectronTest(

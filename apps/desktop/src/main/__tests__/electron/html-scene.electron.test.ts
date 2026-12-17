@@ -128,7 +128,8 @@ it.skipIf(!electron)(
             return [rect.width,pointer.left,pointer.top,getComputedStyle(target).willChange,!!document.querySelector('[data-lt-ripple]')];
           })+')('+JSON.stringify(html)+')');
           equal(result[0],128*zoom);
-          equal(result[3],'auto');
+          // 画布应保留作者指定的合成提示，乱序重绘仍需像素一致。
+          equal(result[3],'transform');
           if(zoom===3) {
             equal(result[1],320);
             equal(result[2],180);

@@ -18,11 +18,13 @@ import type { WorkbenchHostController } from '../../workbench/workbench-controll
 
 const plan = '海岸来信';
 async function propose(host: WorkbenchHostController) {
-  const first = VideoToolSchemas.propose_timeline_edit.output.parse(
-    await callDirector(host, 'propose_timeline_edit', {
+  const start = VideoToolSchemas.edit_timeline.output.parse(
+    await callDirector(host, 'edit_timeline', {
       plan,
       summary: '以日落画面开场',
+      // 由首卡创建专用包装轨，后续外框卡引用它，保留拒绝首卡时的级联撤回。
       commands: [
+        { type: 'add_track', track: { id: 'phone', kind: 'overlay', title: '手机包装' } },
         {
           type: 'add_clip',
           trackId: 'main',
@@ -36,25 +38,29 @@ async function propose(host: WorkbenchHostController) {
         },
       ],
     }),
-  ).card;
-  const second = VideoToolSchemas.propose_scene.output.parse(
-    await callDirector(host, 'propose_scene', {
+  );
+  assert('card' in start);
+  const first = start.card;
+  const second = VideoToolSchemas.write_scene.output.parse(
+    await callDirector(host, 'write_scene', {
       plan,
       summary: '把日落画面放进手机屏幕',
-      kind: 'template',
       templateId: 'overlay_phone_mockup',
-      media: [{ clipId: 'sunset' }],
+      track: 'phone',
+      atSec: 0,
+      durationSec: 1,
     }),
   ).card;
   assert.deepEqual(second?.plan?.dependsOn, [first.cardId]);
-  const third = VideoToolSchemas.propose_auto_edit.output.parse(
-    await callDirector(host, 'propose_auto_edit', {
+  const music = VideoToolSchemas.edit_timeline.output.parse(
+    await callDirector(host, 'edit_timeline', {
       plan,
       summary: '铺上轻快的海边配乐',
-      kind: 'audio_package',
-      bgm: { presetId: 'coastal_breeze' },
+      ops: [{ op: 'set_audio', bgm: { presetId: 'coastal_breeze' } }],
     }),
-  ).card;
+  );
+  assert('card' in music);
+  const third = music.card;
   assert.deepEqual(third.plan?.dependsOn, []);
   assert(second && first.plan);
   return { first, second, third, planId: first.plan.id };
@@ -167,10 +173,9 @@ async function run() {
         await host.dispatch({ type: 'set_ui_theme', uiTheme: 'dark' });
         const { first, second, third, planId } = await propose(host);
         const sample = async (selector: object) => {
-          const result = VideoToolSchemas.preview.output.parse(
-            await callDirector(host, 'preview', {
-              mode: 'frames',
-              frameIndices: [15],
+          const result = VideoToolSchemas.preview_canvas.output.parse(
+            await callDirector(host, 'preview_canvas', {
+              atSec: [0.5],
               aspectRatio: '16:9',
               ...selector,
             }),
@@ -184,15 +189,14 @@ async function run() {
         const composed = await sample({ cardId: second.cardId });
         assert.notEqual(composed, single);
         assert.equal(await sample({ planId }), composed);
-        const storyboard = await callDirector(host, 'preview', {
-          mode: 'storyboard',
+        const storyboard = await callDirector(host, 'preview_canvas', {
           planId,
           clipId: 'sunset',
           sampleCount: 2,
         });
         assert('frames' in storyboard && storyboard.frames.length === 2);
-        const movie = await callDirector(host, 'preview', {
-          mode: 'video',
+        const movie = await callDirector(host, 'preview_canvas', {
+          video: true,
           planId,
           clipId: 'sunset',
         });

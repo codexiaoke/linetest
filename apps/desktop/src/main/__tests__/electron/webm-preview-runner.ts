@@ -4,7 +4,7 @@ import { symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { app, BrowserWindow, nativeImage } from 'electron';
-import { AutoEditBranches, PreviewBranches, VideoToolSchemas } from '@linetest/contracts';
+import { VideoToolSchemas } from '@linetest/contracts';
 import { readReadyVideoProxy } from '../../domains/media/ingest/proxy-manager.js';
 import { OffscreenFrameInspector } from '../../domains/export/offscreen-renderer.js';
 import {
@@ -93,6 +93,68 @@ function webm(ffmpeg: string, chunks: Buffer[], variable: boolean, offset: numbe
   return base + '.webm';
 }
 
+async function verifyEdit(host: Parameters<typeof callDirector>[0], assetId: string) {
+  const original = VideoToolSchemas.inspect_media.output.parse(
+    await callDirector(host, 'inspect_media', { assetId, framesAtSec: [0, 0.75, 1.5, 1.95] }),
+  );
+  assert('sourceFrames' in original);
+  assert.equal(original.sourceFrames?.length, 4);
+  // 取黑场和白场各一段，跨越原片切点并跳过中间空隙。
+  const proposal = VideoToolSchemas.edit_timeline.output.parse(
+    await callDirector(host, 'edit_timeline', {
+      summary: '精剪',
+      ops: [
+        { op: 'place_media', assetId, inSec: 0.1, outSec: 0.6, keepAudio: true },
+        { op: 'place_media', assetId, inSec: 1.3, outSec: 1.8, keepAudio: true },
+      ],
+    }),
+  );
+  assert('card' in proposal);
+  assert.equal(proposal.createdClipIds?.length, 2);
+  const cardId = proposal.card.cardId;
+  const preview = async (frameIndices: number[]) => {
+    const result = VideoToolSchemas.preview_canvas.output.parse(
+      await callDirector(host, 'preview_canvas', {
+        atSec: frameIndices.map((f) => f / 30),
+        aspectRatio: '16:9',
+        cardId,
+      }),
+    );
+    assert('frames' in result && result.mode === 'frames');
+    assert.deepEqual(
+      result.frames.map((f) => f.frameIndex),
+      frameIndices,
+    );
+    return result;
+  };
+  const last = 30 - 1; // 两个半秒片段共 30 帧。
+  const sheet = await preview([last, 0, 5, last - 5]);
+  const errors = sheet.frames.flatMap((f) =>
+    f.issues.filter((i) => i.kind === 'media_decode_failed'),
+  );
+  assert.deepEqual(errors, []);
+  assert(sheet.contactSheet);
+  for (const frame of [0, last]) {
+    const shot = (await preview([frame])).frames[0];
+    assert(shot?.image);
+    const sample = nativeImage
+      .createFromBuffer(Buffer.from(shot.image.data, 'base64'))
+      .resize({ width: 1, height: 1 })
+      .toBitmap()
+      .readUInt8();
+    assert(frame === 0 ? sample < 50 : sample > 200, String(sample));
+  }
+  await host.dispatch(acceptCardRequest(host, cardId));
+  const clip = currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0];
+  assert(clip);
+  const inspected = VideoToolSchemas.inspect_work.output.parse(
+    await callDirector(host, 'inspect_work', { clipId: clip.id }),
+  );
+  assert.equal(inspected.clips?.[0]?.clip.id, clip.id);
+  assert.equal(inspected.clips?.[0]?.clip.originalAudio, 'on');
+  return errors;
+}
+
 async function run() {
   const { LINETEST_FFMPEG_PATH: ffmpeg, LT_TEST_RESOURCES: resources } = process.env;
   assert(ffmpeg && resources);
@@ -108,35 +170,6 @@ async function run() {
     const file = webm(ffmpeg, chunks, variable, offset, audio);
     await withMediaWork(
       async (host, directory) => {
-        // 固定识别结果以命中真实口播精剪流程，识别不连接服务。
-        host['speechRecognition'].transcribe = async () => ({
-          protocol: 'linetest-asr/1',
-          engine: { name: '合成转写', model: '测试' },
-          segments: [
-            {
-              text: '开场',
-              startTick: 6000,
-              endTick: 36000,
-              words: [{ text: '开场', startTick: 6000, endTick: 36000 }],
-            },
-            {
-              text: '结束',
-              startTick: 78000,
-              endTick: 108000,
-              words: [{ text: '结束', startTick: 78000, endTick: 108000 }],
-            },
-          ],
-        });
-        await host.dispatch({
-          type: 'save_speech_recognition',
-          config: {
-            driver: 'mcp',
-            command: process.execPath,
-            args: '',
-            toolName: 'transcribe_audio',
-            language: 'zh',
-          },
-        });
         await host.dispatch({ type: 'import_asset', filePath: file });
         const asset = currentWork(host).assets[0];
         assert(asset);
@@ -158,49 +191,7 @@ async function run() {
           assert(
             index.sourceFrameTicks.some((tick, i, ticks) => tick - (ticks[i - 1] ?? 0) > 1300),
           );
-        const original = VideoToolSchemas.inspect_asset.output.parse(
-          await callDirector(host, 'inspect_asset', { assetId, frameAtSec: [0, 0.75, 1.5, 1.95] }),
-        );
-        assert.equal(original.sourceFrames?.length, 4);
-        const proposal = AutoEditBranches.talking_head_cut.output.parse(
-          await callDirector(host, 'propose_auto_edit', {
-            kind: 'talking_head_cut',
-            summary: '精剪',
-            assetId,
-          }),
-        );
-        const cardId = proposal.card.cardId;
-        const preview = async (frameIndices: number[]) =>
-          PreviewBranches.frames.output.parse(
-            await callDirector(host, 'preview', {
-              mode: 'frames',
-              frameIndices,
-              aspectRatio: '16:9',
-              cardId,
-            }),
-          );
-        const last = Math.ceil(proposal.editedDurationTicks / 2000) - 1;
-        const sheet = await preview([last, 0, 5, last - 5]);
-        const errors = sheet.frames.flatMap((f) =>
-          f.issues.filter((i) => i.kind === 'media_decode_failed'),
-        );
-        assert.deepEqual(errors, []);
-        assert(sheet.contactSheet);
-        for (const frame of [0, last]) {
-          const shot = (await preview([frame])).frames[0];
-          assert(shot?.image);
-          const sample = nativeImage
-            .createFromBuffer(Buffer.from(shot.image.data, 'base64'))
-            .resize({ width: 1, height: 1 })
-            .toBitmap()
-            .readUInt8();
-          assert(frame === 0 ? sample < 50 : sample > 200, String(sample));
-        }
-        await host.dispatch(acceptCardRequest(host, cardId));
-        const clip = currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0];
-        assert(clip);
-        const inspected = await callDirector(host, 'inspect_clip', { clipId: clip.id });
-        assert('clip' in inspected && inspected.clip.id === clip.id);
+        const errors = await verifyEdit(host, assetId);
         console.info(
           JSON.stringify({
             variable,

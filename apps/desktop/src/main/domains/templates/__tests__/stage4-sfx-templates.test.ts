@@ -94,10 +94,9 @@ it('鼠标点击在 80 毫秒内有分开的按下和弹起声，峰值接近敲
 it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲突并支持撤销重做', async () => {
   await withMediaWork(async (host, directory) => {
     // 首次插入应使用空音轨并归档 WAV。
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '音效',
-      sfx: [{ sfxId: 'pop', startTick: 12_000 }],
+      ops: [{ op: 'set_audio', sfx: [{ sfxId: 'pop', atSec: 0.2 }] }],
     });
     const afterFirst = currentWork(host);
     const audioTrack = afterFirst.tracks.find((t) => t.kind === 'audio');
@@ -115,10 +114,9 @@ it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲
     }
 
     // 同一时间点再次插入相同 pop：复用同一份 WAV 并在新音轨保持指定落点。
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '音效',
-      sfx: [{ sfxId: 'pop', startTick: 12_000 }],
+      ops: [{ op: 'set_audio', sfx: [{ sfxId: 'pop', atSec: 0.2 }] }],
     });
     const afterSecond = currentWork(host);
     expect(afterSecond.assets.filter((a) => a.kind === 'audio')).toHaveLength(1);
@@ -149,10 +147,9 @@ it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲
       applyFixture(host, { type: 'remove_track', trackId: existingAudio.id });
     }
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')).toBeUndefined();
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '音效',
-      sfx: [{ sfxId: 'ding', startTick: 6_000 }],
+      ops: [{ op: 'set_audio', sfx: [{ sfxId: 'ding', atSec: 0.1 }] }],
     });
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')?.clips).toHaveLength(1);
     await host.dispatch({ type: 'undo' });
@@ -162,11 +159,10 @@ it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲
 
 it('工作台只提供源码读取，不能绕过修改卡写入正式画面', async () => {
   await withTemplateWork(async (host) => {
-    await acceptEdit(host, 'propose_scene', {
-      kind: 'template',
+    await acceptEdit(host, 'write_scene', {
       summary: '加入舞台',
       templateId: 'canvas_wish_pond_stage',
-      startTick: 0,
+      atSec: 0,
     });
     const mainTrack = currentWork(host).tracks.find((t) => t.kind === 'main');
     const clip = mainTrack?.clips[0];

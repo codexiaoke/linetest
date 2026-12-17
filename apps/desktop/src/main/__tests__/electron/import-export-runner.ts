@@ -180,7 +180,7 @@ async function checkExport() {
           ],
         },
       }));
-      await acceptEdit(host, 'propose_timeline_edit', { summary: '测试导出', commands });
+      await acceptEdit(host, 'edit_timeline', { summary: '测试导出', commands });
       const { click, wait, run, page, close } = await openWindow(host);
       const checked = (enabled: boolean) =>
         wait(

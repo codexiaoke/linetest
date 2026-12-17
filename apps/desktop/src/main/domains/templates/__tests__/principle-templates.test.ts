@@ -9,7 +9,7 @@ import {
   MOTION_TOOLKIT,
 } from '@linetest/scene-runtime';
 import {
-  SceneBranches,
+  VideoToolSchemas,
   type PrincipleFormulaStageProps,
   type PrincipleTokenStreamProps,
 } from '@linetest/contracts';
@@ -484,7 +484,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     }
   });
 
-  it('propose_scene(template) 工具对原理模板严格校验 props，非法参数被拒绝并返回中文字段报错', async () => {
+  it('write_scene 工具对原理模板严格校验 props，非法参数被拒绝并返回中文字段报错', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lt-principle-tool-'));
     const work = coreDomain.create('原理模板工具测试', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -499,8 +499,8 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         editor,
         queue,
         frames: inspector,
-        name: 'propose_scene',
-        input: { kind: 'template', ...input },
+        name: 'write_scene',
+        input,
         request: new AbortController().signal,
       });
 
@@ -509,7 +509,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         call({
           summary: '缺少字段测试',
           templateId: 'principle_token_stream',
-          startTick: 0,
+          atSec: 0,
           props: { title: '只有标题' },
         }),
       ).rejects.toThrow(/原理模板 principle_token_stream 参数校验失败.*tokens.*producer/);
@@ -518,7 +518,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         call({
           summary: '超长数组测试',
           templateId: 'principle_token_stream',
-          startTick: 0,
+          atSec: 0,
           props: {
             title: '超长数组',
             producer: '草稿模型',
@@ -531,18 +531,18 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         call({
           summary: '非单调节拍测试',
           templateId: 'principle_formula_stage',
-          startTick: 0,
+          atSec: 0,
           props: { title: '公式', terms: [{ text: 'x^2' }], beats: [1.5, 0.8] },
         }),
       ).rejects.toThrow(/beats\[1\].*单调不减/);
 
       expect(inspector.smokeRenderSurface).not.toHaveBeenCalled();
 
-      const ok = SceneBranches.template.output.parse(
+      const ok = VideoToolSchemas.write_scene.output.parse(
         await call({
           summary: '插入投机解码公式舞台',
           templateId: 'principle_formula_stage',
-          startTick: 0,
+          atSec: 0,
           props: {
             title: '接受概率公式',
             lhs: 'P_{acc}(x) =',
@@ -552,7 +552,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         }),
       );
       expect(ok.card.status).toBe('pending');
-      expect(ok.stagingPath).toMatch(/^scenes\/\.staging\/principle_formula_stage-/);
+      expect(ok.stagingPath).toMatch(/^scenes\/\.staging\/scene-[a-f0-9]{8}\.ts$/);
       expect(inspector.smokeRenderSurface).toHaveBeenCalledTimes(1);
 
       const defaultBuilt = buildSceneTemplate('principle_token_stream');

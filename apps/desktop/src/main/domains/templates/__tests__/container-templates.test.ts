@@ -18,7 +18,7 @@ import { buildSceneTemplate } from '../stage/scene-templates.js';
 import { containerFixture } from '../../../__tests__/fixtures/container-fixtures.js';
 import { voiceClip } from '../../../__tests__/fixtures/media-fixtures.js';
 
-function setup(count = 2) {
+function setup(count = 1) {
   const directory = mkdtempSync(join(tmpdir(), 'lt-container-'));
   const f = containerFixture(
     directory,
@@ -31,47 +31,50 @@ function setup(count = 2) {
   return f;
 }
 
-it('提案严格校验容器参数、媒体槽位和模板类型', () => {
-  const parse = (templateId: string, props: object = {}, media = [{ clipId: 'a' }]) =>
-    VideoToolSchemas.propose_scene.input.safeParse({
-      kind: 'template',
-      summary: '构图',
+it('write_scene 校验容器参数，源码和模板只能选一个', () => {
+  const parse = (templateId: string, props: object = {}) =>
+    VideoToolSchemas.write_scene.input.safeParse({
       templateId,
       props,
-      media,
+      track: 'overlay',
+      atSec: 0,
+      durationSec: 1,
     }).success;
+  for (const id of CONTAINER_TEMPLATE_IDS) expect(parse(id)).toBe(true);
   expect(parse('overlay_phone_mockup', { rounded: false, notch: false })).toBe(true);
   expect(parse('overlay_phone_mockup', { rounded: 1 })).toBe(false);
   expect(parse('overlay_laptop_mockup', { extra: true })).toBe(false);
-  const media = [{ clipId: 'a' }, { clipId: 'b' }];
   expect(
-    parse(
-      'overlay_split_screen',
-      { direction: 'vertical', divider: false, firstLabel: '前' },
-      media,
-    ),
+    parse('overlay_split_screen', { direction: 'vertical', divider: false, firstLabel: '前' }),
   ).toBe(true);
-  expect(parse('overlay_split_screen', { direction: 'left' }, media)).toBe(false);
-  expect(parse('overlay_split_screen', { secondLabel: '长'.repeat(17) }, media)).toBe(false);
-  expect(parse('overlay_split_screen', {}, [{ clipId: 'a' }, { clipId: 'a' }])).toBe(false);
-  expect(parse('overlay_picture_in_picture', { placement: 'middle' }, media)).toBe(false);
-  expect(parse('overlay_picture_in_picture')).toBe(false);
-  expect(parse('overlay_phone_mockup', {}, media)).toBe(false);
-  expect(parse('overlay_camera_rec')).toBe(false);
+  expect(parse('overlay_split_screen', { direction: 'left' })).toBe(false);
+  expect(parse('overlay_split_screen', { secondLabel: '长'.repeat(17) })).toBe(false);
+  expect(parse('overlay_picture_in_picture', { placement: 'middle' })).toBe(false);
+  expect(
+    VideoToolSchemas.write_scene.input.safeParse({
+      templateId: 'overlay_phone_mockup',
+      code: 'export function renderFrame() {}',
+    }).success,
+  ).toBe(false);
 });
 
 it.each(CONTAINER_TEMPLATE_IDS)('%s 的双画幅定位、测量框与合成器采用同一洞口', async (id) => {
   const { defaultProps } = buildSceneTemplate(id);
   const geometry = containerLayout(id, defaultProps);
-  const { repo, editor, propose } = setup(geometry['16:9'].length);
-  const { card, stagingPath } = await propose(id);
+  const { repo, editor, propose, positionMedia } = setup(geometry['16:9'].length);
+  positionMedia(geometry);
+  const { card, stagingPath, trackId, clipId, startSec, endSec } = await propose(id);
+  expect([startSec, endSec]).toEqual([0, 1]);
+  expect(card.commands.map((c) => c.type)).toEqual(
+    geometry['16:9'].length === 1 ? ['add_clip'] : ['add_track', 'add_clip'],
+  );
   const { work, stagedSources } = editor.previewCard(card.cardId);
   const added = card.commands.find((c) => c.type === 'add_clip');
   expect(added).toMatchObject({
-    trackId: 'overlay',
-    clip: { range: { startTick: 0, endTick: 60000 } },
+    trackId,
+    clip: { id: clipId, range: { startTick: 0, endTick: 60000 } },
   });
-  expect(repo.work.tracks[0]?.clips[0]?.transform).toBeUndefined();
+  expect(work.tracks.find((t) => t.id === trackId)?.kind).toBe('overlay');
   const source = stagedSources.get(stagingPath);
   if (!source) throw Error('缺少暂存源码');
   const customScenes = {
@@ -99,14 +102,6 @@ it.each(CONTAINER_TEMPLATE_IDS)('%s 的双画幅定位、测量框与合成器�
     expect(screens).toHaveLength(pip ? 1 : rects.length);
     rects.forEach((rect, i) => {
       expect(NormalizedRectSchema.safeParse(rect).success).toBe(true);
-      expect(card.commands).toContainEqual(
-        expect.objectContaining({
-          type: 'set_transform',
-          clipId: 'shot' + i,
-          aspectRatio,
-          transform: expect.objectContaining({ ...rect, fit: 'cover' }),
-        }),
-      );
       const box = frame.layers[i]?.box;
       if (pip && !i) return;
       expect(screens?.[pip ? 0 : i]?.box).toEqual(box);
@@ -121,63 +116,34 @@ it.each(CONTAINER_TEMPLATE_IDS)('%s 的双画幅定位、测量框与合成器�
   );
 });
 
-it('半开区间相接时拒绝，部分重叠时覆盖并集，竖向分屏按上、下放置', async () => {
-  const { editor, propose } = setup();
-  const move = (startTick: number) =>
-    editor.command([{ type: 'move_clip', clipId: 'shot1', trackId: 'overlay', startTick }]);
-  move(60000);
-  await expect(propose('overlay_split_screen')).rejects.toThrow('时间不重叠');
-  move(59999);
-  await expect(propose('overlay_split_screen')).rejects.toThrow('没有共同画面帧');
-  move(30000);
-  const { card } = await propose('overlay_split_screen', {
-    props: { direction: 'vertical', divider: false },
-  });
-  expect(card.commands[0]).toMatchObject({
-    type: 'add_clip',
-    clip: { range: { startTick: 0, endTick: 90000 } },
-  });
-  for (const aspectRatio of ['16:9', '9:16']) {
-    const bounds = card.commands.flatMap((c) =>
-      c.type === 'set_transform' && c.aspectRatio === aspectRatio ? [c.transform] : [],
-    );
-    const [a, b] = bounds;
-    if (!a || !b) throw Error('缺少双槽');
-    expect(a.x).toBe(b.x);
-    expect(a.y + a.height).toBeCloseTo(b.y);
-  }
-});
-
-it('任一素材定稿则拒绝整卡，不留暂存文件，制卡后定稿也不能接受', async () => {
-  const { repo, editor, propose } = setup();
-  const { card } = await propose('overlay_picture_in_picture');
-  editor.command([{ type: 'lock_clip', clipId: 'shot1' }]);
-  expect(() => editor.review(card.cardId, 'accept')).toThrow();
+it('独立叠加不改变定稿素材，原位替换仍受画面定稿锁保护', async () => {
+  const { repo, editor, propose } = setup(1);
+  editor.command({ type: 'lock_clip', clipId: 'shot0' });
+  const original = repo.work.tracks[0]?.clips[0];
+  const { card, clipId } = await propose('overlay_phone_mockup');
+  editor.review(card.cardId, 'accept');
+  expect(repo.work.tracks[0]?.clips[0]).toEqual(original);
+  const next = await propose('overlay_laptop_mockup', { clipId });
+  editor.command({ type: 'lock_clip', clipId });
+  expect(() => editor.review(next.card.cardId, 'accept')).toThrow();
   const staged = () => readdirSync(join(repo.directory, 'scenes/.staging'));
   const before = staged();
-  await expect(propose('overlay_split_screen')).rejects.toThrow('已定稿');
+  await expect(propose('overlay_split_screen', { clipId })).rejects.toThrow('已定稿');
   expect(staged()).toEqual(before);
-  expect(repo.work.tracks[0]?.clips[0]?.transform).toBeUndefined();
 });
 
-it('拒绝错误图层、失效素材引用和与素材错开的容器', async () => {
-  const { propose, media } = setup();
-  await expect(
-    propose('overlay_picture_in_picture', { media: [...media].reverse() }),
-  ).rejects.toThrow('盖住');
-  await expect(propose('overlay_split_screen', { trackId: 'main' })).rejects.toThrow('叠加轨');
-  await expect(propose('overlay_phone_mockup', { media: [{ clipId: 'missing' }] })).rejects.toThrow(
-    '已有的视频或图片',
-  );
-  await expect(propose('overlay_split_screen', { startTick: 60000 })).rejects.toThrow('时间不重叠');
-});
-
-it('省略 media 只放容器，缺失叠加轨时同卡补轨', async () => {
-  const { editor, propose } = setup(1);
-  editor.command([{ type: 'remove_track', trackId: 'overlay' }]);
-  const { card } = await propose('overlay_laptop_mockup', { media: undefined, startTick: 100 });
+it('缺失叠加轨时同卡补轨并按秒定位，不依赖底轨素材', async () => {
+  const { editor, propose } = setup(0);
+  editor.command({ type: 'remove_track', trackId: 'overlay' });
+  const { card, trackId, startSec, endSec } = await propose('overlay_laptop_mockup', {
+    atSec: 0.5,
+    durationSec: 1.25,
+  });
+  expect([startSec, endSec]).toEqual([0.5, 1.75]);
   expect(card.commands.map((c) => c.type)).toEqual(['add_track', 'add_clip']);
-  expect(editor.previewCard(card.cardId).work.tracks.at(-1)?.kind).toBe('overlay');
+  const track = editor.previewCard(card.cardId).work.tracks.find((t) => t.id === trackId);
+  expect(track?.kind).toBe('overlay');
+  expect(track?.clips[0]?.range).toEqual({ startTick: 30000, endTick: 105000 });
 });
 
 it('与双行字幕重叠时由原有排版检查点名具体洞口', async () => {

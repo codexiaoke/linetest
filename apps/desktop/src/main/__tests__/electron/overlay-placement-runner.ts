@@ -4,11 +4,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app } from 'electron';
 import {
+  VideoToolSchemas,
   ClipSchema,
   DEFAULT_SPEECH_RECOGNITION_SUMMARY,
-  ExportBranches,
-  PreviewBranches,
-  SceneBranches,
 } from '@linetest/contracts';
 import {
   AssetAnalysisCache,
@@ -147,7 +145,7 @@ async function run() {
     analysis.reconcile(repo.work.assets);
     await analysis.settled();
     assert.equal(analysis.understanding('source')?.shots[0]?.composition?.faceCount, 1);
-    const call = (name: 'propose_scene' | 'preview' | 'export', input: unknown) =>
+    const call = (name: 'write_scene' | 'preview_canvas' | 'export_work', input: unknown) =>
       videoTool({
         editor,
         queue,
@@ -161,23 +159,27 @@ async function run() {
         },
       });
     for (const fixed of [true, false]) {
-      const result = SceneBranches.template.output.parse(
-        await call('propose_scene', {
-          kind: 'template',
+      const result = VideoToolSchemas.write_scene.output.parse(
+        await call('write_scene', {
           templateId: 'overlay_keyword_pop',
-          trackId: 'overlay',
-          startTick: 0,
-          durationTicks: range.endTick,
+          track: 'overlay',
+          atSec: 0,
+          durationSec: range.endTick / 60000,
           summary: '加关键词',
-          clipTitle: '重点',
+          title: '重点',
           props: { keyword: '慢一点', ...(fixed && { placement: 'top_right' }) },
         }),
       );
       const { cardId } = result.card;
-      assert.equal(result.placements?.[0]?.placement, fixed ? 'top_right' : 'top_left');
-      const { frames } = PreviewBranches.frames.output.parse(
-        await call('preview', { mode: 'frames', cardId, aspectRatio: '16:9', frameIndices: [15] }),
+      const added = result.card.commands.find((c) => c.type === 'add_clip');
+      const payload = added?.clip.takes[0]?.payload;
+      assert(payload?.kind === 'custom_scene');
+      assert.equal(payload.props?.placement, fixed ? 'top_right' : 'top_left');
+      const preview = VideoToolSchemas.preview_canvas.output.parse(
+        await call('preview_canvas', { cardId, aspectRatio: '16:9', atSec: [0.5] }),
       );
+      assert('frames' in preview);
+      const { frames } = preview;
       assert.deepEqual(
         frames[0]?.issues.map((i) => i.kind),
         fixed ? ['face_occluded', 'subject_occluded', 'text_occluded'] : [],
@@ -185,8 +187,8 @@ async function run() {
       if (fixed) assert.equal(frames[0]?.issues[0]?.message, '「重点」挡住了画面里的人脸（F15）');
       editor.review(cardId, fixed ? 'reject' : 'accept');
     }
-    const output = ExportBranches.video.output.parse(
-      await call('export', {
+    const output = VideoToolSchemas.export_work.output.parse(
+      await call('export_work', {
         kind: 'video',
         preset: {
           aspectRatio: '16:9',
@@ -197,6 +199,7 @@ async function run() {
         },
       }),
     );
+    assert('preflight' in output);
     assert.deepEqual(output.preflight.issues, []);
     const pixels = execFileSync(ffmpeg, [
       '-nostdin',

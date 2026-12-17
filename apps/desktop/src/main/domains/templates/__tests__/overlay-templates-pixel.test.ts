@@ -147,7 +147,8 @@ it.skipIf(!electron)(
             if (id === 'overlay_camera_rec' && (frame === 14 || frame === 50)) {
               const box = boxes[0], u = Math.min(width,height)/1080;
               const idx = 4*(Math.floor(box.y+24*u)*width+Math.floor(box.x+22*u));
-              check((pixels[idx+3] > 0) === (Math.floor(ctx.timeSec*2)%2 === 0), '录制灯节拍错误');
+              // 熄灯时仍有半透明的深色底板，取灯芯红色通道区分亮灭。
+              check((pixels[idx] > 200) === (Math.floor(ctx.timeSec*2)%2 === 0), '录制灯节拍错误');
               const whole = Math.floor(ctx.timeSec + props.timecodeOffsetSec);
               const stamp = [Math.floor(whole/3600),Math.floor(whole/60)%60,whole%60].map(n=>String(n).padStart(2,'0')).join(':');
               check(drawn.includes('REC '+stamp), '时间码未按本地帧计时');

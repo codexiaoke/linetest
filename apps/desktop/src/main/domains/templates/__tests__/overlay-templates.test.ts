@@ -453,12 +453,11 @@ it('各要点可随片段进度、默认节奏或同时亮出', () => {
 it('导演模板卡可指定叠加轨，缺轨时自动新建叠加轨而不落入主画轨', async () => {
   await withTemplateWork(async (host) => {
     const insert = (templateId: OverlayTemplateId) =>
-      acceptEdit(host, 'propose_scene', {
-        kind: 'template',
+      acceptEdit(host, 'write_scene', {
         summary: '包装',
         templateId,
-        startTick: 0,
-        trackId: currentWork(host).tracks.find((t) => t.kind === 'overlay')?.id,
+        atSec: 0,
+        track: 'overlay',
       });
 
     const overlay = currentWork(host).tracks.find((t) => t.kind === 'overlay');

@@ -1,8 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import { formatShortCardId, VideoToolSchemas } from '@linetest/contracts';
+import { formatShortCardId, EditProposalSchema } from '@linetest/contracts';
 import {
   applyFixture,
-  callDirector,
   currentWork,
   voiceClip,
   withMediaWork,
@@ -253,8 +252,10 @@ it('删除卡等候期间同名变量被重建，旧卡调参、试看和接受�
     const removeTitle = { type: 'remove_variable', variableId: 'title' };
     await accept(setTitle('旧标题'));
     const deletion = (await edit(removeTitle)).card;
-    const change = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', {
+    const editor = host['current']?.editor;
+    if (!editor) throw Error('缺少作品编辑器');
+    const change = editor.propose(
+      EditProposalSchema.parse({
         summary: '修改标题',
         commands: [setTitle('标题甲')],
         tunableParams: [
@@ -269,7 +270,7 @@ it('删除卡等候期间同名变量被重建，旧卡调参、试看和接受�
           },
         ],
       }),
-    ).card;
+    );
     await accept(removeTitle);
     await expect(review(deletion.cardId)).rejects.toThrow(/变量.*重新制卡/);
     await accept(setTitle('新标题'));

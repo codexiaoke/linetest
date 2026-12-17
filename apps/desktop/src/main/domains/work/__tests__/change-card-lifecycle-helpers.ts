@@ -10,6 +10,7 @@ import {
   type VideoToolOutput,
   type WorkDocument,
 } from '@linetest/contracts';
+import { onTestFinished } from 'vitest';
 import { videoTool } from '../../../agent/video-tools/video-tools.js';
 import { JobQueue } from '../../../infra/job-queue.js';
 import { coreDomain, type FrameInspectorPort } from '../../../infra/ports.js';
@@ -20,6 +21,41 @@ import { WorkRepository } from '../storage/work-repository.js';
 export const VALID_SVG_SCENE = `export function evalFrame(ctx: { width: number; height: number }) {
   return \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \${ctx.width} \${ctx.height}"><rect width="100%" height="100%" fill="#0b101b"/></svg>\`;
 }`;
+
+function mainClips() {
+  return [
+    ClipSchema.parse({
+      id: 'intro',
+      title: '片头',
+      activeTakeId: 'take-1',
+      range: { startTick: 0, endTick: 180_000 },
+      takes: [
+        {
+          id: 'take-1',
+          label: '初版',
+          payload: {
+            kind: 'primitive_scene',
+            objects: [{ id: 'card', kind: 'callout_card', title: '开场', body: '介绍主题' }],
+            actions: [],
+          },
+        },
+      ],
+    }),
+    ClipSchema.parse({
+      id: 'screen-demo',
+      title: '录屏演示',
+      activeTakeId: 'demo-take',
+      range: { startTick: 180_000, endTick: 360_000 },
+      takes: [
+        {
+          id: 'demo-take',
+          label: '原片',
+          payload: { kind: 'media', assetId: 'demo-video', stream: 'visual' },
+        },
+      ],
+    }),
+  ];
+}
 
 function sampleLifecycleWork(id: string, title = '修改卡生命周期测试'): WorkDocument {
   return WorkDocumentSchema.parse({
@@ -45,38 +81,7 @@ function sampleLifecycleWork(id: string, title = '修改卡生命周期测试'):
         id: 'main',
         kind: 'main',
         title: '主画',
-        clips: [
-          ClipSchema.parse({
-            id: 'intro',
-            title: '片头',
-            activeTakeId: 'take-1',
-            range: { startTick: 0, endTick: 180_000 },
-            takes: [
-              {
-                id: 'take-1',
-                label: '初版',
-                payload: {
-                  kind: 'primitive_scene',
-                  objects: [{ id: 'card', kind: 'callout_card', title: '开场', body: '介绍主题' }],
-                  actions: [],
-                },
-              },
-            ],
-          }),
-          ClipSchema.parse({
-            id: 'screen-demo',
-            title: '录屏演示',
-            activeTakeId: 'demo-take',
-            range: { startTick: 180_000, endTick: 360_000 },
-            takes: [
-              {
-                id: 'demo-take',
-                label: '原片',
-                payload: { kind: 'media', assetId: 'demo-video', stream: 'visual' },
-              },
-            ],
-          }),
-        ],
+        clips: mainClips(),
       },
       {
         id: 'overlay',
@@ -142,6 +147,7 @@ export function createLifecycleHarness(dirs: string[], workId = 'work-a') {
   const log = new SessionLog(repo.index, changed);
   const editor = new WorkEditor({ repo, log, domain: coreDomain, changed });
   const queue = new JobQueue();
+  onTestFinished(() => queue.close());
   const inspector: FrameInspectorPort & {
     inspect: (
       ...args: [...Parameters<FrameInspectorPort['inspect']>, ReadonlyMap<string, string>?]
@@ -162,7 +168,12 @@ export function createLifecycleHarness(dirs: string[], workId = 'work-a') {
     VideoToolSchemas[name].output.parse(
       await videoTool({ editor, queue, frames: inspector, name, input, request: signal }),
     ) as VideoToolOutput<T>;
-  return { dir, repo, log, editor, call };
+  const edit = async (input: object) => {
+    const result = await call('edit_timeline', input);
+    if (!('card' in result)) throw Error('缺少修改卡');
+    return result;
+  };
+  return { dir, repo, log, editor, call, edit };
 }
 
 export function cleanupDirs(dirs: string[]) {

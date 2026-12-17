@@ -1,4 +1,4 @@
-import { VideoToolSchemas, type ModificationCard } from '@linetest/contracts';
+import { EditProposalSchema, VideoToolSchemas, type ModificationCard } from '@linetest/contracts';
 import type { WorkbenchHostController } from '../../../workbench/workbench-controller.js';
 import {
   callDirector,
@@ -10,10 +10,9 @@ export const add = { type: 'add_clip', trackId: 'voice', clip: voiceClip('line',
 export const change = { type: 'edit_take', clipId: 'line', takeId: 'a', text: '新稿' };
 export const independent = { type: 'set_aspect_ratio', aspectRatio: '9:16' };
 export const music = {
-  kind: 'audio_package',
   plan: '初稿',
   summary: '加入底乐',
-  bgm: { presetId: 'coastal_breeze', loopToEnd: true },
+  ops: [{ op: 'set_audio', bgm: { presetId: 'coastal_breeze', loopToEnd: true } }],
 };
 export const dict = {
   type: 'set_pronunciation_dict',
@@ -65,8 +64,8 @@ export function wholePlanHarness(host: WorkbenchHostController) {
     command: unknown,
     options: { plan?: string | undefined; supersedesCardId?: string } = { plan: '初稿' },
   ) =>
-    VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', {
+    VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', {
         summary: '修订',
         commands: [command],
         ...options,
@@ -103,8 +102,8 @@ export function wholePlanHarness(host: WorkbenchHostController) {
     });
   };
   const bgm = async () =>
-    VideoToolSchemas.propose_auto_edit.output.parse(
-      await callDirector(host, 'propose_auto_edit', music),
+    VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', music),
     ).card;
   return { edit, review, current, whole, bgm };
 }
@@ -115,19 +114,26 @@ export async function proposePlanEdit(
   tunableParams: unknown[] = [],
   plan = '初稿',
 ) {
-  return VideoToolSchemas.propose_timeline_edit.output.parse(
-    await callDirector(host, 'propose_timeline_edit', {
+  // 调参控件由领域提案持有，导演工具只暴露时间轴编辑。
+  if (tunableParams.length) {
+    const editor = host['current']?.editor;
+    if (!editor) throw Error('缺少作品编辑器');
+    return editor.propose(EditProposalSchema.parse({ summary: '调整', commands, tunableParams }), {
+      plan,
+    });
+  }
+  return VideoToolSchemas.edit_timeline.output.options[0].parse(
+    await callDirector(host, 'edit_timeline', {
       summary: '调整',
       plan,
       commands,
-      tunableParams,
     }),
   ).card;
 }
 
 export async function dubNarration(host: WorkbenchHostController, batch = false) {
-  const result = await callDirector(host, 'propose_narration', {
-    mode: 'synthesize',
+  const result = await callDirector(host, 'speak_narration', {
+    synthesize: true,
     plan: '初稿',
     summary: '配音',
     clipIds: ['line'],

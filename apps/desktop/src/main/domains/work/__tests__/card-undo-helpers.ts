@@ -8,8 +8,8 @@ import {
 
 export function cardUndoHarness(host: WorkbenchHostController) {
   const edit = async (...commands: unknown[]) =>
-    VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', { summary: '修订台词', commands }),
+    VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', { summary: '修订台词', commands }),
     );
   const review = (cardId: string, action: 'undo' | 'accept' | 'reject' | 'preview' = 'accept') =>
     host.dispatch({
@@ -24,9 +24,9 @@ export function cardUndoHarness(host: WorkbenchHostController) {
     return card.cardId;
   };
   const request = async (id: string) =>
-    VideoToolSchemas.withdraw_change_card.output.parse(
-      await callDirector(host, 'withdraw_change_card', {
-        cardId: formatShortCardId(id),
+    VideoToolSchemas.edit_timeline.output.options[1].parse(
+      await callDirector(host, 'edit_timeline', {
+        withdrawCardId: formatShortCardId(id),
         reason: '恢复上一版',
       }),
     );

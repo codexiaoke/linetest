@@ -52,7 +52,7 @@ async function overlayHost(cancel = false, missing = false) {
   const request = new AbortController();
   const run = (includeSubtitles?: boolean) =>
     executeVideoTool(host['ctx'], current, {
-      name: 'export',
+      name: 'export_work',
       input: { kind: 'video', layer: 'overlay', preset, includeSubtitles },
       signal: request.signal,
     });
@@ -225,7 +225,7 @@ it('精华版只预检和读取入选素材，切点前的转场需要下一个�
     if (!session) throw Error('未打开作品');
     const run = (kind: string, cutId?: string) =>
       executeVideoTool(host['ctx'], session, {
-        name: 'export',
+        name: 'export_work',
         input: { kind, cutId },
         signal: new AbortController().signal,
       });

@@ -18,6 +18,7 @@ import {
   acceptEdit,
   tone,
   voiceClip,
+  withMediaWork,
 } from '../../../__tests__/fixtures/media-fixtures.js';
 
 const roots: string[] = [];
@@ -62,15 +63,12 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
       return new Response(Buffer.from(wavBytes), { status: 200 });
     }
     if (url.endsWith('/audio/transcriptions')) {
-      return new Response(
-        JSON.stringify({
-          words: [
-            { word: '你好', start: 0, end: 0.4 },
-            { word: '世界', start: 0.45, end: 0.9 },
-          ],
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      );
+      return Response.json({
+        words: [
+          { word: '你好', start: 0, end: 0.4 },
+          { word: '世界', start: 0.45, end: 0.9 },
+        ],
+      });
     }
     return new Response('not found', { status: 404 });
   });
@@ -204,8 +202,7 @@ it('OpenAI 兼容图片生成通过确认工具解码 Base64，也支持下载 U
   );
 });
 
-it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及原图', async () => {
-  const signal = new AbortController().signal;
+function pexelsFixture() {
   const photo = {
     id: 61,
     alt: '日落',
@@ -216,40 +213,35 @@ it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及�
   };
   const video = { id: 61, image: 'https://cdn.example.test/poster.jpg' };
   const originalVideo = 'https://cdn.example.test/video.mp4';
-  const fakeFetch = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({ photos: [photo] }))
-    .mockResolvedValueOnce(Response.json({ videos: [video] }))
-    .mockResolvedValueOnce(Response.json({ photos: [photo] }))
-    .mockResolvedValueOnce(Response.json({ videos: [video] }))
-    .mockResolvedValueOnce(Response.json(photo))
+  const low = 'https://cdn.example.test/low.mp4';
+  const video_files = [
+    { file_type: 'video/mp4', width: 320, height: 240, link: low },
+    { file_type: 'video/mp4', width: 1920, height: 1080, link: originalVideo },
+  ];
+  const fakeFetch = vi.fn<typeof fetch>();
+  for (const result of [
+    { photos: [photo] },
+    { videos: [video] },
+    { photos: [photo] },
+    { videos: [video] },
+    photo,
+  ])
+    fakeFetch.mockResolvedValueOnce(Response.json(result));
+  fakeFetch
     .mockResolvedValueOnce(new Response(new Uint8Array([1, 2])))
-    .mockResolvedValueOnce(
-      Response.json({
-        video_files: [
-          {
-            file_type: 'video/mp4',
-            width: 320,
-            height: 240,
-            link: 'https://cdn.example.test/low.mp4',
-          },
-          { file_type: 'video/mp4', width: 1920, height: 1080, link: originalVideo },
-        ],
-      }),
-    )
+    .mockResolvedValueOnce(Response.json({ video_files }))
     .mockResolvedValueOnce(new Response(new Uint8Array([3, 4])));
-  const host = new PluginHost(
-    {
-      [PEXELS_MEDIA_PLUGIN_ID]: {
-        enabled: true,
-        settings: {
-          baseUrl: 'https://stock.example.test/v1/',
-          apiKey: 'synthetic-stock-credential',
-        },
-      },
-    },
-    fakeFetch,
-  );
+  const settings = {
+    baseUrl: 'https://stock.example.test/v1/',
+    apiKey: 'synthetic-stock-credential',
+  };
+  const host = new PluginHost({ [PEXELS_MEDIA_PLUGIN_ID]: { enabled: true, settings } }, fakeFetch);
+  return { photo, video, originalVideo, fakeFetch, host };
+}
+
+it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及原图', async () => {
+  const signal = new AbortController().signal;
+  const { photo, video, originalVideo, fakeFetch, host } = pexelsFixture();
   const items = [
     { id: 'image:61', title: '日落', kind: 'image', previewUrl: photo.src.medium },
     { id: 'video:61', title: 'Pexels 视频 #61', kind: 'video', previewUrl: video.image },
@@ -266,16 +258,14 @@ it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及�
     signal,
     redirect: 'error',
   };
-  expect(fakeFetch).toHaveBeenNthCalledWith(
-    1,
-    'https://stock.example.test/v1/search?query=red+%26+blue&per_page=25',
-    apiOptions,
-  );
-  expect(fakeFetch).toHaveBeenNthCalledWith(
-    2,
-    'https://stock.example.test/v1/videos/search?query=red+%26+blue&per_page=25',
-    apiOptions,
-  );
+  const expectRequest = (index: number, path: string) =>
+    expect(fakeFetch).toHaveBeenNthCalledWith(
+      index,
+      'https://stock.example.test/v1/' + path,
+      apiOptions,
+    );
+  expectRequest(1, 'search?query=red+%26+blue&per_page=25');
+  expectRequest(2, 'videos/search?query=red+%26+blue&per_page=25');
   await expect(host.fetchMedia(PEXELS_MEDIA_PLUGIN_ID, 'image:61', signal)).resolves.toEqual({
     kind: 'image',
     filename: 'pexels-photo-61.jpg',
@@ -286,17 +276,9 @@ it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及�
     filename: 'pexels-video-61.mp4',
     bytes: new Uint8Array([3, 4]),
   });
-  expect(fakeFetch).toHaveBeenNthCalledWith(
-    5,
-    'https://stock.example.test/v1/photos/61',
-    apiOptions,
-  );
+  expectRequest(5, 'photos/61');
   expect(fakeFetch).toHaveBeenNthCalledWith(6, photo.src.original, { signal });
-  expect(fakeFetch).toHaveBeenNthCalledWith(
-    7,
-    'https://stock.example.test/v1/videos/videos/61',
-    apiOptions,
-  );
+  expectRequest(7, 'videos/videos/61');
   expect(fakeFetch).toHaveBeenNthCalledWith(8, originalVideo, { signal });
   await expect(host.fetchMedia(PEXELS_MEDIA_PLUGIN_ID, '../private', signal)).rejects.toThrow(
     '素材标识',
@@ -387,16 +369,10 @@ it('在线插件经工作台配置入口保存密钥，更新公开参数时保�
   try {
     for (const pluginId of [OPENAI_IMAGE_GEN_PLUGIN_ID, PEXELS_MEDIA_PLUGIN_ID]) {
       const apiKey = 'synthetic-key-for-' + pluginId;
+      const setup = { type: 'configure_plugin', pluginId, enabled: true };
+      await host.dispatch({ ...setup, settings: { apiKey } });
       await host.dispatch({
-        type: 'configure_plugin',
-        pluginId,
-        enabled: true,
-        settings: { apiKey },
-      });
-      await host.dispatch({
-        type: 'configure_plugin',
-        pluginId,
-        enabled: true,
+        ...setup,
         settings: { apiKey: '', baseUrl: 'https://custom.example.test' },
       });
       expect(config.read().plugins[pluginId]?.settings).toMatchObject({
@@ -429,10 +405,9 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
     speechGateway: { mcpSynthesizer },
   });
   try {
+    const setup = { type: 'configure_plugin', pluginId: OPENAI_SPEECH_PLUGIN_ID, enabled: true };
     await host.dispatch({
-      type: 'configure_plugin',
-      pluginId: OPENAI_SPEECH_PLUGIN_ID,
-      enabled: true,
+      ...setup,
       settings: {
         baseUrl: 'https://tts.local.test/v1',
         apiKey: 'sk-keep-me',
@@ -443,26 +418,17 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
     expect(config.read().plugins[OPENAI_SPEECH_PLUGIN_ID]?.settings.apiKey).toBe('sk-keep-me');
 
     // 更新转写模型时 apiKey 留空，原有密钥必须保留。
-    await host.dispatch({
-      type: 'configure_plugin',
-      pluginId: OPENAI_SPEECH_PLUGIN_ID,
-      enabled: true,
-      settings: { asrModel: 'whisper-large', apiKey: '' },
-    });
+    await host.dispatch({ ...setup, settings: { asrModel: 'whisper-large', apiKey: '' } });
     expect(config.read().plugins[OPENAI_SPEECH_PLUGIN_ID]?.settings).toMatchObject({
       apiKey: 'sk-keep-me',
       asrModel: 'whisper-large',
     });
 
     await host.dispatch({ type: 'create_work', title: '配音插件测试', directory: workDir });
-    applyFixture(host, {
-      type: 'add_clip',
-      trackId: 'voice',
-      clip: voiceClip('v1', '你好。'),
-    });
+    applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voiceClip('v1', '你好。') });
     // 转写插件不能代替配音配置，也不能接收到待合成的文本。
     await expect(
-      acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] }),
+      acceptEdit(host, 'speak_narration', { synthesize: true, clipIds: ['v1'] }),
     ).rejects.toThrow('尚未配置配音服务');
     expect(mcpSynthesizer).not.toHaveBeenCalled();
     expect(pluginFetch).not.toHaveBeenCalled();
@@ -475,7 +441,7 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
         extra: { command: 'fixture' },
       },
     });
-    await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
+    await acceptEdit(host, 'speak_narration', { synthesize: true, clipIds: ['v1'] });
     expect(mcpSynthesizer).toHaveBeenCalledTimes(1);
     expect(pluginFetch).not.toHaveBeenCalled();
 
@@ -493,10 +459,7 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
   }
 });
 
-it('本地 stdio MCP 语音配置档完成握手、复用长驻进程并驱动 导演配音 生成配音', async () => {
-  const root = tempDir();
-  const workDir = join(root, 'work');
-  const config = new AppConfigStore(join(root, 'cfg'));
+function writeSpeechServer(root: string) {
   const wavBase64 = Buffer.from(tone()).toString('base64');
   const callLog = join(root, 'mcp-calls.log');
   const fakeMcpScript = join(root, 'fake-tts-mcp.mjs');
@@ -535,8 +498,12 @@ rl.on('line', (line) => {
     'utf8',
   );
 
-  const host = new WorkbenchHostController({ config });
-  try {
+  return { fakeMcpScript, callLog };
+}
+
+it('本地 stdio MCP 语音配置档完成握手，复用常驻进程为导演配音', async () => {
+  await withMediaWork(async (host, _directory, root) => {
+    const { fakeMcpScript, callLog } = writeSpeechServer(root);
     await expect(
       host.dispatch({
         type: 'configure_plugin',
@@ -574,13 +541,9 @@ rl.on('line', (line) => {
       supportsTimestamps: true,
     });
 
-    await host.dispatch({ type: 'create_work', title: 'MCP 配音测试', directory: workDir });
-    applyFixture(host, {
-      type: 'add_clip',
-      trackId: 'voice',
-      clip: voiceClip('v1', '第一句。第二句。'),
-    });
-    await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
+    const clip = voiceClip('v1', '第一句。第二句。');
+    applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
+    await acceptEdit(host, 'speak_narration', { synthesize: true, clipIds: ['v1'] });
 
     const { readFileSync } = await import('node:fs');
     const lines = readFileSync(callLog, 'utf8').trim().split('\n');
@@ -590,9 +553,7 @@ rl.on('line', (line) => {
     expect(pids.size).toBe(1);
     expect(lines[0]).toContain(':generate_voiceover:clone-voice:第一句。');
     expect(lines[1]).toContain(':generate_voiceover:clone-voice:第二句。');
-  } finally {
-    await host.close();
-  }
+  });
 });
 
 it.each([

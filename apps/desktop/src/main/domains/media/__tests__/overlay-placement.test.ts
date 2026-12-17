@@ -2,20 +2,25 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AutoEditBranches,
   ClipSchema,
-  ExportBranches,
-  SceneBranches,
+  ExportPreflightSchema,
+  VideoToolSchemas,
   type AssetUnderstanding,
   type ShotComposition,
   type Transform,
 } from '@linetest/contracts';
 import { expect, it, vi } from 'vitest';
-import { samplePortraitLayoutWarnings } from '../analysis/portrait-layout-audit.js';
+import { planPortraitReflow } from '@linetest/core';
+import * as placement from '../analysis/overlay-placement.js';
+import {
+  mergePortraitWarnings,
+  samplePortraitLayoutWarnings,
+} from '../analysis/portrait-layout-audit.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import type { WorkbenchHostController } from '../../../workbench/workbench-controller.js';
 import {
   acceptCardRequest,
+  reviewVersion,
   applyFixture,
   callDirector,
   currentWork,
@@ -35,13 +40,12 @@ function composition(box = right): ShotComposition {
 const assetId = 'video';
 const range = { startTick: 0, endTick: 60000 };
 const keyword = {
-  kind: 'template',
   templateId: 'overlay_keyword_pop',
   summary: '加关键词',
-  clipTitle: '重点',
-  startTick: 0,
-  durationTicks: 60000,
-  trackId: 'overlay',
+  title: '重点',
+  atSec: 0,
+  durationSec: 1,
+  track: 'overlay',
   props: { keyword: '慢一点' },
 };
 const transform: Transform = {
@@ -111,7 +115,17 @@ function video(host: WorkbenchHostController, media = {}, extra = {}) {
   });
 }
 async function propose(host: WorkbenchHostController, input: object = keyword) {
-  return SceneBranches.template.output.parse(await callDirector(host, 'propose_scene', input));
+  // 工具只回传制卡结果，直接观察实际选位过程的模式与逐帧告警。
+  const select = vi.spyOn(placement, 'placeOverlays');
+  try {
+    const result = VideoToolSchemas.write_scene.output.parse(
+      await callDirector(host, 'write_scene', input),
+    );
+    const placements = await select.mock.results[0]?.value;
+    return { ...result, placements };
+  } finally {
+    select.mockRestore();
+  }
 }
 
 it('没有构图数据保留模板默认值并说明，不给没有位置的模板加字段', async () => {
@@ -154,13 +168,10 @@ it('显式位置保持不变，按片段标题、绝对帧号和类别提示，�
     expect(preflight.ok).toBe(true);
     expect(preflight.issues.map((i) => i.message)).toEqual(messages);
     expect(
-      ExportBranches.preflight.output.parse(
-        await callDirector(host, 'export', { kind: 'preflight' }),
-      ),
+      ExportPreflightSchema.parse(await callDirector(host, 'export_work', { kind: 'preflight' })),
     ).toEqual(preflight);
     const clipId = placements?.[0]?.clipId;
     const replacement = await propose(host, {
-      kind: 'template',
       templateId: keyword.templateId,
       summary: keyword.summary,
       clipId,
@@ -186,7 +197,7 @@ it('前半段画面为空，后半段切入右上角人脸时仍会避让，素�
       { ...shot(), startTick: 30000, index: 1 },
     ]);
     await video(host);
-    const first = await propose(host, { ...keyword, durationTicks: 30000 });
+    const first = await propose(host, { ...keyword, durationSec: 0.5 });
     expect(first.placements).toMatchObject([
       { mode: 'auto', placement: 'top_right', warnings: [] },
     ]);
@@ -219,11 +230,11 @@ it('取段起点和倍速共同选中后镜头，裁切后右侧的人脸按 cov
       },
       { transform: { ...transform, crop: { x: 0.5, y: 0, width: 0.5, height: 1 } } },
     );
-    const auto = await propose(host, { ...keyword, durationTicks: 30000 });
+    const auto = await propose(host, { ...keyword, durationSec: 0.5 });
     expect(auto.placements).toMatchObject([{ placement: 'top_left', mode: 'auto' }]);
     const fixed = await propose(host, {
       ...keyword,
-      durationTicks: 30000,
+      durationSec: 0.5,
       props: { ...keyword.props, placement: 'top_right' },
     });
     expect(fixed.placements?.[0]?.warnings).toHaveLength(3);
@@ -255,17 +266,24 @@ it('9:16 使用竖版旋转覆盖，帧级审计保留三类提醒，完全不�
       analysis,
     });
     expect(onlyVideo.filter((w) => w.compositionKind)).toHaveLength(3);
-    const reflow = AutoEditBranches.portrait_reflow.output.parse(
-      await callDirector(host, 'propose_auto_edit', { kind: 'portrait_reflow' }),
+    const { commands, warnings } = planPortraitReflow(currentWork(host));
+    const { card: reflow } = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', { summary: '竖屏重排', commands }),
     );
-    expect(reflow.compositionWarnings).toHaveLength(3);
+    const projected = host['current']?.editor.previewCard(reflow.cardId).work;
+    assert(projected);
+    const sampled = await samplePortraitLayoutWarnings(projected, directory, { analysis });
+    const merged = mergePortraitWarnings(warnings, sampled);
+    expect(merged.filter((w) => w.compositionKind)).toHaveLength(3);
+    expect(mergePortraitWarnings(merged, sampled)).toEqual(merged);
+    await host.dispatch({ type: 'review_card', action: 'reject', cardId: reflow.cardId });
     applyFixture(host, {
       type: 'add_track',
       track: { id: 'stage', kind: 'overlay', title: '舞台' },
     });
     const stage = await propose(host, {
       ...keyword,
-      trackId: 'stage',
+      track: 'stage',
       templateId: 'canvas_blueprint_orbit',
       props: {},
     });
@@ -282,34 +300,61 @@ it('Vlog 按同批新镜头选片名与邮戳位置，并对显式位置返回�
       { ...shot(center), endTick: 300000 },
       { ...shot(left), index: 1, startTick: 300000 },
     ]);
-    const montage = async (placement?: string) =>
-      AutoEditBranches.vlog_montage.output.parse(
-        await callDirector(host, 'propose_auto_edit', {
-          kind: 'vlog_montage',
-          summary: '旅行剪辑',
-          openingTitle: { title: '沿海散步', ...(placement && { placement }) },
-          clips: [
-            { assetId, sourceRange: { startTick: 0, endTick: 300000 } },
-            {
-              assetId,
-              sourceRange: { startTick: 300000, endTick: 600000 },
-              locationStamp: { location: '北岸' },
-            },
-          ],
-        }),
-      );
-    const { card, placements } = await montage();
-    expect(placements).toMatchObject([
-      { mode: 'auto', placement: 'bottom_left' },
-      { mode: 'auto', placement: 'top_right' },
-    ]);
-    expect(card.summary).toBe('旅行剪辑（已避开人物）');
-    expect((await montage('center')).placements?.[0]).toMatchObject({
+    const plan = '旅行剪辑';
+    const { card: footage } = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', {
+        plan,
+        ops: [0, 5].map((inSec) => ({
+          op: 'place_media',
+          assetId,
+          inSec,
+          outSec: inSec + 5,
+          keepAudio: false,
+        })),
+      }),
+    );
+    const title = {
+      plan,
+      summary: plan,
+      track: 'overlay',
+      atSec: 0,
+      durationSec: 3,
+      templateId: 'overlay_vlog_title',
+    };
+    const fixed = await propose(host, {
+      ...title,
+      props: { title: '沿海散步', placement: 'center' },
+    });
+    expect(fixed.placements?.[0]).toMatchObject({
       mode: 'explicit',
       placement: 'center',
       warnings: expect.arrayContaining([expect.stringContaining('人脸')]),
     });
-    await host.dispatch(acceptCardRequest(host, card.cardId));
+    const opening = await propose(host, {
+      ...title,
+      props: { title: '沿海散步' },
+      supersedesCardId: fixed.card.cardId,
+    });
+    const stamp = await propose(host, {
+      plan,
+      summary: plan,
+      track: 'overlay',
+      atSec: 5,
+      durationSec: 3,
+      templateId: 'overlay_location_stamp',
+      props: { location: '北岸' },
+    });
+    expect(opening.placements).toMatchObject([{ mode: 'auto', placement: 'bottom_left' }]);
+    expect(stamp.placements).toMatchObject([{ mode: 'auto', placement: 'top_right' }]);
+    expect(opening.card.summary).toBe('旅行剪辑（已避开人物）');
+    expect(currentWork(host).tracks.flatMap((t) => t.clips)).toEqual([]);
+    await host.dispatch({
+      type: 'review_plan',
+      action: 'accept',
+      planId: footage.plan?.id,
+      cardIds: [footage.cardId, opening.card.cardId, stamp.card.cardId],
+      reviewVersion: reviewVersion(host, footage.cardId),
+    });
     expect((await host.preflightExport()).issues).toEqual([]);
   });
 });

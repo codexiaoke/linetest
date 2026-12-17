@@ -75,15 +75,15 @@ it('预览测量只按片段、候选和帧号读取已核验的暂存快照，�
       const code = `export function renderFrame({localFrame}){return {
       html:'<b data-lt-id="save">ORIGINAL</b>',camera:localFrame===0?{target:'save'}:undefined
     }}`;
-      const { card } = VideoToolSchemas.propose_custom_scene.output.parse(
-        await callDirector(host, 'propose_custom_scene', {
+      const { card } = VideoToolSchemas.write_scene.output.parse(
+        await callDirector(host, 'write_scene', {
           runtime: 'html',
           code,
           summary: '保存',
           fileName: 'save.ts',
           label: '保存',
           takeId: 'first',
-          durationTicks: 120000,
+          durationSec: 2,
           clickSound: false,
         }),
       );
@@ -165,14 +165,14 @@ it('工作台快速拖动时取消同一候选的旧测量，只有最新帧写�
     .mockResolvedValue(geometry);
   await withMediaWork(
     async (host) => {
-      const { card } = VideoToolSchemas.propose_custom_scene.output.parse(
-        await callDirector(host, 'propose_custom_scene', {
+      const { card } = VideoToolSchemas.write_scene.output.parse(
+        await callDirector(host, 'write_scene', {
           runtime: 'html',
           summary: '拖动',
           fileName: 'drag.ts',
           label: '拖动',
           takeId: 'drag',
-          durationTicks: 120000,
+          durationSec: 2,
           clickSound: false,
           code: `export function renderFrame({localFrame}){return {html:'<b data-lt-id="save">'+localFrame+'</b>',camera:{target:'save'}}}`,
         }),

@@ -115,24 +115,14 @@ it.each(['等长改写', '同内容换文件', '替换后写日志失败'])(
 it('工作台读取与导演抽帧均只采用进入试看时核验的源码', async () => {
   await withMediaWork(async (host, directory) => {
     const { edit, whole } = harness(host);
-    const path = 'scenes/.staging/card.ts';
-    const original = 'export function renderFrame(){return "ORIGINAL"}';
-    writeFileSync(join(directory, path), original);
-    const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', {
+    const original = 'export function renderFrame(){return "<svg><text>ORIGINAL</text></svg>"}';
+    const { card, stagingPath: path } = VideoToolSchemas.write_scene.output.parse(
+      await callDirector(host, 'write_scene', {
         summary: '画面',
         plan: '初稿',
-        stagingScenePaths: [path],
-        commands: [
-          {
-            ...add,
-            trackId: 'main',
-            clip: {
-              ...add.clip,
-              takes: [{ id: 'a', label: 'A', payload: { kind: 'custom_scene', path, props: {} } }],
-            },
-          },
-        ],
+        fileName: 'card.ts',
+        runtime: 'svg',
+        code: original,
       }),
     );
     const b = await edit(independent);
@@ -335,8 +325,8 @@ it('待审期间音色配置变更，旧配音不能采用，本地配置恢复�
       await host.dispatch({ type: 'save_speech_profile', profile });
       expect(current(b).planError).toBeUndefined();
       await review(b);
-      const result = await callDirector(host, 'propose_narration', {
-        mode: 'synthesize',
+      const result = await callDirector(host, 'speak_narration', {
+        synthesize: true,
         plan: '初稿',
         summary: '指定音色',
         clipIds: ['line'],
@@ -353,12 +343,11 @@ it('待审期间音色配置变更，旧配音不能采用，本地配置恢复�
 it('工作台试看模板时原件变化不破坏快照，接受时仍核验原件', async () => {
   await withTemplateWork(async (host, directory) => {
     const { whole } = harness(host);
-    const result = await callDirector(host, 'propose_scene', {
-      kind: 'template',
+    const result = await callDirector(host, 'write_scene', {
       plan: '初稿',
       summary: '舞台',
       templateId: 'canvas_wish_pond_stage',
-      startTick: 0,
+      atSec: 0,
     });
     if (!('card' in result) || !result.card?.stagingScenePaths[0]) throw Error('缺少模板');
     const path = result.card.stagingScenePaths[0];
@@ -405,8 +394,8 @@ it('批量散卡仅允许上一步接受无关卡，不能借同批的同 ID 重
     const remove = { type: 'remove_clip', clipId: 'line' };
     const a = await edit(independent, {});
     const b = await edit(remove, {});
-    const rebuild = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', {
+    const rebuild = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', {
         commands: [remove, { ...add, clip: voiceClip('line', '新片段') }],
         summary: '重建',
       }),

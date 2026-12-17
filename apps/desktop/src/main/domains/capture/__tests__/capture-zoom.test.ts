@@ -1,12 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  AutoEditBranches,
-  MediaBranches,
-  VideoToolSchemas,
-  type VideoToolName,
-} from '@linetest/contracts';
+import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { expect, it, onTestFinished } from 'vitest';
 import { buildCompactMcpToolResult } from '../../../../acp-bridge/compact-tools.js';
 import { JobQueue } from '../../../infra/job-queue.js';
@@ -72,17 +67,12 @@ function setup(clicks = [click(30000), click(36000, 0.6), click(150000)]) {
       },
     });
   const edit = async (...commands: unknown[]) =>
-    VideoToolSchemas.propose_timeline_edit.output.parse(
-      await call('propose_timeline_edit', { summary: '演示', commands }),
+    VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await call('edit_timeline', { summary: '演示', commands }),
     );
-  const place = async (options: object) =>
-    MediaBranches.plugin.output.parse(
-      await call('add_media', {
-        source: 'plugin',
-        pluginId: 'local',
-        itemId: 'copy',
-        ...options,
-      }),
+  const place = async (...ops: object[]) =>
+    VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await call('edit_timeline', { summary: '录屏入轨', ops }),
     );
   return { editor, call, edit, place, clips: () => repo.work.tracks[0]?.clips ?? [] };
 }
@@ -163,49 +153,39 @@ it('无点击、关闭、非当前候选、导演自带或同卡另加推近均�
 
 it('插件入轨复用同指纹录屏，替换和新增候选只提示跳过，定稿锁仍然拦截', async () => {
   const f = setup();
-  const placement = { trackId: 'main', startTick: 15000 };
-  expect(await f.place({ ...placement, autoZoom: false })).toMatchObject({ autoZoomClicks: 0 });
+  const imported = VideoToolSchemas.inspect_media.output.parse(
+    await f.call('inspect_media', {
+      importFrom: { source: 'plugin', pluginId: 'local', itemId: 'copy' },
+    }),
+  );
+  expect(imported).toMatchObject({ assetId: 'v', deduplicated: true });
+  if (!('deduplicated' in imported)) throw Error('未导入录屏');
+  const placement = { op: 'place_media', assetId: imported.assetId, track: 'main', atSec: 0.25 };
+  expect(await f.place({ ...placement, zoom: false })).toMatchObject({ autoZoomClicks: 0 });
   const first = await f.place(placement);
-  expect(first).toMatchObject({ deduplicated: true, autoZoomClicks: 2 });
-  if (!first.card) throw Error('未生成入轨卡');
+  expect(first.autoZoomClicks).toBe(2);
   f.editor.review(first.card.cardId, 'accept');
   const [clip] = f.clips();
   if (!clip) throw Error('未入轨');
   const clipId = clip.id;
-  const replace = await f.place({ clipId });
+  const update = { op: 'update_clip', clipId, inSec: 0, outSec: 4 };
+  const replace = await f.place(update);
   const command = { type: 'add_take', clipId, take: take() };
   const skipped = { autoZoomClicks: 0, autoZoomSkipped: 'existing_clip' };
   expect(replace).toMatchObject(skipped);
-  if (!replace.card) throw Error('未生成替换卡');
   f.editor.review(replace.card.cardId, 'accept');
   expect(f.clips()[0]?.effects).toEqual(clip.effects);
   const candidate = await f.edit(command);
   expect(candidate).toMatchObject(skipped);
   f.editor.command({ type: 'lock_clip', clipId });
   expect(() => f.editor.review(candidate.card.cardId, 'accept')).toThrow('定稿锁');
-  await expect(f.place({ clipId })).rejects.toThrow('定稿');
+  expect((await f.place(update)).card.status).toBe('blocked_by_lock');
 });
 
 it('分镜按镜头独立取段与关闭推近，开关不进入作品', async () => {
   const f = setup();
-  const result = AutoEditBranches.storyboard_draft.output.parse(
-    await f.call('propose_auto_edit', {
-      kind: 'storyboard_draft',
-      packId: 'tech_explainer_scifi',
-      summary: '操作示范',
-      includeBgm: false,
-      scenes: [true, false].map((autoZoom) => ({
-        title: '镜头',
-        durationSec: 1.5,
-        visual: {
-          kind: 'media',
-          assetId: 'v',
-          autoZoom,
-          sourceRange: { startTick: 120000, endTick: 210000 },
-        },
-      })),
-    }),
-  );
+  const shot = { op: 'place_media', title: '镜头', assetId: 'v', inSec: 2, outSec: 3.5 };
+  const result = await f.place(shot, { ...shot, zoom: false });
   expect(result).toMatchObject({ autoZoomClicks: 1 });
   f.editor.review(result.card.cardId, 'accept');
   expect(f.clips().map((c) => c.effects)).toMatchObject([

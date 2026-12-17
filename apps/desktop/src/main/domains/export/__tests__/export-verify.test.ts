@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_WORK_VISUAL_THEME,
   TICKS_PER_SECOND,
+  VideoToolSchemas,
   type WorkDocument,
 } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
@@ -9,6 +10,7 @@ import {
   analyzeReviewDiagnostics,
   planStoryboardSamples,
 } from '../../../agent/session/agent-preview.js';
+import { clip } from './export-test-helpers.js';
 import { parseFfmpegVerifyOutput } from '../export-verify.js';
 
 describe('export-verify: parseFfmpegVerifyOutput', () => {
@@ -74,6 +76,7 @@ Summary:
 
 function makeTwoSceneWork(withTransition: boolean): WorkDocument {
   const dur = 5 * TICKS_PER_SECOND;
+  const scene = { kind: 'primitive_scene', objects: [], actions: [] };
   return {
     schemaVersion: 1,
     metadata: {
@@ -94,62 +97,8 @@ function makeTwoSceneWork(withTransition: boolean): WorkDocument {
         muted: false,
         solo: false,
         clips: [
-          {
-            id: 'c1',
-            title: '第一幕',
-            range: { startTick: 0, endTick: dur },
-            activeTakeId: 't1',
-            takes: [
-              {
-                id: 't1',
-                label: 'v1',
-                payload: { kind: 'primitive_scene', objects: [], actions: [] },
-              },
-            ],
-            transform: {
-              x: 0,
-              y: 0,
-              width: 1,
-              height: 1,
-              rotationDegrees: 0,
-              opacity: 1,
-              blendMode: 'normal',
-              fit: 'contain',
-            },
-            effects: [],
-            cues: [],
-            aspectOverrides: {},
-            provenance: [],
-            locks: { locked: false, elementIds: [] },
-          },
-          {
-            id: 'c2',
-            title: '第二幕',
-            range: { startTick: dur, endTick: dur * 2 },
-            activeTakeId: 't2',
-            takes: [
-              {
-                id: 't2',
-                label: 'v1',
-                payload: { kind: 'primitive_scene', objects: [], actions: [] },
-              },
-            ],
-            transform: {
-              x: 0,
-              y: 0,
-              width: 1,
-              height: 1,
-              rotationDegrees: 0,
-              opacity: 1,
-              blendMode: 'normal',
-              fit: 'contain',
-            },
-            effects: [],
-            cues: [],
-            aspectOverrides: {},
-            provenance: [],
-            locks: { locked: false, elementIds: [] },
-          },
+          clip('c1', scene, 0, dur, { title: '第一幕' }),
+          clip('c2', scene, dur, dur * 2, { title: '第二幕' }),
         ],
       },
     ],
@@ -176,11 +125,11 @@ describe('agent-preview: strategy=review 审片抽样与诊断', () => {
   it('覆盖每幕 78% 动作落点与切点中/后帧，并检出 0 转场与重复静止风险', () => {
     const work = makeTwoSceneWork(false);
     const timeline = resolveTimeline(work);
-    const planned = planStoryboardSamples(work, timeline, {
-      sampleCount: 8,
-      strategy: 'review',
-      saveOnly: false,
-    });
+    const planned = planStoryboardSamples(
+      work,
+      timeline,
+      VideoToolSchemas.preview_canvas.input.parse({ sampleCount: 8, strategy: 'review' }),
+    );
     expect(planned.samples.some((s) => s.sampleRole === 'settled')).toBe(true);
     expect(planned.samples.some((s) => s.sampleRole === 'seam_before')).toBe(true);
 

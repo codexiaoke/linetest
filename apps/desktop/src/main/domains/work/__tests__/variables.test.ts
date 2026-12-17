@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildWorkTemplate } from '../../templates/stage/scene-templates.js';
 import { expect, it } from 'vitest';
-import { AutoEditBranches, formatShortCardId, VideoToolSchemas } from '@linetest/contracts';
+import { EditProposalSchema, formatShortCardId, VideoToolSchemas } from '@linetest/contracts';
 import {
   acceptCardRequest,
   reviewVersion,
@@ -25,58 +25,64 @@ const spec = {
   ],
 };
 const tag = { price: ref, originalPrice: ref };
-const scene = (templateId: string, clipTitle: string, props: object, startTick = 0) => ({
-  kind: 'template',
+const scene = (templateId: string, title: string, props: object, atSec = 0) => ({
   summary: '加包装',
   templateId,
-  clipTitle,
-  trackId: 'overlay',
-  startTick,
-  durationTicks: 60000,
+  title,
+  track: 'overlay',
+  atSec,
+  durationSec: 1,
   props,
 });
 const edit = (...commands: unknown[]) => ({ summary: '调价', commands });
 
+async function checkPrices(host: Parameters<typeof callDirector>[0], ids: string[], value: number) {
+  const { clips } = VideoToolSchemas.inspect_work.output.parse(
+    await callDirector(host, 'inspect_work', { clipIds: ids }),
+  );
+  if (!clips) throw Error('没有片段');
+  const takes = clips.map(({ clip }) => clip.takes[0]);
+  expect(takes[0]).toMatchObject({
+    payload: { props: spec },
+    resolvedProps: { ...spec, rows: [{ name: '售价', value, unit: '元' }, spec.rows[1]] },
+  });
+  expect(takes[1]).toMatchObject({
+    payload: { props: tag },
+    resolvedProps: { price: value, originalPrice: value, currency: '¥' },
+  });
+}
+
 it('导演接受两处绑定，大纲按片段去重，详情同时给原参数和当前值，按卡撤销保留其他变量', async () => {
   await withTemplateWork(async (host) => {
     const change = async (value: number) =>
-      acceptEdit(host, 'propose_timeline_edit', edit(price(value)));
+      acceptEdit(host, 'edit_timeline', {
+        summary: '调价',
+        ops: [{ op: 'set_style', variables: [price(value).variable] }],
+      });
     const undo = (cardId: string) => host.dispatch({ type: 'review_card', action: 'undo', cardId });
-    const outline = async () =>
-      VideoToolSchemas.get_work_outline.output.parse(
-        await callDirector(host, 'get_work_outline', {}),
+    const outline = async () => {
+      const { outline } = VideoToolSchemas.inspect_work.output.parse(
+        await callDirector(host, 'inspect_work', {}),
       );
+      if (!outline) throw Error('缺少作品大纲');
+      return outline;
+    };
     await expect(
-      callDirector(host, 'propose_scene', scene('overlay_price_tag', '尾屏', tag)),
+      callDirector(host, 'write_scene', scene('overlay_price_tag', '尾屏', tag)),
     ).rejects.toThrow(/尾屏.*props.price.*不存在/);
     await change(99);
-    await acceptEdit(host, 'propose_scene', scene('overlay_spec_card', '参数卡', spec));
-    await acceptEdit(host, 'propose_scene', scene('overlay_price_tag', '尾屏', tag, 60000));
+    await acceptEdit(host, 'write_scene', scene('overlay_spec_card', '参数卡', spec));
+    await acceptEdit(host, 'write_scene', scene('overlay_price_tag', '尾屏', tag, 1));
     const [variable] = (await outline()).variables;
-    const ids = currentWork(host)
-      .tracks.find((t) => t.id === 'overlay')
-      ?.clips.map((c) => c.id);
+    const ids =
+      currentWork(host)
+        .tracks.find((t) => t.id === 'overlay')
+        ?.clips.map((c) => c.id) ?? [];
     expect(ids).toHaveLength(2);
     expect(variable).toEqual({ ...price(99).variable, clipIds: ids });
-    const check = async (value: number) => {
-      const takes = await Promise.all(
-        (ids ?? []).map(async (clipId) => {
-          const result = await callDirector(host, 'inspect_clip', { clipId });
-          if (!('clip' in result)) throw new Error('没有片段');
-          return result.clip.takes[0];
-        }),
-      );
-      expect(takes[0]).toMatchObject({
-        payload: { props: spec },
-        resolvedProps: { ...spec, rows: [{ name: '售价', value, unit: '元' }, spec.rows[1]] },
-      });
-      expect(takes[1]).toMatchObject({
-        payload: { props: tag },
-        resolvedProps: { price: value, originalPrice: value, currency: '¥' },
-      });
-    };
+    const check = (value: number) => checkPrices(host, ids, value);
     await check(99);
-    await expect(callDirector(host, 'propose_timeline_edit', edit(price('错价')))).rejects.toThrow(
+    await expect(callDirector(host, 'edit_timeline', edit(price('错价')))).rejects.toThrow(
       /参数卡.*rows\[0\].value/,
     );
     const update = await change(199);
@@ -89,12 +95,12 @@ it('导演接受两处绑定，大纲按片段去重，详情同时给原参数�
     await undo(later.card.cardId);
     await acceptEdit(
       host,
-      'propose_timeline_edit',
+      'edit_timeline',
       edit({ type: 'set_variable', variable: { id: 'name', label: '型号', value: 'V2' } }),
     );
     await acceptEdit(
       host,
-      'propose_timeline_edit',
+      'edit_timeline',
       edit({ type: 'move_clip', clipId: ids?.[1], trackId: 'overlay', startTick: 120000 }),
     );
     await undo(update.card.cardId);
@@ -105,7 +111,7 @@ it('导演接受两处绑定，大纲按片段去重，详情同时给原参数�
     expect((await outline()).variables.map((v) => v.value)).toEqual([99, 'V2']);
     const removal = await acceptEdit(
       host,
-      'propose_timeline_edit',
+      'edit_timeline',
       edit({ type: 'remove_variable', variableId: 'name' }),
     );
     if (!removal.card) throw new Error('缺少删除卡');
@@ -118,7 +124,7 @@ it('导演接受两处绑定，大纲按片段去重，详情同时给原参数�
 it('新增引用阻止单独撤销，待审卡随元素定稿复核，事后加锁也不能借撤销改值', async () => {
   await withTemplateWork(async (host) => {
     const accept = async (command: unknown) => {
-      const { card } = await acceptEdit(host, 'propose_timeline_edit', edit(command));
+      const { card } = await acceptEdit(host, 'edit_timeline', edit(command));
       if (!card) throw new Error('缺少修改卡');
       return card.cardId;
     };
@@ -148,14 +154,15 @@ it('新增引用阻止单独撤销，待审卡随元素定稿复核，事后加�
     });
     await expect(undo(updated)).rejects.toThrow(formatShortCardId(second));
     await undo(second);
-    const result = await callDirector(host, 'inspect_clip', { clipId: 'menu' });
-    if (!('clip' in result)) throw new Error('缺少片段');
-    expect(result.clip.takes[0]).toMatchObject({
+    const { clips } = VideoToolSchemas.inspect_work.output.parse(
+      await callDirector(host, 'inspect_work', { clipId: 'menu' }),
+    );
+    expect(clips?.[0]?.clip.takes[0]).toMatchObject({
       payload,
       resolvedObjects: [{ metrics: [{ value: 199 }] }],
     });
-    const pending = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', edit(price(299))),
+    const pending = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', edit(price(299))),
     );
     await host.dispatch({
       type: 'command',
@@ -165,8 +172,8 @@ it('新增引用阻止单独撤销，待审卡随元素定稿复核，事后加�
     await expect(host.dispatch(acceptCardRequest(host, pending.card.cardId))).rejects.toThrow(
       /定稿.*开场报价/,
     );
-    const blocked = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', edit(price(399))),
+    const blocked = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', edit(price(399))),
     );
     expect(blocked.card.status).toBe('blocked_by_lock');
     expect(blocked.variableClips).toEqual([{ title: '开场报价', id: 'menu', locked: true }]);
@@ -181,7 +188,7 @@ it('分镜与原位替换保留原理模板的多阶段引用，修改后所有�
       type: 'set_variable',
       variable: { id: 'name', label: '型号', value },
     });
-    await acceptEdit(host, 'propose_timeline_edit', edit(title('L2')));
+    await acceptEdit(host, 'edit_timeline', edit(title('L2')));
     const name = { $var: 'name' };
     const props = {
       stages: [
@@ -192,35 +199,33 @@ it('分镜与原位替换保留原理模板的多阶段引用，修改后所有�
       ],
     };
     const templateId = 'principle_token_stream';
-    const visual = { kind: 'template', templateId, props };
-    const draft = await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'storyboard_draft',
-      summary: '讲解新型号',
-      packId: 'tech_explainer_scifi',
-      includeBgm: false,
-      scenes: [{ title: '原理', visual }],
-    });
-    const [clipId] = AutoEditBranches.storyboard_draft.output.parse(draft).createdMainClipIds;
-    await acceptEdit(host, 'propose_scene', { ...visual, clipId, summary: '换一个版本' });
-    await acceptEdit(host, 'propose_timeline_edit', edit(title('S3')));
-    const result = await callDirector(host, 'inspect_clip', { clipId, includeAllTakes: true });
-    if (!('clip' in result)) throw new Error('缺少片段');
-    expect(result.clip.takes).toHaveLength(2);
-    for (const take of result.clip.takes)
+    const visual = { templateId, props };
+    const { clipId } = VideoToolSchemas.write_scene.output.parse(
+      await acceptEdit(host, 'write_scene', { ...visual, summary: '讲解新型号', title: '原理' }),
+    );
+    await acceptEdit(host, 'write_scene', { ...visual, clipId, summary: '换一个版本' });
+    await acceptEdit(host, 'edit_timeline', edit(title('S3')));
+    const { clips } = VideoToolSchemas.inspect_work.output.parse(
+      await callDirector(host, 'inspect_work', { clipId, includeAllTakes: true }),
+    );
+    const takes = clips?.[0]?.clip.takes;
+    if (!takes) throw Error('缺少片段');
+    expect(takes).toHaveLength(2);
+    for (const take of takes)
       expect(take).toMatchObject({
         payload: { props },
         resolvedProps: { stages: [{ at: 0, props: { title: 'S3', tokens: [{ text: 'S3' }] } }] },
       });
     await expect(
-      callDirector(host, 'propose_timeline_edit', edit(title('字'.repeat(100)))),
+      callDirector(host, 'edit_timeline', edit(title('字'.repeat(100)))),
     ).rejects.toThrow(/原理.*stages\[0\].props.title/);
   });
 });
 
 it.each([undefined, '初稿'])('同卡移除再恢复模板无法改动定稿价签，方案 %s', async (plan) => {
   await withTemplateWork(async (host) => {
-    await acceptEdit(host, 'propose_timeline_edit', edit(price(100)));
-    await acceptEdit(host, 'propose_scene', scene('overlay_price_tag', '尾屏价签', tag));
+    await acceptEdit(host, 'edit_timeline', edit(price(100)));
+    await acceptEdit(host, 'write_scene', scene('overlay_price_tag', '尾屏价签', tag));
     const clip = currentWork(host).tracks.find((t) => t.id === 'overlay')?.clips[0];
     const take = clip?.takes[0];
     if (!clip || !take) throw Error('缺少模板');
@@ -230,14 +235,14 @@ it.each([undefined, '初稿'])('同卡移除再恢复模板无法改动定稿价
       clipId,
       take: { ...take, id: 'b', payload: { kind: 'primitive_scene', objects: [], actions: [] } },
     };
-    if (!plan) await acceptEdit(host, 'propose_timeline_edit', edit(backup));
+    if (!plan) await acceptEdit(host, 'edit_timeline', edit(backup));
     await host.dispatch({
       type: 'command',
       command: { type: 'lock_clip', clipId, elementId: 'price' },
     });
     const propose = async (...commands: unknown[]) =>
-      VideoToolSchemas.propose_timeline_edit.output.parse(
-        await callDirector(host, 'propose_timeline_edit', { ...edit(...commands), plan }),
+      VideoToolSchemas.edit_timeline.output.options[0].parse(
+        await callDirector(host, 'edit_timeline', { ...edit(...commands), plan }),
       ).card;
     // 只有前序方案卡中有备用候选，漏用方案投影时根本无法移除唯一候选。
     const first = plan ? await propose(backup) : undefined;
@@ -264,7 +269,7 @@ it.each(['scenes/', 'scenes/.staging/'])(
   '通用提案不能给手写源码伪造模板身份或版本 %s',
   async (dir) => {
     await withTemplateWork(async (host, directory) => {
-      await acceptEdit(host, 'propose_timeline_edit', edit(price(100)));
+      await acceptEdit(host, 'edit_timeline', edit(price(100)));
       const path = dir + 'fake.ts';
       const payload = {
         kind: 'custom_scene',
@@ -280,9 +285,16 @@ it.each(['scenes/', 'scenes/.staging/'])(
         activeTakeId: 'a',
         takes: [{ id: 'a', label: '价签', payload }],
       };
-      const input = {
-        ...edit({ type: 'add_clip', trackId: 'overlay', clip }),
-        stagingScenePaths: dir === 'scenes/' ? [] : [path],
+      const input = edit({ type: 'add_clip', trackId: 'overlay', clip });
+      const editor = host['current']?.editor;
+      if (!editor) throw Error('缺少作品编辑器');
+      const propose = async () => {
+        // 暂存源码的登记属于领域提案，正式源码仍走导演的通用命令入口。
+        if (dir === 'scenes/.staging/')
+          return editor.propose(EditProposalSchema.parse({ ...input, stagingScenePaths: [path] }));
+        return VideoToolSchemas.edit_timeline.output.options[0].parse(
+          await callDirector(host, 'edit_timeline', input),
+        ).card;
       };
       const code = buildWorkTemplate(
         'overlay_price_tag',
@@ -297,15 +309,13 @@ it.each(['scenes/', 'scenes/.staging/'])(
         code.replace('const layouts = ', 'const layouts = (alert(), '),
       ]) {
         writeFileSync(join(directory, path), source);
-        await expect(callDirector(host, 'propose_timeline_edit', input)).rejects.toThrow(/模板/);
+        await expect(propose()).rejects.toThrow(/模板/);
       }
       writeFileSync(join(directory, path), code);
       payload.runtime = 'svg';
-      await expect(callDirector(host, 'propose_timeline_edit', input)).rejects.toThrow(/模板/);
+      await expect(propose()).rejects.toThrow(/模板/);
       payload.runtime = 'canvas2d';
-      const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
-        await callDirector(host, 'propose_timeline_edit', input),
-      );
+      const card = await propose();
       writeFileSync(join(directory, path), code + '\n// 待审期间替换了文件');
       for (const action of ['preview', 'accept'])
         await expect(
@@ -322,9 +332,9 @@ it.each(['scenes/', 'scenes/.staging/'])(
 
 it('自动选位不能借用其他位置的静态源码，静态价签也不能直接补绑定', async () => {
   await withTemplateWork(async (host) => {
-    await acceptEdit(host, 'propose_timeline_edit', edit(price(100)));
+    await acceptEdit(host, 'edit_timeline', edit(price(100)));
     const props = { price: 100, placement: 'top_right' };
-    await acceptEdit(host, 'propose_scene', scene('overlay_price_tag', '价签', props));
+    await acceptEdit(host, 'write_scene', scene('overlay_price_tag', '价签', props));
     const clip = currentWork(host).tracks.find((t) => t.id === 'overlay')?.clips[0];
     const take = clip?.takes[0];
     if (!clip || !take) throw Error('缺少价签');
@@ -333,7 +343,7 @@ it('自动选位不能借用其他位置的静态源码，静态价签也不能�
       await expect(
         callDirector(
           host,
-          'propose_timeline_edit',
+          'edit_timeline',
           edit({ type: 'add_take', clipId: clip.id, take: { ...take, id: 'b', payload } }),
         ),
       ).rejects.toThrow(/模板.*重新生成/);
@@ -343,9 +353,9 @@ it('自动选位不能借用其他位置的静态源码，静态价签也不能�
 
 it('部件标注固化布局的旧源码不能直接补绑定，专用入口重新物化后可以改值', async () => {
   await withTemplateWork(async (host) => {
-    await acceptEdit(host, 'propose_timeline_edit', edit(price(0.3)));
+    await acceptEdit(host, 'edit_timeline', edit(price(0.3)));
     const props = { x: 0.3, y: 0.5, title: '按键' };
-    await acceptEdit(host, 'propose_scene', scene('overlay_part_callout', '侧键', props));
+    await acceptEdit(host, 'write_scene', scene('overlay_part_callout', '侧键', props));
     const clip = currentWork(host).tracks.find((t) => t.id === 'overlay')?.clips[0];
     const take = clip?.takes[0];
     if (!clip || !take) throw Error('缺少部件标注');
@@ -354,18 +364,17 @@ it('部件标注固化布局的旧源码不能直接补绑定，专用入口重�
     await expect(
       callDirector(
         host,
-        'propose_timeline_edit',
+        'edit_timeline',
         edit({ type: 'add_take', clipId: clip.id, take: candidate }),
       ),
     ).rejects.toThrow(/模板/);
-    await acceptEdit(host, 'propose_scene', {
-      kind: 'template',
+    await acceptEdit(host, 'write_scene', {
       templateId: 'overlay_part_callout',
       summary: '跟随坐标',
       clipId: clip.id,
       props: bound,
     });
-    await acceptEdit(host, 'propose_timeline_edit', edit(price(0.6)));
+    await acceptEdit(host, 'edit_timeline', edit(price(0.6)));
     expect(currentWork(host).variables).toEqual([price(0.6).variable]);
     // 已绑定源码中的独立试跑坐标仍为 0.3，正常准备时会代入最新的 0.6。
     const dynamic = currentWork(host)
@@ -374,7 +383,7 @@ it('部件标注固化布局的旧源码不能直接补绑定，专用入口重�
     if (!dynamic) throw Error('缺少已绑定候选');
     await acceptEdit(
       host,
-      'propose_timeline_edit',
+      'edit_timeline',
       edit({ type: 'add_take', clipId: clip.id, take: { ...dynamic, id: 'copy' } }),
     );
   });
@@ -402,11 +411,7 @@ it('重新打开旧作品时手写 JSON 的 $var 原样保留，删除同名变�
       JSON.stringify({ ...work, tracks, variables: [price(99).variable] }),
     );
     await host.dispatch({ type: 'open_work', directory });
-    await acceptEdit(
-      host,
-      'propose_timeline_edit',
-      edit({ type: 'remove_variable', variableId: 'price' }),
-    );
+    await acceptEdit(host, 'edit_timeline', edit({ type: 'remove_variable', variableId: 'price' }));
     expect(
       currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,
     ).toEqual(payload);

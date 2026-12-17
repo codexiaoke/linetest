@@ -1,12 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  AutoEditBranches,
-  MediaBranches,
-  VideoToolSchemas,
-  type VideoToolName,
-} from '@linetest/contracts';
+import { VideoToolSchemas, EditProposalSchema, type VideoToolName } from '@linetest/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { buildCompactMcpToolResult } from '../../../../acp-bridge/compact-tools.js';
 import { runExportPreflight } from '../export-preflight.js';
@@ -15,6 +10,8 @@ import { MediaAnalysisError } from '../../media/engine/types.js';
 import { coreDomain, unavailableFrames } from '../../../infra/ports.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { SessionLog } from '../../work/storage/session-log.js';
+import { createToolContext } from '../../../agent/video-tools/tool-context.js';
+import { proposeMediaEdit } from '../../../agent/video-tools/propose/video-original-audio.js';
 import { videoTool } from '../../../agent/video-tools/video-tools.js';
 import * as extract from '../../speech/recognition/voice-extract.js';
 import { WorkEditor } from '../../work/editor/work-editor.js';
@@ -51,9 +48,7 @@ const add = (id: string, mode?: string) => ({
   },
 });
 
-function setup() {
-  const root = mkdtempSync(join(tmpdir(), 'lt-original-audio-'));
-  const directory = join(root, 'work');
+function videoRepository(directory: string) {
   const initial = coreDomain.create('视频原声', '16:9');
   initial.assets.push({
     kind: 'video',
@@ -62,8 +57,29 @@ function setup() {
     sha256: sha256('video'),
     licenseStatus: 'owned',
   });
-  let repo = WorkRepository.create(directory, initial);
+  const repo = WorkRepository.create(directory, initial);
   writeFileSync(join(directory, 'assets/v.mp4'), 'video');
+  return repo;
+}
+
+async function audioStatus(
+  call: (name: VideoToolName, input: unknown) => Promise<unknown>,
+  clipId: string,
+) {
+  const { outline, clips } = VideoToolSchemas.inspect_work.output.parse(
+    await call('inspect_work', { clipId, includeOutline: true }),
+  );
+  const detail = clips?.[0];
+  const entry = outline?.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+  if (!detail || !entry) throw Error('缺少片段');
+  expect(entry.originalAudio).toBe(detail.clip.originalAudio);
+  return detail.clip.originalAudio;
+}
+
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), 'lt-original-audio-'));
+  const directory = join(root, 'work');
+  let repo = videoRepository(directory);
   const open = () =>
     new WorkEditor(repo, new SessionLog(repo.index, () => {}), coreDomain, () => {});
   let editor = open();
@@ -96,21 +112,9 @@ function setup() {
       },
     });
   const edit = async (commands: unknown[], supersedesCardId?: string) =>
-    VideoToolSchemas.propose_timeline_edit.output.parse(
-      await call('propose_timeline_edit', { summary: '放置视频', commands, supersedesCardId }),
+    VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await call('edit_timeline', { summary: '放置视频', commands, supersedesCardId }),
     );
-  const status = async (clipId: string) => {
-    const outline = VideoToolSchemas.get_work_outline.output.parse(
-      await call('get_work_outline', {}),
-    );
-    const detail = VideoToolSchemas.inspect_clip.output.parse(
-      await call('inspect_clip', { clipId }),
-    );
-    if (!('clip' in detail)) throw Error('缺少片段');
-    const entry = outline.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-    expect(entry?.originalAudio).toBe(detail.clip.originalAudio);
-    return detail.clip.originalAudio;
-  };
   const pending = () => readdirSync(join(directory, '.linetest/pending-audio'));
   const close = () => {
     abort.abort();
@@ -123,9 +127,21 @@ function setup() {
     directory,
     call,
     edit,
-    status,
+    status: (clipId: string) => audioStatus(call, clipId),
     pending,
     close,
+    // 可调参数只存在于领域提案，仍通过宿主的原声提取与制卡流程。
+    proposeTunable(input: unknown) {
+      const ctx = createToolContext({
+        editor,
+        queue,
+        inspector: unavailableFrames,
+        request: abort.signal,
+        services: { mediaSession, ffmpegPath: testFfmpeg },
+        base: editor.proposalBase(),
+      });
+      return proposeMediaEdit(ctx, EditProposalSchema.parse(input));
+    },
     get editor() {
       return editor;
     },
@@ -183,7 +199,7 @@ it('同卡与跨卡只抽一次，独立暂存，取代、撤回和拒绝仅回�
     const third = await f.edit([add('d')], first.card.cardId);
     expect(f.pending()).not.toContain(id + '.wav');
     expect(() => resolvePreviewAudio(id)).toThrow();
-    await f.call('withdraw_change_card', { cardId: third.card.cardId, reason: '重做' });
+    await f.call('edit_timeline', { withdrawCardId: third.card.cardId, reason: '重做' });
     expect(f.pending()).toHaveLength(1);
     f.editor.review(second.card.cardId, 'reject');
     expect(f.pending()).toEqual([]);
@@ -262,21 +278,20 @@ it('分镜草稿中同一视频的两次取段和底乐共同试看并归档', a
   const f = setup();
   const spy = vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);
   try {
-    const { card } = AutoEditBranches.storyboard_draft.output.parse(
-      await f.call('propose_auto_edit', {
-        kind: 'storyboard_draft',
-        packId: 'tech_explainer_scifi',
+    const { card } = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await f.call('edit_timeline', {
         summary: '分镜',
-        includeBgm: true,
-        scenes: [0, 30000].map((startTick) => ({
-          title: '镜头',
-          durationSec: 1.5,
-          visual: {
-            kind: 'media',
+        ops: [
+          ...[0, 0.5].map((inSec) => ({
+            op: 'place_media',
             assetId: 'v',
-            sourceRange: { startTick, endTick: startTick + 90000 },
-          },
-        })),
+            title: '镜头',
+            inSec,
+            outSec: inSec + 1.5,
+            keepAudio: true,
+          })),
+          { op: 'set_audio', bgm: { presetId: 'minimal_focus', loopToEnd: true } },
+        ],
       }),
     );
     expect(spy).toHaveBeenCalledTimes(1);
@@ -299,41 +314,42 @@ it.skipIf(!testFfmpeg).each([true, false])(
     const f = setup();
     try {
       makeAnalysisVideo(f.file, withAudio);
-      const place = async (target: object) =>
-        MediaBranches.plugin.output.parse(
-          await f.call('add_media', {
-            source: 'plugin',
-            pluginId: 'test',
-            itemId: 'item',
-            ...target,
-          }),
+      const imported = VideoToolSchemas.inspect_media.output.parse(
+        await f.call('inspect_media', {
+          importFrom: { source: 'plugin', pluginId: 'test', itemId: 'item' },
+        }),
+      );
+      if (!('deduplicated' in imported)) throw Error('缺少插件素材');
+      const place = async (op: object) =>
+        VideoToolSchemas.edit_timeline.output.options[0].parse(
+          await f.call('edit_timeline', { ops: [op] }),
         );
-      const first = await place({ trackId: 'main', startTick: 0 });
-      const cmd = first.card?.commands[0];
-      if (!first.card || cmd?.type !== 'add_clip') throw Error('未制卡');
+      const first = await place({
+        op: 'place_media',
+        assetId: imported.assetId,
+        atSec: 0,
+        durationSec: 2,
+        keepAudio: true,
+      });
+      const clipId = first.createdClipIds?.[0];
+      if (!clipId) throw Error('未制卡');
       f.editor.review(first.card.cardId, 'accept');
-      const second = await place({ clipId: cmd.clip.id });
-      if (!second.card) throw Error('缺少候选');
+      const second = await place({ op: 'update_clip', clipId, keepAudio: true });
       f.editor.review(second.card.cardId, 'accept');
       for (const result of [first, second]) {
         expect(result.originalAudioWarnings?.[0]?.message).toBe(
           withAudio ? undefined : '该视频没有音轨',
         );
       }
-      expect(await f.status(cmd.clip.id)).toBe(withAudio ? 'on' : 'none');
+      expect(await f.status(clipId)).toBe(withAudio ? 'on' : 'none');
       const extractSpy = vi.spyOn(extract, 'extractVideoVoice');
-      const silent = take('silent', 'off');
-      silent.payload.assetId = first.assetId;
-      const muted = await f.edit([
-        { type: 'add_take', clipId: cmd.clip.id, take: silent },
-        { type: 'switch_take', clipId: cmd.clip.id, takeId: silent.id },
-      ]);
+      const muted = await place({ op: 'update_clip', clipId, keepAudio: false });
       expect(extractSpy).not.toHaveBeenCalled();
       expect(muted.originalAudioWarnings?.[0]?.message).toBe(
         withAudio ? undefined : '该视频没有音轨',
       );
       f.editor.review(muted.card.cardId, 'accept');
-      expect(await f.status(cmd.clip.id)).toBe(withAudio ? 'off' : 'none');
+      expect(await f.status(clipId)).toBe(withAudio ? 'off' : 'none');
     } finally {
       f.close();
     }
@@ -344,25 +360,23 @@ it('含原声修改卡能在接受前调节片段时长，仍只持有本卡的�
   const f = setup();
   vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);
   try {
-    const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await f.call('propose_timeline_edit', {
-        summary: '放置视频',
-        commands: [add('movie')],
-        tunableParams: [
-          {
-            kind: 'slider',
-            id: 'length',
-            label: '时长',
-            commandIndex: 0,
-            fieldPath: ['clip', 'range', 'endTick'],
-            value: 120000,
-            min: 60000,
-            max: 120000,
-            step: 1000,
-          },
-        ],
-      }),
-    );
+    const { card } = await f.proposeTunable({
+      summary: '放置视频',
+      commands: [add('movie')],
+      tunableParams: [
+        {
+          kind: 'slider',
+          id: 'length',
+          label: '时长',
+          commandIndex: 0,
+          fieldPath: ['clip', 'range', 'endTick'],
+          value: 120000,
+          min: 60000,
+          max: 120000,
+          step: 1000,
+        },
+      ],
+    });
     f.editor.tune(card.cardId, 'length', 90000);
     expect(f.editor.previewCard(card.cardId).work.tracks[0]?.clips[0]?.range.endTick).toBe(90000);
     f.editor.review(card.cardId, 'accept');
@@ -379,7 +393,7 @@ it('并发放置同一原片只抽一次，取消一方不会让另一张卡丢�
   try {
     const abort = new AbortController();
     const first = f.call(
-      'propose_timeline_edit',
+      'edit_timeline',
       { summary: '放置视频', commands: [add('a')] },
       abort.signal,
     );
@@ -401,8 +415,8 @@ it('整片接受时同一段视频的两张卡共用未落盘原声，仍逐卡�
   vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);
   try {
     const place = async (id: string, trackId: string) =>
-      VideoToolSchemas.propose_timeline_edit.output.parse(
-        await f.call('propose_timeline_edit', {
+      VideoToolSchemas.edit_timeline.output.options[0].parse(
+        await f.call('edit_timeline', {
           plan: '原声',
           summary: id,
           commands: [{ ...add(id), trackId }],
@@ -444,8 +458,8 @@ it('方案前卡受锁，后卡不抽取视频原声', async () => {
     f.editor.review(first.card.cardId, 'accept');
     f.editor.command({ type: 'lock_clip', clipId: 'first' });
     const place = (commands: unknown[]) =>
-      f.call('propose_timeline_edit', { plan: '原声', summary: '编辑', commands });
-    const locked = VideoToolSchemas.propose_timeline_edit.output.parse(
+      f.call('edit_timeline', { plan: '原声', summary: '编辑', commands });
+    const locked = VideoToolSchemas.edit_timeline.output.options[0].parse(
       await place([{ type: 'remove_clip', clipId: 'first' }]),
     );
     expect(locked.card.status).toBe('blocked_by_lock');

@@ -75,12 +75,21 @@ it.each(['拒绝', '撤回'])('%s后依赖链回收，非依赖卡保留，导�
     const d = await bgm();
     await review(c, 'preview');
     if (action === '拒绝') await review(a, 'reject');
-    else await callDirector(host, 'withdraw_change_card', { cardId: a.cardId, reason: '重做' });
+    else await callDirector(host, 'edit_timeline', { withdrawCardId: a.cardId, reason: '重做' });
     expect(host.getSnapshot().view.status).toBe('base');
     const reason = '依赖的 ' + formatShortCardId(a.cardId) + ' 已被' + action;
     expect(current(b)).toMatchObject({ status: 'withdrawn', withdrawnReason: reason });
     expect(current(c).status).toBe('withdrawn');
-    expect(JSON.stringify(await callDirector(host, 'get_work_outline', {}))).toContain(reason);
+    const { outline } = VideoToolSchemas.inspect_work.output.parse(
+      await callDirector(host, 'inspect_work', {}),
+    );
+    expect(outline?.planCards).toContainEqual(
+      expect.objectContaining({
+        shortId: formatShortCardId(b.cardId),
+        status: 'withdrawn',
+        reason,
+      }),
+    );
     expect(current(d).status).toBe('pending');
     await review(d);
   });
@@ -205,19 +214,13 @@ it('不同对话和已结方案都不复用方案号，重新打开恢复待审�
 it('工具协议拒绝空标题、超长标题与同时指定两种预览目标', () => {
   const input = { commands: [independent], summary: '画幅' };
   for (const plan of ['  ', '长'.repeat(25)])
-    expect(VideoToolSchemas.propose_timeline_edit.input.safeParse({ ...input, plan }).success).toBe(
-      false,
-    );
-  for (const mode of ['video', 'storyboard', 'frames']) {
-    const args = {
-      mode,
-      planId: 'plan',
-      ...(mode === 'frames' && { frameIndices: [0], aspectRatio: '16:9' }),
-    };
-    expect(VideoToolSchemas.preview.input.safeParse(args).success).toBe(true);
-    expect(VideoToolSchemas.preview.input.safeParse({ ...args, cardId: 'card' }).success).toBe(
-      false,
-    );
+    expect(VideoToolSchemas.edit_timeline.input.safeParse({ ...input, plan }).success).toBe(false);
+  for (const target of [{ video: true }, {}, { atSec: [0], aspectRatio: '16:9' }]) {
+    const args = { ...target, planId: 'plan' };
+    expect(VideoToolSchemas.preview_canvas.input.safeParse(args).success).toBe(true);
+    expect(
+      VideoToolSchemas.preview_canvas.input.safeParse({ ...args, cardId: 'card' }).success,
+    ).toBe(false);
   }
 });
 
@@ -259,8 +262,8 @@ it('方案作用于配音目标与词锚，接受前仅投影可读，拒绝后�
       });
       const { edit, review } = harness(host);
       const first = await edit(add);
-      const result = await callDirector(host, 'propose_narration', {
-        mode: 'synthesize',
+      const result = await callDirector(host, 'speak_narration', {
+        synthesize: true,
         summary: '配音',
         plan: '初稿',
         clipIds: ['line'],
@@ -290,15 +293,14 @@ it('方案先设置变量、再绑定两张包装、改值，暂存改动和第�
     const { edit, current, whole } = harness(host);
     const price = (value: number) =>
       edit({ type: 'set_variable', variable: { id: 'price', label: '售价', value } });
-    const scene = async (startTick: number) => {
-      const result = await callDirector(host, 'propose_scene', {
+    const scene = async (atSec: number) => {
+      const result = await callDirector(host, 'write_scene', {
         plan: '初稿',
-        kind: 'template',
         summary: '加入价格标签',
-        trackId: 'overlay',
+        track: 'overlay',
         templateId: 'overlay_price_tag',
-        startTick,
-        durationTicks: 60000,
+        atSec,
+        durationSec: 1,
         props: { price: { $var: 'price' } },
       });
       if (!('card' in result) || !result.card || !result.card.stagingScenePaths[0])
@@ -313,7 +315,7 @@ it('方案先设置变量、再绑定两张包装、改值，暂存改动和第�
     const initial = currentWork(host);
     const first = await price(9);
     const a = await scene(0);
-    const b = await scene(60000);
+    const b = await scene(1);
     const last = await price(19);
     expect(a.card.plan?.dependsOn).toEqual([first.cardId]);
     expect(last.commandContext?.[0]?.affectedClips).toHaveLength(2);
@@ -347,18 +349,21 @@ it('模板挂靠前卡词锚，精华版比较前卡基线，部分接受后继�
     if (payload?.kind !== 'narration') throw Error('缺少旁白');
     payload.words = [{ id: 'word', text: '原稿', startTick: 15000, endTick: 45000 }];
     const first = await edit({ ...add, clip });
-    const result = await callDirector(host, 'propose_scene', {
-      kind: 'template',
-      templateId: 'overlay_news_bug',
-      props: { title: '现场' },
-      summary: '挂靠旁白',
-      plan: '初稿',
-      trackId: 'overlay',
+    const { card: badge, clipId } = VideoToolSchemas.write_scene.output.parse(
+      await callDirector(host, 'write_scene', {
+        templateId: 'overlay_news_bug',
+        props: { title: '现场' },
+        summary: '添加角标',
+        plan: '初稿',
+        track: 'overlay',
+      }),
+    );
+    const second = await edit({
+      type: 'set_anchor',
+      clipId,
       anchor: { targetClipId: 'line', cueId: 'word', offsetTicks: 0 },
     });
-    if (!('card' in result) || !result.card) throw Error('缺少角标');
-    const second = result.card;
-    expect(second.plan?.dependsOn).toEqual([first.cardId]);
+    expect(second.plan?.dependsOn).toEqual([first.cardId, badge.cardId]);
     await review(second, 'preview');
     const view = host.getSnapshot().view;
     expect(
@@ -366,13 +371,13 @@ it('模板挂靠前卡词锚，精华版比较前卡基线，部分接受后继�
         view.timeline.clips.find((c) => c.trackId === 'overlay')?.range.startTick,
     ).toBe(45000);
     await review(first);
-    expect(current(second).plan?.dependsOn).toEqual([first.cardId]);
+    expect(current(second).plan?.dependsOn).toEqual([first.cardId, badge.cardId]);
     const cut = { id: 'short', title: '看点', segments: [{ startTick: 30000, endTick: 90000 }] };
     const a = await edit({ type: 'set_cut', cut });
     const b = await edit({ type: 'set_cut', cut: { ...cut, title: '看点回顾' } });
     expect(b.plan?.dependsOn).toEqual([a.cardId]);
     expect(b.commandContext?.[0]?.baseCut).toEqual(cut);
-    await whole([second, a, b]);
+    await whole([badge, second, a, b]);
     expect(currentWork(host).cuts?.[0]?.title).toBe('看点回顾');
   });
 });

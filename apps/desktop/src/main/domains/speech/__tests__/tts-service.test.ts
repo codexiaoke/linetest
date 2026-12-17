@@ -56,6 +56,24 @@ function generatedClip(editor: WorkEditor) {
   return clip;
 }
 
+function checkArchivedVoice(after: ReturnType<typeof currentWork>, directory: string) {
+  const asset = after.assets[0];
+  expect(asset).toMatchObject({
+    kind: 'audio',
+    licenseStatus: 'owned',
+    durationTicks: 45000,
+    location: {
+      kind: 'archived',
+      path: expect.stringMatching(/^assets\/tts-[a-f0-9]{12}\.wav$/),
+    },
+  });
+  if (!asset) throw Error('缺少归档');
+  const bytes = readFileSync(join(directory, asset.location.path));
+  expect(asset.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+  expect(narrationPcm(bytes).frames).toBe(6000);
+  return asset;
+}
+
 it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并一次撤销、重做', async () => {
   const synth = vi.fn(async (text: string) => tone(text.startsWith('中点') ? 4000 : 2000));
   await withMediaWork(
@@ -81,20 +99,7 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
       expect(synth.mock.calls.map((c) => c[0])).toEqual(['中点，中点。', 'Hello world!']);
       const sentenceKey = createHash('sha256').update('中点，中点。\0Test').digest('hex');
       expect(existsSync(join(directory, '.linetest/tts-cache', sentenceKey + '.wav'))).toBe(true);
-      const asset = after.assets[0];
-      expect(asset).toMatchObject({
-        kind: 'audio',
-        licenseStatus: 'owned',
-        durationTicks: 45000,
-        location: {
-          kind: 'archived',
-          path: expect.stringMatching(/^assets\/tts-[a-f0-9]{12}\.wav$/),
-        },
-      });
-      if (!asset) throw Error('缺少归档');
-      const bytes = readFileSync(join(directory, asset.location.path));
-      expect(asset.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
-      expect(narrationPcm(bytes).frames).toBe(6000);
+      const asset = checkArchivedVoice(after, directory);
       const generated = after.tracks.find((t) => t.kind === 'voice')?.clips[0];
       expect(generated).toMatchObject({
         activeTakeId: 'a',
@@ -452,8 +457,8 @@ it('设置配音服务后经导演修改卡归档有声的 44.1 kHz PCM', async 
         trackId: 'voice',
         clip: voiceClip('v', '测试配音。'),
       });
-      await acceptEdit(host, 'propose_narration', {
-        mode: 'synthesize',
+      await acceptEdit(host, 'speak_narration', {
+        synthesize: true,
         clipIds: ['v'],
         voice: 'nova',
       });

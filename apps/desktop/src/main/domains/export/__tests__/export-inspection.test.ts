@@ -11,7 +11,10 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AppConfigSchema, PreviewBranches } from '@linetest/contracts';
+import { videoTool } from '../../../agent/video-tools/video-tools.js';
+import { JobQueue } from '../../../infra/job-queue.js';
+import { SessionLog, WorkRepository, WorkEditor } from '../../work/index.js';
+import { AppConfigSchema, VideoToolSchemas } from '@linetest/contracts';
 import { buildCompactMcpToolResult } from '../../../../acp-bridge/compact-tools.js';
 import type { OffscreenControls } from '../../../../offscreen/protocol.js';
 import {
@@ -47,66 +50,71 @@ afterEach(() => {
   tracker.cleanup();
 });
 
+function captureWork() {
+  const root = temporary();
+  const captures = join(root, 'assets/captures');
+  mkdirSync(captures, { recursive: true });
+  writeFileSync(join(captures, 'frame.png'), png);
+  writeFileSync(
+    join(captures, 'frame.events.json'),
+    JSON.stringify({ clicks: [{ tick: 0, x: 0.5, y: 0.5 }] }),
+  );
+  const work = coreDomain.create('抽帧', '16:9');
+  work.assets.push({
+    id: 'still',
+    sha256: '0'.repeat(64),
+    kind: 'image',
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/captures/frame.png' },
+  });
+  work.tracks = [
+    {
+      id: 'main',
+      kind: 'main',
+      title: '画面',
+      clips: [
+        clip('capture', { kind: 'media', assetId: 'still' }, 0, 60_000, {
+          cues: [{ id: 'enter', label: '显示', atTick: 4000 }],
+          effects: [
+            {
+              id: 'cursor',
+              kind: 'cursor',
+              range: { startTick: 0, endTick: 60_000 },
+              smoothing: 0,
+              showClicks: true,
+            },
+          ],
+        }),
+      ],
+    },
+    {
+      id: 'overlay',
+      kind: 'overlay',
+      title: '标注',
+      clips: [
+        clip('overlay', staticScene, 0, 12000, {
+          anchor: { targetClipId: 'capture', cueId: 'enter', offsetTicks: 0 },
+          transform: {
+            x: -0.9,
+            y: 0,
+            width: 1,
+            height: 1,
+            rotationDegrees: 0,
+            opacity: 1,
+            blendMode: 'normal',
+            fit: 'contain',
+          },
+        }),
+      ],
+    },
+  ];
+  return { root, captures, work };
+}
+
 it.each(['16:9', '9:16'] as const)(
   '按 %s 画幅和语义锚点抽帧，读取安全素材与点击轨迹并报告越界元素',
   async (aspectRatio) => {
-    const root = temporary();
-    const captures = join(root, 'assets/captures');
-    mkdirSync(captures, { recursive: true });
-    writeFileSync(join(captures, 'frame.png'), png);
-    writeFileSync(
-      join(captures, 'frame.events.json'),
-      JSON.stringify({ clicks: [{ tick: 0, x: 0.5, y: 0.5 }] }),
-    );
-    const work = coreDomain.create('抽帧', '16:9');
-    work.assets.push({
-      id: 'still',
-      sha256: '0'.repeat(64),
-      kind: 'image',
-      licenseStatus: 'owned',
-      location: { kind: 'archived', path: 'assets/captures/frame.png' },
-    });
-    work.tracks = [
-      {
-        id: 'main',
-        kind: 'main',
-        title: '画面',
-        clips: [
-          clip('capture', { kind: 'media', assetId: 'still' }, 0, 60_000, {
-            cues: [{ id: 'enter', label: '显示', atTick: 4000 }],
-            effects: [
-              {
-                id: 'cursor',
-                kind: 'cursor',
-                range: { startTick: 0, endTick: 60_000 },
-                smoothing: 0,
-                showClicks: true,
-              },
-            ],
-          }),
-        ],
-      },
-      {
-        id: 'overlay',
-        kind: 'overlay',
-        title: '标注',
-        clips: [
-          clip('overlay', staticScene, 0, 12000, {
-            anchor: { targetClipId: 'capture', cueId: 'enter', offsetTicks: 0 },
-            transform: {
-              x: -0.9,
-              y: 0,
-              width: 1,
-              height: 1,
-              rotationDegrees: 0,
-              opacity: 1,
-              blendMode: 'normal',
-              fit: 'contain',
-            },
-          }),
-        ],
-      },
-    ];
+    const { root, captures, work } = captureWork();
     const capture = vi.fn(async (html: string) => {
       expect(html).toContain('<svg');
       return png;
@@ -316,14 +324,23 @@ it.each(['缺失', '指纹不符', '原件不符', '越界软链', '解码失败
       throw Error('无法解码');
     });
     const inspector = new OffscreenFrameInspector(() => ({ capture, callPage, dispose() {} }));
-    const result = PreviewBranches.frames.output.parse(
-      await inspector.inspect(
-        work,
-        { frameIndices: [7], aspectRatio: '16:9' },
-        new AbortController().signal,
-        root,
-      ),
-    );
+    const repo = WorkRepository.create(root, work);
+    const queue = new JobQueue();
+    const editor = new WorkEditor(repo, new SessionLog(repo.index, () => {}), coreDomain, () => {});
+    const result = await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'preview_canvas',
+      request: new AbortController().signal,
+      input: { atSec: [7 / 30], aspectRatio: '16:9' },
+    })
+      .then((raw) => VideoToolSchemas.preview_canvas.output.options[0].parse(raw))
+      .finally(() => {
+        queue.close();
+        repo.close();
+      });
+    expect(result.frames[0]).toMatchObject({ frameIndex: 7, timeSec: 7 / 30 });
     expect(callPage).toHaveBeenCalledTimes(failure === '解码失败' ? 1 : 0);
     expect(capture.mock.calls[0]?.[0]).toContain('素材帧待解码');
     expect(result.frames[0]?.issues).toContainEqual({

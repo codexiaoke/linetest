@@ -17,112 +17,168 @@ import {
   WorkDocumentSchema,
   WorkVisualThemeSchema,
 } from '../../work/work.js';
-import { AssetInventory, clipSeconds } from './inspection.js';
-import { originalAudio } from './shared.js';
+import {
+  assetInventory,
+  clipSeconds,
+  provenanceMatches,
+  sceneSource,
+  singleClipInspectionOutput,
+} from './inspection.js';
+import { TemplateToolSchemas } from './templates.js';
+import { customSceneSourcePath, originalAudio, sec } from './shared.js';
 
-export const requestFromUserTool = {
+/** 只有宿主能判定完整权限下是否跳过请求。 */
+export const askUserTool = {
   description:
     '右侧出请求卡：pick_files 选素材入库；transcribe_consent 同意云识别；record_voice 录口播；form 一次收齐多选偏好（可附选素材）。发出后结束本轮，用户完成后自动回执。',
   input: z.discriminatedUnion('kind', [
-    z.strictObject({
+    z.object({
       kind: z.literal('pick_files'),
       reason: UserRequestFields.reason,
       accept: UserRequestFields.accept.optional(),
       multiple: z.boolean().optional(),
     }),
-    z.strictObject({
+    z.object({
       kind: z.literal('transcribe_consent'),
       reason: UserRequestFields.reason,
       assetIds: UserRequestFields.assetIds,
     }),
-    z.strictObject({
+    z.object({
       kind: z.literal('record_voice'),
       reason: UserRequestFields.reason,
       script: UserRequestFields.script,
     }),
-    z.strictObject({
+    z.object({
       kind: z.literal('form'),
       reason: UserRequestFields.reason,
-      fields: UserRequestFields.fields,
+      // 先清理模型附带的字段，再沿用请求卡的数量和问题 ID 唯一性校验。
+      fields: z
+        .array(UserRequestFields.fields.element.strip())
+        .min(1)
+        .max(4)
+        .pipe(UserRequestFields.fields),
       accept: UserRequestFields.accept.optional(),
       multiple: z.boolean().optional(),
     }),
   ]),
-  output: z.strictObject({ requestId: IdSchema, status: z.literal('pending') }),
+  output: z.union([
+    z.strictObject({ requestId: IdSchema, status: z.literal('pending') }),
+    z.strictObject({
+      skipped: z.literal(true),
+      mode: z.literal('full_access'),
+      message: z.string().min(1),
+    }),
+  ]),
 };
 
-export const getWorkOutlineTool = {
-  description:
-    '读取作品概况：画幅、帧率、成片主题、轨道与片段 ID、定稿锁、读音词典、待审卡数量和用户未处理的批注。includeAssets 为 true 时附上素材、配音配置与插件。开工前先调用。',
-  input: z.strictObject({ includeAssets: z.boolean().optional() }),
-  output: z
-    .strictObject({
-      workId: IdSchema,
-      title: IdSchema,
-      aspectRatio: AspectRatioSchema,
-      fps: RationalFpsSchema,
-      totalDurationTicks: TickSchema.nonnegative(),
-      cuts: z
-        .array(
-          z.strictObject({
-            id: IdSchema,
-            title: IdSchema,
-            segmentCount: z.int().positive(),
-            totalDurationTicks: TickSchema.positive(),
-            aspectRatio: AspectRatioSchema.optional(),
-          }),
-        )
-        .default([]),
-      visualTheme: WorkVisualThemeSchema,
-      templateContext: WorkDocumentSchema.shape.templateContext,
-      audioMix: WorkAudioMixConfigSchema.optional(),
-      pronunciationDict: z.array(PronunciationRuleSchema).default([]),
-      variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),
-      pendingCardCount: z.int().nonnegative().default(0),
-      planCards: z
-        .array(
-          z.strictObject({
-            shortId: IdSchema,
-            plan: ModificationCardSchema.shape.plan.unwrap(),
-            status: ModificationCardSchema.shape.status,
-            reason: z.string().optional(),
-          }),
-        )
-        .optional(),
-      annotations: z
-        .array(
-          WorkAnnotationSchema.pick({
-            id: true,
-            atTick: true,
-            durationTicks: true,
-            clipId: true,
-            text: true,
-          }),
-        )
-        .max(50)
-        .optional(),
-      annotationsTruncated: z.literal(true).optional(),
-      tracks: z.array(
+const outline = z
+  .strictObject({
+    workId: IdSchema,
+    title: IdSchema,
+    aspectRatio: AspectRatioSchema,
+    fps: RationalFpsSchema,
+    totalDurationTicks: TickSchema.nonnegative(),
+    totalDurationSec: sec,
+    cuts: z
+      .array(
         z.strictObject({
           id: IdSchema,
-          kind: TrackKindSchema,
-          title: z.string(),
-          clips: z.array(
-            z.strictObject({
-              id: IdSchema,
-              title: z.string(),
-              range: TickRangeSchema,
-              ...clipSeconds,
-              locked: z.boolean(),
-              kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
-              activeTakeLabel: z.string().optional(),
-              originalAudio,
-              takeCount: z.int().nonnegative().optional(),
-              preview: z.string().optional(),
-            }),
-          ),
+          title: IdSchema,
+          segmentCount: z.int().positive(),
+          totalDurationTicks: TickSchema.positive(),
+          aspectRatio: AspectRatioSchema.optional(),
         }),
-      ),
-    })
-    .extend({ inventory: AssetInventory.output.optional() }),
+      )
+      .default([]),
+    visualTheme: WorkVisualThemeSchema,
+    templateContext: WorkDocumentSchema.shape.templateContext,
+    audioMix: WorkAudioMixConfigSchema.optional(),
+    pronunciationDict: z.array(PronunciationRuleSchema).default([]),
+    variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),
+    pendingCardCount: z.int().nonnegative().default(0),
+    planCards: z
+      .array(
+        z.strictObject({
+          shortId: IdSchema,
+          plan: ModificationCardSchema.shape.plan.unwrap(),
+          status: ModificationCardSchema.shape.status,
+          reason: z.string().optional(),
+        }),
+      )
+      .optional(),
+    annotations: z
+      .array(
+        WorkAnnotationSchema.pick({
+          id: true,
+          atTick: true,
+          durationTicks: true,
+          clipId: true,
+          text: true,
+        }),
+      )
+      .max(50)
+      .optional(),
+    annotationsTruncated: z.literal(true).optional(),
+    tracks: z.array(
+      z.strictObject({
+        id: IdSchema,
+        kind: TrackKindSchema,
+        title: z.string(),
+        clips: z.array(
+          z.strictObject({
+            id: IdSchema,
+            title: z.string(),
+            range: TickRangeSchema,
+            ...clipSeconds,
+            locked: z.boolean(),
+            kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
+            activeTakeLabel: z.string().optional(),
+            originalAudio,
+            takeCount: z.int().nonnegative().optional(),
+            preview: z.string().optional(),
+          }),
+        ),
+      }),
+    ),
+  })
+  .extend({ inventory: assetInventory.optional() });
+
+const skillFile = z.string().regex(/^[^/\\\0]+\.md$/u, '请传 references 目录中的 Markdown 文件名');
+const skill = z.object({ name: IdSchema, file: skillFile.optional() });
+const filters = TemplateToolSchemas.search_templates.input.shape;
+
+/** 未选片段、源码、技能或模板时，宿主默认返回带素材清单的大纲。指定查询时可显式并读。 */
+export const inspectWorkTool = {
+  description:
+    '开工传 {} 取大纲和素材。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板。可加 includeOutline 并读。',
+  input: z.object({
+    includeOutline: z.boolean().optional(),
+    includeAssets: z.boolean().default(true),
+    clipId: IdSchema.optional(),
+    clipIds: z.array(IdSchema).min(1).max(32).optional(),
+    includeAllTakes: z.boolean().optional(),
+    includeWords: z.boolean().optional(),
+    includeSource: z.boolean().optional(),
+    includeProvenance: z.boolean().optional(),
+    source: IdSchema.optional(),
+    path: customSceneSourcePath.optional(),
+    listSkills: z.boolean().optional(),
+    skill: z.union([z.string(), skill.partial({ name: true })]).optional(),
+    skills: z.array(skill).min(1).max(12).optional(),
+    templateQuery: filters.query,
+    templateKind: filters.kind,
+    templateGenre: filters.genre,
+    templateAspectRatio: filters.aspectRatio,
+    templateLimit: filters.limit,
+    templateId: TemplateToolSchemas.inspect_template.input.shape.id.optional(),
+  }),
+  output: z.strictObject({
+    outline: outline.optional(),
+    clips: z.array(singleClipInspectionOutput).optional(),
+    sceneSource: sceneSource.optional(),
+    provenance: provenanceMatches.optional(),
+    markdown: z.string().optional(),
+    templates: TemplateToolSchemas.search_templates.output.optional(),
+    template: TemplateToolSchemas.inspect_template.output.optional(),
+  }),
 };

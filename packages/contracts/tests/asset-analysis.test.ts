@@ -88,11 +88,11 @@ it('旧快照缺省空进度，失败需提供原因，素材请求与数量边�
     expect(DesktopRequestSchema.parse({ type, assetId: 'a' })).toEqual({ type, assetId: 'a' });
   for (const times of [[], [-1], Array(9).fill(0)])
     expect(
-      VideoToolSchemas.inspect_asset.input.safeParse({ assetId: 'a', frameAtSec: times }).success,
+      VideoToolSchemas.inspect_media.input.safeParse({ assetId: 'a', framesAtSec: times }).success,
     ).toBe(false);
-  expect(VideoToolSchemas.search_assets.input.parse({ query: '台词' }).limit).toBe(20);
+  expect(VideoToolSchemas.inspect_media.input.parse({ query: '台词' }).limit).toBe(20);
   expect(
-    VideoToolSchemas.search_assets.input.safeParse({ query: '台词', limit: 101 }).success,
+    VideoToolSchemas.inspect_media.input.safeParse({ query: '台词', limit: 101 }).success,
   ).toBe(false);
 });
 
@@ -297,4 +297,108 @@ it('镜头可用区间只能落在所属镜头内，区间和干净句段有序�
     expect(AssetUnderstandingSchema.safeParse({ ...result, cleanSegments: segments }).success).toBe(
       false,
     );
+});
+
+it('素材检查、场记和导入共用入口，拒绝无目标请求与非法来源', () => {
+  const { input } = VideoToolSchemas.inspect_media;
+  const visualNote = { summary: ' 海面 ', suggestedRole: 'b_roll' };
+  const args = {
+    assetId: 'a',
+    retryAnalysis: true,
+    framesAtSec: [0, 0.75],
+    includeWords: true,
+    includeContactSheet: true,
+    visualNote: { ...visualNote, debug: 1 },
+    shotNotes: { 0: visualNote },
+  };
+  const trimmed = { ...visualNote, summary: '海面' };
+  expect(input.parse({ ...args, noise: true })).toEqual({
+    ...args,
+    visualNote: trimmed,
+    shotNotes: { 0: trimmed },
+    limit: 20,
+  });
+  const file = { folderId: 'folder', relativePath: '资料/脚本.md' };
+  expect(input.parse(file)).toMatchObject(file);
+  for (const importFrom of [
+    { source: 'local', ...file },
+    { source: 'plugin', pluginId: 'p', itemId: 'i' },
+    { source: 'generate', prompt: '晚霞' },
+  ])
+    expect(input.parse({ importFrom: { ...importFrom, debug: 1 } })).toEqual({
+      importFrom,
+      limit: 20,
+    });
+  for (const bad of [
+    {},
+    { assetId: ' ' },
+    { folderId: 'f' },
+    { query: ' ' },
+    { ...args, retryAnalysis: 1 },
+    { ...args, framesAtSec: [Infinity] },
+    { ...args, visualNote: { summary: ' ' } },
+    { importFrom: { source: 'plugin', pluginId: 'p' } },
+    { importFrom: { source: 'generate', prompt: ' ' } },
+  ])
+    expect(input.safeParse(bad).success).toBe(false);
+});
+
+it('素材回执保留静态构图、秒级可用区间、干净句段和场记，搜索及导入不暴露外部目录', () => {
+  const { output } = VideoToolSchemas.inspect_media;
+  const visualNote = { summary: '海面' };
+  const range = { inSec: 0.25, outSec: 0.75 };
+  const shot = { ...result.shots[0], startSec: 0, endSec: 1, usableRangesSec: [range], visualNote };
+  const analysis = {
+    status: 'done',
+    progress: 1,
+    shotCount: 1,
+    transcriptStatus: 'done',
+    segmentCount: 1,
+  };
+  const details = {
+    assetId: 'a',
+    analysis,
+    durationSec: 1,
+    durationTicks: 60000,
+    shots: [shot],
+    visualNote,
+    cleanSegments: [{ ...range, text: '海浪' }],
+  };
+  expect(output.parse(details)).toEqual(details);
+  const image = {
+    assetId: 'b',
+    analysis,
+    composition: { faceCount: 0, subjects: [], text: [], emptyArea: null },
+    imageSize: { width: 320, height: 240 },
+  };
+  expect(output.parse(image)).toEqual(image);
+  expect(
+    output.safeParse({
+      ...details,
+      shots: [{ ...shot, usableRangesSec: [{ inSec: 1, outSec: 0.75 }] }],
+    }).success,
+  ).toBe(false);
+  const match = { assetId: 'a', ...range, text: '海浪', externalFileName: '海.mp4' };
+  const search = {
+    transcribed: 1,
+    total: 1,
+    coverage: '全部',
+    matches: [match, { ...match, matchKind: 'visual_note', shotIndex: 0 }],
+  };
+  expect(output.parse(search)).toMatchObject({
+    matches: [{ matchKind: 'transcript' }, { matchKind: 'visual_note', shotIndex: 0 }],
+  });
+  const imported = {
+    assetId: 'a',
+    kind: 'video',
+    durationSec: 1.5,
+    deduplicated: false,
+    path: 'assets/海.mp4',
+  };
+  expect(output.parse(imported)).toEqual(imported);
+  for (const bad of [
+    { ...imported, path: '/tmp/海.mp4' },
+    { ...search, matches: [{ ...match, externalFileName: 'folder/海.mp4' }] },
+  ])
+    expect(output.safeParse(bad).success).toBe(false);
 });

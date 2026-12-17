@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SceneBranches,
+  VideoToolSchemas,
   PrincipleParamSweepPropsSchema,
   PrincipleTimelineBarsPropsSchema,
   validatePrincipleTemplateProps,
@@ -267,13 +267,13 @@ describe('P3 原理模板契约：principle_param_sweep 与 principle_timeline_b
     if (!badBeats.ok) expect(badBeats.message).toContain('单调不减');
   });
 
-  it('propose_scene(template) 输入 Schema 对 P3 两个模板执行严格校验', () => {
-    const schema = SceneBranches.template.input;
+  it('write_scene 输入 Schema 对 P3 两个模板执行严格校验', () => {
+    const schema = VideoToolSchemas.write_scene.input;
 
     const badSweep = schema.safeParse({
       summary: '非法曲线',
       templateId: 'principle_param_sweep',
-      startTick: 0,
+      atSec: 0,
       props: { title: '缺轴与曲线' },
     });
     expect(badSweep.success).toBe(false);
@@ -286,7 +286,7 @@ describe('P3 原理模板契约：principle_param_sweep 与 principle_timeline_b
     const badTimeline = schema.safeParse({
       summary: '非法时间线',
       templateId: 'principle_timeline_bars',
-      startTick: 0,
+      atSec: 0,
       props: { title: '缺泳道' },
     });
     expect(badTimeline.success).toBe(false);

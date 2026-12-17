@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SceneBranches,
+  VideoToolSchemas,
   PrincipleDistributionComparePropsSchema,
   PrincipleMatrixGridPropsSchema,
   validatePrincipleTemplateProps,
@@ -219,12 +219,12 @@ describe('principle_matrix_grid 与 principle_distribution_compare 严格参数�
       expect(badHighlight.message).toContain('雾');
     }
 
-    // propose_scene(template) 工具校验透传中文报错
-    const toolSchema = SceneBranches.template.input;
+    // write_scene 工具校验透传中文报错
+    const toolSchema = VideoToolSchemas.write_scene.input;
     const toolFail = toolSchema.safeParse({
       summary: '坏概率和',
       templateId: 'principle_distribution_compare',
-      startTick: 0,
+      atSec: 0,
       props: {
         title: '错误分布',
         categories: ['晴', '阴'],
@@ -240,7 +240,7 @@ describe('principle_matrix_grid 与 principle_distribution_compare 严格参数�
       toolSchema.safeParse({
         summary: '合法分布对比',
         templateId: 'principle_distribution_compare',
-        startTick: 0,
+        atSec: 0,
         props: valid,
       }).success,
     ).toBe(true);

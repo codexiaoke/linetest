@@ -1,4 +1,4 @@
-import { BatchNarration, SingleNarration, TICKS_PER_SECOND } from '@linetest/contracts';
+import { VideoToolSchemas } from '@linetest/contracts';
 import { publicToolError, publicToolField } from './tool-output.js';
 
 const HARD_CODES = new Set([
@@ -31,56 +31,31 @@ function publicLabel(text: string, clean: (value: string) => string): string {
   return publicToolError(new Error(cleaned)) === cleaned ? cleaned : '已隐藏本地路径';
 }
 
-/** 以音频采样时长为分母。词表可能把多个汉字合成一个词，标点、空白和强调符不计入字数。 */
-function measuredRate(id: string, ticks: number, words: readonly { text: string }[]): string {
-  const count = words.reduce((n, word) => n + (word.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);
-  if (!ticks || !count) return '';
-  const seconds = ticks / TICKS_PER_SECOND;
-  return `${id} ${seconds.toFixed(2)}s（${count}字，${(count / seconds).toFixed(1)}字/秒）`;
-}
-
 /**
- * 供内置导演与外部 ACP 桥共用的实测时长与语速摘要。
- * 秒数只供导演对照目标，剪辑仍用整数刻度；单句只报客观实测读数，避免把固定提示误读为超时报错。
+ * 预览大纲与配音都使用宿主回传的秒数。各句之和不代表整片长度，避免误报包含留白的结束时间。
  */
 export function buildTimingNote(
   data: Record<string, unknown>,
   clean: (text: string) => string = (text) => text,
 ): string {
-  const seconds = (ticks: number) => (ticks / TICKS_PER_SECOND).toFixed(3);
-  if (typeof data.totalDurationTicks === 'number') {
-    return `全片时长 ${seconds(data.totalDurationTicks)} 秒。\n`;
-  }
-  const label = (id: string) => publicLabel(id, clean);
-  if (typeof data.durationTicks === 'number' && data.words && typeof data.clipId === 'string') {
-    const words = SingleNarration.output.shape.words.parse(data.words);
-    const summary = measuredRate(label(data.clipId), data.durationTicks, words ?? []);
-    if (!summary) return '';
-    const total =
-      typeof data.workDurationTicks === 'number'
-        ? `；全片当前 ${seconds(data.workDurationTicks)} 秒`
-        : '';
-    return `${summary}${total}。\n`;
-  }
-  if (!data.rangesByClip) return '';
-  const ranges = BatchNarration.output.shape.rangesByClip.parse(data.rangesByClip) ?? {};
-  const entries = Object.entries(ranges);
-  if (!entries.length) return '';
-  const words = BatchNarration.output.shape.wordsByClip.parse(data.wordsByClip);
-  const durations = BatchNarration.output.shape.durationByClip.parse(data.durationByClip ?? {});
-  const end = entries.reduce((last, [, range]) => Math.max(last, range.endTick), 0);
-  const ticks = (id: string, range: { startTick: number; endTick: number }) =>
-    durations[id] ?? range.endTick - range.startTick;
-  const duration = entries.reduce((total, [id, range]) => total + ticks(id, range), 0);
-  const rates = entries
-    .map(([id, range]) => measuredRate(label(id), ticks(id, range), words?.[id] ?? []))
-    .filter(Boolean)
-    .join(' · ');
-  return (
-    `本批配音合计 ${seconds(duration)} 秒，最晚结束于 ${seconds(end)} 秒` +
-    (rates ? `（${rates}）` : '') +
-    '。铺画前请对照目标时长；如需缩时，请按实测字数与字/秒删减整句并只重配改动句，别用 trim_clip 裁掉语音。\n'
+  if (
+    data.outline &&
+    typeof data.outline === 'object' &&
+    'totalDurationSec' in data.outline &&
+    typeof data.outline.totalDurationSec === 'number'
+  )
+    return `全片时长 ${data.outline.totalDurationSec.toFixed(3)} 秒。\n`;
+  if (!data.durationSecByClip) return '';
+  const durations = VideoToolSchemas.speak_narration.output.shape.durationSecByClip.parse(
+    data.durationSecByClip,
   );
+  const entries = Object.entries(durations ?? {});
+  if (!entries.length) return '';
+  const total = entries.reduce((sum, [, sec]) => sum + sec, 0);
+  const clips = entries
+    .map(([id, sec]) => `${publicLabel(id, clean)} ${sec.toFixed(2)}s`)
+    .join(' · ');
+  return `本批旁白合计 ${total.toFixed(3)} 秒（${clips}）。如需缩时，请优先删改文稿并重配，避免裁掉语音。\n`;
 }
 
 function collectIssueCodes(items: unknown, hard: Set<string>, advice: Set<string>): void {

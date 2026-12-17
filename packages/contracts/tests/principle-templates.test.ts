@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  SceneBranches,
+  VideoToolSchemas,
   isPrincipleTemplateId,
   PRINCIPLE_TEMPLATE_PROP_SCHEMAS,
   PrincipleBeatsSchema,
@@ -241,14 +241,14 @@ describe('原理模板目录分组与严格参数契约', () => {
     }
   });
 
-  it('propose_scene(template) 输入 Schema 对原理模板严格校验 props，舞台模板行为不变', () => {
-    const schema = SceneBranches.template.input;
+  it('write_scene 输入 Schema 对原理模板严格校验 props，舞台模板行为不变', () => {
+    const schema = VideoToolSchemas.write_scene.input;
     // 舞台模板仍允许省略 props 或自由传 JSON props
     expect(
       schema.safeParse({
         summary: '插入舞台',
         templateId: 'canvas_chapter_title',
-        startTick: 0,
+        atSec: 0,
         props: { title: '片头', customAny: 123 },
       }).success,
     ).toBe(true);
@@ -256,7 +256,7 @@ describe('原理模板目录分组与严格参数契约', () => {
       schema.safeParse({
         summary: '插入默认舞台',
         templateId: 'three_hero_stage',
-        startTick: 0,
+        atSec: 0,
       }).success,
     ).toBe(true);
 
@@ -264,7 +264,7 @@ describe('原理模板目录分组与严格参数契约', () => {
     const badMissing = schema.safeParse({
       summary: '插入原理模板',
       templateId: 'principle_token_stream',
-      startTick: 0,
+      atSec: 0,
     });
     expect(badMissing.success).toBe(false);
     if (!badMissing.success) {
@@ -277,7 +277,7 @@ describe('原理模板目录分组与严格参数契约', () => {
     const badBeats = schema.safeParse({
       summary: '非单调节拍',
       templateId: 'principle_formula_stage',
-      startTick: 0,
+      atSec: 0,
       props: {
         title: '公式',
         terms: [{ text: 'x^2' }],
@@ -295,7 +295,7 @@ describe('原理模板目录分组与严格参数契约', () => {
       schema.safeParse({
         summary: '插入公式舞台',
         templateId: 'principle_formula_stage',
-        startTick: 0,
+        atSec: 0,
         props: {
           title: '公式',
           terms: [{ text: 'α^{k+1}', note: '第 k+1 步接受率', tone: 'accent' }],

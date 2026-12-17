@@ -37,7 +37,7 @@ it('只有视频画面可以引用已登记的归档原声，旧清单不补开�
 
 it.each(['add_take', 'add_clip'])('%s 的原声素材标识只允许宿主绑定', (type) => {
   const parse = (sourceAudio: unknown) =>
-    VideoToolSchemas.propose_timeline_edit.input.parse({
+    VideoToolSchemas.edit_timeline.input.parse({
       summary: '放入视频',
       commands: [
         type === 'add_clip'

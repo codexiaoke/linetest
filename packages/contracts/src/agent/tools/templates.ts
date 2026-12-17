@@ -30,7 +30,7 @@ const summary = z.strictObject({
   supportedAspectRatios: z.array(AspectRatioSchema).optional(),
 });
 
-/** 仅供接入方复用契约，待宿主有真实处理器再注册到会话。 */
+/** 模板域内部复用的契约，导演经 inspect_work 检索，经 edit_timeline 应用风格。 */
 export const TemplateToolSchemas = {
   search_templates: {
     description: '检索画件、风格包与配方，按返回的 kind 和 id 查看。',

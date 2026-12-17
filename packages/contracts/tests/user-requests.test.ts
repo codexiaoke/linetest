@@ -6,7 +6,7 @@ import {
   VideoToolSchemas,
 } from '../src/index.js';
 
-const { input, output } = VideoToolSchemas.request_from_user;
+const { input, output } = VideoToolSchemas.ask_user;
 const base = { kind: 'user_request', requestId: 'req', status: 'pending', reason: '请补充素材' };
 const ids = Array.from({ length: 12 }, (_, i) => 'asset-' + i);
 
@@ -27,7 +27,10 @@ it.each([
     expect(input.safeParse({ ...tool, reason }).success).toBe(false);
     expect(UserRequestCardSchema.safeParse({ ...base, request, reason }).success).toBe(false);
   }
-  expect(input.safeParse({ ...tool, reason: '选素材', path: '/tmp/a' }).success).toBe(false);
+  expect(input.parse({ ...tool, reason: '选素材', path: '/tmp/a' })).toEqual({
+    ...tool,
+    reason: '选素材',
+  });
   expect(UserRequestCardSchema.safeParse({ ...base, request, status: 'answered' }).success).toBe(
     false,
   );
@@ -70,4 +73,14 @@ it('请求卡响应不能夹带文件路径、批准名单，只有 recorded 携
   expect(DesktopRequestSchema.safeParse({ ...req, action: 'recorded' }).success).toBe(false);
   const recorded = { ...req, action: 'recorded', wavBase64: 'aQ==' };
   expect(DesktopRequestSchema.parse(recorded)).toEqual(recorded);
+});
+
+it('表单剥离无关字段，仍校验问题唯一性和完整权限跳过回执', () => {
+  const field = { id: 'style', label: '风格', options: ['写实', '插画'] };
+  const form = { kind: 'form', reason: '选择风格', fields: [field] };
+  expect(input.parse({ ...form, debug: true, fields: [{ ...field, noise: 1 }] })).toEqual(form);
+  expect(input.safeParse({ ...form, fields: [field, field] }).success).toBe(false);
+  const skipped = { skipped: true, mode: 'full_access', message: '已跳过' };
+  expect(output.parse(skipped)).toEqual(skipped);
+  expect(output.safeParse({ ...skipped, mode: 'approval' }).success).toBe(false);
 });

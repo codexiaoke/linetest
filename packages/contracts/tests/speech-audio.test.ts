@@ -185,48 +185,38 @@ describe('语音配置', () => {
 });
 
 describe('作品混音', () => {
-  it('音频包装复用半开区间，接受乱序、相邻和留白，拒绝来源歧义、重叠和越界', () => {
+  it('底乐与音效以秒定位，约束增益、闪避、音效数量与预设', () => {
     const parse = (fields: object) =>
-      VideoToolSchemas.propose_auto_edit.input.parse({
-        kind: 'audio_package',
-        summary: '分段配乐',
-        ...fields,
-      });
-    const bgm = { presetId: 'pulse_investigation' };
-    const range = { startTick: 0, endTick: 60_000 };
-    const part = { ...bgm, ...range };
-    for (const source of [{}, { ...bgm, assetId: 'music' }]) {
-      expect(() => parse({ bgm: source })).toThrow('二选一');
-      expect(() => parse({ bgmSegments: [{ ...range, ...source }] })).toThrow('二选一');
-    }
-    expect(() => parse({ bgm, bgmSegments: [part] })).toThrow('互斥');
-    expect(() =>
-      parse({
-        bgmSegments: [{ ...part, startTick: 59_999, endTick: 70_000, trackId: 'other' }, part],
-      }),
-    ).toThrow(/第 2 段.*第 1 段.*重叠 1 刻度/u);
-    for (const fields of [
-      { endTick: 0 },
-      { startTick: 60_000 },
-      { startTick: 60_001 },
-      { startTick: -1 },
-      { fadeInTicks: -1 },
-      { fadeOutTicks: 0.5 },
-      { gainDb: 13 },
+      VideoToolSchemas.edit_timeline.input.parse({ ops: [{ op: 'set_audio', ...fields }] });
+    const bgm = {
+      presetId: 'pulse_investigation',
+      startSec: 0,
+      endSec: 3.5,
+      gainDb: -48,
+      fadeInSec: 0.3,
+      fadeOutSec: 1,
+      loopToEnd: false,
+    };
+    const sfx = { sfxId: 'paper_flip', atSec: 0.25, gainDb: 12 };
+    const ducking = { enabled: true, gainDb: -36 };
+    expect(parse({ bgm, sfx: [sfx], ducking })).toMatchObject({
+      ops: [{ bgm, sfx: [sfx], ducking }],
+    });
+    expect(parse({ bgm: null, ducking: false })).toMatchObject({
+      ops: [{ bgm: null, ducking: false }],
+    });
+    for (const bad of [
+      { bgm: { ...bgm, presetId: 'unknown' } },
+      { bgm: { ...bgm, gainDb: -48.01 } },
+      { bgm: { ...bgm, fadeInSec: -1 } },
+      { bgm: { ...bgm, endSec: 0 } },
+      { sfx: [{ ...sfx, sfxId: 'unknown' }] },
+      { sfx: [{ ...sfx, gainDb: 12.01 }] },
+      { sfx: [{ ...sfx, atSec: -1 }] },
+      { sfx: Array(65).fill(sfx) },
+      { ducking: { ...ducking, gainDb: -37 } },
     ])
-      expect(() => parse({ bgmSegments: [{ ...part, ...fields }] })).toThrow();
-    expect(() => parse({ bgm: { ...bgm, fadeInTicks: -1 } })).toThrow();
-    const parts = Array.from({ length: 17 }, (_, i) => ({
-      ...part,
-      startTick: i * 60_000,
-      endTick: (i + 1) * 60_000,
-    })).reverse();
-    expect(() => parse({ bgmSegments: parts.slice(1) })).not.toThrow();
-    expect(() => parse({ bgmSegments: parts })).toThrow();
-    expect(() => parse({ bgmSegments: [], bgm: undefined, audioMix: {} })).toThrow();
-    const sfx = Array.from({ length: 65 }, (_, i) => ({ sfxId: 'marker', startTick: i * 20_000 }));
-    expect(() => parse({ sfx: sfx.slice(1) })).not.toThrow();
-    expect(() => parse({ sfx })).toThrow();
+      expect(() => parse(bad)).toThrow();
   });
 
   it('九套底乐对应唯一预设 ID，每套循环恰好 960000 刻度', () => {
@@ -369,7 +359,7 @@ it('桌面窄桥接受语音档管理和录音', () => {
     expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
 });
 
-it('旧作品、全局配置、快照及导演配音入口仍能解析原字段', () => {
+it('旧作品、全局配置与快照仍能解析原字段，导演配音可指定配置档', () => {
   const legacyDocument = {
     schemaVersion: 1,
     metadata: work.metadata,
@@ -399,17 +389,10 @@ it('旧作品、全局配置、快照及导演配音入口仍能解析原字段'
     speechProfiles: [],
     activeSpeechProfileId: null,
   });
-  const acp = VideoToolSchemas.propose_narration.input;
-  const legacyAcp = {
-    mode: 'synthesize',
-    clipIds: ['intro'],
-    text: '试录',
-    voice: 'demo',
-    takeLabel: '新版本',
-    summary: '配音',
-  };
-  expect(acp.parse(legacyAcp)).toEqual(legacyAcp);
-  const configuredAcp = { ...legacyAcp, profileId: profile.id, speed: 2, retimeStrategy: 'ripple' };
+  const acp = VideoToolSchemas.speak_narration.input;
+  const draft = { items: [{ clipId: 'intro', text: '试录' }], voice: 'demo', summary: '配音' };
+  expect(acp.parse(draft)).toEqual(draft);
+  const configuredAcp = { ...draft, profileId: profile.id, speed: 2, retimeStrategy: 'ripple' };
   expect(acp.parse(configuredAcp)).toEqual(configuredAcp);
   expect(acp.safeParse({ ...configuredAcp, speed: 0.49 }).success).toBe(false);
 });

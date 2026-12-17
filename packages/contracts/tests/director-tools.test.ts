@@ -1,23 +1,28 @@
 import { expect, it } from 'vitest';
-import {
-  SceneSource,
-  SceneBranches,
-  PreviewBranches,
-  ExportBranches,
-  AutoEditBranches,
-  AssetInventory,
-  BatchNarration,
-  ProposedCommandSchema,
-  VideoToolSchemas,
-  WorkCommandSchema,
-} from '../src/index.js';
+import { ProposedCommandSchema, VideoToolSchemas, WorkCommandSchema } from '../src/index.js';
 import { asset, card, clip, work } from './fixtures.js';
+
+const workOutput = VideoToolSchemas.inspect_work.output.shape;
+const inventory = workOutput.outline.unwrap().shape.inventory.unwrap();
+
+it('导演会话只注册八个核心工具', () => {
+  expect(Object.keys(VideoToolSchemas)).toEqual([
+    'inspect_work',
+    'inspect_media',
+    'write_scene',
+    'edit_timeline',
+    'speak_narration',
+    'preview_canvas',
+    'ask_user',
+    'export_work',
+  ]);
+});
 
 const audioMix = { duckingEnabled: false, duckingGainDb: -8 };
 const rule = { id: 'cache', term: 'Cache', reading: '缓存' };
 
 it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、帧率、时长和配置', () => {
-  const { output } = VideoToolSchemas.get_work_outline;
+  const output = workOutput.outline.unwrap();
   const { aspectRatio, fps, visualTheme } = work;
   const outline = {
     workId: work.metadata.id,
@@ -33,6 +38,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
     aspectRatio,
     fps,
     totalDurationTicks: clip.range.endTick,
+    totalDurationSec: 0.11,
     visualTheme,
   };
   expect(output.parse(outline)).toEqual({
@@ -55,6 +61,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
   for (const invalid of [
     { aspectRatio: '1:1' },
     { fps: { numerator: 24, denominator: 0 } },
+    { totalDurationSec: -1 },
     { totalDurationTicks: -1 },
     { totalDurationTicks: 0.5 },
     { visualTheme: { ...visualTheme, accent: 'blue' } },
@@ -67,7 +74,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
 });
 
 it('导演清单只接受归档相对路径或标明外部的文件名，拒绝本地文件 URL', () => {
-  const record = AssetInventory.output.shape.assets.element;
+  const record = inventory.shape.assets.element;
   const external = { kind: 'external', path: '原片.mp4', external: true };
   expect(record.parse({ ...asset, location: external }).location).toEqual(external);
   for (const path of ['/Users/test/原片.mp4', 'C:\\Users\\test\\原片.mp4', 'assets/原片.mp4']) {
@@ -82,7 +89,7 @@ it('导演清单只接受归档相对路径或标明外部的文件名，拒绝�
 });
 
 it('素材列表默认返回空配置档清单，已配置时仅接受严格脱敏的摘要', () => {
-  const { output } = AssetInventory;
+  const output = inventory;
   const legacy = {
     assets: [asset],
     speechEngine: { provider: 'mcp_speech', label: '本地试听', configured: true },
@@ -125,32 +132,41 @@ it('素材列表默认返回空配置档清单，已配置时仅接受严格脱�
     );
 });
 
-it('抽帧可选待审卡 ID，字幕导出可选双语且保持原默认格式', () => {
-  const frames = PreviewBranches.frames.input;
-  const request = { frameIndices: [0, 5], aspectRatio: '9:16' };
-  expect(frames.parse(request)).toEqual(request);
-  expect(frames.parse({ ...request, cardId: card.cardId })).toEqual({
-    ...request,
-    cardId: card.cardId,
-  });
-  expect(frames.safeParse({ ...request, cardId: ' ' }).success).toBe(false);
-  expect(frames.safeParse({ ...request, cardId: 1 }).success).toBe(false);
-
-  const subtitles = ExportBranches.subtitles.input;
-  expect(subtitles.parse({})).toEqual({ format: 'srt' });
-  expect(subtitles.parse({ bilingual: true })).toEqual({ format: 'srt', bilingual: true });
-  expect(subtitles.parse({ format: 'vtt', bilingual: false })).toEqual({
-    format: 'vtt',
-    bilingual: false,
-  });
-  expect(subtitles.safeParse({ bilingual: 'true' }).success).toBe(false);
+it('作品检查可同时取大纲、技能和模板，保留素材理解摘要', () => {
+  const { input } = VideoToolSchemas.inspect_work;
+  expect(input.parse({})).toMatchObject({ includeAssets: true, templateLimit: 5 });
+  const request = {
+    includeOutline: true,
+    includeAssets: false,
+    skills: [{ name: 'packaging', file: 'templates.md' }],
+    templateQuery: '字幕',
+    templateKind: 'component',
+    templateLimit: 12,
+  };
+  expect(input.parse({ ...request, debug: true })).toEqual(request);
+  for (const bad of [
+    { clipIds: [] },
+    { clipIds: Array(33).fill('a') },
+    { skills: Array(13).fill({ name: 'a' }) },
+    { skill: { name: 'a', file: '../secret.md' } },
+    { templateLimit: 13 },
+  ])
+    expect(input.safeParse(bad).success).toBe(false);
+  const record = {
+    ...asset,
+    durationSec: 1.23,
+    imageSize: { widthPx: 480, heightPx: 320 },
+    visualNote: { summary: '画面' },
+  };
+  expect(inventory.shape.assets.element.parse(record)).toMatchObject(record);
 });
 
 it('自定义画面源码工具仅接受作品内正式和暂存的 TypeScript 画面路径', () => {
-  const { input, output } = SceneSource;
+  const { input } = VideoToolSchemas.inspect_work;
+  const output = workOutput.sceneSource.unwrap();
   const source = 'export const props = {};';
   for (const path of ['scenes/章节/镜头.ts', 'scenes/.staging/镜头.take-b.tsx']) {
-    expect(input.parse({ path })).toEqual({ path });
+    expect(input.parse({ path })).toMatchObject({ path });
     expect(output.parse({ path, source })).toEqual({ path, source });
   }
   for (const path of [
@@ -170,7 +186,7 @@ it('自定义画面源码工具仅接受作品内正式和暂存的 TypeScript �
 });
 
 it('新建自定义画面只接受能写入暂存目录的 TypeScript 文件名', () => {
-  const { input, output } = VideoToolSchemas.propose_custom_scene;
+  const { input, output } = VideoToolSchemas.write_scene;
   const request = {
     summary: '绘制片头',
     takeId: 'intro-take',
@@ -189,34 +205,10 @@ it('新建自定义画面只接受能写入暂存目录的 TypeScript 文件名'
   }
 });
 
-it('素材重试与口播对齐严格校验开关、单片段目标和分支参数', () => {
-  const inspect = VideoToolSchemas.inspect_asset.input;
-  expect(inspect.parse({ assetId: 'a', retryAnalysis: true }).retryAnalysis).toBe(true);
-  expect(inspect.safeParse({ assetId: 'a', retryAnalysis: 1 }).success).toBe(false);
-  const align = VideoToolSchemas.propose_narration.input;
+it('批量配音按片段返回非负秒数并保留部分失败和主画钳位提示', () => {
+  const { input, output } = VideoToolSchemas.speak_narration;
+  const defaults = {};
   const request = {
-    mode: 'align',
-    clipId: 'voice',
-    detectSilences: true,
-    supersedesCardId: '12345678',
-  };
-  expect(align.parse(request)).toEqual(request);
-  for (const invalid of [
-    { clipId: ' ' },
-    { clipIds: ['voice'] },
-    { detectSilences: 'true' },
-    { text: '新词' },
-    { pluginId: 'cloud' },
-  ])
-    expect(align.safeParse({ ...request, ...invalid }).success).toBe(false);
-});
-
-it('批量配音默认顺延并同步画面，按片段返回非负整数时长', () => {
-  const input = VideoToolSchemas.propose_narration.input;
-  const { output } = BatchNarration;
-  const defaults = { mode: 'synthesize' };
-  const request = {
-    mode: 'synthesize',
     summary: '批量配音',
     clipIds: ['intro'],
     profileId: 'local-demo',
@@ -241,7 +233,8 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
   const result = {
     card,
     synthesizedClipIds: ['intro'],
-    durationByClip: { intro: 6000 },
+    clipIds: ['intro'],
+    durationSecByClip: { intro: 0.1 },
     visualSynced: false,
   };
   expect(output.parse(result)).toMatchObject(result);
@@ -256,53 +249,10 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
         reason: '保护原语动画最晚动作时刻（6.69s）',
       },
     ],
-    beatsNeedRealign: ['overlay-act1'],
     failedClips: [{ clipId: 'scene-2', reason: '单句配音超时（超过 120 秒无响应）' }],
-    remainingClipIds: ['scene-3'],
     message: '已完成 1 句，失败 1 句：scene-2（单句配音超时（超过 120 秒无响应））',
   };
   expect(output.parse(partialResult)).toMatchObject(partialResult);
-  const namedResult = {
-    ...result,
-    clampedMainClips: [
-      {
-        clipId: 'main-2',
-        title: '第二幕 · 主画',
-        requestedTicks: 240_000,
-        appliedTicks: 120_000,
-        unappliedSeconds: 2,
-        reason: '保护原语动画最晚动作时刻（4s）',
-      },
-    ],
-    beatsNeedRealign: ['overlay-act1'],
-    beatsNeedRealignDetails: [
-      {
-        clipId: 'overlay-act1',
-        title: '第一幕 · 逐词解码与显存带宽',
-        trackId: 'overlay',
-        templateId: 'principle_timeline_bars',
-        startSeconds: 0,
-        endSeconds: 9.82,
-      },
-    ],
-    occlusionRelaxedMainClipIds: ['main-1'],
-    message: '点名摘要',
-  };
-  expect(output.parse(namedResult)).toMatchObject(namedResult);
-  expect(
-    output.safeParse({
-      ...result,
-      beatsNeedRealignDetails: [
-        {
-          clipId: 'overlay-act1',
-          title: '非法时间',
-          trackId: 'overlay',
-          startSeconds: -1,
-          endSeconds: 2,
-        },
-      ],
-    }).success,
-  ).toBe(false);
   expect(
     output.safeParse({
       ...result,
@@ -317,84 +267,8 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
       ],
     }).success,
   ).toBe(false);
-  for (const durationByClip of [{ intro: -1 }, { intro: 0.5 }, { ' ': 6000 }])
-    expect(output.safeParse({ ...result, durationByClip }).success).toBe(false);
-});
-
-it('音频包装至少有一项有效内容，校验预设、增益、音效数量与起点', () => {
-  const { input, output } = AutoEditBranches.audio_package;
-  const summary = '音频包装';
-  const bgm = { presetId: 'cosmic_pad', trackId: 'music', gainDb: -48 };
-  const sfx = { sfxId: 'pop', startTick: 0, trackId: 'audio', gainDb: 12 };
-  expect(input.parse({ summary, bgm })).toEqual({ summary, bgm: { ...bgm, loopToEnd: true } });
-  expect(input.parse({ summary, sfx: [sfx] })).toEqual({ summary, sfx: [sfx] });
-  expect(input.parse({ summary, audioMix })).toEqual({ summary, audioMix });
-  expect(output.parse({ card })).toMatchObject({ card });
-
-  const requirement = '音频包装至少需要指定底乐、微音效或混音配置之一';
-  expect(() => input.parse({ summary })).toThrow(requirement);
-  expect(() => input.parse({ summary, sfx: [] })).toThrow(requirement);
-  for (const invalid of [
-    {},
-    { summary, bgm: { ...bgm, presetId: 'unknown' } },
-    { summary, bgm: { ...bgm, gainDb: -48.01 } },
-    { summary, sfx: [{ ...sfx, sfxId: 'unknown' }] },
-    { summary, sfx: [{ ...sfx, gainDb: 12.01 }] },
-    { summary, sfx: [{ ...sfx, startTick: -1 }] },
-    { summary, sfx: Array.from({ length: 65 }, () => sfx) },
-  ])
-    expect(input.safeParse(invalid).success).toBe(false);
-});
-
-it('舞台模板提案校验模板标识、片段起点及暂存路径', () => {
-  const { input, output } = SceneBranches.template;
-  const request = {
-    summary: '插入舞台',
-    templateId: 'three_hero_stage',
-    startTick: 0,
-    trackId: 'main',
-    clipTitle: '  开场舞台  ',
-  };
-  expect(input.parse(request)).toEqual({ ...request, clipTitle: '开场舞台' });
-  for (const invalid of [{ templateId: '../unknown' }, { startTick: -1 }, { clipTitle: ' ' }])
-    expect(input.safeParse({ ...request, ...invalid }).success).toBe(false);
-  const result = { card, stagingPath: 'scenes/.staging/intro.ts' };
-  expect(output.parse(result)).toMatchObject(result);
-  expect(output.safeParse({ ...result, stagingPath: 'scenes/intro.ts' }).success).toBe(false);
-});
-
-it('竖屏重排校验片段列表和填充方式，返回布局提醒数', () => {
-  const { input, output } = AutoEditBranches.portrait_reflow;
-  const request = { summary: '重排', clipIds: ['intro'], defaultFit: 'blur_background' };
-  expect(input.parse({})).toEqual({});
-  expect(input.parse(request)).toEqual(request);
-  expect(input.safeParse({ clipIds: [] }).success).toBe(false);
-  expect(input.safeParse({ defaultFit: 'stretch' }).success).toBe(false);
-  expect(output.parse({ card, warningCount: 0 })).toMatchObject({ card, warningCount: 0 });
-  expect(output.safeParse({ card, warningCount: -1 }).success).toBe(false);
-});
-
-it('静音排时复用阅读语速范围，返回更新的片段数', () => {
-  const { input, output } = AutoEditBranches.silent_pacing;
-  const request = { summary: '静音排时', cpm: 220 };
-  expect(input.parse({})).toEqual({});
-  expect(input.parse(request)).toEqual(request);
-  expect(input.safeParse({ cpm: 59 }).success).toBe(false);
-  expect(input.safeParse({ cpm: 601 }).success).toBe(false);
-  expect(output.parse({ card, updatedClipCount: 1 })).toMatchObject({ card, updatedClipCount: 1 });
-  expect(output.safeParse({ card, updatedClipCount: 0.5 }).success).toBe(false);
-});
-
-it('录屏粗剪必须指定片段，返回裁掉的等待区间数', () => {
-  const { input, output } = AutoEditBranches.trim_capture_idles;
-  expect(input.parse({ clipId: 'capture' })).toEqual({ clipId: 'capture' });
-  expect(input.safeParse({}).success).toBe(false);
-  expect(input.safeParse({ clipId: ' ' }).success).toBe(false);
-  expect(output.parse({ card, trimmedSpanCount: 2 })).toMatchObject({ card, trimmedSpanCount: 2 });
-  expect(output.safeParse({ card, trimmedSpanCount: -1 }).success).toBe(false);
-  expect(
-    output.safeParse({ card: { ...card, status: 'rejected' }, trimmedSpanCount: 0 }).success,
-  ).toBe(false);
+  for (const durationSecByClip of [{ intro: -1 }, { intro: Infinity }, { ' ': 6000 }])
+    expect(output.safeParse({ ...result, durationSecByClip }).success).toBe(false);
 });
 
 it.each([
@@ -419,7 +293,7 @@ it.each([
   expect(ProposedCommandSchema.parse(command)).toEqual(command);
   expect(WorkCommandSchema.parse(command)).toEqual(command);
   expect(
-    VideoToolSchemas.propose_timeline_edit.input.parse({ summary: '音频调整', commands: [command] })
+    VideoToolSchemas.edit_timeline.input.parse({ summary: '音频调整', commands: [command] })
       .commands,
   ).toEqual([command]);
 });
@@ -448,4 +322,110 @@ it.each([
 ])('创作者独享命令 $type 不能出现在提案中', (command) => {
   expect(WorkCommandSchema.parse(command)).toEqual(command);
   expect(ProposedCommandSchema.safeParse(command).success).toBe(false);
+  expect(VideoToolSchemas.edit_timeline.input.safeParse({ commands: [command] }).success).toBe(
+    false,
+  );
+});
+
+it('画布按秒抽帧可切换画幅和待审方案，视频区间最长三十秒', () => {
+  const { input, output } = VideoToolSchemas.preview_canvas;
+  expect(
+    input.parse({ atSec: [0, 1.25], aspectRatio: '9:16', cardId: 'card', extra: true }),
+  ).toEqual({
+    atSec: [0, 1.25],
+    aspectRatio: '9:16',
+    cardId: 'card',
+    sampleCount: 9,
+    video: false,
+    maxEdge: 640,
+    fps: 15,
+    includeAudio: true,
+    saveOnly: false,
+  });
+  expect(input.parse({ clipId: 'a', planId: 'p', strategy: 'review' })).toMatchObject({
+    planId: 'p',
+  });
+  expect(input.parse({ video: true, rangeSec: [1, 31] })).toMatchObject({ rangeSec: [1, 31] });
+  for (const bad of [
+    { atSec: [] },
+    { atSec: [-1] },
+    { atSec: Array(17).fill(0) },
+    { rangeSec: [2, 2] },
+    { rangeSec: [3, 1] },
+    { rangeSec: [0, 30.01], video: true },
+    { planId: 'p', cardId: 'c' },
+    { sampleCount: 17 },
+    { maxEdge: 961 },
+    { fps: 9 },
+  ])
+    expect(input.safeParse(bad).success).toBe(false);
+  const video = {
+    previewPath: '.linetest/agent-preview/clip.mp4',
+    mimeType: 'video/mp4',
+    aspectRatio: '16:9',
+    startSec: 0,
+    endSec: 2,
+    durationSec: 2,
+    widthPx: 640,
+    heightPx: 360,
+    fps: 15,
+    hasAudio: true,
+    sizeBytes: 1024,
+  };
+  expect(output.parse(video)).toEqual(video);
+  expect(output.safeParse({ ...video, previewPath: '/tmp/clip.mp4' }).success).toBe(false);
+});
+
+it('导出默认为视频，预检与字幕各自校验，封面选点与文案章节只收自然秒', () => {
+  const { input, output } = VideoToolSchemas.export_work;
+  expect(input.parse({})).toEqual({ kind: 'video' });
+  expect(input.parse({ kind: 'preflight', aspectRatios: ['9:16'] })).toEqual({
+    kind: 'preflight',
+    aspectRatios: ['9:16'],
+  });
+  expect(input.parse({ kind: 'subtitles', bilingual: true, format: 'vtt' })).toEqual({
+    kind: 'subtitles',
+    bilingual: true,
+    format: 'vtt',
+  });
+  expect(input.parse({ kind: 'cover' })).toEqual({ kind: 'cover' });
+  const cover = { kind: 'cover', atSec: 0, title: '🎬'.repeat(16), subtitle: '字'.repeat(24) };
+  expect(input.parse(cover)).toEqual(cover);
+  const publish = {
+    kind: 'publish_text',
+    title: '长'.repeat(17),
+    description: '正文',
+    tags: ['话题'],
+    chapters: [
+      { atSec: 0, title: '开场' },
+      { atSec: 1.25, title: '第二章' },
+    ],
+  };
+  expect(input.parse(publish)).toEqual(publish);
+  for (const bad of [
+    { fps: 50 },
+    { resolution: '480p' },
+    { format: 'ass' },
+    { kind: 'cover', atSec: 0 },
+    { ...cover, atSec: -1 },
+    { ...cover, title: '长'.repeat(17) },
+    { ...cover, subtitle: '长'.repeat(25) },
+    { ...cover, aspectRatios: ['9:16', '9:16'] },
+    { ...publish, tags: undefined },
+    { ...publish, chapters: [] },
+    { ...publish, chapters: [{ atTick: 0, title: '开场' }] },
+    { ...publish, chapters: [{ atSec: 0, title: '开\n场' }] },
+  ])
+    expect(input.safeParse(bad).success).toBe(false);
+  const preflight = { ok: true, issues: [] };
+  for (const result of [
+    preflight,
+    { outputPath: 'exports/clip.mp4', preflight },
+    { outputPath: 'exports/clip.vtt', format: 'vtt', cueCount: 1 },
+    { candidates: [{ atSec: 0.75, reason: '画幅完整' }] },
+    { outputPaths: ['exports/cover.png'] },
+    { outputPath: 'exports/publish.md' },
+  ])
+    expect(output.parse(result)).toEqual(result);
+  expect(output.safeParse({ candidates: [{ atTick: 0, reason: '过时' }] }).success).toBe(false);
 });

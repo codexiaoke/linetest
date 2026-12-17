@@ -2,80 +2,43 @@ import type { Tool } from '@modelcontextprotocol/server';
 import { VideoToolSchemas, type VideoToolInput, type VideoToolName } from '@linetest/contracts';
 import { z } from 'zod';
 import { richDirectorParameters } from './rich-schema.js';
-import { alignMusicOverlap, normalizeVideoToolInput } from './tool-normalize.js';
+import { normalizeVideoToolInput } from './tool-normalize.js';
 
-export { alignMusicOverlap };
-
-/**
- * 与内置导演共用完整嵌套 JSON Schema：保留子对象字段名、必填项、枚举值（含 sfxId 17 项等）及分支说明，
- * 避免外部 ACP 客户端因浅层裁剪盲猜字段而反复触发参数校验失败。
- */
+/** 内置导演与外部 MCP 走同一投影，底层 commands 仅参与宿主校验。 */
 export function mcpInputSchemaFor(name: VideoToolName): Tool['inputSchema'] {
   return richDirectorParameters(VideoToolSchemas[name].input) as Tool['inputSchema'];
 }
 
-function hasUnrecognizedKey(issue: z.ZodIssue, key: string): boolean {
-  return (
-    issue.code === 'unrecognized_keys' &&
-    'keys' in issue &&
-    Array.isArray(issue.keys) &&
-    issue.keys.includes(key)
-  );
-}
-
-const TOOL_FIX_HINTS: Partial<Record<VideoToolName, string>> = {
-  read_skill: '示例：{ name: "packaging", file: "templates.md" }',
-  propose_auto_edit:
-    '示例：{ kind: "audio_package", summary: "配底乐与闪避", bgm: { presetId: "cosmic_pad", gainDb: -12, loopToEnd: true }, audioMix: { duckingEnabled: true, duckingGainDb: -9 } }',
-  export: '示例：{ kind: "video", aspectRatio: "16:9", resolution: "1080p" }',
-  propose_narration:
-    '示例：{ mode: "synthesize", clipIds: ["vo-1", "vo-2"], syncVisualTrack: true }（批量改稿传 textsByClip）',
-  propose_scene:
-    '示例：{ kind: "template", summary: "插入画件", templateId: "html_kinetic_headline", startTick: 0, props: { ... } }',
+const TOOL_FIX_HINTS: Record<VideoToolName, string> = {
+  inspect_work: '{"clipId":"intro","includeSource":true}',
+  inspect_media: '{"assetId":"a1","framesAtSec":[0,2.5]}',
+  write_scene: '{"templateId":"canvas_chapter_title","atSec":0,"durationSec":4}',
+  edit_timeline: '{"ops":[{"op":"place_media","assetId":"a1","inSec":1,"outSec":3,"atSec":0}]}',
+  speak_narration: '{"items":[{"text":"开场白","atSec":0}]}',
+  preview_canvas: '{"rangeSec":[0,3.5],"video":true}',
+  ask_user: '{"kind":"pick_files","reason":"请选择原片"}',
+  export_work: '{"kind":"cover","atSec":2.5,"title":"片头"}',
 };
 
-function formatSchemaIssue(name: VideoToolName, issue: z.ZodIssue): string {
+function formatSchemaIssue(issue: z.ZodIssue): string {
   const path = issue.path.join('.');
   if (issue.code === 'invalid_union' && 'options' in issue && Array.isArray(issue.options)) {
     return path + ' 请从以下值中选择：' + issue.options.join('、');
   }
-  if (name === 'preview' && hasUnrecognizedKey(issue, 'clipId')) {
-    return (
-      issue.message +
-      '（frames 模式只按全局 frameIndices 抽帧，不接受 clipId；按片段查看请改用 mode: "storyboard"）'
-    );
-  }
+  // 正则表达式中的斜线会被宿主路径脱敏器识别为本地路径，改用可读的格式提示。
   if (
-    name === 'propose_timeline_edit' &&
-    (path.endsWith('payload.path') || hasUnrecognizedKey(issue, 'scenePath'))
-  ) {
-    return (
-      (path ? path + '：' : '') +
-      issue.message +
-      '（新建自定义画面请直接调用 propose_custom_scene 传 trackId/startTick/durationTicks，不要先用 propose_timeline_edit 建空 custom_scene 占位片段）'
-    );
-  }
-  if (
-    name === 'propose_timeline_edit' &&
-    (hasUnrecognizedKey(issue, 'applyTransitions') || hasUnrecognizedKey(issue, 'applyAudioMix'))
-  ) {
-    return (
-      (path ? path + '：' : '') +
-      issue.message +
-      '（整片应用风格包请直接调用 apply_style_kit 工具，无需在 propose_timeline_edit 里手写该命令）'
-    );
-  }
+    issue.code === 'invalid_format' &&
+    issue.format === 'regex' &&
+    issue.pattern === /\S/.toString()
+  )
+    return path + '：标识不能为空白';
   return path ? path + '：' + issue.message : issue.message;
 }
 
-/** 提供字段位置、中文纠错说明及对应工具的合法入参示例；错分支和未识别字段同样经此入口返回。 */
+/** 模型可直接用错误路径定位操作，并按当前工具的秒级示例修正。 */
 export function formatToolInputError(name: VideoToolName, error: z.ZodError): string {
-  const details = error.issues
-    .slice(0, 6)
-    .map((issue) => formatSchemaIssue(name, issue))
-    .join('；');
-  const hint = TOOL_FIX_HINTS[name];
-  return '工具 ' + name + ' 参数校验失败：' + details + (hint ? `（${hint}）` : '');
+  const details = error.issues.slice(0, 6).map(formatSchemaIssue).join('；');
+  return `工具 ${name} 参数校验失败：${details}（示例：${TOOL_FIX_HINTS[name]}）`;
 }
 
 /** 桥接端和宿主分别校验完整输入契约，并给出相同的中文纠错说明。 */

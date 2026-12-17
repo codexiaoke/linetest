@@ -1,10 +1,5 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
-  SceneBranches,
-  ProvenanceQuery,
-  PreviewBranches,
-  NarrationText,
-  ClipDetails,
   AppConfigSchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
@@ -215,38 +210,26 @@ it('同一对话容纳文本、思考与四种内联交互', () => {
     }).success,
   ).toBe(false);
 });
-it('工具桥校验四个只读工具的输入与结果', () => {
-  const outline = VideoToolSchemas.get_work_outline;
-  expect(outline.input.parse({})).toEqual({});
-  const { aspectRatio, fps, visualTheme } = work;
+it('工具桥允许同时查询片段、源码与出处', () => {
+  const { input, output } = VideoToolSchemas.inspect_work;
   expect(
-    outline.output.parse({
-      workId: 'lesson',
-      title: '课程',
-      tracks: [],
-      aspectRatio,
-      fps,
-      visualTheme,
-      totalDurationTicks: 0,
-    }).tracks,
-  ).toEqual([]);
-  expect(ClipDetails.input.parse({ clipId: 'intro' }).clipId).toBe('intro');
-  expect(
-    ClipDetails.output.parse({ clip, clicks: [{ tick: 100, x: 0, y: 1 }] }).clicks,
-  ).toHaveLength(1);
-  expect(ProvenanceQuery.input.parse({ source: 'src.ts' }).source).toBe('src.ts');
-  expect(ProvenanceQuery.output.parse({ matches: [] }).matches).toEqual([]);
-  const frames = PreviewBranches.frames;
-  expect(frames.input.safeParse({ aspectRatio: '16:9', frameIndices: [0, 5] }).success).toBe(true);
-  expect(frames.input.safeParse({ aspectRatio: '16:9', frameIndices: [-1] }).success).toBe(false);
-  expect(
-    frames.output.safeParse({
-      frames: [
-        { frameIndex: 0, image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' }, issues: [] },
-      ],
-    }).success,
-  ).toBe(true);
-  expect(frames.output.safeParse({ frames: [{ frameIndex: 0, issues: [] }] }).success).toBe(false);
+    input.parse({
+      clipId: 'intro',
+      includeSource: true,
+      includeProvenance: true,
+      source: 'src.ts',
+    }),
+  ).toMatchObject({ clipId: 'intro', source: 'src.ts' });
+  const details = {
+    clip,
+    clicks: [{ tick: 100, x: 0, y: 1 }],
+    source: { path: 'scenes/intro.ts', source: 'code' },
+    provenance: [],
+  };
+  expect(output.parse({ clips: [details], provenance: [] })).toMatchObject({
+    clips: [details],
+    provenance: [],
+  });
 });
 it('仅预览输出允许逐帧报告素材解码失败，不扩展排版问题或工具输入', () => {
   const issue = {
@@ -254,9 +237,9 @@ it('仅预览输出允许逐帧报告素材解码失败，不扩展排版问题�
     elementIds: ['shot'],
     message: '素材「海边」这一帧没能解码，画面是占位',
   };
-  const frame = { frameIndex: 5, issues: [issue] };
+  const frame = { frameIndex: 5, timeSec: 0.2, issues: [issue] };
   const image = { mimeType: 'image/png', data: 'iVBORw0KGgo=' };
-  const preview = VideoToolSchemas.preview;
+  const preview = VideoToolSchemas.preview_canvas;
   expect(preview.output.parse({ frames: [{ ...frame, image }] })).toEqual({
     frames: [{ ...frame, image }],
   });
@@ -265,43 +248,36 @@ it('仅预览输出允许逐帧报告素材解码失败，不扩展排版问题�
     expect(preview.output.parse(result)).toEqual(result);
   }
   expect(LayoutIssueSchema.safeParse(issue).success).toBe(false);
-  expect(
-    preview.input.safeParse({
-      mode: 'frames',
-      aspectRatio: '16:9',
-      frameIndices: [5],
-      issues: [issue],
-    }).success,
-  ).toBe(false);
+  expect(preview.input.parse({ atSec: [0.2], issues: [issue] })).not.toHaveProperty('issues');
+  expect(preview.output.safeParse({ frames: [frame] }).success).toBe(false);
 });
-it('四种提案输入按领域区分，输出允许待审、受锁阻挡或按权限自动接受的卡，禁止已拒绝态', () => {
-  const take = { summary: '再试一版', clipId: 'intro', takeId: 'b', label: '新候选' };
+it('三种写工具只允许待审、受锁阻挡或按权限自动接受的卡', () => {
   const proposals = [
-    [VideoToolSchemas.propose_timeline_edit, { summary: '移动', commands: [move] }],
+    [VideoToolSchemas.edit_timeline, { summary: '移动', commands: [move] }, {}],
     [
-      SceneBranches.primitive,
-      { ...take, scene: { kind: 'primitive_scene', objects: [], actions: [] } },
-    ],
-    [
-      VideoToolSchemas.propose_timeline_edit,
+      VideoToolSchemas.write_scene,
+      { code: 'code' },
       {
-        summary: '降低音量',
-        commands: [
-          {
-            type: 'add_effect',
-            clipId: 'intro',
-            effect: { id: 'vol', kind: 'gain', gainDb: -4, range: { startTick: 0, endTick: 600 } },
-          },
-        ],
+        clipId: 'intro',
+        trackId: 'main',
+        startSec: 0,
+        endSec: 2,
+        stagingPath: 'scenes/.staging/test.ts',
       },
     ],
-    [NarrationText, { ...take, narration }],
+    [
+      VideoToolSchemas.speak_narration,
+      { items: [{ text: narration.text }] },
+      { clipIds: ['intro'] },
+    ],
   ] as const;
-  for (const [tool, input] of proposals) {
+  for (const [tool, input, details] of proposals) {
     expect(tool.input.safeParse(input).success).toBe(true);
-    expect(tool.output.safeParse({ card }).success).toBe(true);
-    expect(tool.output.safeParse({ card: { ...card, status: 'accepted' } }).success).toBe(true);
-    expect(tool.output.safeParse({ card: { ...card, status: 'rejected' } }).success).toBe(false);
+    for (const status of ['pending', 'accepted', 'blocked_by_lock'])
+      expect(tool.output.safeParse({ card: { ...card, status }, ...details }).success).toBe(true);
+    expect(
+      tool.output.safeParse({ card: { ...card, status: 'rejected' }, ...details }).success,
+    ).toBe(false);
   }
 });
 it('快照区分空态、正式作品与修改卡投影，嵌套数组在类型和运行时均只读', () => {

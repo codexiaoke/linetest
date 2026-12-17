@@ -20,7 +20,6 @@ import {
   ProposedCommandSchema,
   resolveTemplateProps,
   SCENE_TEMPLATE_IDS,
-  SceneBranches,
   SceneTemplateIdSchema,
   StyleKitSchema,
   TemplateCatalogSnapshotSchema,
@@ -177,7 +176,11 @@ it('目录默认空态，旧快照无须迁移，嵌套默认值也深冻结且�
     updatedAt: '2026-12-01T00:00:00Z',
   };
   const snapshot = TemplateCatalogSnapshotSchema.parse(catalog);
-  expect(Object.isFrozen(snapshot.components[0]?.defaultProps.lines)).toBe(true);
+  const defaults: unknown = snapshot.components[0]?.defaultProps;
+  if (!defaults || typeof defaults !== 'object' || !('lines' in defaults))
+    throw new Error('缺少模板默认标题');
+  expect(defaults.lines).toEqual(['合成标题']);
+  expect(Object.isFrozen(defaults.lines)).toBe(true);
   expect(Object.isFrozen(snapshot.styleKits[0]?.visualTheme)).toBe(true);
   expect(Object.isFrozen(snapshot.blueprints[0]?.beats[0])).toBe(true);
   expect(
@@ -237,14 +240,8 @@ it.each(['html_kinetic_headline', component.id])(
     expect(() => resolveTemplateProps('canvas_chapter_title', { lines: [title] }, vars)).toThrow(
       /舞台参数/,
     );
-    const input = { summary: '插入标题', templateId: id, props, startTick: 0 };
-    expect(SceneBranches.template.input.parse(input)).toEqual(input);
-    expect(
-      VideoToolSchemas.propose_scene.input.parse({ ...input, kind: 'template' }),
-    ).toMatchObject(input);
-    expect(
-      SceneBranches.template.input.safeParse({ ...input, media: [{ clipId: 'a' }] }).success,
-    ).toBe(false);
+    const input = { summary: '插入标题', templateId: id, props, atSec: 0 };
+    expect(VideoToolSchemas.write_scene.input.parse(input)).toMatchObject(input);
   },
 );
 
@@ -288,14 +285,14 @@ it('作品与课程可选记录模板标识，换肤命令可制卡但不能经�
   }
 });
 
-it('导演注册模板工具，检索标记来源及用户优先级，查看返回完整元数据', () => {
+it('导演通过作品检查查询模板，检索标记来源及用户优先级，查看返回完整元数据', () => {
   const {
     search_templates: search,
     inspect_template: inspect,
     apply_style_kit: apply,
   } = TemplateToolSchemas;
-  for (const [name, schema] of Object.entries(TemplateToolSchemas))
-    expect(VideoToolSchemas).toHaveProperty(name, schema);
+  for (const name of Object.keys(TemplateToolSchemas))
+    expect(VideoToolSchemas).not.toHaveProperty(name);
   expect(search.input.parse({})).toEqual({ limit: 5 });
   expect(
     search.input.parse({ genre: 'kinetic', aspectRatio: '16:9', source: 'user', limit: 12 }).limit,
@@ -305,6 +302,9 @@ it('导演注册模板工具，检索标记来源及用户优先级，查看返�
   const item = { kind: 'component', id, name, tagline, source, userPriority: true };
   const result = { items: [item], total: 1 };
   expect(search.output.parse(result)).toEqual(result);
+  expect(
+    VideoToolSchemas.inspect_work.output.parse({ templates: result, template: component }),
+  ).toMatchObject({ templates: result, template: component });
   for (const field of ['source', 'userPriority'])
     expect(
       search.output.safeParse({ items: [{ ...item, [field]: undefined }], total: 1 }).success,

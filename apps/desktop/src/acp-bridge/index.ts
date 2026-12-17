@@ -156,7 +156,7 @@ function registerToolCallHandler(
       );
       const compact = buildCompactMcpToolResult(output as Record<string, unknown>);
       const record = output as Record<string, unknown>;
-      if (typeof record.markdown !== 'string') {
+      if (typeof record.markdown !== 'string' || record.outline) {
         const note = [buildTimingNote(record).trim(), buildQualityNote(record).trim()]
           .filter(Boolean)
           .join('\n');

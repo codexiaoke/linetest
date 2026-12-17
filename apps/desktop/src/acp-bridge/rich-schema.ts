@@ -1,3 +1,4 @@
+import { VideoToolSchemas } from '@linetest/contracts';
 import { z } from 'zod';
 
 type JsonSchema = z.core.JSONSchema.BaseSchema;
@@ -12,8 +13,11 @@ const SCALAR_KEYS = [
   'maxLength',
   'minItems',
   'maxItems',
+  'exclusiveMinimum',
 ] as const;
 const MAX_NESTING_DEPTH = 6;
+// update_clip 的可清空修饰经过多层联合，需保留到 zoom.target 的矩形坐标。
+const TIMELINE_NESTING_DEPTH = 9;
 const MAX_INLINE_UNION_BRANCHES = 6;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -130,6 +134,7 @@ function mergeObjectBranches(branches: JsonSchema[], description?: string): Json
 interface WalkContext {
   defs: Record<string, JsonSchema>;
   depth: number;
+  maxDepth: number;
   seenRefs: ReadonlySet<string>;
 }
 
@@ -178,6 +183,26 @@ function normalizeObjectProperties(
   return properties;
 }
 
+function normalizeArray(node: JsonSchema, out: JsonSchema, nextCtx: WalkContext) {
+  // 秒区间是定长数值元组，兼容只理解 items 的模型端，不改写插件的混合元组。
+  if (
+    node.prefixItems?.length === 2 &&
+    node.prefixItems.every((item) => asSchema(item)?.type === 'number') &&
+    node.items === false
+  ) {
+    out.minItems = out.maxItems = 2;
+    out.items = normalizeNode(asSchema(node.prefixItems[0]) ?? {}, nextCtx);
+    return;
+  }
+  const itemSchema = asSchema(node.items);
+  if (itemSchema) {
+    out.items =
+      nextCtx.depth > nextCtx.maxDepth
+        ? { type: itemSchema.type ?? 'object' }
+        : normalizeNode(itemSchema, nextCtx);
+  }
+}
+
 function normalizeLeaf(node: JsonSchema, ctx: WalkContext): JsonSchema {
   const out: JsonSchema = {};
   for (const key of SCALAR_KEYS) {
@@ -185,32 +210,39 @@ function normalizeLeaf(node: JsonSchema, ctx: WalkContext): JsonSchema {
   }
   copyNumericBounds(node, out);
   const nextCtx = { ...ctx, depth: ctx.depth + 1 };
-  if (node.type === 'array' && !Array.isArray(node.items)) {
-    const itemSchema = asSchema(node.items);
-    if (itemSchema) {
-      out.items =
-        ctx.depth >= MAX_NESTING_DEPTH
-          ? { type: itemSchema.type ?? 'object' }
-          : normalizeNode(itemSchema, nextCtx);
-    }
-  }
+  if (node.type === 'array') normalizeArray(node, out, nextCtx);
   if (node.type === 'object') {
-    if (node.properties && ctx.depth < MAX_NESTING_DEPTH) {
+    if (node.properties && ctx.depth < ctx.maxDepth) {
       out.properties = normalizeObjectProperties(node.properties, nextCtx);
       if (Array.isArray(node.required) && node.required.length) out.required = node.required;
     }
     if (node.additionalProperties === false) out.additionalProperties = false;
+    const values = asSchema(node.additionalProperties);
+    if (values && !values.$ref && ctx.depth < ctx.maxDepth)
+      out.additionalProperties = normalizeNode(values, nextCtx);
   }
   return out;
 }
 
 /** 为内置导演与外部 ACP 桥共同生成完整、无 $ref 且顶层恒为 object 的参数 Schema。 */
 export function richDirectorParameters(schema: z.ZodType): JsonObject {
+  // 内置导演直接调用此入口。只裁剪时间轴契约，插件同名属性必须保留。
+  const isTimeline = schema === VideoToolSchemas.edit_timeline.input;
+  if (isTimeline) {
+    schema = z.object(VideoToolSchemas.edit_timeline.input.shape).omit({ commands: true });
+  }
   const raw = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
   const defs: Record<string, JsonSchema> = {};
   for (const [key, value] of Object.entries(raw.$defs ?? {})) {
     const def = asSchema(value);
     if (def) defs[key] = def;
   }
-  return parametersSchema.parse(normalizeNode(raw, { defs, depth: 0, seenRefs: new Set() }));
+  return parametersSchema.parse(
+    normalizeNode(raw, {
+      defs,
+      depth: 0,
+      maxDepth: isTimeline ? TIMELINE_NESTING_DEPTH : MAX_NESTING_DEPTH,
+      seenRefs: new Set(),
+    }),
+  );
 }

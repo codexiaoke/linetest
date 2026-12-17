@@ -1,49 +1,39 @@
 import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { expect, it } from 'vitest';
-
 import { mcpInputSchemaFor } from '../compact-tools.js';
-import { builtInDirectorSkills } from '../../main/agent/session/skills-loader.js';
+import { richDirectorParameters } from '../rich-schema.js';
+import { z } from 'zod';
 
-it('18 个核心工具与内置导演共用完整嵌套 JSON Schema，保留关键枚举并控制在合理上限内', () => {
+it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套字段和枚举', () => {
   const tools = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
     name,
     description,
     inputSchema: mcpInputSchemaFor(name as VideoToolName),
   }));
-  expect(tools).toHaveLength(18);
-  expect(mcpInputSchemaFor('inspect_asset').properties?.frameAtSec).toMatchObject({
-    description: VideoToolSchemas.inspect_asset.input.shape.frameAtSec.description,
+  expect(tools).toHaveLength(8);
+  const serialized = JSON.stringify(tools);
+  console.info('tools/list 字符数', serialized.length);
+  expect(serialized.length).toBeLessThanOrEqual(28_000);
+  expect(serialized).not.toMatch(/"commands"|startTick|durationTicks|\$ref/);
+  expect(mcpInputSchemaFor('inspect_media').properties?.framesAtSec).toMatchObject({
+    description: VideoToolSchemas.inspect_media.input.shape.framesAtSec.description,
   });
-  const autoEditText = JSON.stringify(mcpInputSchemaFor('propose_auto_edit'));
-  expect(autoEditText).toContain('"sfxId"');
-  expect(autoEditText).toContain('"paper_flip"');
-  expect(autoEditText).toContain('"startTick"');
-  expect(JSON.stringify(mcpInputSchemaFor('read_skill'))).toContain('"file"');
-  const sizes = tools.map(({ name, description, inputSchema }) => ({
-    name,
-    chars: name.length + description.length + JSON.stringify(inputSchema).length,
-  }));
-  const total = sizes.reduce((sum, t) => sum + t.chars, 0);
-  expect(total).toBeLessThanOrEqual(55_000);
-  const skills = builtInDirectorSkills();
-  console.info(
-    JSON.stringify({
-      // bb5e0f0 的 tools/list 和无用户覆盖时的启动文本，使用同一字符口径。
-      before: {
-        revision: 'bb5e0f0',
-        total: 25145,
-        externalFirstTurn: 1163,
-        approval: 63,
-        auto: 122,
-        system: 0,
-      },
-      tools: sizes,
-      total,
-      serialized: JSON.stringify(tools).length,
-      externalFirstTurn: skills.prompt('first-turn').length,
-      approval: skills.prompt('permission-approval').length,
-      auto: skills.prompt('permission-auto').length,
-      system: skills.prompt('system').length,
-    }),
+  expect(mcpInputSchemaFor('preview_canvas').properties?.rangeSec).toMatchObject({
+    type: 'array',
+    minItems: 2,
+    maxItems: 2,
+    items: { type: 'number' },
+  });
+  const timeline = mcpInputSchemaFor('edit_timeline');
+  expect(timeline.properties).toHaveProperty('ops');
+  expect(timeline.properties).toHaveProperty('withdrawCardId');
+  expect(JSON.stringify(timeline)).toContain('"paper_flip"');
+  expect(JSON.stringify(timeline)).toContain('"transitionIn"');
+  expect(timeline.properties?.ops).toHaveProperty(
+    'items.anyOf.1.properties.zoom.anyOf.0.anyOf.1.properties.target.anyOf.1.properties.width',
+  );
+  expect(richDirectorParameters(VideoToolSchemas.edit_timeline.input)).toEqual(timeline);
+  expect(richDirectorParameters(z.object({ commands: z.string() })).properties).toHaveProperty(
+    'commands',
   );
 });

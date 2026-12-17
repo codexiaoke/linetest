@@ -7,14 +7,18 @@ import {
   StagingScenePathSchema,
   WorkAssetPathSchema,
 } from '../../shared/fields.js';
-import { TickSchema } from '../../shared/time.js';
+import {
+  COMPOSITION_ISSUES,
+  TransitionSpecSchema,
+  TransitionDirectionSchema,
+  TransitionEasingSchema,
+} from '../../work/composition.js';
 import {
   SceneTemplateIdSchema,
   SfxPresetIdSchema,
   type SceneTemplateId,
   type SfxPresetId,
 } from '../../templates/director-packs.js';
-import { COMPOSITION_ISSUES } from '../../work/composition.js';
 import { ModificationCardSchema, PlanTitleSchema } from '../../work/modification-card.js';
 
 export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type SfxPresetId };
@@ -54,14 +58,6 @@ export const proposalOptions = {
   supersedesCardId: IdSchema.optional().describe('仅取代待审卡，已接受勿传'),
 };
 
-export const takeProposal = {
-  summary: IdSchema,
-  clipId: IdSchema,
-  takeId: IdSchema,
-  label: IdSchema,
-  ...proposalOptions,
-};
-
 /** 抽帧得到的具体排版问题，供运行时和宿主共用。 */
 export const LayoutIssueSchema = z.strictObject({
   kind: z.enum([
@@ -76,18 +72,6 @@ export const LayoutIssueSchema = z.strictObject({
   message: IdSchema,
   region: NormalizedRectSchema.optional(),
 });
-
-// 只公开最终位置和提示，检测框、缓存路径不进入导演回执。
-export const overlayPlacementsResult = z
-  .array(
-    z.strictObject({
-      clipId: IdSchema,
-      placement: IdSchema,
-      mode: z.enum(['auto', 'explicit', 'default']),
-      warnings: z.array(z.string()),
-    }),
-  )
-  .optional();
 
 export const proposedCard = z.strictObject({
   card: ModificationCardSchema.refine(
@@ -107,18 +91,6 @@ export const MediaPluginPublicSummarySchema = z.strictObject({
   tools: z.array(z.string()).default([]),
 });
 export type MediaPluginPublicSummary = z.infer<typeof MediaPluginPublicSummarySchema>;
-
-export const optionalMediaPlacement = {
-  plan: PlanTitleSchema.optional(),
-  summary: IdSchema.optional(),
-  clipId: IdSchema.optional(),
-  trackId: IdSchema.optional(),
-  startTick: TickSchema.nonnegative().optional(),
-  durationTicks: TickSchema.positive().optional(),
-  clipTitle: z.string().trim().min(1).optional(),
-  takeId: IdSchema.optional(),
-  takeLabel: z.string().trim().min(1).optional(),
-};
 
 export const safeSceneFileName = z
   .string()
@@ -143,10 +115,6 @@ export const originalAudioWarnings = z
 
 // 导演输出与磁盘登记分开校验。外部原件仅允许单个文件名，不授予路径访问能力。
 export const externalFilename = z.string().regex(/^[^\\/]+$/);
-export const publicAssetPath = {
-  path: z.union([WorkAssetPathSchema, externalFilename]),
-  external: z.literal(true).optional(),
-};
 export const publicLocation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('archived'), path: WorkAssetPathSchema }),
   z.strictObject({
@@ -155,3 +123,20 @@ export const publicLocation = z.discriminatedUnion('kind', [
     external: z.literal(true),
   }),
 ]);
+
+/** 工具边界只收有限秒数，进入作品时由宿主统一换算成整数刻度。 */
+export const sec = z.number().nonnegative();
+export const durationSec = z.number().positive();
+export const nonblank = z.string().trim().min(1);
+
+/** 画面与实拍切片共用入场转场，只有声画提前量允许负值。 */
+export const InlineTransitionSpecSchema = z.object({
+  kind: TransitionSpecSchema.shape.kind,
+  durationSec: durationSec.max(5).optional(),
+  direction: TransitionDirectionSchema.optional(),
+  easing: TransitionEasingSchema.optional(),
+  sfx: SfxPresetIdSchema.optional(),
+  soundAssetId: IdSchema.optional(),
+  audioLeadSec: z.number().min(-5).max(5).optional(),
+  fromClipId: IdSchema.optional(),
+});

@@ -1,100 +1,69 @@
 import { z } from 'zod';
 import { IdSchema, StagingScenePathSchema } from '../../shared/fields.js';
-import { TickSchema } from '../../shared/time.js';
 import { hasVariableReference } from '../../shared/variables-schema.js';
 import { ContainerTemplateSchemas } from '../../templates/overlay-templates.js';
 import {
   isPrincipleTemplateId,
   validatePrincipleTemplateProps,
 } from '../../templates/principle-templates.js';
+import { isContainerTemplateId, TemplateIdSchema } from '../../templates/scene-template-meta.js';
+import { CustomSceneRuntimeSchema } from '../../work/payload.js';
 import {
-  isContainerTemplateId,
-  TemplateIdSchema,
-  type TemplateId,
-} from '../../templates/scene-template-meta.js';
-import { AnchorSpecSchema, PrimitiveSceneSchema } from '../../work/scene.js';
-import {
-  customSceneSourcePath,
-  overlayPlacementsResult,
+  durationSec,
+  InlineTransitionSpecSchema,
+  nonblank,
   proposalOptions,
   proposedCard,
-  takeProposal,
+  safeSceneFileName,
+  sec,
 } from './shared.js';
 
-interface TemplateTargetFields {
-  clipId?: string | undefined;
-  startTick?: number | undefined;
-  anchor?: unknown;
-  media?: readonly { clipId: string }[] | undefined;
-  trackId?: string | undefined;
-  clipTitle?: string | undefined;
-  durationTicks?: number | undefined;
-  templateId: TemplateId;
-  props?: Record<string, unknown> | undefined;
-}
+const sceneInput = z.object({
+  summary: nonblank.optional(),
+  runtime: CustomSceneRuntimeSchema.default('html'),
+  code: z.string().min(1).optional(),
+  templateId: TemplateIdSchema.optional(),
+  props: z.record(z.string(), z.json()).optional().describe('只有模板支持作品变量对象 {$var:"id"}'),
+  clipId: IdSchema.optional(),
+  track: nonblank.optional(),
+  atSec: sec.optional(),
+  durationSec: durationSec.optional(),
+  title: nonblank.optional(),
+  fileName: safeSceneFileName.optional(),
+  takeId: IdSchema.optional(),
+  label: nonblank.optional(),
+  clickSound: z.boolean().default(true),
+  transitionIn: InlineTransitionSpecSchema.optional(),
+  ...proposalOptions,
+});
 
-function validateTemplateTarget(value: TemplateTargetFields, ctx: z.RefinementCtx): void {
-  const hasClipId = value.clipId !== undefined;
-  if (!hasClipId && value.startTick === undefined && !value.anchor && !value.media) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['startTick'],
-      message:
-        '缺少投放目标：插入新片段请传 startTick 或 anchor（可选 trackId），原位替换已有片段请传 clipId',
-    });
-  }
-  if (!hasClipId) return;
-  const insertOnlyKeys = ['anchor', 'startTick', 'trackId', 'clipTitle', 'durationTicks'] as const;
-  const conflicting = insertOnlyKeys.filter((key) => value[key] !== undefined);
-  const first = conflicting[0];
-  if (first !== undefined) {
-    ctx.addIssue({
-      code: 'custom',
-      path: [first],
-      message: `原位替换已指定 clipId，不能同时传入 ${conflicting.join(' / ')}；原位替换会保持片段原有轨道、标题与时间范围，请去掉 ${conflicting.join(' / ')} 后重试`,
-    });
-  }
-}
-
-function validateContainerTemplateInput(
-  templateId: keyof typeof ContainerTemplateSchemas,
-  props: Record<string, unknown> | undefined,
-  media: readonly { clipId: string }[] | undefined,
+function validateSceneProps(
+  { templateId, props }: z.infer<typeof sceneInput>,
   ctx: z.RefinementCtx,
-): void {
-  if (!hasVariableReference(props)) {
+) {
+  // 模板变量要到宿主绑定作品后才能校验类型。普通字符串中的花括号仍是字面量。
+  if (hasVariableReference(props)) {
+    if (!templateId)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['props'],
+        message: '只有模板画面的 props 可以引用作品变量',
+      });
+    return;
+  }
+  if (!templateId) return;
+  if (isContainerTemplateId(templateId)) {
     const parsed = ContainerTemplateSchemas[templateId].safeParse(props ?? {}, {
       error: z.locales.zhCN().localeError,
     });
     if (!parsed.success) {
-      for (const issue of parsed.error.issues) {
+      for (const issue of parsed.error.issues)
         ctx.addIssue({ code: 'custom', path: ['props', ...issue.path], message: issue.message });
-      }
     }
-  }
-  if (!media) return;
-  const count =
-    templateId === 'overlay_split_screen' || templateId === 'overlay_picture_in_picture' ? 2 : 1;
-  if (media.length !== count || new Set(media.map((slot) => slot.clipId)).size !== count) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['media'],
-      message: '该容器需要 ' + count + ' 个独立素材片段',
-    });
-  }
-}
-
-function validateTemplatePropsInput(value: TemplateTargetFields, ctx: z.RefinementCtx): void {
-  const { templateId, media } = value;
-  if (isContainerTemplateId(templateId)) {
-    validateContainerTemplateInput(templateId, value.props, media, ctx);
     return;
   }
-  if (media) {
-    ctx.addIssue({ code: 'custom', path: ['media'], message: '只有素材容器模板支持 media' });
-  }
-  if (!isPrincipleTemplateId(templateId) || hasVariableReference(value.props)) return;
-  const checked = validatePrincipleTemplateProps(templateId, value.props);
+  if (!isPrincipleTemplateId(templateId)) return;
+  const checked = validatePrincipleTemplateProps(templateId, props);
   if (checked.ok) return;
   for (const issue of checked.issues) {
     ctx.addIssue({
@@ -105,99 +74,22 @@ function validateTemplatePropsInput(value: TemplateTargetFields, ctx: z.Refineme
   }
 }
 
-/** 提交原语画面、套用模板或刷新模板。各分支共用宿主校验和结果契约。 */
-export const SceneBranches = {
-  primitive: {
-    input: z.strictObject({
-      ...takeProposal,
-      scene: PrimitiveSceneSchema.describe(
-        '{ kind: "primitive_scene", objects, actions }，见 packaging 技能 primitives.md',
-      ),
-    }),
-    output: proposedCard,
-  },
-  template: {
-    input: z
-      .strictObject({
-        summary: IdSchema,
-        templateId: TemplateIdSchema,
-        media: z
-          .array(z.strictObject({ clipId: IdSchema }))
-          .min(1)
-          .max(2)
-          .optional(),
-        clipId: IdSchema.optional(),
-        anchor: AnchorSpecSchema.optional().describe(
-          '挂靠旁白词：{ targetClipId, cueId, offsetTicks }',
-        ),
-        startTick: TickSchema.nonnegative().optional(),
-        trackId: IdSchema.optional(),
-        clipTitle: z.string().trim().min(1).optional(),
-        durationTicks: TickSchema.positive().optional(),
-        takeId: IdSchema.optional(),
-        takeLabel: z.string().trim().min(1).optional(),
-        props: z
-          .record(z.string(), z.json())
-          .optional()
-          .describe('模板参数，按 templateId 校验，见 packaging 技能 templates.md'),
-        ...proposalOptions,
-      })
-      .superRefine((value, ctx) => {
-        validateTemplateTarget(value, ctx);
-        validateTemplatePropsInput(value, ctx);
-      }),
-    output: z.strictObject({
-      stagingPath: StagingScenePathSchema,
-      card: proposedCard.shape.card,
-      placements: overlayPlacementsResult,
-    }),
-  },
-  refresh_templates: {
-    input: z.strictObject({
-      summary: IdSchema.optional(),
-      clipIds: z.array(IdSchema).min(1).optional(),
-      ...proposalOptions,
-    }),
-    output: z.strictObject({
-      card: proposedCard.shape.card.optional(),
-      currentRuntimeVersion: z.int().positive(),
-      refreshedClips: z.array(
-        z.strictObject({
-          clipId: IdSchema,
-          clipTitle: z.string(),
-          templateId: TemplateIdSchema,
-          fromVersion: z.int().positive().nullable(),
-          toVersion: z.int().positive(),
-          takeId: IdSchema,
-          stagingPath: StagingScenePathSchema,
-        }),
-      ),
-      skippedClips: z.array(
-        z.strictObject({
-          clipId: IdSchema,
-          clipTitle: z.string(),
-          templateId: TemplateIdSchema.optional(),
-          reason: z.enum([
-            'up_to_date',
-            'locked',
-            'invalid_props',
-            'not_template',
-            'missing_source',
-            'unbound_container',
-          ]),
-          message: z.string().min(1),
-        }),
-      ),
-      unidentifiedClips: z.array(
-        z.strictObject({
-          clipId: IdSchema,
-          clipTitle: z.string(),
-          path: customSceneSourcePath,
-          message: z.string().min(1),
-        }),
-      ),
-      stagingScenePaths: z.array(StagingScenePathSchema),
-      message: z.string().min(1),
-    }),
-  },
-} as const;
+/** 片段可在写入新候选时同时调整时间。缺省位置与时长由宿主按新建或更新分别解释。 */
+export const writeSceneTool = {
+  description:
+    '传 code 写纯帧 HTML/Canvas2D/Three/SVG，HTML/SVG 可嵌 lt-asset://素材ID，或传 templateId 套画件。clipId 更新已有片段，新建默认顺接 main 轨 4 秒。',
+  input: sceneInput
+    .refine(
+      (v) => (v.code === undefined) !== (v.templateId === undefined),
+      'code 与 templateId 必须二选一',
+    )
+    .superRefine(validateSceneProps),
+  output: proposedCard.extend({
+    clipId: IdSchema,
+    trackId: IdSchema,
+    startSec: sec,
+    endSec: durationSec,
+    stagingPath: StagingScenePathSchema,
+    diagnostics: z.array(z.strictObject({ code: z.string(), message: z.string() })).optional(),
+  }),
+};

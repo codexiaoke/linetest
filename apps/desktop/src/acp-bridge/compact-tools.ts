@@ -101,36 +101,18 @@ function buildAssetAnalysisResult(parsed: Record<string, unknown>) {
   };
 }
 
-interface PreviewFrameSummaryItem {
-  frameIndex: number;
-  timeSec?: number;
-  clipId?: string;
-  clipTitle?: string;
-  issues: unknown[];
-  image?: { mimeType: string; data: string };
-}
-
-function summarizePreviewFrame(frame: PreviewFrameSummaryItem) {
-  return {
-    frameIndex: frame.frameIndex,
-    ...(frame.timeSec !== undefined ? { timeSec: frame.timeSec } : {}),
-    ...(frame.clipId !== undefined ? { clipId: frame.clipId } : {}),
-    ...(frame.clipTitle !== undefined ? { clipTitle: frame.clipTitle } : {}),
-    issues: frame.issues,
-  };
-}
-
 function buildFramesResult(parsed: Record<string, unknown>) {
-  const frames = parsed.frames as PreviewFrameSummaryItem[];
+  const frames = parsed.frames as { image?: { mimeType: string; data: string } }[];
   const contactSheet = parsed.contactSheet as { mimeType: string; data: string } | undefined;
-  const summary: Record<string, unknown> = {
-    ...('mode' in parsed ? { mode: parsed.mode } : {}),
-    ...('aspectRatio' in parsed ? { aspectRatio: parsed.aspectRatio } : {}),
-    ...(parsed.previewPath ? { previewPath: parsed.previewPath } : {}),
-    frames: frames.map(summarizePreviewFrame),
-    ...(contactSheet ? { contactSheet: true } : {}),
-    ...(parsed.imageNotice ? { imageNotice: parsed.imageNotice } : {}),
-    ...(parsed.templateNotice ? { templateNotice: parsed.templateNotice } : {}),
+  // 仅分离图片，保留每帧的采样角色与整段审片提醒。
+  const summary = {
+    ...parsed,
+    frames: frames.map((frame) => {
+      const meta = { ...frame };
+      delete meta.image;
+      return meta;
+    }),
+    ...(contactSheet && { contactSheet: true }),
   };
   const images = contactSheet
     ? [{ type: 'image' as const, mimeType: contactSheet.mimeType, data: contactSheet.data }]
@@ -145,41 +127,14 @@ function buildFramesResult(parsed: Record<string, unknown>) {
   };
 }
 
-function buildThumbnailResult(parsed: Record<string, unknown>) {
-  const thumb = parsed.thumbnail as { mimeType?: unknown; data?: unknown };
-  const summary: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(parsed)) {
-    if (key === 'thumbnail') continue;
-    summary[key] =
-      key === 'card' && value && typeof value === 'object'
-        ? compactModificationCard(value as ModificationCard)
-        : value;
-  }
-  const hasValidThumb =
-    typeof thumb.mimeType === 'string' && typeof thumb.data === 'string' && thumb.data.length > 0;
-  if (hasValidThumb) summary.thumbnail = true;
-  const content: (
-    { type: 'image'; mimeType: string; data: string } | { type: 'text'; text: string }
-  )[] = hasValidThumb
-    ? [{ type: 'image', mimeType: thumb.mimeType as string, data: thumb.data as string }]
-    : [];
-  content.push({ type: 'text', text: JSON.stringify(summary) });
-  return { structuredContent: summary, content };
-}
-
-const BATCH_NOTICE_FIELDS = [
-  'failedClips',
-  'clampedMainClips',
-  'occlusionRelaxedMainClipIds',
-  'beatsNeedRealign',
-] as const;
+const BATCH_NOTICE_FIELDS = ['failedClips', 'clampedMainClips'] as const;
 
 function buildCardResult(parsed: Record<string, unknown>) {
   const compacted = {
     ...parsed,
     card: compactModificationCard(parsed.card as ModificationCard),
   };
-  // 批量配音部分完成、主画被钳位、因完全遮挡放开动画钳位或存在待重对齐 beats/stages 片段时，在文本首行显式输出中文摘要供导演核对与汇报。
+  // 批量配音部分完成或主画被钳位时，在文本首行显式输出中文摘要供导演核对与汇报。
   const hasBatchNotice = BATCH_NOTICE_FIELDS.some((key) => {
     const list = parsed[key];
     return Array.isArray(list) && list.length > 0;
@@ -196,7 +151,7 @@ function buildCardResult(parsed: Record<string, unknown>) {
 
 /** 将已校验的宿主工具返回值格式化为低噪点、低 Token 的 MCP 响应。 */
 export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
-  if (typeof parsed.markdown === 'string') {
+  if (typeof parsed.markdown === 'string' && Object.keys(parsed).length === 1) {
     return {
       structuredContent: parsed,
       content: [{ type: 'text' as const, text: parsed.markdown }],
@@ -210,9 +165,17 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
   if ('frames' in parsed && Array.isArray(parsed.frames)) {
     return buildFramesResult(parsed);
   }
-  // 生成图片等带缩略图返回：将 thumbnail 作为独立 image 块发送，绝不把 Base64 塞进文本块，并同步压缩可选的 card。
+  // 生成图片等带缩略图返回：将 thumbnail 作为独立 image 块发送，绝不把 Base64 塞进文本块。
   if ('thumbnail' in parsed && parsed.thumbnail && typeof parsed.thumbnail === 'object') {
-    return buildThumbnailResult(parsed);
+    const thumbnail = parsed.thumbnail as { mimeType: string; data: string };
+    const summary = { ...parsed, thumbnail: true };
+    return {
+      structuredContent: summary,
+      content: [
+        { type: 'image' as const, ...thumbnail },
+        { type: 'text' as const, text: JSON.stringify(summary) },
+      ],
+    };
   }
   // 修改卡提案类返回：压缩 card 字段为极简回执，保留配音时长/重排告警等所有顶层摘要字段。
   if ('card' in parsed && parsed.card && typeof parsed.card === 'object') {

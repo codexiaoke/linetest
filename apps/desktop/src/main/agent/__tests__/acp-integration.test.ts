@@ -14,7 +14,14 @@ import { expect, it, vi } from 'vitest';
 import { VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
 import { AppConfigStore } from '../../infra/config/config-store.js';
 import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
-import { buildTestBridgeEntry, writeSyntheticAgent } from './acp-test-harness.js';
+import { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
+import {
+  buildTestBridgeEntry,
+  mcpApproval,
+  modeFixture,
+  outlineCall,
+  writeSyntheticAgent,
+} from './acp-test-harness.js';
 
 it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡审阅后回收进程树及套接字', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-')));
@@ -285,3 +292,122 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     rmSync(root, { recursive: true, force: true });
   }
 }, 40000);
+
+it('外部 ACP 连续增量合并落库，工具、计划及完成事件前保留全部正文', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  const editor = host['current']?.editor;
+  if (!editor) throw Error('缺少作品');
+  const chunk = vi.spyOn(editor.log, 'chunk');
+  const broadcast = vi.fn();
+  const unsubscribe = host.subscribe(broadcast);
+  const tool = vi.spyOn(editor.log, 'upsertToolCall');
+  const finish = vi.spyOn(editor.log, 'finishTurn');
+  const deltas = Array.from({ length: 200 }, (_, i) => String(i) + '字');
+  const stream = (sessionUpdate: string) =>
+    deltas.map((text) => ({ sessionUpdate, content: { type: 'text', text } }));
+  const updates = [
+    ...stream('agent_thought_chunk'),
+    outlineCall,
+    ...stream('agent_message_chunk'),
+    { sessionUpdate: 'tool_call_update', toolCallId: outlineCall.toolCallId, status: 'completed' },
+    { sessionUpdate: 'plan', entries: [{ content: '计划', priority: 'high', status: 'pending' }] },
+    ...stream('agent_message_chunk'),
+  ];
+  await host.dispatch({ type: 'send_prompt', text: '流式 ' + JSON.stringify({ updates }) });
+  unsubscribe();
+  const id = editor.log.state.activeConversationId;
+  if (!id) throw Error('缺少当前对话');
+  expect(editor.repo.index.lastMessage(id)).toMatchObject({
+    status: 'completed',
+    items: [
+      { kind: 'thought', text: deltas.join('') },
+      { kind: 'tool_call', status: 'completed' },
+      { kind: 'text', text: deltas.join('') },
+      { kind: 'plan' },
+      { kind: 'text', text: deltas.join('') },
+    ],
+  });
+  expect(chunk.mock.calls.length).toBeLessThanOrEqual(30);
+  expect(broadcast.mock.calls.length).toBeLessThanOrEqual(30);
+  expect(chunk).toHaveBeenCalledBefore(tool);
+  const firstText = chunk.mock.calls.findIndex(([kind]) => kind === 'text');
+  expect(chunk.mock.invocationCallOrder[firstText]).toBeLessThan(
+    tool.mock.invocationCallOrder[1] ?? 0,
+  );
+  expect(chunk.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    finish.mock.invocationCallOrder[0] ?? 0,
+  );
+});
+
+it('外部 ACP 申请权限前同步写出文字，权限卡不会越过说明', async () => {
+  const f = modeFixture('other');
+  const host = f.start();
+  await host.dispatch(f.create);
+  const result = await mcpApproval(host, f.calls, {
+    updates: [
+      { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '请' } },
+      { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '确认' } },
+    ],
+  });
+  expect(result.card).toBe(true);
+  expect(
+    host
+      .getSnapshot()
+      .session.messages.flatMap((m) => m.items)
+      .slice(-2),
+  ).toMatchObject([{ kind: 'text', text: '请确认' }, { kind: 'permission' }]);
+});
+
+it.each(['cancel', 'close', 'fail'])(
+  '外部 ACP %s 前同步写出尾段，结算后不再追加',
+  async (action) => {
+    const f = modeFixture();
+    const host = f.start();
+    await host.dispatch(f.create);
+    const work = host['current'];
+    if (!work) throw Error('缺少作品');
+    const { editor, acp } = work;
+    const deltas = ['开头', '中间', '尾字'];
+    const updates = deltas.map((text) => ({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text },
+    }));
+    // 等协议实际接收最后一段后马上中断，避免用固定等待时间误测到定时刷盘。
+    const push = StreamChunkCoalescer.prototype.push;
+    const received = new Promise<void>((resolve) => {
+      vi.spyOn(StreamChunkCoalescer.prototype, 'push').mockImplementation(function (
+        this: StreamChunkCoalescer,
+        kind,
+        text,
+      ) {
+        push.call(this, kind, text);
+        if (text === '尾字') resolve();
+      });
+    });
+    const stop = action === 'fail' ? 'fail' : 'wait';
+    const prompt = host.dispatch({
+      type: 'send_prompt',
+      text: '流式 ' + JSON.stringify({ updates, stop }),
+    });
+    if (action === 'fail') {
+      await expect(prompt).rejects.toThrow();
+    } else {
+      await Promise.race([received, prompt]);
+      const ending = action === 'close' ? acp.close() : acp.cancelPrompt();
+      expect(editor.log.state.messages.at(-1)?.items).toMatchObject([{ text: deltas.join('') }]);
+      await Promise.all([prompt, ending]);
+    }
+    const id = editor.log.state.activeConversationId;
+    if (!id) throw Error('缺少当前对话');
+    expect(
+      editor.repo.index.messages(id).filter((message) => message.role === 'agent'),
+    ).toMatchObject([
+      {
+        status: action === 'fail' ? 'failed' : 'interrupted',
+        items: [{ kind: 'text', text: deltas.join('') }],
+      },
+    ]);
+  },
+);

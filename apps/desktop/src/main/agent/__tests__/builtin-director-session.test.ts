@@ -7,7 +7,7 @@ import { WorkRepository } from '../../domains/work/index.js';
 import { PowerSaveCoordinator } from '../../infra/power-save.js';
 import { directorWorkPort } from '../../workbench/director-work-port.js';
 import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
-import { TestWorker, secret } from './director-worker-fixture.js';
+import { TestWorker, secret, usage } from './director-worker-fixture.js';
 
 const provider = {
   id: 'one',
@@ -332,5 +332,75 @@ it('后台对话自动接受修改后同步刷新前台对话的待审卡状态'
     expect(refreshed?.kind === 'modification' ? refreshed.card.planError : undefined).toBeTruthy();
     first.worker.finish(first.turn);
     await first.done;
+  }, options);
+});
+
+it('内置导演连续增量合并落库，工具、状态、插话和 done 前同步写出尾字', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host) => {
+    const { editor } = await setup(host);
+    const { worker, turn, done } = await start(host, workers, '连续生成');
+    const { turnId, conversationId } = turn;
+    const append = vi.spyOn(editor.log, 'appendChunk');
+    const send = (event: 'thinking' | 'text' | 'status' | 'done', delta: string) =>
+      worker.emit({ type: 'stream_event', event, turnId, delta });
+    const text = Array.from({ length: 200 }, (_, i) => `第${i}字`);
+    const latest = () => editor.repo.index.lastMessage(conversationId);
+    for (const delta of text) send('thinking', delta);
+    worker.emit({ type: 'tool_call', turnId, callId: 'inspect', name: 'inspect_work', args: {} });
+    expect(latest()?.items).toMatchObject([
+      { kind: 'thought', text: text.join('') },
+      { kind: 'tool_call', status: 'in_progress' },
+    ]);
+    await vi.waitFor(() => expect(worker.receipts).toHaveLength(1));
+    const save = vi.spyOn(editor.repo.index, 'saveMessage');
+    const broadcast = vi.fn();
+    const unsubscribe = host.subscribe(broadcast);
+    for (const delta of text) send('text', delta);
+    send('done', '');
+    unsubscribe();
+    expect(save).toHaveBeenCalledOnce();
+    expect(broadcast).toHaveBeenCalledOnce();
+    expect(latest()?.items.at(-1)).toMatchObject({ kind: 'text', text: text.join('') });
+    expect(append).toHaveBeenCalledTimes(2);
+    send('text', '补充');
+    send('status', '继续处理');
+    expect(editor.log.state.messages.at(-2)?.items.at(-1)).toMatchObject({
+      text: text.join('') + '补充',
+    });
+    send('text', '插话前');
+    await host.dispatch({ type: 'steer_prompt', text: '重试' });
+    expect(editor.log.state.messages.at(-2)?.items.at(-1)).toMatchObject({ text: '插话前' });
+    send('text', '最后');
+    worker.emit({ type: 'usage_update', turnId, usage });
+    expect(latest()?.items.at(-1)).toMatchObject({ text: '最后' });
+    send('text', '一句');
+    worker.emit({ type: 'transcript_snapshot', turnId, transcript: [] });
+    expect(latest()?.items.at(-1)).toMatchObject({ text: '最后一句' });
+    send('text', '。');
+    worker.finish(turn);
+    await done;
+    expect(latest()).toMatchObject({ status: 'completed', items: [{ text: '最后一句。' }] });
+  }, options);
+});
+
+it('内置导演取消前先同步保存所有未刷出的增量', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host) => {
+    const { editor, acp } = await setup(host);
+    const { worker, turn, done } = await start(host, workers, '中止');
+    const append = vi.spyOn(editor.log, 'appendChunk');
+    const cancel = vi.spyOn(worker, 'cancelTurn');
+    for (const delta of '取消之前的回复') {
+      worker.emit({ type: 'stream_event', event: 'text', turnId: turn.turnId, delta });
+    }
+    await acp.cancelPrompt();
+    await done;
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledBefore(cancel);
+    expect(editor.repo.index.lastMessage(turn.conversationId)).toMatchObject({
+      status: 'interrupted',
+      items: [{ kind: 'text', text: '取消之前的回复' }],
+    });
   }, options);
 });

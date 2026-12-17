@@ -48,6 +48,7 @@ function runFfmpegPngPipe(
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const child = spawn(ffmpeg.command, args, {
+      windowsHide: true,
       env: ffmpeg.env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });

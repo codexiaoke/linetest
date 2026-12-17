@@ -87,6 +87,7 @@ export async function findProxyEncoder(
   signal?: AbortSignal,
 ): Promise<ProxyEncoderSpec | undefined> {
   const { stdout } = await run(ffmpeg.command, ['-hide_banner', '-encoders'], {
+    windowsHide: true,
     env: ffmpeg.env,
     signal,
     timeout: 10_000,
@@ -233,6 +234,7 @@ export function encodeProxy(input: {
   const { ffmpeg, encoder, source, temp, signal } = input;
   signal?.throwIfAborted();
   const child = spawn(ffmpeg.command, buildEncodeProxyArgs(encoder, source, temp), {
+    windowsHide: true,
     env: ffmpeg.env,
     signal,
     killSignal: 'SIGKILL',

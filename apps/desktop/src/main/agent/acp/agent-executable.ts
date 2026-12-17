@@ -166,6 +166,7 @@ async function terminateWindowsAgent(pid: number, hasExited: () => boolean) {
   if (hasExited()) return;
   try {
     await promisify(execFile)('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+      windowsHide: true,
       timeout: 5000,
     });
   } catch (error) {

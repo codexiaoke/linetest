@@ -59,8 +59,12 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     const id = this.work.getActiveConversationId();
     return id ? this.session(id).registry : this.defaults;
   }
+  private flushActiveChunks() {
+    for (const active of this.active.values()) active.turn?.flushChunks();
+  }
   /** 切换对话只刷新选择，不触发新连接或改变其他对话的路由。 */
   refreshConfigs() {
+    this.flushActiveChunks();
     const configs = this.selected().configs();
     const raw = JSON.stringify(configs);
     if (this.redact.text(raw) !== raw) throw new Error('请从公开模型配置中移除密钥');
@@ -82,6 +86,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     this.work.log.connect({ status: 'connecting' });
     const onStateChange = (state: WorkerState) => {
       if (state !== 'failed' || this.worker !== worker || this.closing) return;
+      this.flushActiveChunks();
       this.worker = undefined;
       this.starting = undefined;
       this.work.log.connect({
@@ -245,10 +250,12 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   }
   respondPermission(id: string, option: string | null) {
     if (!this.work.respondPermission) throw new Error('权限请求不存在或已失效');
+    this.flushActiveChunks();
     this.work.respondPermission(id, option);
   }
   respondClarification(id: string, answers: Record<string, string | string[]> | null) {
     if (!this.work.respondClarification) throw new Error('澄清请求不存在或已失效');
+    this.flushActiveChunks();
     this.work.respondClarification(id, answers);
   }
   /** 卡片回复只属于接收时的对话，切换视图不会重定向排队内容。 */

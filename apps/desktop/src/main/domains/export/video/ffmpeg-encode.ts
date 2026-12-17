@@ -66,7 +66,7 @@ export async function resolveVideoEncoderArgs(
           'null',
           '-',
         ],
-        { env: ffmpeg.env, signal, timeout: 10_000, killSignal: 'SIGKILL' },
+        { env: ffmpeg.env, signal, timeout: 10_000, killSignal: 'SIGKILL', windowsHide: true },
       );
       return hardware;
     } catch {
@@ -135,7 +135,11 @@ function launchFfmpegChild(
   signal: AbortSignal,
   heartbeat: (() => void) | undefined,
 ): ManagedFfmpegChild {
-  const child = spawn(ffmpeg.command, args, { env: ffmpeg.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(ffmpeg.command, args, {
+    windowsHide: true,
+    env: ffmpeg.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
   // 消费 FFmpeg 进度输出并顺带触发心跳，避免 stdout 缓冲区写满阻塞子进程。
   child.stdout.on('data', () => heartbeat?.());
   let stderrTail = '';

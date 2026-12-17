@@ -10,6 +10,7 @@ import type {
 } from '@linetest/contracts';
 import type { z } from 'zod';
 import type { DirectorRuntime } from '../runtime/index.js';
+import { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import { AcpInteractions } from './acp-interactions.js';
 import { createAcpClientHandlers, relativeWorkPath } from './acp-permission-router.js';
 import { runManagedPromptTurn } from './acp-prompt-builder.js';
@@ -36,6 +37,8 @@ export type { AcpHostOptions, AcpPromptOptions };
 /** 单个作品会话的生命周期。支持后台预热连接、单回合停止与会话恢复；关闭及握手失败共用回收路径。 */
 export class AcpHostManager implements DirectorRuntime {
   readonly interactions: AcpInteractions;
+  private readonly chunks: StreamChunkCoalescer;
+  private streamFailure?: Error;
   private readonly lifetime = new AbortController();
   /** 宿主主动释放（销毁作品或重建连接）时为 true；与智能体意外断开区分，进行中的回合按中断收尾而不报失败。 */
   private released = false;
@@ -66,6 +69,14 @@ export class AcpHostManager implements DirectorRuntime {
 
   constructor(private readonly host: AcpHostOptions) {
     this.interactions = new AcpInteractions(host.log, host.redactSecrets);
+    // 外部 ACP 一次只绑定一条对话，切换前会先关闭连接；每轮结束单独刷清缓冲。
+    this.chunks = new StreamChunkCoalescer(
+      (kind, text) => host.log.chunk(kind, text, host.redactSecrets),
+      () => {
+        this.streamFailure = new Error('智能体回复写入失败');
+        this.connection?.close(this.streamFailure);
+      },
+    );
   }
 
   private assertSession(id: string) {
@@ -91,7 +102,10 @@ export class AcpHostManager implements DirectorRuntime {
       sessionId,
       options,
       lifetime: this.lifetime.signal,
-      onWarn: (text) => this.host.log.add('system', { kind: 'text', text }),
+      onWarn: (text) => {
+        this.chunks.flush();
+        this.host.log.add('system', { kind: 'text', text });
+      },
     }).finally(() => {
       this.codexModeRequest = undefined;
     });
@@ -99,6 +113,7 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   private configs(options: SessionConfigOption[]) {
+    this.chunks.flush();
     const cleaned = this.isCodex ? options.filter((o) => o.id !== 'mode') : options;
     this.options = cleaned;
     const normalized = normalizeSessionConfigs(this.options);
@@ -121,6 +136,7 @@ export class AcpHostManager implements DirectorRuntime {
   private handlers() {
     return createAcpClientHandlers({
       host: this.host,
+      chunks: this.chunks,
       interactions: this.interactions,
       lifetime: this.lifetime.signal,
       isCodex: () => this.isCodex,
@@ -142,6 +158,8 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   private async callTool(name: VideoToolName, input: unknown, signal: AbortSignal) {
+    // MCP 工具桥独立于 ACP 通知，适配器可能在 tool_call 之前直接请求制卡。
+    this.chunks.flush();
     const result = await this.host.tool(name, input, signal);
     if ((name !== 'inspect_media' && name !== 'preview_canvas') || this.images) return result;
     return stripToolOutputImages(name, result);
@@ -263,9 +281,11 @@ export class AcpHostManager implements DirectorRuntime {
         this.primedGuide = true;
       },
       onEndStream: (outcome) => {
+        this.chunks.flush();
         this.acceptStreamUpdates = false;
         this.codexMcpCalls.clear();
-        this.host.log.finishTurn(outcome);
+        this.host.log.finishTurn(this.streamFailure ? 'failed' : outcome);
+        if (this.streamFailure) throw this.streamFailure;
       },
       formatError: (err, fallback) => this.acpError(err, fallback),
       onCleanup: (abort) => this.cleanupPromptTurn(abort),
@@ -289,6 +309,8 @@ export class AcpHostManager implements DirectorRuntime {
   /** 停止当前进行中的生成回合：向 ACP 发送标准 session/cancel 通知并解除挂起确认。 */
   async cancelPrompt(): Promise<void> {
     if (!this.prompting) return;
+    this.chunks.flush();
+    this.acceptStreamUpdates = false;
     this.promptAbort?.abort(new Error('用户已取消本轮生成'));
     this.interactions.close();
     if (this.connection && this.sessionId) {
@@ -321,10 +343,12 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   respondPermission(id: string, option: string | null) {
+    this.chunks.flush();
     this.interactions.respondPermission(id, option);
   }
 
   respondClarification(id: string, answers: Record<string, string | string[]> | null) {
+    this.chunks.flush();
     this.interactions.respondClarification(id, answers);
   }
 
@@ -333,6 +357,7 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   private async shutdown(failure?: Error) {
+    this.chunks.dispose();
     if (!failure) this.released = true;
     this.lifetime.abort();
     this.codexMcpCalls.clear();

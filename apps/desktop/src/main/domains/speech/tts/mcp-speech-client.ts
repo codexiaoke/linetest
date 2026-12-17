@@ -266,7 +266,7 @@ export class McpSpeechClient {
 
   private spawnChild() {
     this.teardown(new Error('重启本地 MCP 语音进程'));
-    const child = spawn(this.config.command, [...this.config.args]);
+    const child = spawn(this.config.command, [...this.config.args], { windowsHide: true });
     this.child = child;
     // 不保留可能包含凭据的 stderr。旧进程迟到的事件不能关闭新连接。
     child.stderr.resume();

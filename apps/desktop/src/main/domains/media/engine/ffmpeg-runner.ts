@@ -92,6 +92,7 @@ export function runFfmpegProcess(
 
   return new Promise<FfmpegRunResult>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, {
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const stderrReader = createInterface({ input: child.stderr });

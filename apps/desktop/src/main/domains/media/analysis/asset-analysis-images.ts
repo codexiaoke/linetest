@@ -41,7 +41,7 @@ async function sourceDuration(ffmpeg: string, path: string, signal: AbortSignal)
       'default=noprint_wrappers=1:nokey=1',
       path,
     ],
-    { signal, killSignal: 'SIGKILL', env: probe.env },
+    { signal, killSignal: 'SIGKILL', env: probe.env, windowsHide: true },
   );
   const duration = stdout
     .trim()

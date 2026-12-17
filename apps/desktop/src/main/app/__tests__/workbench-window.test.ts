@@ -252,3 +252,96 @@ it('主题切换时同步更新主窗口底色，并在 Windows 上同步更新�
   }
   app.quit();
 });
+
+it.each(['disposed', 'crashed', 'destroyed'])(
+  '主帧不可用（%s）时跳过广播，IPC 统一拒绝请求',
+  async (state) => {
+    const { contents, handle, broadcast } = await start(true);
+    const snapshot = handle.mock.calls.find(([name]) => name === 'workbench:snapshot')?.[1];
+    if (!snapshot) throw Error('缺少快照处理器');
+    const event = { sender: contents, senderFrame: contents.mainFrame };
+    if (state === 'destroyed') contents.isDestroyed.mockReturnValue(true);
+    if (state === 'crashed') Object.assign(contents, { isCrashed: () => true });
+    if (state === 'disposed') {
+      Object.defineProperty(contents, 'mainFrame', {
+        get() {
+          throw new Error('Render frame was disposed before WebFrameMain could be accessed');
+        },
+      });
+    }
+    expect(() => broadcast(idle)).not.toThrow();
+    expect(contents.send).not.toHaveBeenCalled();
+    expect(() => snapshot(event)).toThrow('拒绝非工作台窗口的请求');
+  },
+);
+
+it('异常退出延迟重载原工作台入口，同窗 60 秒内至多三次，过期后恢复额度', async () => {
+  const { contents, windows, focus } = await start(true);
+  const main = windows.get(contents);
+  if (!main) throw Error('缺少工作台');
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const load = vi.spyOn(main, 'loadFile');
+  const entry = contents.mainFrame.url;
+  const gone = (reason = 'crashed') =>
+    contents.emit('render-process-gone', {}, { reason, exitCode: 7 });
+  gone('clean-exit');
+  expect(vi.getTimerCount()).toBe(0);
+  expect(warn).not.toHaveBeenCalled();
+  contents.mainFrame.url = 'about:blank';
+  gone();
+  gone();
+  vi.advanceTimersByTime(199);
+  expect(load).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(load).toHaveBeenCalledOnce();
+  expect(contents.mainFrame.url).toBe(entry);
+  expect(JSON.stringify(warn.mock.calls)).toMatch(/crashed.*7/);
+  for (const reason of ['oom', 'killed', 'crashed']) {
+    gone(reason);
+    vi.advanceTimersByTime(200);
+  }
+  expect(load).toHaveBeenCalledTimes(3);
+  expect(JSON.stringify(warn.mock.calls)).toContain('上限');
+  vi.advanceTimersByTime(60_000);
+  gone();
+  vi.advanceTimersByTime(200);
+  expect(load).toHaveBeenCalledTimes(4);
+  expect(focus).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['closed', 'before-quit'])('重载等待期间 %s 不再重载工作台', async (event) => {
+  const { app, contents, windows } = await start(true);
+  const main = windows.get(contents);
+  if (!main) throw Error('缺少工作台');
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const load = vi.spyOn(main, 'loadFile');
+  const crash = () => contents.emit('render-process-gone', {}, { reason: 'oom', exitCode: 1 });
+  crash();
+  expect(vi.getTimerCount()).toBe(1);
+  if (event === 'closed') {
+    main.destroy();
+    expect(vi.getTimerCount()).toBe(0);
+  } else app.emit('before-quit', { preventDefault() {} });
+  vi.advanceTimersByTime(200);
+  crash();
+  expect(load).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('开发态只重载可信入口，加载拒绝时仅记录警告', async () => {
+  vi.stubEnv('ELECTRON_RENDERER_URL', 'http://localhost:5173');
+  const { contents, windows } = await start(true);
+  const main = windows.get(contents);
+  if (!main) throw Error('缺少工作台');
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const load = vi.spyOn(main, 'loadURL').mockRejectedValueOnce(new Error('连接失败'));
+  contents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(load).toHaveBeenCalledExactlyOnceWith('http://localhost:5173/renderer/index.html');
+  expect(JSON.stringify(warn.mock.calls)).toContain('重载失败');
+  expect(vi.getTimerCount()).toBe(0);
+});

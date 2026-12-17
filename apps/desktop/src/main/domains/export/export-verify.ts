@@ -240,6 +240,7 @@ export async function verifyExportArtifact(
     '-',
   ];
   const query = run(ffmpeg.command, args, {
+    windowsHide: true,
     env: ffmpeg.env,
     timeout: 25_000,
     maxBuffer: 4 * 1024 * 1024,

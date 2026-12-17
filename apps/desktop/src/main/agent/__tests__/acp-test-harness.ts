@@ -165,6 +165,14 @@ const app = agent()
         mode.currentValue = 'agent';
         await notifyOptions(client);
       }
+      if (text.startsWith('流式 ')) {
+        const { updates, stop } = JSON.parse(text.slice(3));
+        for (const update of updates) {
+          await client.notify('session/update', { sessionId, update });
+        }
+        if (stop === 'fail') throw Error('合成回合失败');
+        if (stop === 'wait') await new Promise(() => {});
+      }
       if (text.startsWith('MCP ')) {
         const { updates, toolCall, options } = JSON.parse(text.slice(4));
         for (const update of updates) await client.notify('session/update', { sessionId, update });

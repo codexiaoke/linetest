@@ -195,6 +195,7 @@ export async function detectAudioBeats(
     throw new MediaAnalysisError('INVALID_INPUT', '节拍分析时长必须为正的有限秒数');
   }
   const decoding = run(ffmpegPath, buildBeatFfmpegArgs(sourcePath, maxDurationSeconds), {
+    windowsHide: true,
     encoding: 'buffer',
     maxBuffer: Math.min(MAX_PCM_BYTES, 4 * Math.ceil(maxDurationSeconds * PCM_SAMPLE_RATE)),
     killSignal: 'SIGKILL',

@@ -3,6 +3,7 @@ import {
   type DirectorWorkPort,
   type DirectorPromptOptions,
 } from '../../runtime/index.js';
+import { StreamChunkCoalescer } from '../../session/chunk-coalescer.js';
 import type { BuiltinWorkerHost } from '../worker-host.js';
 import type { WorkerTurnEvent } from '../worker-protocol.js';
 import type { ContextManager } from './context-manager.js';
@@ -48,6 +49,7 @@ export class DirectorTurn {
   private readonly vision: VisionHelper;
   private readonly id;
   private readonly log;
+  private readonly chunks: StreamChunkCoalescer;
   private readonly route;
   constructor(
     private readonly session: Session,
@@ -57,6 +59,10 @@ export class DirectorTurn {
     const { work, conversationId, registry, redact, context } = session;
     this.id = conversationId;
     this.log = work.log;
+    this.chunks = new StreamChunkCoalescer(
+      (kind, text) => this.log.appendChunk(conversationId, kind, text, redact.text),
+      () => this.fail(),
+    );
     this.turnId = turnId;
     this.route = { main: registry.main, vision: registry.vision };
     this.vision = new VisionHelper(connection.worker, this.route, turnId, redact.text);
@@ -96,6 +102,7 @@ export class DirectorTurn {
         userMessage,
         maxAutoFixRounds: 2,
       });
+      this.chunks.flush();
       if (this.failure) throw this.failure;
       if (result.turnId !== turnId) throw new Error('导演回合响应不匹配');
       context.save(this.id, version, result.finalTranscript);
@@ -115,6 +122,7 @@ export class DirectorTurn {
         undeliveredSteers: this.drainUndelivered(result.undeliveredSteers),
       };
     } catch (error) {
+      this.chunks.flush();
       if (this.failure) throw this.failure;
       if (this.controller.signal.aborted) {
         this.reportUndelivered(this.drainUndelivered());
@@ -122,6 +130,7 @@ export class DirectorTurn {
       }
       throw error;
     } finally {
+      this.chunks.dispose();
       this.running = false;
       this.onTurnStarted = undefined;
       unsubscribe();
@@ -148,6 +157,7 @@ export class DirectorTurn {
   }
 
   private recordSteer(safeText: string) {
+    this.chunks.flush();
     // 持久化插话正文（仅 user 消息，不覆盖当前活跃 turnId），重开作品后完整可查。
     this.log.addToConversation(this.id, 'user', { kind: 'text', text: `[插话] ${safeText}` });
   }
@@ -168,6 +178,12 @@ export class DirectorTurn {
     this.log.setUsage({ ...usage, providerId: this.route.main.providerId }, this.id);
   }
   private receive(event: WorkerTurnEvent) {
+    if (event.type === 'stream_event' && (event.event === 'thinking' || event.event === 'text')) {
+      this.chunks.push(event.event === 'thinking' ? 'thought' : 'text', event.delta);
+      return;
+    }
+    // 状态、工具、历史快照、用量和结束通知都不能越过前面的正文。
+    this.chunks.flush();
     switch (event.type) {
       case 'turn_started':
         this.running = true;
@@ -178,13 +194,6 @@ export class DirectorTurn {
         break;
       case 'stream_event':
         if (event.event === 'status') this.status(event.delta);
-        else if (event.event !== 'done')
-          this.log.appendChunk(
-            this.id,
-            event.event === 'thinking' ? 'thought' : 'text',
-            event.delta,
-            this.session.redact.text,
-          );
         break;
       case 'transcript_snapshot':
         this.session.context.save(this.id, this.connection.version, event.transcript);
@@ -220,6 +229,7 @@ export class DirectorTurn {
     const content = await this.vision.result(call.name, receipt.content);
     if (signal.aborted) return;
     const outputText = content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
+    this.chunks.flush();
     this.log.upsertConversationToolCall(this.id, {
       toolCallId,
       status: receipt.isError ? 'failed' : 'completed',
@@ -228,6 +238,7 @@ export class DirectorTurn {
     await this.connection.worker.sendToolResult({ ...receipt, turnId: call.turnId, content });
   }
   private count(value: number) {
+    this.chunks.flush();
     this.queued = value;
     this.log.setQueuedSteerCount(value, this.id);
   }
@@ -250,13 +261,20 @@ export class DirectorTurn {
     }
   }
   private fail() {
+    this.chunks.flush();
     if (this.controller.signal.aborted) return;
     this.failure = new Error('导演回执处理失败，请检查作品和连接。');
     void this.cancel().catch(() => this.connection.worker.dispose());
   }
   async cancel() {
+    this.chunks.flush();
     this.controller.abort();
     await this.connection.worker.cancelTurn(this.turnId);
+  }
+
+  /** 进程意外退出时，连接状态先于在途 RPC 的拒绝到达，宿主须先保存最后的增量。 */
+  flushChunks() {
+    this.chunks.flush();
   }
 }
 

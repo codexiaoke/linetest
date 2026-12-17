@@ -79,15 +79,13 @@ export class WorkbenchWindowManager {
   }
 
   authorize = (event: IpcMainInvokeEvent): void => {
-    const window = BrowserWindow.fromWebContents(event.sender);
-    if (
-      !window ||
-      window.isDestroyed() ||
-      event.senderFrame !== event.sender.mainFrame ||
-      event.senderFrame.url !== this.trustedUrl(window)
-    ) {
-      throw new Error('拒绝非工作台窗口的请求');
+    try {
+      const window = !event.sender.isDestroyed() && BrowserWindow.fromWebContents(event.sender);
+      if (window && this.isTrustedMainFrame(window, event)) return;
+    } catch {
+      // 窗口关闭时 Electron 也可能无法再按发送方查找窗口，按未授权处理。
     }
+    throw new Error('拒绝非工作台窗口的请求');
   };
 
   hasWindows(): boolean {
@@ -165,12 +163,26 @@ export class WorkbenchWindowManager {
     }
   }
 
-  private isTrustedMainFrame(window: BrowserWindow): boolean {
-    return (
-      !window.isDestroyed() &&
-      !window.webContents.isDestroyed() &&
-      window.webContents.mainFrame.url === this.trustedUrl(window)
-    );
+  private isTrustedMainFrame(window: BrowserWindow, event?: IpcMainInvokeEvent): boolean {
+    try {
+      if (window.isDestroyed()) return false;
+      const contents = window.webContents;
+      if (contents.isDestroyed() || contents.isCrashed?.()) return false;
+      const frame = contents.mainFrame;
+      if (event && (event.sender !== contents || event.senderFrame !== frame)) return false;
+      const url = this.trustedUrl(window);
+      return url !== undefined && frame?.url === url;
+    } catch {
+      // 崩溃或导航期间 WebContents 仍存活，主帧却可能已销毁。广播与鉴权均须拒绝。
+      return false;
+    }
+  }
+
+  /** 恢复只加载启动时解析过的可信入口，不沿用崩溃页 URL，也不抢占托盘或录屏焦点。 */
+  private async loadRenderer(window: BrowserWindow): Promise<void> {
+    const { rendererEntry } = this.options;
+    if (rendererEntry.isDev) await window.loadURL(rendererEntry.url.href);
+    else await window.loadFile(fileURLToPath(rendererEntry.url));
   }
 
   private async openWorkbench(): Promise<BrowserWindow> {
@@ -197,9 +209,7 @@ export class WorkbenchWindowManager {
     }
     this.lastAppliedWindowTheme = initialTheme;
     this.bindWindowEvents(window);
-    const { rendererEntry } = this.options;
-    if (rendererEntry.isDev) await window.loadURL(rendererEntry.url.href);
-    else await window.loadFile(fileURLToPath(rendererEntry.url));
+    await this.loadRenderer(window);
     if (!this.options.isQuitting()) activateWorkbench(window);
     return window;
   }
@@ -212,6 +222,27 @@ export class WorkbenchWindowManager {
       return { action: 'deny' };
     });
     this.windows.add(window);
+    // 每个窗口独立限流。同一次崩溃的重复通知共用定时器，成功加载也不清空最近的重试记录。
+    let reloadTimer: NodeJS.Timeout | undefined;
+    let reloads: number[] = [];
+    const unavailable = () =>
+      this.options.isQuitting() || window.isDestroyed() || window.webContents.isDestroyed();
+    window.webContents.on('render-process-gone', (_event, { reason, exitCode }) => {
+      if (reason === 'clean-exit' || unavailable() || reloadTimer) return;
+      console.warn('工作台渲染进程异常退出', { reason, exitCode });
+      const now = Date.now();
+      reloads = reloads.filter((time) => now - time < 60_000);
+      if (reloads.length >= 3) {
+        console.warn('工作台自动重载已达上限，60 秒内最多重载 3 次');
+        return;
+      }
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined;
+        if (unavailable()) return;
+        reloads.push(Date.now());
+        void this.loadRenderer(window).catch(() => console.warn('工作台自动重载失败'));
+      }, 200);
+    });
     window.on('close', (event) => {
       if (this.options.isQuitting() || !this.options.shouldCloseToTray()) return;
       // 保留工作台、拍摄条和后台任务，原生退出时才释放宿主。
@@ -219,6 +250,7 @@ export class WorkbenchWindowManager {
       window.hide();
     });
     window.on('closed', () => {
+      clearTimeout(reloadTimer);
       this.windows.delete(window);
       // 隐藏的成片窗口不应阻止最后一个工作台关闭时退出。
       if (!this.windows.size) this.options.requestQuit();

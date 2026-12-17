@@ -75,7 +75,7 @@ async function decodedVoiceDuration(
       'null',
       '-',
     ],
-    { env: ffmpeg.env, signal, killSignal: 'SIGKILL' },
+    { env: ffmpeg.env, signal, killSignal: 'SIGKILL', windowsHide: true },
   );
   // 无输出样本时 FFmpeg 的结束进度报告 N/A。读解码后的样本时钟，避开容器估算时长。
   const end = [...stdout.matchAll(/^out_time_us=(\d+|N\/A)$/gm)].at(-1)?.[1];

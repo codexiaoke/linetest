@@ -227,7 +227,7 @@ export async function probeMedia(path: string, signal?: AbortSignal, ffmpeg?: Ve
         'json',
         path,
       ],
-      { env: probe.env, timeout: 5000, killSignal: 'SIGKILL', signal },
+      { env: probe.env, timeout: 5000, killSignal: 'SIGKILL', signal, windowsHide: true },
     );
     return parseProbedMetadata(stdout);
   } catch {

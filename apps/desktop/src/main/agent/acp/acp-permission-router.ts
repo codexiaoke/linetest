@@ -9,7 +9,8 @@ import {
 import { VideoToolSchemas, type AcpAvailableCommand } from '@linetest/contracts';
 import type { z } from 'zod';
 import { createFileAtomic } from '../../infra/atomic-fs.js';
-import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
+import type { TextRedaction } from '../builtin/engine/redaction.js';
+import type { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import type { AcpInteractions } from './acp-interactions.js';
 import {
   LINETEST_MCP_SERVER,
@@ -22,6 +23,7 @@ import {
 
 export interface AcpRouterHooks {
   readonly host: AcpHostOptions;
+  readonly chunks: StreamChunkCoalescer;
   readonly interactions: AcpInteractions;
   readonly lifetime: AbortSignal;
   readonly isCodex: () => boolean;
@@ -77,6 +79,7 @@ function decidePermission(
   signal: AbortSignal,
 ) {
   hooks.assertSession(req.sessionId);
+  hooks.chunks.flush();
   const { decision, staging } = hooks.host.policy.permission(req.toolCall, hooks.isCodex());
   if (decision === 'confirm') return askPermission(hooks, req, signal);
   if (staging.length && req.options.some((option) => option.kind === 'allow_once')) {
@@ -130,13 +133,14 @@ function handleActiveStreamUpdate(hooks: AcpRouterHooks, u: SessionNotification[
     (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') &&
     u.content.type === 'text'
   ) {
-    hooks.host.log.chunk(
+    hooks.chunks.push(
       u.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought',
       u.content.text,
-      key ? (text) => redactBuiltinText(text, key) : undefined,
     );
     return;
   }
+  // 所有非文本通知都是顺序屏障，工具状态、计划等不能早于上一段增量进入快照。
+  hooks.chunks.flush();
   if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
     handleToolCallUpdate(hooks, u, key);
     return;
@@ -150,6 +154,7 @@ function handleActiveStreamUpdate(hooks: AcpRouterHooks, u: SessionNotification[
 async function handleSessionUpdate(hooks: AcpRouterHooks, params: SessionNotification) {
   const u = params.update;
   if (u.sessionUpdate === 'available_commands_update') {
+    hooks.chunks.flush();
     const commands = normalizeAvailableCommands(u.availableCommands);
     hooks.setAvailableCommands(commands);
     if (hooks.sessionId() && !hooks.lifetime.aborted) {
@@ -169,6 +174,7 @@ async function handleSessionUpdate(hooks: AcpRouterHooks, params: SessionNotific
   }
   hooks.assertSession(params.sessionId);
   if (u.sessionUpdate === 'config_option_update') {
+    hooks.chunks.flush();
     const options = await hooks.ensureCodexReadOnly(u.configOptions);
     if (!hooks.lifetime.aborted) hooks.applyConfigs(options);
     return;
@@ -190,10 +196,12 @@ export function createAcpClientHandlers(hooks: AcpRouterHooks) {
         hooks.assertSession(params.sessionId);
       }
       hooks.lifetime.throwIfAborted();
+      hooks.chunks.flush();
       return hooks.interactions.clarify(params, signal);
     })
     .onRequest('fs/read_text_file', ({ params }) => {
       hooks.assertSession(params.sessionId);
+      hooks.chunks.flush();
       const content = readFileSync(hooks.host.policy.file('read', params.path), 'utf8');
       if (params.line == null && params.limit == null) return { content };
       const start = (params.line ?? 1) - 1;
@@ -206,6 +214,7 @@ export function createAcpClientHandlers(hooks: AcpRouterHooks) {
     })
     .onRequest('fs/write_text_file', ({ params }) => {
       hooks.assertSession(params.sessionId);
+      hooks.chunks.flush();
       const file = hooks.host.policy.file('write', params.path);
       if (existsSync(file)) throw new Error('候选文件已存在，请使用新名称');
       createFileAtomic(file, params.content);

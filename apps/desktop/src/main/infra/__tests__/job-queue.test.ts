@@ -243,3 +243,62 @@ it('total 模式即使持续推进进度和心跳也会在总时长上限失败�
     vi.useRealTimers();
   }
 });
+
+it('千次逐帧进度只按累计百分比发布，首尾及终态立即送达', async () => {
+  vi.useFakeTimers();
+  const queue = new JobQueue();
+  try {
+    const states: JobRecord['state'][] = [];
+    queue.subscribe(({ state }) => states.push(state));
+    const task = queue.enqueue({ kind: 'export', title: '逐帧' }, async (_, progress) => {
+      for (let i = 1; i <= 1000; i++) progress(i / 1000);
+    });
+    expect(states.slice(0, 3)).toEqual([
+      { status: 'queued' },
+      { status: 'running', progress: 0 },
+      { status: 'running', progress: 0.01 },
+    ]);
+    expect(states.at(-1)).toEqual({ status: 'running', progress: 1 });
+    expect(states).toHaveLength(102);
+    await task.result;
+    expect(states.at(-1)).toEqual({ status: 'completed' });
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    queue.close();
+    vi.useRealTimers();
+  }
+});
+
+it('被合并的进度也重置停滞看门狗，满 80 毫秒、回到零和取消立即发布', async () => {
+  vi.useFakeTimers();
+  const queue = new JobQueue();
+  try {
+    const states: JobRecord['state'][] = [];
+    queue.subscribe(({ state }) => states.push(state));
+    const task = queue.enqueue(
+      { kind: 'export', title: '慢速导出' },
+      async (signal, progress) => {
+        for (let i = 1; i <= 4; i++) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 20));
+          progress(i / 1000);
+        }
+        progress(0);
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+      },
+      { timeout: { kind: 'stall', ms: 30 } },
+    );
+    await vi.advanceTimersByTimeAsync(79);
+    expect(states).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(states.slice(-2)).toEqual([
+      { status: 'running', progress: 0.004 },
+      { status: 'running', progress: 0 },
+    ]);
+    queue.cancel(task.id);
+    expect(states.at(-1)).toEqual({ status: 'cancelled' });
+    await expect(task.result).rejects.toThrow('取消');
+  } finally {
+    queue.close();
+    vi.useRealTimers();
+  }
+});

@@ -39,6 +39,7 @@ export class SessionLog {
   constructor(
     private readonly db: WorkIndexDb,
     private readonly changed: () => void,
+    onCardAdded = changed,
   ) {
     const conversations = db.listConversations();
     const activeId = conversations[0]?.id;
@@ -50,7 +51,10 @@ export class SessionLog {
       ...(activeId ? { activeConversationId: activeId } : {}),
       conversations,
     };
-    this.messages = new SessionMessages(db, this.state, this.activeTurns, changed);
+    // 制卡和撤销提案在持久化回调中可能退出试看，插入完成后只发一次作品变更通知。
+    this.messages = new SessionMessages(db, this.state, this.activeTurns, (kind) =>
+      kind === 'modification' ? onCardAdded() : changed(),
+    );
   }
 
   /** 同时生成时优先显示当前对话，否则保留仍在运行的后台对话标识，并同步完整运行集合。 */

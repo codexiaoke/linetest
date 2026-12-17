@@ -333,4 +333,5 @@ export function refreshAllPlans(host: EditorRuntime) {
   if (!changed.size) return;
   saveCardRevisions(host, changed);
   for (const card of changed.values()) host.endAffectedPreview(card);
+  host.changed();
 }

@@ -29,7 +29,7 @@ export interface JobEnqueueOptions {
 
 /**
  * 任务实现须将 `signal` 传给子进程或后台工作，并在清理结束后结算 Promise：
- * - `progress(fraction)` 汇报 `[0, 1]` 进度并发布快照，同时在 `stall` 模式下重置看门狗；
+ * - `progress(fraction)` 汇报 `[0, 1]` 进度，合并密集通知，在 `stall` 模式下每次都重置看门狗；
  * - `heartbeat()` 用于不推进进度的长阶段（如收尾封装、混音）保活，仅重置看门狗而不刷屏推送状态。
  */
 export type JobTask<T> = (
@@ -164,25 +164,38 @@ export class JobQueue {
   private notify(job: JobRecord) {
     for (const fn of this.listeners) fn(structuredClone(job));
   }
+  /** 以最近一次已发布的进度为基准，细小推进可累计。保活不受落库和广播频率影响。 */
+  private progressReporter<T>({ job, abort, watchdog }: JobRunContext<T>) {
+    let lastTime = performance.now();
+    let lastProgress = 0;
+    return (progress: number) => {
+      if (job.state.status !== 'running' || abort.signal.aborted) return;
+      if (!Number.isFinite(progress) || progress < 0 || progress > 1)
+        throw new Error('任务进度无效');
+      watchdog.reset();
+      const now = performance.now();
+      if (
+        progress !== 0 &&
+        progress !== 1 &&
+        now - lastTime < 80 &&
+        Math.abs(progress - lastProgress) + Number.EPSILON < 0.01
+      )
+        return;
+      lastTime = now;
+      lastProgress = progress;
+      job.state = { status: 'running', progress };
+      this.notify(job);
+    };
+  }
   private async executeJob<T>(ctx: JobRunContext<T>) {
     const { job, abort, watchdog, task, outputPath, resolve, reject } = ctx;
     job.state = { status: 'running', progress: 0 };
     watchdog.arm();
     try {
+      const progress = this.progressReporter(ctx);
       this.notify(job);
       abort.signal.throwIfAborted();
-      const value = await task(
-        abort.signal,
-        (progress) => {
-          if (job.state.status !== 'running' || abort.signal.aborted) return;
-          if (!Number.isFinite(progress) || progress < 0 || progress > 1)
-            throw new Error('任务进度无效');
-          watchdog.reset();
-          job.state = { status: 'running', progress };
-          this.notify(job);
-        },
-        () => watchdog.reset(),
-      );
+      const value = await task(abort.signal, progress, () => watchdog.reset());
       if (!abort.signal.aborted) {
         const path = outputPath?.(value);
         job.state = path ? { status: 'completed', outputPath: path } : { status: 'completed' };

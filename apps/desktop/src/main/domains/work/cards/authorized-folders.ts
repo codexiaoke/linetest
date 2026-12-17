@@ -12,6 +12,16 @@ const MAX_SCAN_FILES = 200;
 const MAX_DOC_BYTES = 32 * 1024;
 const IGNORED_DIRS = new Set(['node_modules', '.git', '.linetest', '.DS_Store', '__MACOSX']);
 
+/** 仅供展示摘要检测外部替换或删除。打开文件时仍须实时核验授权清单和规范路径。 */
+export function authorizedFoldersStamp(workDirectory: string) {
+  try {
+    const file = statSync(join(workDirectory, STORAGE_REL), { throwIfNoEntry: false });
+    return file && [file.ino, file.size, file.mtimeMs, file.ctimeMs].join('/');
+  } catch {
+    return 'unreadable';
+  }
+}
+
 const DOCUMENT_EXTENSIONS = new Set([
   '.md',
   '.markdown',

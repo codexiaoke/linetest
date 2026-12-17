@@ -322,7 +322,8 @@ it('目录刷新不等首帧，预热完成后广播 PNG，下一次复用缓存
       expect(host.getSnapshot().templates.blueprints[0]?.thumbnailDataUrl).toBeUndefined();
       gate.resume();
       const url = 'data:image/png;base64,' + png.toString('base64');
-      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledWith(url));
+      // 45 张首帧逐张让出事件循环，除约 720 毫秒等待外还要为渲染、落盘和刷新留出时间。
+      await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledWith(url), { timeout: 3000 });
       const catalog = host.getSnapshot().templates;
       expect(catalog.components.find((c) => c.id === headline)?.thumbnailDataUrl).toBe(url);
       await host.dispatch(refresh);
@@ -348,8 +349,9 @@ it('默认抽帧使用配方首节拍及风格的中点，失败单项不阻断�
   await withMediaWork(
     async (host) => {
       await host.dispatch(refresh);
-      await vi.waitFor(() =>
-        expect(host.getSnapshot().templates.blueprints[1]?.thumbnailDataUrl).toBeDefined(),
+      await vi.waitFor(
+        () => expect(host.getSnapshot().templates.blueprints[1]?.thumbnailDataUrl).toBeDefined(),
+        { timeout: 3000 },
       );
       const first = inspect.mock.calls[0];
       assert(first);

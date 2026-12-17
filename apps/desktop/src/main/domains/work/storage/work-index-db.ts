@@ -2,7 +2,6 @@ import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   ChatMessageSchema,
-  JobRecordSchema,
   ProvenanceSpecSchema,
   type ChatMessage,
   type JobRecord,
@@ -26,6 +25,7 @@ import {
   decodeIndexJson,
   indexClipRecords,
   migrateOrphanMessages,
+  parseIndexJob,
   parseSessionMeta,
   readConversationSessionMeta,
   readConversationSummaries,
@@ -52,6 +52,7 @@ export {
 /** 一个打开的作品独占一个同步连接。清单为事实源，每次打开均可修复丢失或过期的派生索引。 */
 export class WorkIndexDb {
   private readonly db: DatabaseSync;
+  private jobCache: readonly JobRecord[] | undefined;
   constructor(private readonly directory: string) {
     const path = workPath(directory, '.linetest/index.sqlite');
     for (const suffix of ['', '-journal', '-wal', '-shm']) {
@@ -60,6 +61,13 @@ export class WorkIndexDb {
       if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('索引文件不安全');
     }
     this.db = new DatabaseSync(path, { timeout: 5000 });
+    try {
+      // 会话逐条提交，WAL 让常规提交共享检查点刷盘，避免每个流式片段都等待磁盘同步。
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
   hasTables() {
     return !!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1").get();
@@ -96,6 +104,8 @@ export class WorkIndexDb {
       this.db.exec('COMMIT');
       return result;
     } catch (error) {
+      // 事务内允许先读到自己的写入，回滚后须从库中恢复提交前的任务顺序和状态。
+      this.jobCache = undefined;
       this.db.exec('ROLLBACK');
       throw error;
     }
@@ -330,16 +340,24 @@ export class WorkIndexDb {
   clearReviewIntent() {
     this.db.exec('DELETE FROM review_intent');
   }
-  jobs(): JobRecord[] {
-    return this.db
-      .prepare('SELECT entry FROM jobs ORDER BY rowid')
-      .all()
-      .map((r) => JobRecordSchema.parse(decodeIndexJson(r.entry)));
+  /** 连接由宿主独占。更新原位替换，新增只追加，保持首次读取的 rowid 顺序。 */
+  jobs(): readonly JobRecord[] {
+    return (this.jobCache ??= Object.freeze(
+      this.db
+        .prepare('SELECT entry FROM jobs ORDER BY rowid')
+        .all()
+        .map((r) => parseIndexJob(decodeIndexJson(r.entry))),
+    ));
   }
   saveJob(job: JobRecord) {
+    const record = parseIndexJob(job);
     this.db
       .prepare('INSERT INTO jobs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry')
-      .run(job.id, JSON.stringify(JobRecordSchema.parse(job)));
+      .run(record.id, JSON.stringify(record));
+    const cached = this.jobCache;
+    if (!cached) return;
+    const i = cached.findIndex((item) => item.id === record.id);
+    this.jobCache = Object.freeze(i < 0 ? [...cached, record] : cached.with(i, record));
   }
   close() {
     this.db.close();

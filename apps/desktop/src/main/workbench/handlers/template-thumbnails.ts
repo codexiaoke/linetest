@@ -3,6 +3,7 @@ import type { DirectorFrameInspector } from '../../agent/video-tools/tool-contex
 import type { TemplateRegistry, TemplateThumbnailSpec } from '../../domains/templates/index.js';
 import { coreDomain, unavailableFrames } from '../../infra/ports.js';
 import type { WorkbenchHostContext } from '../types.js';
+import { workRunning } from '../work-runtime-pool.js';
 import { componentClip } from './template-components.js';
 
 /** 桌面抽检通常返回 JPEG，缩小后统一编码为缓存接受的 PNG。 */
@@ -52,19 +53,38 @@ export async function renderTemplateFrame(
   if (image && !signal.aborted) return thumbnailPng(image);
 }
 
+/** 关闭时唤醒正在退避的预热任务，正常超时也要移除监听器，避免随缩略图数量累积。 */
+function yieldToForeground(signal: AbortSignal, ms: number) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
 /** 按需串行预热全部活跃画件（含 HTML、Canvas/Three、个人画件）与配方首帧。 */
 export async function warmTemplateThumbnails(ctx: WorkbenchHostContext) {
   const { frames, renderTemplateThumbnail } = ctx.options;
+  const { signal } = ctx.shutdown;
   if (!renderTemplateThumbnail && (!frames || frames === unavailableFrames)) return;
   const { blueprints, components } = ctx.templates.snapshot();
   const activeComponents = components.filter((meta) => meta.catalogTier !== 'legacy');
   const entries = [...blueprints, ...activeComponents];
   let changed = false;
   for (const meta of entries) {
-    if (ctx.shutdown.signal.aborted) return;
     if (meta.thumbnailDataUrl) continue;
+    while (!signal.aborted && ctx.current && workRunning(ctx.current)) {
+      await yieldToForeground(signal, 200);
+    }
+    if (signal.aborted) return;
     const spec = ctx.templates.thumbnailSpec(meta);
     if (await ctx.templateThumbnails.getOrRender(spec)) changed = true;
+    if (signal.aborted) return;
+    await yieldToForeground(signal, 16);
   }
-  if (changed && !ctx.shutdown.signal.aborted) await ctx.refreshTemplates();
+  if (changed && !signal.aborted) await ctx.refreshTemplates();
 }

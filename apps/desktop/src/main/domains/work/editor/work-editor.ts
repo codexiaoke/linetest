@@ -30,6 +30,7 @@ import { assertSceneSlotAvailable, type SceneSlotOptions } from './card-conditio
 import {
   buildPreviewProjection,
   buildProposalBase,
+  resolveEditorView,
   selectPreviewCards,
 } from './card-projection.js';
 import { executePropose } from './card-propose.js';
@@ -76,6 +77,10 @@ export class WorkEditor {
   // 仓库每次提交（包括撤销、重做）都生成新作品对象。同 ID 重建、同内容重开也不沿用旧版本。
   private readonly workVersions = new WeakMap<WorkDocument, string>();
   private preview: PreviewState | undefined;
+  private cachedView?: {
+    preview: PreviewState | undefined;
+    value: ReturnType<typeof resolveEditorView>;
+  };
 
   constructor(...args: [WorkEditorOptions] | WorkEditorLegacyArgs) {
     const opts = normalizeWorkEditorOptions(args);
@@ -88,14 +93,7 @@ export class WorkEditor {
   }
 
   private runtime(): EditorRuntime {
-    const getRedoStack = () => this.redoStack;
-    const setRedoStack = (value: HistoryStep[]) => {
-      this.redoStack = value;
-    };
-    const getPreview = () => this.preview;
-    const setPreview = (value: PreviewState | undefined) => {
-      this.preview = value;
-    };
+    const editor = () => this;
     // 使用访问器桥接可替换字段，确保拆分模块写回 redoStack / preview 时与实例状态同步。
     return {
       repo: this.repo,
@@ -106,20 +104,20 @@ export class WorkEditor {
       speechProfile: this.speechProfile,
       undoStack: this.undoStack,
       get redoStack() {
-        return getRedoStack();
+        return editor().redoStack;
       },
       set redoStack(value: HistoryStep[]) {
-        setRedoStack(value);
+        editor().redoStack = value;
       },
       undoReasons: this.undoReasons,
       workVersions: this.workVersions,
       get preview() {
-        return getPreview();
+        return editor().preview;
       },
       set preview(value: PreviewState | undefined) {
-        setPreview(value);
+        editor().preview = value;
       },
-      endPreview: () => this.endPreview(),
+      endPreview: () => this.clearPreview(),
       endAffectedPreview: (card: ModificationCard) => this.endAffectedPreview(card),
     };
   }
@@ -138,6 +136,13 @@ export class WorkEditor {
 
   /** 切换或清除会话前，先释放当前会话的试看。 */
   endPreview() {
+    if (!this.preview) return;
+    this.clearPreview();
+    this.changed();
+  }
+
+  /** 制卡和提交中途不能广播尚未同步完的卡状态，由外层操作统一通知。 */
+  private clearPreview() {
     this.preview = undefined;
   }
 
@@ -159,15 +164,18 @@ export class WorkEditor {
           (this.preview.target.cardId &&
             this.log.card(this.preview.target.cardId).card.plan?.id === card.plan.id)))
     )
-      this.endPreview();
+      this.clearPreview();
   }
 
+  /** 调参会在同一试看中替换投影，必须同时比较试看身份和实际展示的作品引用。 */
   view() {
     const work = this.preview?.work ?? this.repo.work;
-    const view = { workDirectory: this.repo.directory, work, timeline: this.domain.resolve(work) };
-    return this.preview
-      ? { status: 'preview' as const, ...this.preview.target, ...view }
-      : { status: 'base' as const, ...view };
+    const cached = this.cachedView;
+    if (cached && cached.preview === this.preview && cached.value.work === work)
+      return cached.value;
+    const value = resolveEditorView(this, this.preview);
+    this.cachedView = { preview: this.preview, value };
+    return value;
   }
 
   /** 单卡抽帧只包含实际依赖的未决前卡，独立于工作台当前试看。 */
@@ -317,7 +325,7 @@ export class WorkEditor {
     reviewVersion?: string,
   ) {
     if (action === 'end_preview') {
-      if (this.preview?.target.planId === planId) this.endPreview();
+      if (this.preview?.target.planId === planId) this.clearPreview();
       this.changed();
       return;
     }
@@ -350,7 +358,7 @@ export class WorkEditor {
     const { card } = this.log.card(id);
     if (action === 'undo') return this.edit(projectSessionUndo(host, id), undefined, id);
     if (action === 'end_preview') {
-      if (this.preview?.target.cardId === id) this.endPreview();
+      if (this.preview?.target.cardId === id) this.clearPreview();
       this.changed();
       return;
     }

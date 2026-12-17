@@ -19,6 +19,13 @@ async function download(ctx: WorkbenchHostContext, { modelId }: Request<'downloa
   };
   const onUpdate = (task: LocalModelDownloadTask) => {
     if (ctx.closed) return;
+    // 仅任务在分片到达时改变，沿用已探测的安装清单。结束后再由管理器统一刷新磁盘状态。
+    const { downloads } = ctx.localModelsSnapshot;
+    const index = downloads.findIndex((item) => item.modelId === task.modelId);
+    ctx.localModelsSnapshot = {
+      ...ctx.localModelsSnapshot,
+      downloads: index < 0 ? [...downloads, task] : downloads.with(index, task),
+    };
     const wait = 120 - (performance.now() - last);
     if (previous?.status !== task.status || !previous.receivedBytes || wait <= 0) publish();
     else timer ??= setTimeout(publish, wait);

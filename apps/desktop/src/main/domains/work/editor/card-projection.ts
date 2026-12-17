@@ -25,7 +25,24 @@ import {
 import { applyPreparedCard, verifyCardConditions } from './card-conditions.js';
 import { prepareAudio, readExtractFile } from './pending-audio.js';
 import { projectSessionUndo, recheckCardProposal, resolveOpenCardEntry } from './review-guard.js';
-import { proposalOf, type EditorRuntime, type PreviewAudioResolver } from './work-editor-types.js';
+import {
+  proposalOf,
+  type EditorRuntime,
+  type PreviewAudioResolver,
+  type PreviewState,
+} from './work-editor-types.js';
+
+/** 调参后投影和正式作品的片段范围可能不同，时间轴必须来自实际展示的文档。 */
+export function resolveEditorView(
+  { repo, domain }: Pick<EditorRuntime, 'repo' | 'domain'>,
+  preview: PreviewState | undefined,
+) {
+  const work = preview?.work ?? repo.work;
+  const view = { workDirectory: repo.directory, work, timeline: domain.resolve(work) };
+  return preview
+    ? { status: 'preview' as const, ...preview.target, ...view }
+    : { status: 'base' as const, ...view };
+}
 
 const RECHECK_COMMAND_TYPES = new Set([
   'edit_take',

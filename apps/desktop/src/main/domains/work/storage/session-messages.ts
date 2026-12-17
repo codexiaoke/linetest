@@ -31,7 +31,7 @@ export class SessionMessages {
     private readonly db: WorkIndexDb,
     private readonly state: AcpSession,
     private readonly activeTurns: Map<string, string>,
-    private readonly changed: () => void,
+    private readonly changed: (addedKind?: ChatItem['kind']) => void,
   ) {}
 
   private messages(id: string) {
@@ -61,7 +61,7 @@ export class SessionMessages {
     if (newTurn) this.activeTurns.set(id, newTurn);
     if (id === this.state.activeConversationId) this.state.messages.push(message);
     this.state.conversations = this.db.listConversations();
-    this.changed();
+    this.changed(first?.kind);
     return message.id;
   }
 

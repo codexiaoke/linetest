@@ -137,3 +137,54 @@ it('上下文删除失败时消息与对话也回滚，不广播半清空的视�
     fail.mockRestore();
   }
 });
+
+it('作品索引启用 WAL 和 NORMAL，任务读取复用冻结结果，更新不改变插入顺序', () => {
+  const index = repo.index;
+  const db = index['db'];
+  expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal');
+  expect(db.prepare('PRAGMA synchronous').get()?.synchronous).toBe(1);
+  const job = { id: 'first', kind: 'export', title: '首个', state: { status: 'queued' } } as const;
+  index.saveJob(job);
+  index.saveJob({ ...job, id: 'second' });
+  const before = index.jobs();
+  const prepare = vi.spyOn(db, 'prepare');
+  try {
+    expect(index.jobs()).toBe(before);
+    expect(prepare).not.toHaveBeenCalled();
+    const state = { status: 'running' as const, progress: 0.4 };
+    index.saveJob({ ...job, state });
+    state.progress = 1;
+    const after = index.jobs();
+    expect(after.map((j) => j.id)).toEqual(['first', 'second']);
+    expect(after[0]?.state).toEqual({ status: 'running', progress: 0.4 });
+    expect(before[0]?.state.status).toBe('queued');
+    expect(after[1]).toBe(before[1]);
+    expect(Object.isFrozen(after)).toBe(true);
+    expect(Object.isFrozen(after[0])).toBe(true);
+    expect(Object.isFrozen(after[0]?.state)).toBe(true);
+    expect(prepare.mock.calls.filter(([sql]) => sql.includes('FROM jobs'))).toHaveLength(0);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it('任务事务回滚丢弃更新与新增，下一次回读后继续命中缓存', () => {
+  const index = repo.index;
+  const job = { id: 'first', kind: 'export', title: '测试', state: { status: 'queued' } } as const;
+  index.saveJob(job);
+  expect(() =>
+    index.transaction(() => {
+      index.saveJob({ ...job, state: { status: 'cancelled' } });
+      index.saveJob({ ...job, id: 'second' });
+      expect(index.jobs()).toHaveLength(2);
+      throw new Error('回滚');
+    }),
+  ).toThrow('回滚');
+  const after = index.jobs();
+  expect(after).toEqual([job]);
+  expect(index.jobs()).toBe(after);
+  index.saveJob({ ...job, state: { status: 'completed' } });
+  repo.close();
+  repo = WorkRepository.open(repo.directory);
+  expect(repo.index.jobs()[0]?.state.status).toBe('completed');
+});

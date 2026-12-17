@@ -42,7 +42,8 @@ import {
 } from './queries.js';
 import { cancelEnvironmentPreflight, startEnvironmentPreflight } from './preflight-service.js';
 import { readCustomScene, readCustomSceneSource } from './scene-queries.js';
-import { buildWorkbenchSnapshot } from './snapshot.js';
+import { buildWorkbenchSnapshot, resolveGlobalLibraryDir } from './snapshot.js';
+import { invalidateAuthorizedFolders } from './snapshot-cache.js';
 import type {
   DesktopOptions,
   HostOptions,
@@ -102,6 +103,7 @@ export class WorkbenchHostController {
         return getController().current;
       },
       set current(value) {
+        invalidateAuthorizedFolders(this);
         getController().current = value;
       },
       get preferences() {
@@ -122,6 +124,8 @@ export class WorkbenchHostController {
       redact: (value) => redactor.text(value),
       writeConfig: (next) => {
         core.config.write(next);
+        if (resolveGlobalLibraryDir(next) !== resolveGlobalLibraryDir(preferences))
+          invalidateAuthorizedFolders(this.ctx);
         preferences = next;
         redactor = createRedactor(next, pluginRedact);
       },

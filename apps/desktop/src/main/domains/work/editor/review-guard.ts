@@ -143,12 +143,14 @@ export function buildReviewSession(
     }
     return { ...next, undoBlockedReason: host.undoReasons.get(id) };
   };
-  const messages = state.messages.map((message) => ({
-    ...message,
-    items: message.items.map((item) =>
+  const messages = state.messages.map((message) => {
+    // 无修改卡的消息没有审阅投影，保留引用以便流式追加时复用已校验的历史消息。
+    if (!message.items.some((item) => item.kind === 'modification')) return message;
+    const items = message.items.map((item) =>
       item.kind === 'modification' ? { ...item, card: projectCardItem(item.card) } : item,
-    ),
-  }));
+    );
+    return { ...message, items };
+  });
   return { ...state, messages };
 }
 

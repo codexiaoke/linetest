@@ -5,6 +5,7 @@ import {
   removeAuthorizedFolder,
 } from '../../domains/work/index.js';
 import { unavailableFrames } from '../../infra/ports.js';
+import { invalidateAuthorizedFolders } from '../snapshot-cache.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
 import { switchWork } from '../work-lifecycle.js';
@@ -132,6 +133,7 @@ export const workRequestHandlers = {
     req: RemoveFolderReq,
   ) => {
     removeAuthorizedFolder(current.editor.repo.directory, req.folderId);
+    invalidateAuthorizedFolders(ctx);
     ctx.broadcast();
   },
 };

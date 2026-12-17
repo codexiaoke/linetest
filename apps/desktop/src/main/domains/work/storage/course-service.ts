@@ -25,11 +25,17 @@ interface OpenCourse {
 /** 主进程持有当前课程的清单、索引连接和课节选择；单集编辑仍归工作台管理。 */
 export class CourseService {
   private current: OpenCourse | undefined;
+  private revision = 0;
 
   constructor(private readonly configPath?: string) {}
 
   get activeEpisodeId() {
     return this.current?.activeEpisodeId ?? null;
+  }
+
+  /** 仅用于工作台广播失效；主动读取 snapshot() 仍会核验外部清单和索引。 */
+  get snapshotRevision() {
+    return this.revision;
   }
 
   /** 创建并打开课程，返回可直接交给工作台的快照。 */
@@ -63,6 +69,7 @@ export class CourseService {
       const snapshot = this.readSnapshot(next);
       if (!sameDirectory) previous?.index.close();
       this.current = next;
+      this.revision++;
       return snapshot;
     } catch (error) {
       if (!sameDirectory) index.close();
@@ -74,11 +81,14 @@ export class CourseService {
   closeCourse(): void {
     this.current?.index.close();
     this.current = undefined;
+    this.revision++;
   }
 
   /** 默认继承课程主题和风格包；调用方成功打开单集后可再设置为当前课节。 */
   createEpisode(input: CreateCourseEpisodeInput): CourseEpisodeRef {
-    return this.requireCourse().repository.createEpisode(input);
+    const episode = this.requireCourse().repository.createEpisode(input);
+    this.revision++;
+    return episode;
   }
 
   /** 工作台可先解析路径、打开单集，再提交当前课节选择。 */
@@ -91,6 +101,7 @@ export class CourseService {
     const current = this.requireCourse();
     if (episodeId !== null) current.repository.resolveEpisodeDirectory(episodeId);
     current.activeEpisodeId = episodeId;
+    this.revision++;
   }
 
   /** 同步主题与风格包共用单集写锁和定稿检查；缺省目标为当前课节。 */
@@ -105,12 +116,14 @@ export class CourseService {
       openWork,
       editOpenWork,
     );
+    this.revision++;
   }
 
   /** 从目标课节保存课程模板；缺省目标为当前课节。 */
   saveStyleFromEpisode(episodeId?: string): void {
     const current = this.requireCourse();
     current.repository.saveStyleTemplateFromEpisode(this.targetEpisode(current, episodeId));
+    this.revision++;
   }
 
   private targetEpisode(current: OpenCourse, episodeId: string | undefined): string {
@@ -122,13 +135,16 @@ export class CourseService {
   /** 核对源文件并更新聚合索引，返回可用于跨集跳转的过期出处。 */
   scanProvenance(): CourseProvenanceScan {
     const { repository, index } = this.requireCourse();
-    return index.scanSourceChanges(repository.directory, repository.course);
+    const scan = index.scanSourceChanges(repository.directory, repository.course);
+    this.revision++;
+    return scan;
   }
 
   /** 按最新的单集清单查找出处，不重新读取源码或数据内容。 */
   queryProvenance(query: CourseProvenanceQuery = {}) {
     const { repository, index } = this.requireCourse();
     index.refreshFromCourse(repository.directory, repository.course);
+    this.revision++;
     return index.queryProvenance(query);
   }
 

@@ -32,6 +32,7 @@ function buildWorkEditor(
   ctx: WorkbenchHostContext,
   repo: WorkRepository,
   onEditorChanged: () => void,
+  onSessionChanged: () => void,
 ): WorkEditor {
   const domain = ctx.options.domain ?? coreDomain;
   const makeEditor =
@@ -39,7 +40,7 @@ function buildWorkEditor(
     ((...args: ConstructorParameters<typeof WorkEditor>) => new WorkEditor(...args));
   return makeEditor({
     repo,
-    log: new SessionLog(repo.index, onEditorChanged),
+    log: new SessionLog(repo.index, onSessionChanged, onEditorChanged),
     domain: withNarrationDrafts(domain, repo.directory),
     changed: onEditorChanged,
     shouldAutoAccept: () => ctx.preferences.agentPermissionMode !== 'approval_required',
@@ -66,12 +67,17 @@ export function recordRecentWork(ctx: WorkbenchHostContext, repo: WorkRepository
 
 export function assembleOpenWork(ctx: WorkbenchHostContext, repo: WorkRepository): OpenWork {
   let work: OpenWork | undefined = undefined;
-  const createdEditor = buildWorkEditor(ctx, repo, () => {
+  const onEditorChanged = () => {
     if (!work || work.disposed || ctx.closed) return;
     work.mediaSession.reconcileVideoProxies(false);
     work.analysis.reconcile(repo.work.assets);
     notifyWork(ctx, work);
-  });
+  };
+  // 纯会话更新仍需同步后台摘要和防休眠状态，不能触发素材对账。
+  const onSessionChanged = () => {
+    if (work) notifyWork(ctx, work);
+  };
+  const createdEditor = buildWorkEditor(ctx, repo, onEditorChanged, onSessionChanged);
   const queue = new JobQueue();
   queue.subscribe((job) => {
     repo.index.saveJob(job);

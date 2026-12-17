@@ -1,5 +1,6 @@
 export {
   addAuthorizedFolder,
+  authorizedFoldersStamp,
   classifyLocalFile,
   isSupportedDocumentFile,
   listAuthorizedFolders,

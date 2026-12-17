@@ -15,6 +15,7 @@ import {
   scanAuthorizedFolder,
 } from '../../domains/work/index.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
+import { invalidateAuthorizedFolders } from '../snapshot-cache.js';
 import { assertWorkStillOpen } from '../voice-align.js';
 
 type ImportAssetReq = Extract<HostRequest, { type: 'import_asset' }>;
@@ -147,6 +148,7 @@ export async function intakeComposerFiles(
   for (const rawPath of rawPaths.slice(0, 24)) {
     await intakeSingleComposerPath(opened, rawPath, buckets);
   }
+  if (buckets.folders.length) invalidateAuthorizedFolders(ctx);
   if (buckets.mutated) ctx.broadcast();
   return ComposerIntakeResultSchema.parse({
     assets: buckets.assets,

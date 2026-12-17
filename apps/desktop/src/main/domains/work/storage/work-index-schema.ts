@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   AssetRecordSchema,
   ChatMessageSchema,
+  JobRecordSchema,
   SessionSummarySchema,
   TickRangeSchema,
   type ChatMessage,
@@ -45,6 +46,13 @@ export const WORK_INDEX_DDL = `
   CREATE TABLE IF NOT EXISTS session_meta(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
 `;
+
+/** 只冻结契约解析出的副本，队列仍可更新自己的状态，旧快照不随之变化。 */
+export function parseIndexJob(value: unknown) {
+  const job = JobRecordSchema.parse(value);
+  Object.freeze(job.state);
+  return Object.freeze(job);
+}
 
 export function cardAudioIds({ commands }: Pick<EditProposal, 'commands'>) {
   return new Set(

@@ -37,7 +37,7 @@ export interface OpenWork {
   pendingSeek?: { id: string; tick: number };
 }
 
-function runningExport(jobs: JobRecord[]) {
+function runningExport(jobs: readonly JobRecord[]) {
   return (
     jobs.find((job) => job.kind === 'export' && job.state.status === 'running') ??
     jobs.find((job) => job.kind === 'export' && job.state.status === 'queued')

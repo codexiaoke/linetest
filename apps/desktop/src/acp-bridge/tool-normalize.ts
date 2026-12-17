@@ -60,6 +60,24 @@ function atTime(value: unknown) {
   return { ...value, atSec: value.startSec };
 }
 
+function cleanProposalMeta(record: PlainRecord): PlainRecord {
+  if (typeof record.plan !== 'string') return record;
+  const plan = Array.from(record.plan.trim()).slice(0, 24).join('').trim();
+  return { ...record, plan };
+}
+
+function cleanSceneInput(record: PlainRecord) {
+  const next = atTime(cleanProposalMeta(record));
+  if (!isPlainRecord(next) || typeof next.fileName !== 'string') return next;
+  // 只剥离直接子文件的作品目录，防止桥与宿主逐次剥掉嵌套路径。
+  const name = next.fileName
+    .trim()
+    .replace(/^scenes\/(?:\.staging\/)?(?=[^/]+$)/u, '')
+    .trim();
+  const fileName = name.replace(/^([a-zA-Z0-9._-]+)\.(?:html?|svg|m?js|jsx)$/iu, '$1.ts');
+  return { ...next, fileName };
+}
+
 function linearVolumeToGainDb(volume: number, minDb = -48, maxDb = 12): number {
   if (volume <= 0) return minDb;
   const raw = 20 * Math.log10(volume);
@@ -181,9 +199,9 @@ function cleanExportInput(record: PlainRecord) {
 const TOOL_NORMALIZERS: Partial<Record<VideoToolName, (record: PlainRecord) => unknown>> = {
   inspect_work: cleanWorkInput,
   inspect_media: cleanMediaInput,
-  write_scene: atTime,
-  edit_timeline: cleanTimelineInput,
-  speak_narration: cleanNarrationInput,
+  write_scene: cleanSceneInput,
+  edit_timeline: (record) => cleanTimelineInput(cleanProposalMeta(record)),
+  speak_narration: (record) => cleanNarrationInput(cleanProposalMeta(record)),
   preview_canvas: cleanPreviewInput,
   export_work: cleanExportInput,
 };

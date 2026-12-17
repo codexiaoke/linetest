@@ -504,3 +504,50 @@ it('配音摘要使用实测秒数并隐藏路径，审片保留角色、质量�
   expect(note).toContain('需修复问题：text_occluded');
   expect(note).toContain('可选建议（无需强制修改）：empty_opening');
 });
+
+it.each([
+  ['agent-01-state.html', 'agent-01-state.ts'],
+  ['scenes/chart.jsx', 'chart.ts'],
+  [' scenes/.staging/a.SVG ', 'a.ts'],
+  ['scenes/chart.mjs', 'chart.ts'],
+  ['demo.js', 'demo.ts'],
+  ['demo.htm', 'demo.ts'],
+  ['scenes/view.tsx', 'view.tsx'],
+])('画面文件名 %s 归一化后保留时间并通过契约', (fileName, expected) => {
+  const input = Object.freeze({ fileName, runtime: 'html', code: 'render', startSec: 1 });
+  const normalized = normalizeVideoToolInput('write_scene', input);
+  expect(normalizeVideoToolInput('write_scene', normalized)).toStrictEqual(normalized);
+  expect(VideoToolSchemas.write_scene.input.parse(normalized)).toMatchObject({
+    fileName: expected,
+    atSec: 1,
+  });
+});
+
+it.each(['../a.html', 'scenes/../a.html', 'scenes/scenes/a.html', 'C:\\a.js'])(
+  '非法画面路径 %s 重复归一化后仍由契约拒绝',
+  (fileName) => {
+    const normalized = normalizeVideoToolInput('write_scene', { fileName, code: 'render' });
+    expect(normalizeVideoToolInput('write_scene', normalized)).toStrictEqual(normalized);
+    expect(VideoToolSchemas.write_scene.input.safeParse(normalized).success).toBe(false);
+  },
+);
+
+it('三种提案只截短顶层方案标题，重复归一化不改变结果', () => {
+  const title = '开场'.repeat(12);
+  const inputs = {
+    write_scene: { code: 'render' },
+    speak_narration: { text: '旁白', atSec: 0 },
+    edit_timeline: { op: 'split_clip', clipId: 'intro', atSec: 1 },
+  };
+  for (const name of ['write_scene', 'speak_narration', 'edit_timeline'] as const) {
+    const input = Object.freeze({ ...inputs[name], plan: '  ' + title + '额外说明  ' });
+    const normalized = normalizeVideoToolInput(name, input);
+    expect(normalizeVideoToolInput(name, normalized)).toStrictEqual(normalized);
+    expect(VideoToolSchemas[name].input.parse(normalized)).toMatchObject({ plan: title });
+    expect(parseVideoToolInput(name, input)).toMatchObject({ plan: title });
+  }
+  expect(normalizeVideoToolInput('write_scene', { plan: '  短标题  ' })).toEqual({
+    plan: '短标题',
+  });
+  expect(() => parseVideoToolInput('write_scene', { code: 'render', plan: '  ' })).toThrow(/plan/);
+});

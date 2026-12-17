@@ -1,17 +1,30 @@
 // 系统异常、第三方驱动和渲染诊断都可能夹带宿主路径。含路径的诊断整条替换，
 // 避免只消掉分隔符前一段，泄露空格、换行或引号后的用户名与父目录。
+// UNC 要同时出现服务器和共享名，POSIX 要有独立根目录，避免误判转义、正则、XML 和网址。
 const localPath =
-  /(?:file:\/|(?<![a-z])[a-z]:[\\/]|\\\\|(?:^|[\s"'=:(（：,，])\/(?![/\s])|\/(?:Users|home|private|tmp|Volumes)\/)/i;
+  /file:\/|(?<![a-z])[a-z]:[\\/]|(?:^|[\s"'=:(（：,，])\\\\[a-z0-9._$-]+\\[a-z0-9._$ -]+|(?:^|[^a-z0-9_.-])\/(?:Users|home|private|tmp|var|etc|opt|usr|bin|sbin|System|Library|Volumes|Applications|cores|dev|proc|sys|mnt|media|srv|root|run|nix|snap)(?:\/|$)/i;
+
+/** VM 内的 Error 与宿主原型不同，按消息字段读取两侧异常，空消息统一回退。 */
+export function extractToolErrorMessage(error: unknown, fallback = '工具调用失败'): string {
+  const message =
+    typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
+  return typeof message === 'string' && message.trim() ? message : fallback;
+}
+
+/** 核心工具已限定读取范围，正文中的示例路径和代码需要原样保留。 */
+export function isToolBodyKey(key: string): boolean {
+  return key === 'markdown' || key === 'source' || key === 'documentText';
+}
 
 /** 透传业务错误，隐藏系统路径。主进程与 stdio 参数校验共用同一出口。 */
 export function publicToolError(error: unknown): string {
-  const message = error instanceof Error ? error.message : '工具调用失败';
+  const message = extractToolErrorMessage(error);
   return localPath.test(message) ? '工具调用失败，请检查本地文件和服务配置' : message;
 }
 
 /** 成功回执也可能带局部失败、插件字段和出处说明。二进制图像不参与路径判断。 */
 export function publicToolField(key: string, value: unknown): unknown {
-  if (typeof value !== 'string' || key === 'data') return value;
+  if (typeof value !== 'string' || key === 'data' || isToolBodyKey(key)) return value;
   if (
     ['message', 'reason', 'error', 'warning', 'diagnostics'].includes(key) &&
     localPath.test(value)

@@ -6,7 +6,12 @@ import {
   sanitizeExtraToolOutput,
 } from '../../../acp-bridge/compact-tools.js';
 import { buildTimingNote } from '../../../acp-bridge/tool-notes.js';
-import { publicToolError, publicToolField } from '../../../acp-bridge/tool-output.js';
+import {
+  extractToolErrorMessage,
+  isToolBodyKey,
+  publicToolError,
+  publicToolField,
+} from '../../../acp-bridge/tool-output.js';
 import { richDirectorParameters } from './tool-schema-rich.js';
 
 export type ToolBlock =
@@ -19,20 +24,28 @@ export interface DirectorTool {
 
 /** 递归处理键和字符串值，包括 data、非标准插件字段及嵌在诊断行中间的路径。 */
 export function publicText(text: string, key = '') {
+  if (isToolBodyKey(key) || !text.trim()) return text;
   const field = publicToolField(key, text);
   if (typeof field === 'string' && field !== text) return field;
-  return publicToolError(new Error(text)) === text ? text : '已隐藏本地路径';
+  return publicToolError(text) === text ? text : '已隐藏本地路径';
 }
-function publicValue(value: unknown, clean: (text: string) => string, key = ''): unknown {
-  if (typeof value === 'string') return publicText(clean(value), key);
+function publicValue(
+  value: unknown,
+  clean: (text: string) => string,
+  video = false,
+  key = '',
+): unknown {
+  // 插件可以自行命名字段，不能借用核心工具的正文豁免。
+  if (typeof value === 'string')
+    return publicText(clean(value), !video && isToolBodyKey(key) ? '' : key);
   if (!value || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((item) => publicValue(item, clean, key));
+  if (Array.isArray(value)) return value.map((item) => publicValue(item, clean, video, key));
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [publicText(clean(k)), publicValue(v, clean, k)]),
+    Object.entries(value).map(([k, v]) => [publicText(clean(k)), publicValue(v, clean, video, k)]),
   );
 }
 export function publicFailure(error: unknown, clean: (value: string) => string) {
-  return publicToolError(new Error(clean(error instanceof Error ? error.message : '工具调用失败')));
+  return publicToolError(clean(extractToolErrorMessage(error)));
 }
 
 const parameters = z.record(z.string(), z.json());
@@ -102,10 +115,9 @@ export function compactContent(
   const data = z.record(z.string(), z.unknown()).parse(value);
   const { content, structuredContent } = buildCompactMcpToolResult(data);
   const images = content.filter((item) => item.type === 'image');
-  const safe = publicValue(structuredContent, clean);
   const text =
     typeof data.markdown === 'string'
-      ? publicText(clean(data.markdown))
-      : buildTimingNote(data, clean) + JSON.stringify(safe);
+      ? publicText(clean(data.markdown), 'markdown')
+      : buildTimingNote(data, clean) + JSON.stringify(publicValue(structuredContent, clean, video));
   return [...images, { type: 'text', text }];
 }

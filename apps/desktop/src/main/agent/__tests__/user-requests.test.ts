@@ -85,10 +85,10 @@ async function director(host: WorkbenchHostController, root: string, hold = fals
   return {
     turn,
     async ask(input: unknown) {
-      socket.write(JSON.stringify({ id: 'r', name: 'request_from_user', input }) + '\n');
+      socket.write(JSON.stringify({ id: 'r', name: 'ask_user', input }) + '\n');
       const reply = JSON.parse(String((await lines.next()).value));
       if (reply.error) throw new Error(String(reply.error));
-      const { requestId, status } = VideoToolSchemas.request_from_user.output.parse(reply.output);
+      const { requestId, status } = VideoToolSchemas.ask_user.output.options[0].parse(reply.output);
       expect(status).toBe('pending');
       expect(cards(host).at(-1)).toMatchObject({ requestId, status });
       return requestId;

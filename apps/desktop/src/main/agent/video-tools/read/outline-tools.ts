@@ -8,10 +8,7 @@ import type {
   WorkDocument,
 } from '@linetest/contracts';
 import {
-  AssetInventory,
-  TICKS_PER_SECOND,
   UNCONFIGURED_SPEECH_ENGINE,
-  VideoToolSchemas,
   clipVariableReferences,
   formatShortCardId,
   hasVariableReference,
@@ -19,10 +16,9 @@ import {
   resolvePrimitiveObjects,
   resolveTemplateProps,
 } from '@linetest/contracts';
-import { cutDuration } from '@linetest/core';
+import { cutDuration, ticksToSec } from '@linetest/core';
 import { captureEventsForPath } from '../../../domains/capture/index.js';
 import { sessionCards } from '../../../domains/work/index.js';
-import { builtInDirectorSkills } from '../../session/skills-loader.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 import { readSceneSource } from './scene-source-reader.js';
 
@@ -52,22 +48,6 @@ function videoSound(payload: ClipPayload | undefined, isVideo: boolean) {
   return { originalAudio: originalAudioId(payload) ? 'on' : 'off' };
 }
 
-/** 从当前作品宿主的技能快照按需读取。 */
-export function readSkillTool(ctx: ToolContext, input: VideoToolInput<'read_skill'>) {
-  const { name, file, items } = input;
-  const skills = ctx.services.skills ?? builtInDirectorSkills();
-  if (!items) return { markdown: skills.readSkill(name, file) };
-  // 单项仍走登记目录和文件身份校验。仅本批内去重，不缓存可热更新的技能。
-  const sections = new Map<string, string>();
-  for (const item of items) {
-    const key = JSON.stringify([item.name, item.file]);
-    if (sections.has(key)) continue;
-    const title = item.file ? item.name + ' · ' + item.file : item.name;
-    sections.set(key, '## ' + title + '\n\n' + skills.readSkill(item.name, item.file));
-  }
-  return { markdown: [...sections.values()].join('\n\n') };
-}
-
 function collectVariableClipMap(work: WorkDocument): Map<string, Set<string>> {
   const references = new Map(work.variables?.map((v) => [v.id, new Set<string>()]));
   if (!references.size) return references;
@@ -79,12 +59,11 @@ function collectVariableClipMap(work: WorkDocument): Map<string, Set<string>> {
 
 /** 时长从刻度差独立换算，避免用两次舍入后的端点相减。 */
 function clipTiming(range: TickRange) {
-  const seconds = (ticks: number) => Number((ticks / TICKS_PER_SECOND).toFixed(3));
   return {
     range,
-    startSeconds: seconds(range.startTick),
-    endSeconds: seconds(range.endTick),
-    durationSeconds: seconds(range.endTick - range.startTick),
+    startSeconds: ticksToSec(range.startTick),
+    endSeconds: ticksToSec(range.endTick),
+    durationSeconds: ticksToSec(range.endTick - range.startTick),
   };
 }
 
@@ -131,7 +110,7 @@ function summarizePlanCards(cards: ReturnType<typeof sessionCards>) {
 }
 
 /** 返回全片轨道、片段摘要与待审卡数量，供智能体一次看全片。 */
-export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_work_outline'>) {
+export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'inspect_work'>) {
   const { editor, work } = ctx;
   const { clips } = editor.domain.resolve(work);
   const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
@@ -145,12 +124,14 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     (c) => c.status === 'pending' && !c.undoBlockedReason && !c.planError,
   ).length;
   const planCards = summarizePlanCards(cards);
-  return VideoToolSchemas.get_work_outline.output.parse({
+  const totalDurationTicks = clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
+  return {
     workId: work.metadata.id,
     title: work.metadata.title,
     aspectRatio: work.aspectRatio,
     fps: work.fps,
-    totalDurationTicks: clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0),
+    totalDurationTicks,
+    totalDurationSec: ticksToSec(totalDurationTicks),
     cuts: work.cuts?.map((cut) => ({
       id: cut.id,
       title: cut.title,
@@ -177,14 +158,19 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     ...(annotations.length > 50 && { annotationsTruncated: true }),
     ...(input.includeAssets && { inventory: assetInventory(ctx) }),
     tracks: summarizeOutlineTracks(work, resolved, videos),
-  });
+  };
 }
 
 function summarizeInventoryAsset(ctx: ToolContext, asset: AssetRecord) {
   const state = ctx.services.analysis?.status(asset.id);
+  const data = ctx.services.analysis?.understanding(asset.id);
+  const duration = data?.durationTicks ?? asset.durationTicks;
   const { location, sourceUrl, ...record } = asset;
   return {
     ...record,
+    ...(duration !== undefined && { durationSec: ticksToSec(duration) }),
+    imageSize: data?.imageSize,
+    visualNote: data?.visualNote,
     location: { kind: location.kind, ...directorAssetPath(asset) },
     ...(sourceUrl && /^https?:\/\//i.test(sourceUrl) && { sourceUrl }),
     ...(state && {
@@ -215,7 +201,7 @@ function assetInventory(ctx: ToolContext) {
   const { services, work } = ctx;
   const speech = services.speechProfiles?.();
   const plugins = services.mediaPlugins?.();
-  return AssetInventory.output.parse({
+  return {
     assets: work.assets.map((asset) => summarizeInventoryAsset(ctx, asset)),
     ...summarizeAuthorizedFolders(ctx),
     speechEngine: services.speechEngine?.() ?? UNCONFIGURED_SPEECH_ENGINE,
@@ -223,7 +209,7 @@ function assetInventory(ctx: ToolContext) {
     activeSpeechProfileId: speech?.activeProfileId ?? null,
     mediaSources: plugins?.mediaSources ?? [],
     generativePlugins: plugins?.generativePlugins ?? [],
-  });
+  };
 }
 
 function formatInspectedTake(take: Take, work: WorkDocument, includeWords: boolean) {
@@ -282,16 +268,11 @@ function clipOptionalDetails(
   };
 }
 
-async function inspectSingleClip(
+/** 逐词和源码按需展开，未选中的候选默认仅保留可用于回退的标识。 */
+export async function inspectSingleClip(
   ctx: ToolContext,
   clipId: string,
-  options: {
-    includeAllTakes: boolean;
-    includeWords: boolean;
-    includeSource?: boolean | undefined;
-    includeProvenance?: boolean | undefined;
-    source?: string | undefined;
-  },
+  options: VideoToolInput<'inspect_work'>,
 ) {
   const { work } = ctx;
   const rawClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
@@ -299,7 +280,7 @@ async function inspectSingleClip(
     throw new Error(
       '片段不存在：' +
         clipId +
-        '。请从 get_work_outline 或修改卡 affectedClipIds 取实际片段 ID，勿传占位符。',
+        '。请从 inspect_work 或修改卡 affectedClipIds 取实际片段 ID，勿传占位符。',
     );
   const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
   const active = activeTakeObj?.payload;
@@ -307,8 +288,8 @@ async function inspectSingleClip(
     active?.kind === 'media' ? work.assets.find((a) => a.id === active.assetId) : undefined;
   const clicks = await resolveClipClicks(ctx, asset);
   const selected = options.includeAllTakes || !activeTakeObj ? rawClip.takes : [activeTakeObj];
-  const takes = selected.map((take) => formatInspectedTake(take, work, options.includeWords));
-  const otherTakes = formatOtherTakes(rawClip, options.includeAllTakes);
+  const takes = selected.map((take) => formatInspectedTake(take, work, !!options.includeWords));
+  const otherTakes = formatOtherTakes(rawClip, !!options.includeAllTakes);
   return {
     clip: {
       ...rawClip,
@@ -320,23 +301,4 @@ async function inspectSingleClip(
     clicks,
     ...(otherTakes ? { otherTakes } : {}),
   };
-}
-
-/** 返回单个或多个片段详情与录屏点击事件，默认省略非采用候选与词表。 */
-export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'inspect_clip'>) {
-  const { editor } = ctx;
-  if ('path' in query)
-    return { path: query.path, source: readSceneSource(editor.repo.directory, query.path) };
-  if (!('clipId' in query) && !('clipIds' in query))
-    return editor.repo.index.queryProvenance(query);
-  if ('clipIds' in query && query.clipIds) {
-    const clips = [];
-    for (const id of [...new Set(query.clipIds)])
-      clips.push(await inspectSingleClip(ctx, id, query));
-    return VideoToolSchemas.inspect_clip.output.parse({ clips });
-  }
-  if (!query.clipId) return editor.repo.index.queryProvenance(query);
-  return VideoToolSchemas.inspect_clip.output.parse(
-    await inspectSingleClip(ctx, query.clipId, query),
-  );
 }

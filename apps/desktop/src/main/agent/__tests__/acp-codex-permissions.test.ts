@@ -205,7 +205,7 @@ it.each(['approval_required', 'auto'])(
     for (const rawInput of [
       { ...outlineInput, server: 'cua_repl' },
       { ...outlineInput, tool: 'unknown' },
-      { tool: 'get_work_outline' },
+      { tool: 'inspect_work' },
     ]) {
       expect(
         await mcpApproval(host, f.calls, { updates: [{ ...outlineCall, rawInput }] }),
@@ -220,7 +220,7 @@ it('Codex 逐项审批档支持更新和请求自带的工具信息，单次选�
   const f = modeFixture();
   const host = f.start();
   await host.dispatch(f.create);
-  const rawInput = { server: 'linetest', tool: 'read_skill' };
+  const rawInput = { server: 'linetest', tool: 'inspect_work' };
   const updates: SessionUpdate[] = [
     { ...outlineCall, rawInput: {} },
     { sessionUpdate: 'tool_call_update', toolCallId: outlineCall.toolCallId, rawInput },

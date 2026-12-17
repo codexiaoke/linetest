@@ -1,14 +1,13 @@
 import {
   TICKS_PER_SECOND,
   type Clip,
-  type ProposedCommand,
   type RationalFps,
   type ResolvedTimeline,
   type TickRange,
-  type VideoToolInput,
+  type CustomScene,
   type WorkDocument,
 } from '@linetest/contracts';
-import { tickRangeToFrameBounds } from '@linetest/core';
+import { secToTicks, tickRangeToFrameBounds } from '@linetest/core';
 import {
   evalFrame,
   prepareWorkScenes,
@@ -20,13 +19,14 @@ import {
 } from '@linetest/scene-runtime';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { synthesizeSfxPreset } from '../../../domains/speech/index.js';
-import { planAudioPackage } from './audio-package.js';
+import { addSound } from './audio-package.js';
 import {
   createSampleLayoutStats,
   finalizeSampleLayoutDiagnostics,
   observeSampleLayout,
   type SampleLayoutStats,
 } from './html-layout-audit.js';
+import type { EditDraft } from './edit-draft.js';
 import type { ToolContext } from '../tool-context.js';
 
 const MAX_SAMPLES = 24;
@@ -59,13 +59,13 @@ interface HtmlSampleSize {
   readonly width: number;
   readonly height: number;
   readonly durationSec: number;
-  readonly props: VideoToolInput<'propose_custom_scene'>['props'];
+  readonly props: CustomScene['props'];
 }
 
 function resolveHtmlSampleSize(
   work: WorkDocument,
   range: TickRange,
-  props: VideoToolInput<'propose_custom_scene'>['props'],
+  props: CustomScene['props'],
   clip?: Clip,
 ) {
   const portrait = work.aspectRatio === '9:16';
@@ -213,7 +213,8 @@ function collectPreviousClickAudioIds(work: WorkDocument, prefix: string): Set<s
 }
 
 export interface PlanHtmlSceneInput {
-  readonly input: VideoToolInput<'propose_custom_scene'>;
+  readonly input: { clipId?: string | undefined; clickSound: boolean; props: CustomScene['props'] };
+  readonly draft: EditDraft;
   readonly source: string;
   readonly clipId: string;
   readonly newRange: TickRange;
@@ -228,8 +229,8 @@ export async function planHtmlScene(ctx: ToolContext, options: PlanHtmlSceneInpu
   const target = input.clipId ? timeline.clips.find((c) => c.clipId === clipId) : undefined;
   if (input.clipId && (!target || timeline.unresolved.some((c) => c.clipId === clipId)))
     throw new Error('界面复刻的目标片段不存在或起点无法解析');
-  const range = target?.range ?? newRange;
-  const { startFrame, endFrame } = target ?? tickRangeToFrameBounds(range, work.fps);
+  const range = newRange;
+  const { startFrame, endFrame } = tickRangeToFrameBounds(range, work.fps);
   const totalFrames = Math.max(1, endFrame - startFrame);
   const { size, opacity } = resolveHtmlSampleSize(work, range, input.props, clip);
   const clicks = evaluateHtmlScenePointerClicks(source, size);
@@ -246,26 +247,16 @@ export async function planHtmlScene(ctx: ToolContext, options: PlanHtmlSceneInpu
   // 返修只替换本镜头自动生成的点击。用户另加的同款音效或已有其他候选的片段要保留。
   const prefix = 'html-click-' + sha256(clipId) + '-';
   const previous = target ? collectPreviousClickAudioIds(work, prefix) : new Set<string>();
-  const removals: ProposedCommand[] = Array.from(previous, (id) => ({
-    type: 'remove_clip',
-    clipId: id,
-    closeGap: false,
-  }));
-  const occupied = timeline.clips.filter((item) => !previous.has(item.clipId));
-  const sfx = input.clickSound
-    ? clicks.map(({ at }) => ({
-        sfxId: 'click' as const,
-        startTick: Math.min(range.endTick - 1, range.startTick + Math.round(at * TICKS_PER_SECOND)),
-      }))
-    : [];
-  const { commands, audioDrafts } = planAudioPackage(work, occupied, { sfx }, range.endTick);
-  for (const cmd of commands) {
-    if (cmd.type === 'add_clip') cmd.clip.id = prefix + cmd.clip.id;
+  const { draft } = options;
+  for (const id of previous) draft.add({ type: 'remove_clip', clipId: id, closeGap: false });
+  if (input.clickSound) {
+    for (const { at } of clicks) {
+      const startTick = Math.min(range.endTick - 1, range.startTick + secToTicks(at));
+      addSound(draft, { sfxId: 'click', startTick }, range.endTick, prefix);
+    }
   }
   return {
     diagnostics,
-    commands: [...removals, ...commands],
-    audioDrafts,
-    target: target && clip ? { clipId, range, takeId: clip.activeTakeId } : undefined,
+    target: target && clip ? { clipId, range: target.range, takeId: clip.activeTakeId } : undefined,
   };
 }

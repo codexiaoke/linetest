@@ -1,12 +1,20 @@
 import {
-  PreviewBranches,
+  type VideoToolInput,
   TICKS_PER_SECOND,
   type AspectRatio,
   type RationalFps,
   type ResolvedTimeline,
   type WorkDocument,
 } from '@linetest/contracts';
-import { cutDuration, resolveCut, timelineDuration } from '@linetest/core';
+import {
+  cutDuration,
+  resolveCut,
+  secToTicks,
+  ticksToSec,
+  tickToFrameFloor,
+  tickRangeToFrameBounds,
+  timelineDuration,
+} from '@linetest/core';
 import { exportAspectRatio } from '../../domains/export/index.js';
 import {
   analyzeReviewDiagnostics,
@@ -43,13 +51,10 @@ function fpsValue(fps: RationalFps): number {
   return fps.denominator > 0 ? fps.numerator / fps.denominator : 30;
 }
 
-function secondsToFrame(seconds: number, fps: RationalFps): number {
-  return Math.max(0, Math.round(seconds * fpsValue(fps)));
-}
-
-function frameToSeconds(frameIndex: number, fps: RationalFps): number {
+// 时间标注来自实际采样帧，保留有理帧率精度，不能先四舍五入到毫秒。
+export function frameToSeconds(frameIndex: number, fps: RationalFps): number {
   const rate = fpsValue(fps);
-  return rate > 0 ? Math.round((frameIndex / rate) * 1000) / 1000 : 0;
+  return rate > 0 ? (frameIndex * fps.denominator) / fps.numerator : 0;
 }
 
 function uniformFrames(startFrame: number, endFrame: number, count: number): number[] {
@@ -211,16 +216,17 @@ function collectUniformSamples(
 function planRangeSamples(
   work: WorkDocument,
   timeline: ResolvedTimeline,
-  input: ReturnType<typeof PreviewBranches.storyboard.input.parse>,
+  input: VideoToolInput<'preview_canvas'>,
   meta: { trackKinds: ReadonlyMap<string, string>; clipTitles: ReadonlyMap<string, string> },
 ): StoryboardSample[] {
   const totalEndFrame = timeline.clips.reduce((max, c) => Math.max(max, c.endFrame), 1);
   const maxEndFrame = Math.max(0, totalEndFrame - 1);
-  const startFrame = Math.min(maxEndFrame, secondsToFrame(input.startSec ?? 0, work.fps));
-  const requestedEnd =
-    input.endSec !== undefined
-      ? Math.max(startFrame, secondsToFrame(input.endSec, work.fps) - 1)
-      : maxEndFrame;
+  const [start, end] = input.rangeSec ?? [0, frameToSeconds(totalEndFrame, work.fps)];
+  const startTick = secToTicks(start);
+  const endTick = Math.max(startTick + 1, secToTicks(end));
+  const bounds = tickRangeToFrameBounds({ startTick, endTick }, work.fps);
+  const startFrame = Math.min(maxEndFrame, bounds.startFrame);
+  const requestedEnd = Math.max(startFrame, bounds.endFrame - 1);
   const frames = uniformFrames(startFrame, Math.min(maxEndFrame, requestedEnd), input.sampleCount);
   return frames.map((frameIndex) => {
     const matching = timeline.clips.filter(
@@ -242,7 +248,7 @@ function planRangeSamples(
 export function planStoryboardSamples(
   work: WorkDocument,
   timeline: ResolvedTimeline,
-  input: ReturnType<typeof PreviewBranches.storyboard.input.parse>,
+  input: VideoToolInput<'preview_canvas'>,
 ): { mode: 'storyboard' | 'clip' | 'range'; samples: StoryboardSample[] } {
   const clipTitles = new Map<string, string>();
   const trackKinds = new Map<string, string>();
@@ -268,7 +274,7 @@ export function planStoryboardSamples(
       })),
     };
   }
-  if (input.startSec !== undefined || input.endSec !== undefined) {
+  if (input.rangeSec) {
     return {
       mode: 'range',
       samples: planRangeSamples(work, timeline, input, { trackKinds, clipTitles }),
@@ -292,11 +298,15 @@ export function planStoryboardSamples(
       sampleRole,
     });
   };
-  if (input.strategy === 'review') {
+  if (input.strategy !== 'uniform') {
     collectReviewSamples(work, visualClips, input.sampleCount, {
       count: () => samples.length,
       push,
     });
+    if (samples.length < input.sampleCount)
+      collectUniformSamples(visualClips, input.sampleCount, (frame, id) => {
+        if (samples.length < input.sampleCount) push(frame, id);
+      });
   } else {
     collectUniformSamples(visualClips, input.sampleCount, push);
   }
@@ -324,7 +334,7 @@ function toEven(value: number): number {
 export function planPreviewClipWindow(
   work: WorkDocument,
   timeline: ResolvedTimeline,
-  input: ReturnType<typeof PreviewBranches.video.input.parse>,
+  input: VideoToolInput<'preview_canvas'>,
 ): PreviewClipPlan {
   const cut = input.cutId ? resolveCut(work, input.cutId, timeline) : undefined;
   const aspectRatio = exportAspectRatio(work, cut, input.aspectRatio);
@@ -336,30 +346,19 @@ export function planPreviewClipWindow(
   const fps = input.fps;
 
   const totalTicks = cut ? cutDuration(cut) : timelineDuration(timeline);
-  const totalSec = Math.max(1 / fps, totalTicks / TICKS_PER_SECOND);
-
-  let startSec: number;
-  let endSec: number;
-  if (input.clipId) {
-    const clip = timeline.clips.find((c) => c.clipId === input.clipId);
-    if (!clip) throw new Error('找不到要预览的片段：' + input.clipId);
-    startSec = clip.range.startTick / TICKS_PER_SECOND;
-    endSec = Math.max(startSec + 1 / fps, clip.range.endTick / TICKS_PER_SECOND);
-  } else {
-    startSec = Math.min(Math.max(0, input.startSec ?? 0), Math.max(0, totalSec - 1 / fps));
-    endSec = Math.min(totalSec, input.endSec ?? totalSec);
-  }
-
-  if (endSec <= startSec) endSec = Math.min(totalSec, startSec + 1 / fps);
-  if (endSec - startSec > MAX_PREVIEW_CLIP_SECONDS) {
-    endSec = startSec + MAX_PREVIEW_CLIP_SECONDS;
-  }
-
-  const startFrame = Math.max(0, Math.floor(startSec * fps));
-  const endFrame = Math.max(startFrame + 1, Math.ceil(endSec * fps));
-  const actualStartSec = Math.round((startFrame / fps) * 1000) / 1000;
-  const actualEndSec = Math.round((endFrame / fps) * 1000) / 1000;
-
+  const rate = { numerator: fps, denominator: 1 };
+  const clip = input.clipId ? timeline.clips.find((c) => c.clipId === input.clipId) : undefined;
+  if (input.clipId && !clip) throw new Error('找不到要预览的片段：' + input.clipId);
+  const [start, end] = input.rangeSec ?? [0, ticksToSec(totalTicks)];
+  const startTick =
+    clip?.range.startTick ?? Math.min(secToTicks(start), Math.max(0, totalTicks - 1));
+  const endTick = clip?.range.endTick ?? Math.min(totalTicks, secToTicks(end));
+  // 在原始整数刻度上取包含起点的帧和不含终点的帧窗，避免浮点数在整帧处多补一帧。
+  const startFrame = tickToFrameFloor(startTick, rate);
+  const endFrame = Math.min(
+    startFrame + MAX_PREVIEW_CLIP_SECONDS * fps,
+    tickToFrameFloor(Math.max(startTick, endTick - 1), rate) + 1,
+  );
   return {
     aspectRatio,
     widthPx,
@@ -367,8 +366,8 @@ export function planPreviewClipWindow(
     fps,
     startFrame,
     endFrame,
-    startSec: actualStartSec,
-    endSec: actualEndSec,
-    durationSec: Math.round((actualEndSec - actualStartSec) * 1000) / 1000,
+    startSec: startFrame / fps,
+    endSec: endFrame / fps,
+    durationSec: (endFrame - startFrame) / fps,
   };
 }

@@ -17,20 +17,15 @@ import {
 } from './tool-content.js';
 import { extractQualitySignals, QualityTracker } from './quality-signals.js';
 
-const reads = new Set([
-  'read_skill',
-  'get_work_outline',
-  'search_templates',
-  'inspect_template',
-  'inspect_asset',
-  'search_assets',
-  'inspect_clip',
-  'preview',
-  'web_search',
-  'web_fetch',
-  // export 本身走作品 JobQueue 排队，不占作品级编辑写锁，避免长导出阻塞其他对话编辑。
-  'export',
-]);
+const reads = new Set(['inspect_work', 'preview_canvas', 'export_work', 'web_search', 'web_fetch']);
+function isRead({ name, args }: DirectorToolCall) {
+  if (name !== 'inspect_media') return reads.has(name);
+  return (
+    !!args &&
+    typeof args === 'object' &&
+    !('importFrom' in args || 'visualNote' in args || 'shotNotes' in args)
+  );
+}
 const writers = new Map<string, Promise<void>>();
 
 /** 同一作品不同对话共用写队列，完成后立即释放目录引用。 */
@@ -95,7 +90,7 @@ export class ToolDispatcher {
     if (old) return old;
     const run = () => this.run(call, signal);
     let pending: Promise<DirectorToolResult>;
-    if (reads.has(call.name)) {
+    if (isRead(call)) {
       pending = this.writeBarrier.then(run);
       this.readBatch.push(pending);
     } else {
@@ -132,7 +127,7 @@ export class ToolDispatcher {
         ? compactRemoteContent(compact, this.clean)
         : compactContent(compact, this.clean, video);
       if (prepared?.note) content.push({ type: 'text', text: prepared.note });
-      if (name === 'propose_custom_scene') this.revisions.observe(quality);
+      if (name === 'write_scene') this.revisions.observe(quality);
       if (quality.hard.length)
         content.push({
           type: 'text',
@@ -163,16 +158,16 @@ export class ToolDispatcher {
     signal: AbortSignal,
   ) {
     if (
-      name === 'request_from_user' &&
+      name === 'ask_user' &&
       'kind' in input &&
       input.kind === 'form' &&
       this.work.getPermissionMode() === 'full_access'
     ) {
-      return {
+      return VideoToolSchemas.ask_user.output.parse({
         skipped: true,
         mode: 'full_access',
         message: '完全访问模式，请按合理默认方案自主推进，不要打断用户。',
-      };
+      });
     }
     return this.work.executeVideoTool(name, input, signal, this.conversationId);
   }

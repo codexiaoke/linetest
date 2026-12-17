@@ -36,8 +36,8 @@ it('工具桥隐藏错误中的磁盘路径和出处中的跨平台绝对路径�
     });
   }
   await f.command(add('main', example));
-  for (const query of [{}, { clipId: 'paths', includeProvenance: true }]) {
-    const response = JSON.stringify(await f.call('inspect_clip', query));
+  for (const query of [{ clipId: 'paths' }, { clipId: 'paths', includeProvenance: true }]) {
+    const response = JSON.stringify(await f.call('inspect_work', query));
     expect(response).not.toContain('private-user');
     for (const path of ['src/example.ts', 'demo.ts', 'a.ts']) expect(response).toContain(path);
   }
@@ -50,7 +50,7 @@ it('工具桥隐藏错误中的磁盘路径和出处中的跨平台绝对路径�
       new Error("ENOENT: open '" + path + "'"),
     );
     await expect(
-      f.call('preview', { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' }),
+      f.call('preview_canvas', { atSec: [0 / 30], aspectRatio: '16:9' }),
     ).rejects.toThrow(/^工具调用失败，请检查本地文件和服务配置$/);
   }
 });
@@ -60,12 +60,12 @@ it('纯文本 ACP 只收到图片的尺寸、文件名、状态和建议，不�
   const asset = await importScreenshot(f);
   const data = Buffer.from('synthetic-jpeg').toString('base64');
   vi.spyOn(f.inspector, 'inspectImage').mockResolvedValue({ width: 123, height: 456, data });
-  const result = await f.call('inspect_asset', { assetId: asset.id });
+  const result = await f.media({ assetId: asset.id });
   const compact = buildCompactMcpToolResult(result);
   expect(compact.structuredContent).toMatchObject({
     path: '截图.png',
     imageSize: { width: 123, height: 456 },
-    analysis: { status: 'skipped' },
+    analysis: { status: expect.stringMatching(/^(queued|running|done)$/) },
     message: expect.stringMatching(/看不了图片.*设置 → AI 导演.*用文字描述界面/),
   });
   expect(compact.content.map((item) => item.type)).toEqual(['text']);
@@ -79,9 +79,9 @@ it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG
   const encode = vi
     .spyOn(f.inspector, 'inspectImage')
     .mockResolvedValue({ width: 1, height: 1, data });
-  for (const input of [{}, { frameAtSec: [123], retryAnalysis: true }]) {
-    const result = await f.call('inspect_asset', { assetId: asset.id, ...input });
-    expect(result.analysis.status).toBe('skipped');
+  for (const input of [{}, { framesAtSec: [123], retryAnalysis: true }]) {
+    const result = await f.media({ assetId: asset.id, ...input });
+    expect(['queued', 'running', 'done']).toContain(result.analysis.status);
     expect(result).toMatchObject({ path: '截图.png', external: true });
     expect(result.sourceFrames).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain(asset.location.path);
@@ -98,7 +98,7 @@ it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG
   }
   expect(encode).toHaveBeenCalledWith(png, expect.any(AbortSignal));
   writeFileSync(asset.location.path, '已替换');
-  await expect(f.call('inspect_asset', { assetId: asset.id })).rejects.toThrow(
+  await expect(f.media({ assetId: asset.id })).rejects.toThrow(
     /^无法读取图片，请检查原件是否损坏或已更换$/,
   );
   expect(encode).toHaveBeenCalledTimes(2);
@@ -115,7 +115,7 @@ it('断线时中止进行中的图片缩放任务', async () => {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
         ),
     );
-  const response = f.call('inspect_asset', { assetId: asset.id }).catch(() => undefined);
+  const response = f.media({ assetId: asset.id }).catch(() => undefined);
   await vi.waitFor(() => expect(encode).toHaveBeenCalledOnce());
   f.disconnect();
   await vi.waitFor(() => expect(encode.mock.calls[0]?.[1].aborted).toBe(true));
@@ -125,18 +125,15 @@ it('断线时中止进行中的图片缩放任务', async () => {
 it.each(['待审', '接受后'])('%s的外部登记图片在抽帧和分镜中均显示原图', async (state) => {
   const f = await openWork();
   const asset = await importScreenshot(f);
-  const { card } = await f.call('propose_timeline_edit', {
+  const { card } = await f.edit({
     summary: '查看参考图',
     commands: [add('main', clip('reference', { kind: 'media', assetId: asset.id }, 0, 60_000))],
   });
   if (state === '接受后') await f.review(card.cardId, 'accept');
   const target = state === '待审' ? { cardId: card.cardId } : {};
-  for (const args of [
-    { mode: 'frames', frameIndices: [28] },
-    { mode: 'storyboard', sampleCount: 2 },
-  ]) {
+  for (const args of [{ atSec: [28 / 30] }, { sampleCount: 2 }]) {
     f.capture.mockClear();
-    const result = await f.call('preview', { ...args, ...target, aspectRatio: '16:9' });
+    const result = await f.call('preview_canvas', { ...args, ...target, aspectRatio: '16:9' });
     assert('frames' in result);
     for (const [index, frame] of result.frames.entries()) {
       expect
@@ -168,7 +165,7 @@ it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留
       annotation: { ...note, status: 'open', region },
     })),
   ]);
-  const outline = await f.call('get_work_outline', {});
+  const outline = await f.outline();
   expect(outline.annotations).toEqual(notes.slice(0, 50));
   expect(outline.annotationsTruncated).toBe(true);
   const first = outline.annotations?.[0];
@@ -181,7 +178,7 @@ it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留
     text: first.text,
     status: 'resolved',
   };
-  const { card } = await f.call('propose_timeline_edit', {
+  const { card } = await f.edit({
     summary: '标记已处理',
     commands: [{ type: 'update_annotation', annotation: resolved }],
   });
@@ -189,12 +186,12 @@ it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留
   expect(f.manifest()).toBe(before);
   await f.review(card.cardId, 'accept');
   expect(f.work().annotations).toContainEqual({ ...resolved, region, durationTicks: 30_000 });
-  const after = await f.call('get_work_outline', { includeAssets: true });
+  const after = await f.outline();
   expect(after.annotations).toEqual(notes.slice(1));
   expect(after.annotationsTruncated).toBeUndefined();
 });
 
-it('按路径、采用候选或出处查看片段，冲突的参数返回可执行的中文提示', async () => {
+it('按路径、采用候选或出处查看片段，可一次并读', async () => {
   const f = await openWork();
   const path = 'scenes/current.ts';
   const source = 'export function evalFrame(){return "<svg/>"}';
@@ -212,35 +209,38 @@ it('按路径、采用候选或出处查看片段，冲突的参数返回可执�
       }),
     ),
   );
-  expect(await f.call('inspect_clip', { clipId: 'example', includeSource: true })).toMatchObject({
-    source: { path, source },
+
+  const detail = await f.call('inspect_work', {
+    path,
+    clipId: 'example',
+    includeSource: true,
+    includeProvenance: true,
+    source: 'demo.ts',
   });
-  for (const lookup of [{}, { source: 'demo.ts' }]) {
-    expect(await f.call('inspect_clip', lookup)).toMatchObject({
-      matches: [{ clipId: 'example', provenance: entry }],
-    });
-  }
+  expect(detail.sceneSource).toEqual({ path, source });
+  expect(detail.clips?.[0]).toMatchObject({
+    source: { path, source },
+    provenance: [{ clipId: 'example', provenance: entry }],
+  });
+  expect((await f.call('inspect_work', { source: 'demo.ts' })).provenance).toEqual([
+    { clipId: 'example', provenance: entry },
+  ]);
   expect(
-    await f.call('inspect_clip', { clipId: 'example', includeProvenance: true, source: 'demo.ts' }),
-  ).toMatchObject({ provenance: [{ clipId: 'example', provenance: entry }] });
-  expect(
-    await f.call('inspect_clip', { clipId: 'example', includeProvenance: true, source: 'else.ts' }),
-  ).toMatchObject({ provenance: [] });
-  for (const conflict of [
-    { path, clipId: 'example' },
-    { path, source: 'demo.ts' },
-    { clipId: 'example', includeSource: true, includeProvenance: true },
-    { clipId: 'example', source: 'demo.ts' },
-  ]) {
-    await expect(f.call('inspect_clip', conflict)).rejects.toThrow(/请.*(path|includeProvenance)/);
-  }
+    (
+      await f.call('inspect_work', {
+        clipId: 'example',
+        includeProvenance: true,
+        source: 'else.ts',
+      })
+    ).clips?.[0]?.provenance,
+  ).toEqual([]);
 });
 
 it('大纲给出作品、时长和待审状态，语音档只输出公开摘要', async () => {
   const f = await openWork();
   await f.command(narration('hello', '你好。', 0, 60_000));
-  await f.call('propose_auto_edit', { kind: 'silent_pacing' });
-  const outline = await f.call('get_work_outline', {});
+  await f.edit({ ops: [{ op: 'update_clip', clipId: 'hello', durationSec: 2 }] });
+  const outline = await f.outline();
   expect(outline).toMatchObject({
     title: '导演工具工作区',
     totalDurationTicks: 60_000,
@@ -249,7 +249,7 @@ it('大纲给出作品、时长和待审状态，语音档只输出公开摘要'
   expect(outline.tracks.find(({ id }) => id === 'voice')?.clips).toMatchObject([
     { id: 'hello', locked: false },
   ]);
-  const { inventory: listed } = await f.call('get_work_outline', { includeAssets: true });
+  const { inventory: listed } = await f.outline();
   assert(listed);
   expect(listed).toMatchObject({
     assets: [],
@@ -286,13 +286,13 @@ it('源码只读取正式或暂存文件，拒绝不存在、越界、软链接�
   const before = f.manifest();
   for (const path of ['scenes/published.ts', 'scenes/.staging/candidate.ts']) {
     writeFileSync(join(f.directory, path), source);
-    expect(await f.call('inspect_clip', { path })).toEqual({ path, source });
+    expect(await f.call('inspect_work', { path })).toEqual({ sceneSource: { path, source } });
   }
-  await expect(f.call('inspect_clip', { path: 'scenes/missing.ts' })).rejects.toThrow('文件不存在');
-  await expect(f.call('inspect_clip', { path: 'scenes/link.ts' })).rejects.toThrow('链接或越界');
-  await expect(f.call('inspect_clip', { path: 'scenes/../outside.ts' })).rejects.toThrow();
+  await expect(f.call('inspect_work', { path: 'scenes/missing.ts' })).rejects.toThrow('文件不存在');
+  await expect(f.call('inspect_work', { path: 'scenes/link.ts' })).rejects.toThrow('链接或越界');
+  await expect(f.call('inspect_work', { path: 'scenes/../outside.ts' })).rejects.toThrow();
   linkSync(outside, join(f.directory, 'scenes/hard.ts'));
-  await expect(f.call('inspect_clip', { path: 'scenes/hard.ts' })).rejects.toThrow('独立源码文件');
+  await expect(f.call('inspect_work', { path: 'scenes/hard.ts' })).rejects.toThrow('独立源码文件');
   expect(f.manifest()).toBe(before);
 });
 
@@ -302,11 +302,11 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
   mkdirSync(external);
   writeFileSync(join(external, 'same.ts'), '外部内容');
   symlinkSync(external, join(f.directory, 'scenes/alias'));
-  await expect(f.call('inspect_clip', { path: 'scenes/alias/same.ts' })).rejects.toThrow(
+  await expect(f.call('inspect_work', { path: 'scenes/alias/same.ts' })).rejects.toThrow(
     '链接或越界',
   );
   writeFileSync(join(f.directory, 'scenes/large.ts'), Buffer.alloc(2 * 1024 * 1024 + 1));
-  await expect(f.call('inspect_clip', { path: 'scenes/large.ts' })).rejects.toThrow('超过 2 MiB');
+  await expect(f.call('inspect_work', { path: 'scenes/large.ts' })).rejects.toThrow('超过 2 MiB');
 
   const relative = 'scenes/swapped.ts';
   const path = join(f.directory, relative);
@@ -322,7 +322,7 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
     return fs.openSync(name, ...args);
   });
   try {
-    await expect(f.call('inspect_clip', { path: relative })).rejects.toThrow(
+    await expect(f.call('inspect_work', { path: relative })).rejects.toThrow(
       '自定义画面路径已变化',
     );
     expect(replaced).toBe(true);
@@ -337,14 +337,16 @@ it('大纲和单段、批量详情都给出从原始刻度独立换算的秒数'
   const expected = {
     id: 'vo',
     range: { startTick: 560_000, endTick: 680_000 },
-    startSeconds: 9.333,
-    endSeconds: 11.333,
+    startSeconds: 9.333333,
+    endSeconds: 11.333333,
     durationSeconds: 2,
   };
-  const outline = await f.call('get_work_outline', {});
+  const outline = await f.outline();
   expect(outline.tracks.flatMap((t) => t.clips)).toMatchObject([expected]);
-  expect(await f.call('inspect_clip', { clipId: 'vo' })).toMatchObject({ clip: expected });
-  expect(await f.call('inspect_clip', { clipIds: ['vo'] })).toMatchObject({
+  expect(await f.call('inspect_work', { clipId: 'vo' })).toMatchObject({
+    clips: [{ clip: expected }],
+  });
+  expect(await f.call('inspect_work', { clipIds: ['vo'] })).toMatchObject({
     clips: [{ clip: expected }],
   });
 });

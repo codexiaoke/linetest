@@ -226,9 +226,14 @@ export function normalizeAvailableCommands(
 
 /** 在模型不支持图像输入时去掉工具返回值中的图片字节，保留原图尺寸、分析、时刻和排版问题。 */
 export function stripToolOutputImages(name: VideoToolName, result: unknown): unknown {
-  if (name === 'inspect_asset') {
-    const { image, contactSheet, sourceFrames, ...summary } =
-      VideoToolSchemas.inspect_asset.output.parse(result);
+  if (name === 'inspect_media') {
+    const media = VideoToolSchemas.inspect_media.output.parse(result);
+    if ('thumbnail' in media) {
+      delete media.thumbnail;
+      return media;
+    }
+    if (!('analysis' in media)) return media;
+    const { image, contactSheet, sourceFrames, ...summary } = media;
     if (!image && !contactSheet && !sourceFrames) return result;
     const times = sourceFrames?.map(
       ({ requestedSec, ptsSec }) => `请求 ${requestedSec} 秒，实际 ${ptsSec} 秒`,
@@ -238,16 +243,17 @@ export function stripToolOutputImages(name: VideoToolName, result: unknown): unk
       message: [summary.message, IMAGE_INPUT_NOTICE, times?.join('。')].filter(Boolean).join(' '),
     };
   }
-  if (name === 'preview') {
-    const preview = VideoToolSchemas.preview.output.parse(result);
+  if (name === 'preview_canvas') {
+    const preview = VideoToolSchemas.preview_canvas.output.parse(result);
     if (!('frames' in preview)) return result;
     const { contactSheet, ...summary } = preview;
     if (!contactSheet && !preview.frames.some((f) => 'image' in f && f.image)) return result;
     return {
       ...summary,
       frames: preview.frames.map((frame) => {
-        if (!('image' in frame)) return frame;
-        return { frameIndex: frame.frameIndex, issues: frame.issues };
+        const meta = { ...frame };
+        delete meta.image;
+        return meta;
       }),
       imageNotice: IMAGE_INPUT_NOTICE,
     };

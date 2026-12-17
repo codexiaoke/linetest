@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { expect, it, vi } from 'vitest';
-import { BatchNarration, SingleNarration } from '@linetest/contracts';
+import { VideoToolSchemas } from '@linetest/contracts';
 import { SpeechRecognitionService } from '../../domains/speech/recognition/speech-recognition.js';
 import {
   add,
@@ -24,9 +24,9 @@ it('导演对齐口播只提交一张待审卡，列出长停顿，接受后替�
     .mockResolvedValue(recognitionReply);
   try {
     const before = f.manifest();
-    const { card } = await f.call('propose_narration', {
-      mode: 'align',
-      clipId: voice.id,
+    const { card } = await f.call('speak_narration', {
+      alignOnly: true,
+      clipIds: [voice.id],
       detectSilences: true,
     });
     expect(card.status).toBe('pending');
@@ -34,7 +34,7 @@ it('导演对齐口播只提交一张待审卡，列出长停顿，接受后替�
     expect(card.summary).toContain('长停顿：0.50–1.50 秒');
     expect(asr).toHaveBeenCalledTimes(1);
     expect(f.manifest()).toBe(before);
-    expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(1);
+    expect((await f.outline()).pendingCardCount).toBe(1);
     await f.review(card.cardId, 'accept');
     const work = f.work();
     const after = work.tracks.find((track) => track.kind === 'voice')?.clips[0];
@@ -74,7 +74,7 @@ it('导演对齐保留已有文案、双语副行与同词锚点，仅填充空�
       await f.command(
         add('voice', clip(clipId, payload, 180_000 + i * 120_000, 300_000 + i * 120_000)),
       );
-      const { card } = await f.call('propose_narration', { mode: 'align', clipId });
+      const { card } = await f.call('speak_narration', { alignOnly: true, clipIds: [clipId] });
       expect(card.summary).not.toContain('长停顿');
       expect(card.commands[0]).toMatchObject({
         type: 'add_take',
@@ -105,7 +105,8 @@ it('导演对齐拒绝无音频、非旁白、定稿、未配置与云端请求�
   const asr = vi
     .spyOn(SpeechRecognitionService.prototype, 'transcribe')
     .mockRejectedValue(new Error('模拟识别失败'));
-  const align = (clipId = voice.id) => f.call('propose_narration', { mode: 'align', clipId });
+  const align = (clipId = voice.id) =>
+    f.call('speak_narration', { alignOnly: true, clipIds: [clipId] });
   try {
     await expect(align('silent')).rejects.toThrow('片段未关联录音素材');
     await expect(align('scene')).rejects.toThrow('旁白片段');
@@ -131,29 +132,22 @@ it('导演对齐拒绝无音频、非旁白、定稿、未配置与云端请求�
       return recognitionReply;
     });
     await expect(align()).rejects.toThrow('识别期间作品已修改');
-    expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
+    expect((await f.outline()).pendingCardCount).toBe(0);
   } finally {
     asr.mockRestore();
   }
 });
 
-it('批量配音支持 textsByClip 多句改稿及单句同步主画，多句混传单句字段仍拒绝', async () => {
+it('批量配音支持 items 多句改稿及单句同步主画', async () => {
   const f = await openWork();
   await f.command([
     narration('voice', '初稿', 0, 60_000),
     narration('second', '第二句', 60_000, 120_000),
   ]);
-  for (const args of [{ text: '重读' }, { clipIds: ['voice', 'second'], text: '重读' }]) {
-    await expect(f.call('propose_narration', { mode: 'synthesize', ...args })).rejects.toThrow(
-      '仅适用于单句配音',
-    );
-  }
-  const single = SingleNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
-      clipIds: ['voice'],
-      text: '重读',
-      takeLabel: '新录音',
+  const single = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
+      items: [{ clipId: 'voice', text: '重读', title: '新录音' }],
     }),
   );
   expect(single.card.commands).toContainEqual(
@@ -165,12 +159,10 @@ it('批量配音支持 textsByClip 多句改稿及单句同步主画，多句混
       }),
     }),
   );
-  const singleWithSync = await f.call('propose_narration', {
-    mode: 'synthesize',
-    clipIds: ['voice'],
+  const singleWithSync = await f.call('speak_narration', {
+    synthesize: true,
     syncVisualTrack: false,
-    text: '同步重读',
-    takeLabel: '同步版',
+    items: [{ clipId: 'voice', text: '同步重读', title: '同步版' }],
   });
   expect(singleWithSync.card.commands).toContainEqual(
     expect.objectContaining({
@@ -182,10 +174,13 @@ it('批量配音支持 textsByClip 多句改稿及单句同步主画，多句混
       }),
     }),
   );
-  const batchEdited = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
-      textsByClip: { voice: '改写第一句', second: '改写第二句' },
+  const batchEdited = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
+      items: [
+        { clipId: 'voice', text: '改写第一句' },
+        { clipId: 'second', text: '改写第二句' },
+      ],
       syncVisualTrack: false,
     }),
   );
@@ -213,9 +208,9 @@ it('批量配音保留旧稿，逐句排时并同步主画，只提交一张可�
   ]);
   const before = f.manifest();
   const beforeUndo = f.host.getSnapshot().undoCount;
-  const result = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
+  const result = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
       clipIds: ['b', 'a'],
       syncVisualTrack: true,
     }),
@@ -223,7 +218,7 @@ it('批量配音保留旧稿，逐句排时并同步主画，只提交一张可�
   expect(result).toMatchObject({
     card: { status: 'pending' },
     synthesizedClipIds: ['a', 'b'],
-    durationByClip: { a: 120_000, b: 120_000 },
+    durationSecByClip: { a: 2, b: 2 },
     visualSynced: true,
   });
   expect(f.synthesizer.mock.calls.map(([text]) => text)).toEqual(['读法。', '第二句。']);
@@ -306,9 +301,9 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
 
   // 先验证 compress_gaps：旁白各自缩短但后段不前移，主画不收缩以保持总长，拒绝后恢复原状
   const before = f.manifest();
-  const compress = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
+  const compress = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
       clipIds: ['v1', 'v2', 'v3'],
       retimeStrategy: 'compress_gaps',
       syncVisualTrack: true,
@@ -317,7 +312,7 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
   expect(compress).toMatchObject({
     card: { status: 'pending' },
     synthesizedClipIds: ['v1', 'v2', 'v3'],
-    durationByClip: { v1: sec(3.6), v2: sec(3.1), v3: sec(4) },
+    durationSecByClip: { v1: 3.6, v2: 3.1, v3: 4 },
     visualSynced: false,
   });
   await f.review(compress.card.cardId, 'preview');
@@ -338,9 +333,9 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
 
   // 再验证默认 ripple + syncVisualTrack: true：单卡收拢空白并同步收缩主画与所属叠加轨
   const beforeUndo = f.host.getSnapshot().undoCount;
-  const result = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
+  const result = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
       clipIds: ['v1', 'v2', 'v3'],
       retimeStrategy: 'ripple',
       syncVisualTrack: true,
@@ -349,7 +344,7 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
   expect(result).toMatchObject({
     card: { status: 'pending' },
     synthesizedClipIds: ['v1', 'v2', 'v3'],
-    durationByClip: { v1: sec(3.6), v2: sec(3.1), v3: sec(4) },
+    durationSecByClip: { v1: 3.6, v2: 3.1, v3: 4 },
     visualSynced: true,
   });
   expect(f.manifest()).toBe(before);
@@ -382,7 +377,7 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
   expect(f.manifest()).toBe(before);
 });
 
-it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回点名标题、beatsNeedRealignDetails 与 occlusionRelaxedMainClipIds', async () => {
+it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回点名标题、节拍与遮挡提醒', async () => {
   const f = await openWork();
   const sec = (s: number) => Math.round(s * 60_000);
   const primitiveWithAction = (
@@ -456,9 +451,9 @@ it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回�
     wave((text.codePointAt(0) ?? 0) % 32_768, durationsByText[text] ?? 2),
   );
 
-  const result = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
+  const result = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
       clipIds: ['n1-1', 'n1-2', 'n1-3', 'n2-1'],
       retimeStrategy: 'ripple',
       syncVisualTrack: true,
@@ -467,7 +462,7 @@ it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回�
 
   expect(result.visualSynced).toBe(true);
   // 第一幕 3 个被遮挡主画全部放开动画钳位，不进入 clampedMainClips
-  expect(result.occlusionRelaxedMainClipIds).toEqual(['m1-1', 'm1-2', 'm1-3']);
+  expect(result.message).toContain('放开动画时长限制');
   // 第二幕无遮挡主画仍按动画钳位并带标题
   expect(result.clampedMainClips).toEqual([
     expect.objectContaining({
@@ -477,17 +472,7 @@ it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回�
     }),
   ]);
   // 第一幕叠加从 [0, 23.8] 缩至 [0, 10.8]（3.3 + 3.9 + 3.6 = 10.8s）
-  expect(result.beatsNeedRealign).toEqual(['ov-act1']);
-  expect(result.beatsNeedRealignDetails).toEqual([
-    {
-      clipId: 'ov-act1',
-      title: '第一幕 · 逐词解码与显存带宽',
-      trackId: 'overlay',
-      templateId: 'principle_timeline_bars',
-      startSeconds: 0,
-      endSeconds: 10.8,
-    },
-  ]);
+  expect(result.message).toContain('ov-act1');
   // message 三段均点名片段标题
   expect(result.message).toContain(
     '「第二幕 · 镜1 草稿模型」（未收拢 1.50s，保护原语动画最晚动作时刻（5s），clipId m2-1）',

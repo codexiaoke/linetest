@@ -1,6 +1,9 @@
 import { statSync } from 'node:fs';
-import { PreviewBranches, type ExportPreset } from '@linetest/contracts';
+import { secToTicks, tickToFrameFloor } from '@linetest/core';
+import type { FrameInspectionIssue } from '../../../infra/ports.js';
+import { type VideoToolInput, type ExportPreset } from '@linetest/contracts';
 import {
+  frameToSeconds,
   allocateAgentPreviewMp4,
   analyzeReviewDiagnostics,
   planPreviewClipWindow,
@@ -14,19 +17,34 @@ import {
 } from '../../../domains/templates/index.js';
 import { awaitToolJob, type ToolContext } from '../tool-context.js';
 
+/** 秒级预览在队列内按目标投影解析帧率，避免使用正式作品的旧时长截断待审片段。 */
+export function previewCanvas(ctx: ToolContext, input: VideoToolInput<'preview_canvas'>) {
+  if (input.video) return renderPreviewClipTool(ctx, input);
+  return input.atSec ? inspectFramesTool(ctx, input) : inspectStoryboardTool(ctx, input);
+}
+
 /** 在任务队列中抽取指定帧（可投影待审卡），并附带落后模板提醒。 */
-export async function inspectFramesTool(
-  ctx: ToolContext,
-  args: ReturnType<typeof PreviewBranches.frames.input.parse>,
-) {
+export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'preview_canvas'>) {
   const { editor, queue, inspector, work } = ctx;
 
   const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) => {
     const preview = args.planId || args.cardId ? editor.previewProjection(args) : undefined;
     const targetWork = preview?.work ?? work;
+    const lastFrame = editor.domain
+      .resolve(targetWork)
+      .clips.reduce((n, c) => Math.max(n, c.endFrame - 1), 0);
+    const frameIndices =
+      args.atSec?.map((sec) =>
+        Math.min(lastFrame, tickToFrameFloor(secToTicks(sec), targetWork.fps)),
+      ) ?? [];
     const inspected = await inspector.inspect(
       targetWork,
-      { ...args, aspectRatio: args.aspectRatio ?? targetWork.aspectRatio },
+      {
+        frameIndices,
+        cardId: args.cardId,
+        planId: args.planId,
+        aspectRatio: args.aspectRatio ?? targetWork.aspectRatio,
+      },
       signal,
       editor.repo.directory,
       preview?.stagedSources,
@@ -41,10 +59,15 @@ export async function inspectFramesTool(
       templateAudit.outdated.length > 0
         ? formatOutdatedTemplatesNotice(templateAudit.outdated)
         : undefined;
-    return PreviewBranches.frames.output.parse({
+    return {
       ...inspected,
+      mode: 'frames',
+      frames: inspected.frames.map((frame) => ({
+        ...frame,
+        timeSec: frameToSeconds(frame.frameIndex, targetWork.fps),
+      })),
       ...(templateNotice ? { templateNotice } : {}),
-    });
+    };
   });
   // 断线时撤出排队任务，运行中的任务沿同一个队列取消入口释放资源。
   return awaitToolJob(ctx, job);
@@ -52,10 +75,7 @@ export async function inspectFramesTool(
 
 function formatStoryboardFrame(
   sample: StoryboardSample,
-  issuesByFrame: ReadonlyMap<
-    number,
-    ReturnType<typeof PreviewBranches.frames.output.parse>['frames'][number]['issues']
-  >,
+  issuesByFrame: ReadonlyMap<number, FrameInspectionIssue[]>,
 ) {
   return {
     frameIndex: sample.frameIndex,
@@ -77,7 +97,7 @@ function resolveTargetPreview(
 
 async function runStoryboardInspection(
   ctx: ToolContext,
-  args: ReturnType<typeof PreviewBranches.storyboard.input.parse>,
+  args: VideoToolInput<'preview_canvas'>,
   signal: AbortSignal,
 ) {
   const { editor, inspector } = ctx;
@@ -104,23 +124,23 @@ async function runStoryboardInspection(
     : undefined;
   const issuesByFrame = new Map(inspected.frames.map((frame) => [frame.frameIndex, frame.issues]));
   const review =
-    args.strategy === 'review'
+    args.strategy !== 'uniform'
       ? analyzeReviewDiagnostics(targetWork, resolved, samples, inspected.frames)
       : undefined;
-  return PreviewBranches.storyboard.output.parse({
+  return {
     mode,
     aspectRatio,
     ...(previewPath ? { previewPath } : {}),
     frames: samples.map((sample) => formatStoryboardFrame(sample, issuesByFrame)),
     ...(!args.saveOnly && sheetImage ? { contactSheet: sheetImage } : {}),
     ...(review ? { review } : {}),
-  });
+  };
 }
 
 /** 在任务队列中生成动态分镜胶片并写入作品预览目录。 */
 export async function inspectStoryboardTool(
   ctx: ToolContext,
-  args: ReturnType<typeof PreviewBranches.storyboard.input.parse>,
+  args: VideoToolInput<'preview_canvas'>,
 ) {
   const job = ctx.queue.enqueue({ kind: 'inspect_frames', title: '抽检动态分镜胶片' }, (signal) =>
     runStoryboardInspection(ctx, args, signal),
@@ -132,7 +152,7 @@ export async function inspectStoryboardTool(
 /** 在任务队列中渲染临时动态预览 MP4。 */
 export async function renderPreviewClipTool(
   ctx: ToolContext,
-  args: ReturnType<typeof PreviewBranches.video.input.parse>,
+  args: VideoToolInput<'preview_canvas'>,
 ) {
   const { editor, queue, services, work } = ctx;
 
@@ -170,8 +190,8 @@ export async function renderPreviewClipTool(
         ...(preview && args.includeAudio && { resolvePreviewAudio: preview.resolvePreviewAudio }),
         ...(preview?.stagedSources ? { stagedSources: preview.stagedSources } : {}),
       });
-      const sizeBytes = Math.max(1, statSync(written).size);
-      return PreviewBranches.video.output.parse({
+      const sizeBytes = statSync(written).size;
+      return {
         previewPath: relativePath,
         mimeType: 'video/mp4',
         aspectRatio: plan.aspectRatio,
@@ -183,7 +203,7 @@ export async function renderPreviewClipTool(
         fps: plan.fps,
         hasAudio: args.includeAudio,
         sizeBytes,
-      });
+      };
     },
   );
   // 断线时撤出排队任务，运行中的任务沿同一个队列取消入口释放资源。

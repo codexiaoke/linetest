@@ -10,7 +10,6 @@ import { expect, onTestFinished, vi } from 'vitest';
 import type { OffscreenControls } from '../../../offscreen/protocol.js';
 import {
   ClipSchema,
-  PreviewBranches,
   SpeechProfileSchema,
   VideoToolSchemas,
   WorkDocumentSchema,
@@ -239,6 +238,16 @@ export async function openWork(
       (typeof VideoToolSchemas)[Name]['output']['parse']
     >;
   }
+  const outline = async () =>
+    VideoToolSchemas.inspect_work.output.shape.outline
+      .unwrap()
+      .parse((await call('inspect_work', {})).outline);
+  const edit = async (input: unknown) =>
+    VideoToolSchemas.edit_timeline.output.options[0].parse(await call('edit_timeline', input));
+  const media = async (input: unknown) =>
+    VideoToolSchemas.inspect_media.output.options[0].parse(await call('inspect_media', input));
+  const search = async (input: unknown) =>
+    VideoToolSchemas.inspect_media.output.options[1].parse(await call('inspect_media', input));
   const manifest = () => readFileSync(join(directory, 'linetest.json'), 'utf8');
   const work = () => WorkDocumentSchema.parse(JSON.parse(manifest()));
   const review = (cardId: string, action: 'accept' | 'preview' | 'reject') =>
@@ -258,6 +267,10 @@ export async function openWork(
     synthesizer,
     ...rasterizer,
     call,
+    outline,
+    edit,
+    media,
+    search,
     review,
     manifest,
     command,
@@ -348,14 +361,14 @@ export async function openAudioPreview() {
   );
   const f = await openWork('approval_required', { exportWork });
   async function preview(cardId: string, includeAudio = true) {
-    const result = PreviewBranches.video.output.parse(
-      await f.call('preview', {
-        mode: 'video',
+    const result = VideoToolSchemas.preview_canvas.output.options[1].parse(
+      await f.call('preview_canvas', {
+        video: true,
         cardId,
         includeAudio,
         fps: 10,
         maxEdge: 320,
-        endSec: 0.5,
+        rangeSec: [0, 0.5],
       }),
     );
     if (includeAudio) {

@@ -8,13 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import {
-  ExportBranches,
-  PreviewBranches,
-  TICKS_PER_SECOND,
-  VideoToolSchemas,
-  type WorkCut,
-} from '@linetest/contracts';
+import { TICKS_PER_SECOND, VideoToolSchemas, type WorkCut } from '@linetest/contracts';
 import { frameToTickRange, tickRangeToFrameBounds } from '@linetest/core';
 import { expect, it } from 'vitest';
 import { sliceAudioInputsForWindow } from '../../domains/export/media-exporter.js';
@@ -40,8 +34,8 @@ const cut: WorkCut = {
 };
 const setCut = { type: 'set_cut', cut };
 const edit = async (host: WorkbenchHostController, command: unknown) =>
-  VideoToolSchemas.propose_timeline_edit.output.parse(
-    await acceptEdit(host, 'propose_timeline_edit', { summary: '剪辑', commands: [command] }),
+  VideoToolSchemas.edit_timeline.output.options[0].parse(
+    await acceptEdit(host, 'edit_timeline', { summary: '剪辑', commands: [command] }),
   );
 const add = { type: 'add_clip', trackId: 'voice', clip: voiceClip('long', '一屏跨越切点', 0) };
 
@@ -49,20 +43,20 @@ it('清单从待审到按卡撤销，保留独立版本，拦截后来改过同�
   await withMediaWork(async (host) => {
     await edit(host, add);
     const before = currentWork(host);
-    const first = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', { summary: '提案', commands: [setCut] }),
+    const first = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', { summary: '提案', commands: [setCut] }),
     ).card;
     expect(first.summary).toBe('新建精华版「回顾」：2 段，共 0:02');
     expect(currentWork(host)).toEqual(before);
     await expect(
-      callDirector(host, 'export', { kind: 'subtitles', cutId: cut.id }),
+      callDirector(host, 'export_work', { kind: 'subtitles', cutId: cut.id }),
     ).rejects.toThrow('找不到精华版');
     await host.dispatch(acceptCardRequest(host, first.cardId));
     expect(currentWork(host)).toEqual({ ...before, cuts: [cut] });
-    const outline = VideoToolSchemas.get_work_outline.output.parse(
-      await callDirector(host, 'get_work_outline', {}),
+    const outline = VideoToolSchemas.inspect_work.output.parse(
+      await callDirector(host, 'inspect_work', {}),
     );
-    expect(outline.cuts).toEqual([
+    expect(outline.outline?.cuts).toEqual([
       {
         id: cut.id,
         title: '回顾',
@@ -92,8 +86,8 @@ it('清单从待审到按卡撤销，保留独立版本，拦截后来改过同�
 it('两张卡并发新建同一版本时，旧卡不能变成未经重新确认的覆盖操作', async () => {
   await withMediaWork(async (host) => {
     await edit(host, add);
-    const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
-      await callDirector(host, 'propose_timeline_edit', { summary: '旧卡', commands: [setCut] }),
+    const { card } = VideoToolSchemas.edit_timeline.output.options[0].parse(
+      await callDirector(host, 'edit_timeline', { summary: '旧卡', commands: [setCut] }),
     );
     const newer = { ...cut, title: '后来的版本' };
     await edit(host, { type: 'set_cut', cut: newer });
@@ -107,16 +101,16 @@ it('待审精华版的局部视频预览和正式导出均传递清单与画幅�
   await withMediaWork(
     async (host, dir) => {
       await edit(host, add);
-      const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
-        await callDirector(host, 'propose_timeline_edit', { summary: '提案', commands: [setCut] }),
+      const { card } = VideoToolSchemas.edit_timeline.output.options[0].parse(
+        await callDirector(host, 'edit_timeline', { summary: '提案', commands: [setCut] }),
       );
-      const preview = PreviewBranches.video.output.parse(
-        await callDirector(host, 'preview', {
-          mode: 'video',
+      const preview = VideoToolSchemas.preview_canvas.output.options[1].parse(
+        await callDirector(host, 'preview_canvas', {
+          video: true,
           cardId: card.cardId,
           cutId: cut.id,
           fps: 20,
-          startSec: 0.5,
+          rangeSec: [0.5, 2.5],
         }),
       );
       expect(preview).toMatchObject({ startSec: 0.5, endSec: 2.5, aspectRatio: '9:16' });
@@ -126,11 +120,11 @@ it('待审精华版的局部视频预览和正式导出均传递清单与画幅�
         clipWindow: { startFrame: 10, endFrame: 50 },
       });
       await host.dispatch(acceptCardRequest(host, card.cardId));
-      await callDirector(host, 'export', { kind: 'video', cutId: cut.id });
+      await callDirector(host, 'export_work', { kind: 'video', cutId: cut.id });
       expect(jobs[1]).toMatchObject({ cutId: 'short', aspectRatio: '9:16' });
       for (const format of ['srt', 'vtt']) {
-        const output = ExportBranches.subtitles.output.parse(
-          await callDirector(host, 'export', { kind: 'subtitles', cutId: cut.id, format }),
+        const output = VideoToolSchemas.export_work.output.options[2].parse(
+          await callDirector(host, 'export_work', { kind: 'subtitles', cutId: cut.id, format }),
         );
         expect(output.cueCount).toBe(2);
         const text = readFileSync(join(dir, output.outputPath), 'utf8').replaceAll(',', '.');
@@ -154,27 +148,27 @@ it('发布文案按精华版映射章节，拒绝首章不为零、片外、被�
     await edit(host, add);
     await edit(host, setCut);
     const publish = (ticks: number[], cutId?: string) =>
-      callDirector(host, 'export', {
+      callDirector(host, 'export_work', {
         kind: 'publish_text',
         title: '一次出片',
         description: '两段简介',
         tags: ['剪辑', '#回顾'],
-        chapters: ticks.map((atTick, i) => ({ atTick, title: '章节' + i })),
+        chapters: ticks.map((atTick, i) => ({ atSec: atTick / 60000, title: '章节' + i })),
         cutId,
       });
-    await expect(publish([])).rejects.toThrow('00:00');
+    await expect(publish([])).rejects.toThrow('chapters');
     await expect(publish([1])).rejects.toThrow('00:00');
     await expect(publish([0, 240000])).rejects.toThrow('作品时长');
     await expect(publish([30000, 90000], cut.id)).rejects.toThrow('不在精华版');
     await expect(publish([30000, 30001], cut.id)).rejects.toThrow('递增');
-    const { outputPath } = ExportBranches.publish_text.output.parse(
+    const { outputPath } = VideoToolSchemas.export_work.output.options[5].parse(
       await publish([30000, 150000], cut.id),
     );
     expect(outputPath).toMatch(/^exports\/[^/]+-发布文案\.txt$/);
     expect(readFileSync(join(dir, outputPath), 'utf8')).toBe(
       '一次出片\n\n两段简介\n\n#剪辑 #回顾\n\n00:00 章节0\n00:01 章节1\n',
     );
-    const all = ExportBranches.publish_text.output.parse(await publish([0, 150000]));
+    const all = VideoToolSchemas.export_work.output.options[5].parse(await publish([0, 150000]));
     expect(all.outputPath).toContain('发布文案-2.txt');
     expect(readFileSync(join(dir, all.outputPath), 'utf8')).toContain('00:02 章节1');
     const dest = join(root, 'outside');
@@ -187,14 +181,14 @@ it('发布文案按精华版映射章节，拒绝首章不为零、片外、被�
 });
 it('封面限字、选帧、画幅和候选模式的输入校验不写文件', async () => {
   await withMediaWork(async (host, dir) => {
-    const cover = (input: object) => callDirector(host, 'export', { kind: 'cover', ...input });
+    const cover = (input: object) => callDirector(host, 'export_work', { kind: 'cover', ...input });
     const files = () => (existsSync(join(dir, 'exports')) ? readdirSync(join(dir, 'exports')) : []);
     expect(await cover({})).toEqual({ candidates: [] });
     for (const bad of [
-      { atTick: 0 },
+      { atSec: 0 },
       { title: '字'.repeat(17) },
       { subtitle: '字'.repeat(25) },
-      { title: '标题', atTick: 1 },
+      { title: '标题', atSec: 1 },
       { aspectRatios: ['9:16', '9:16'] },
       { outputPath: '../a.png' },
     ])
@@ -267,8 +261,8 @@ it('长作品名的精华版与完整版默认字幕文件名不同', async () =
     await edit(host, add);
     await edit(host, setCut);
     const subtitles = async (cutId?: string) =>
-      ExportBranches.subtitles.output.parse(
-        await callDirector(host, 'export', { kind: 'subtitles', format: 'srt', cutId }),
+      VideoToolSchemas.export_work.output.options[2].parse(
+        await callDirector(host, 'export_work', { kind: 'subtitles', format: 'srt', cutId }),
       ).outputPath;
     const full = await subtitles();
     const short = await subtitles(cut.id);
@@ -297,8 +291,8 @@ it('清洗后同名的精华版字幕独占默认文件名，显式文件名仍�
         cut: { ...cut, id, title, segments: cut.segments.slice(id === 'a' ? 0 : 1) },
       });
     const save = async (cutId: string, outputPath?: string) =>
-      ExportBranches.subtitles.output.parse(
-        await callDirector(host, 'export', { kind: 'subtitles', cutId, outputPath }),
+      VideoToolSchemas.export_work.output.options[2].parse(
+        await callDirector(host, 'export_work', { kind: 'subtitles', cutId, outputPath }),
       ).outputPath;
     const first = await save('a');
     const text = readFileSync(join(dir, first), 'utf8');
@@ -327,8 +321,8 @@ it('精华版跨切点的字幕按同一毫秒边界量化，丢弃 15 刻度的
       },
     });
     for (const format of ['srt', 'vtt']) {
-      const out = ExportBranches.subtitles.output.parse(
-        await callDirector(host, 'export', { kind: 'subtitles', cutId: cut.id, format }),
+      const out = VideoToolSchemas.export_work.output.options[2].parse(
+        await callDirector(host, 'export_work', { kind: 'subtitles', cutId: cut.id, format }),
       );
       const text = readFileSync(join(dir, out.outputPath), 'utf8').replaceAll(',', '.');
       expect(text).toBe(
@@ -353,13 +347,13 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
         cut: { id: cut.id, title: cut.title, segments: [{ startTick: 0, endTick: 240000 }] },
       });
       const target = { cutId: cut.id };
-      expect(await callDirector(host, 'preview', { mode: 'video', ...target })).toMatchObject({
+      expect(await callDirector(host, 'preview_canvas', { video: true, ...target })).toMatchObject({
         aspectRatio: '9:16',
       });
-      await callDirector(host, 'export', { kind: 'video', ...target });
+      await callDirector(host, 'export_work', { kind: 'video', ...target });
       expect(jobs[1]).toMatchObject({ aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 });
       const subtitle = { kind: 'subtitles', ...target };
-      expect(await callDirector(host, 'export', subtitle)).toMatchObject({ cueCount: 2 });
+      expect(await callDirector(host, 'export_work', subtitle)).toMatchObject({ cueCount: 2 });
       const preset = {
         aspectRatio: '16:9',
         widthPx: 320,
@@ -367,9 +361,9 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
         format: 'mp4',
         fps: currentWork(host).fps,
       };
-      await callDirector(host, 'export', { kind: 'video', ...target, preset });
+      await callDirector(host, 'export_work', { kind: 'video', ...target, preset });
       expect(jobs[2]).toMatchObject(preset);
-      await callDirector(host, 'export', {
+      await callDirector(host, 'export_work', {
         kind: 'video',
         ...target,
         aspectRatio: '16:9',
@@ -385,7 +379,7 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
         normalizeLoudness: false,
       });
       expect(
-        await callDirector(host, 'export', { ...subtitle, aspectRatio: '16:9' }),
+        await callDirector(host, 'export_work', { ...subtitle, aspectRatio: '16:9' }),
       ).toMatchObject({ cueCount: 1 });
     },
     {

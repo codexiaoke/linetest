@@ -83,21 +83,23 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
         services,
       });
 
-    const skills = await callTool('read_skill', {});
+    const skills = await callTool('inspect_work', { listSkills: true });
     expect(skills).toMatchObject({ markdown: expect.stringContaining('explainer：') });
 
     // 2. 查看资产与配音引擎状态。
-    const assetsRes = (await callTool('get_work_outline', { includeAssets: true })) as {
-      inventory: { assets: unknown[]; speechEngine: { provider: string; configured: boolean } };
+    const assetsRes = (await callTool('inspect_work', { includeAssets: true })) as {
+      outline: {
+        inventory: { assets: unknown[]; speechEngine: { provider: string; configured: boolean } };
+      };
     };
-    expect(assetsRes.inventory.assets).toEqual([]);
-    expect(assetsRes.inventory.speechEngine).toMatchObject({
+    expect(assetsRes.outline.inventory.assets).toEqual([]);
+    expect(assetsRes.outline.inventory.speechEngine).toMatchObject({
       provider: 'mcp_speech',
       configured: true,
     });
 
     // 3. 在提案修改卡中新增人声轨 + 旁白片段（未接受前不改正式作品）。
-    const trackCardRes = (await callTool('propose_timeline_edit', {
+    const trackCardRes = (await callTool('edit_timeline', {
       summary: '新增人声轨并添加开场旁白',
       commands: [
         {
@@ -128,9 +130,9 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
     editor.review(trackCardRes.card.cardId, 'accept');
     expect(repo.work.tracks.some((t) => t.id === 'voice-1')).toBe(true);
 
-    // 4. propose_custom_scene 拒绝非法非确定性代码且不落盘垃圾文件。
+    // 4. write_scene 拒绝非法非确定性代码且不落盘垃圾文件。
     await expect(
-      callTool('propose_custom_scene', {
+      callTool('write_scene', {
         summary: '非法随机画面',
         takeId: 'bad-take',
         label: '非法',
@@ -141,8 +143,8 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
     ).rejects.toThrow(/Math\.random/);
     expect(existsSync(join(dir, 'scenes/.staging/bad-scene.ts'))).toBe(false);
 
-    // 5. propose_custom_scene 编译校验确定性代码，生成待审卡并在接受后转正到 scenes/。
-    const customRes = (await callTool('propose_custom_scene', {
+    // 5. write_scene 编译校验确定性代码，生成待审卡并在接受后转正到 scenes/。
+    const customRes = (await callTool('write_scene', {
       summary: '添加片头动态流程画面',
       clipTitle: '片头动画',
       durationTicks: 180_000,
@@ -162,21 +164,17 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
     expect(existsSync(join(dir, customRes.stagingPath))).toBe(true);
     editor.review(customRes.card.cardId, 'accept');
 
-    // 6. propose_narration(synthesize) 合成真实 WAV 并产出可试听修改卡，接受后更新旁白与时长。
-    const ttsRes = (await callTool('propose_narration', {
-      mode: 'synthesize',
+    // 6. speak_narration(synthesize) 合成真实 WAV 并产出可试听修改卡，接受后更新旁白与时长。
+    const ttsRes = (await callTool('speak_narration', {
+      synthesize: true,
       clipIds: ['nar-1'],
       summary: '为开场旁白合成克隆音色',
     })) as {
       card: { cardId: string; status: string };
-      durationTicks: number;
-      wordCount: number;
-      audioAssetId?: string;
+      durationSecByClip: Record<string, number>;
     };
     expect(ttsRes.card.status).toBe('pending');
-    expect(ttsRes.durationTicks).toBe(120_000);
-    expect(ttsRes.wordCount).toBeGreaterThan(0);
-    expect(ttsRes.audioAssetId).toBeTruthy();
+    expect(ttsRes.durationSecByClip['nar-1']).toBe(2);
     expect(synthCalls).toHaveLength(1);
     // 未接受修改卡前，旁白仍保持原初稿候选；试看投影可正常计算。
     editor.review(ttsRes.card.cardId, 'preview');
@@ -185,21 +183,20 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
     const updatedNar = repo.work.tracks.flatMap((t) => t.clips).find((c) => c.id === 'nar-1');
     expect(updatedNar?.range.endTick).toBe(120_000);
 
-    // 7. 锁定旁白片段后，propose_narration(synthesize) 不触发 TTS 并返回 blocked_by_lock 修改卡。
+    // 7. 锁定旁白片段后，speak_narration(synthesize) 不触发 TTS 并返回 blocked_by_lock 修改卡。
     editor.command({ type: 'lock_clip', clipId: 'nar-1' });
-    const blockedTts = (await callTool('propose_narration', {
-      mode: 'synthesize',
-      clipIds: ['nar-1'],
-      text: '尝试改写已锁旁白',
+    const blockedTts = (await callTool('speak_narration', {
+      synthesize: true,
+      items: [{ clipId: 'nar-1', text: '尝试改写已锁旁白' }],
     })) as { card: { status: string } };
     expect(blockedTts.card.status).toBe('blocked_by_lock');
     expect(synthCalls).toHaveLength(1);
 
     // 8. 导出预检 + 字幕导出（路径严格限定在 exports/，忽略穿越前缀）+ 视频导出。
-    const preflight = (await callTool('export', { kind: 'preflight' })) as { ok: boolean };
+    const preflight = (await callTool('export_work', { kind: 'preflight' })) as { ok: boolean };
     expect(preflight.ok).toBe(true);
 
-    const srtRes = (await callTool('export', {
+    const srtRes = (await callTool('export_work', {
       kind: 'subtitles',
       format: 'srt',
       outputPath: '../../escape.srt',
@@ -210,7 +207,7 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       '欢迎来到全流程自动化演示。',
     );
 
-    const videoRes = (await callTool('export', {
+    const videoRes = (await callTool('export_work', {
       kind: 'video',
       outputPath: '../demo-final.mp4',
     })) as { outputPath: string; preflight: { ok: boolean } };

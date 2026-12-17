@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import {
   EditProposalSchema,
+  type TemplateToolSchemas,
   type AssetRecord,
   type ClipPayload,
   type ComponentTemplateMeta,
@@ -51,10 +52,12 @@ export type DirectorFrameInspector = FrameInspectorPort & {
 /** 导演只依赖目录契约，来源路径和源码读取权限留在宿主。 */
 export interface DirectorTemplateServices {
   /** 目录在截断前完成过滤、个人模板优先排序，并返回匹配总数。 */
-  search: (input: VideoToolInput<'search_templates'>) => VideoToolOutput<'search_templates'>;
+  search: (
+    input: ReturnType<typeof TemplateToolSchemas.search_templates.input.parse>,
+  ) => ReturnType<typeof TemplateToolSchemas.search_templates.output.parse>;
   inspect: (
-    input: VideoToolInput<'inspect_template'>,
-  ) => VideoToolOutput<'inspect_template'> | undefined;
+    input: ReturnType<typeof TemplateToolSchemas.inspect_template.input.parse>,
+  ) => ReturnType<typeof TemplateToolSchemas.inspect_template.output.parse> | undefined;
   resolveComponent?: (id: TemplateId) => ComponentTemplateMeta | undefined;
   resolveStyleKit: (id: TemplateId) => StyleKit | undefined;
   resolveBlueprint?: (id: TemplateId) => DirectorBlueprint | undefined;
@@ -78,9 +81,7 @@ export interface DirectorTemplateServices {
 export interface VideoToolServices {
   templates?: DirectorTemplateServices;
   /** 导演只能提交请求，具体动作由创作者经工作台确认。 */
-  requestFromUser?: (
-    input: VideoToolInput<'request_from_user'>,
-  ) => VideoToolOutput<'request_from_user'>;
+  requestFromUser?: (input: VideoToolInput<'ask_user'>) => VideoToolOutput<'ask_user'>;
   analysis?: AssetAnalysisService;
   /** 导演没有逐素材云端发送权限，音频只交给已配置的本地识别服务。 */
   alignLocalVoice?: SpeechPlugin['align'];
@@ -156,17 +157,6 @@ export interface ToolContext {
     commands: unknown[],
     stagingScenePaths?: string[],
     supersedesCardId?: string,
-  ): ReturnType<typeof proposeCard>;
-  /** 挂载新候选并切换为采用态，旧候选保留在片段中供对比回退。 */
-  take(
-    p: {
-      summary: string;
-      clipId: string;
-      takeId: string;
-      label: string;
-      supersedesCardId?: string | undefined;
-    },
-    payload: ClipPayload,
   ): ReturnType<typeof proposeCard>;
 }
 
@@ -250,13 +240,6 @@ export function createToolContext(input: CreateToolContextInput): ToolContext {
     work: base.work,
     proposeEdit,
     propose,
-    take: (p, payload) =>
-      propose(
-        p.summary,
-        takeCommands(p.clipId, p.takeId, p.label, payload),
-        [],
-        p.supersedesCardId,
-      ),
   };
 }
 

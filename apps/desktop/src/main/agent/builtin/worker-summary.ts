@@ -4,7 +4,7 @@ import {
   SUMMARY_OPEN_TAG,
   applyCompactionPlan,
   estimateTextTokens,
-  plainMessageText,
+  summaryMessageText,
   planCompaction,
   type CompactionPlan,
 } from './worker-context.js';
@@ -52,13 +52,7 @@ function serializeDiscarded(messages: readonly Message[], maxInputTokens: number
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (!message) continue;
-    if (message.role === 'toolResult' && message.toolName === 'read_skill') {
-      const note = '[工具回执] 已读取制作规范手册（略）';
-      chunks.push(note);
-      usedTokens += estimateTextTokens(note);
-      continue;
-    }
-    const raw = plainMessageText(message).trim();
+    const raw = summaryMessageText(message).trim();
     if (!raw) continue;
     const body =
       raw.length > MAX_MESSAGE_SNIPPET_CHARS

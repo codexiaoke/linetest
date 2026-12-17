@@ -1,8 +1,8 @@
-import { BUILTIN_STYLE_KITS, type VideoToolInput, type VideoToolOutput } from '@linetest/contracts';
+import { BUILTIN_STYLE_KITS, type TemplateToolSchemas } from '@linetest/contracts';
 import type { ToolContext } from '../tool-context.js';
 
-type SearchInput = VideoToolInput<'search_templates'>;
-type SearchResult = VideoToolOutput<'search_templates'>;
+type SearchInput = ReturnType<typeof TemplateToolSchemas.search_templates.input.parse>;
+type SearchResult = ReturnType<typeof TemplateToolSchemas.search_templates.output.parse>;
 
 /** 风格包不限制画幅。未装配目录时只列可直接应用的内置风格，不暴露仅有元数据的画件。 */
 function searchBuiltinStyles({ kind, source, genre, query }: SearchInput): SearchResult {

@@ -44,7 +44,7 @@ export class ContextManager {
           info.label +
           '\n' +
           body.slice(0, 24_000) +
-          (body.length > 24_000 ? '\n请调用 read_skill 读取完整细则。' : ''),
+          (body.length > 24_000 ? '\n请用 inspect_work 的 skill 参数读取完整细则。' : ''),
       );
     }
     return tags;

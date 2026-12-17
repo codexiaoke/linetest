@@ -1,5 +1,7 @@
-import { ExportBranches, type AspectRatio, type WorkDocument } from '@linetest/contracts';
+import { type VideoToolInput, type AspectRatio, type WorkDocument } from '@linetest/contracts';
 import {
+  secToTicks,
+  ticksToSec,
   chooseOverlayPlacement,
   planPortraitReflow,
   tickToFrameFloor,
@@ -40,16 +42,18 @@ function coverWork(work: WorkDocument, ratio: AspectRatio) {
 }
 
 /** 省略时刻只查候选。出图与成片共用素材校验、离屏渲染及取消机制，全部画幅完成后再发布。 */
-export async function exportCoverTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof ExportBranches.cover.input.parse>,
-) {
+export async function exportCoverTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
   const { work, editor, services } = ctx;
-  const { atTick, title, subtitle, aspectRatios } = input;
+  const { atSec, title, subtitle, aspectRatios = [work.aspectRatio] } = input;
+  if (input.outputPath) throw new Error('封面自动保存到作品 exports 目录，不支持指定输出路径');
+  const atTick = atSec === undefined ? undefined : secToTicks(atSec);
   if (atTick === undefined)
-    return ExportBranches.cover.output.parse({
-      candidates: coverCandidates(work, services.analysis),
-    });
+    return {
+      candidates: coverCandidates(work, services.analysis).map(({ atTick, reason }) => ({
+        atSec: ticksToSec(atTick),
+        reason,
+      })),
+    };
   if (!title) throw new Error('出图时请填写封面标题');
   if (atTick >= timelineDuration(editor.domain.resolve(work)))
     throw new Error('封面时刻超出作品时长');
@@ -100,7 +104,7 @@ export async function exportCoverTool(
         content: png,
       }),
     );
-    return ExportBranches.cover.output.parse({ outputPaths });
+    return { outputPaths };
   });
   return awaitToolJob(ctx, job);
 }

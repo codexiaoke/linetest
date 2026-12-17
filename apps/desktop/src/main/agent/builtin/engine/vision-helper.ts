@@ -50,8 +50,8 @@ export class VisionHelper {
     const images = content.filter((block) => block.type === 'image');
     if (!images.length) return content;
     const text =
-      name === 'preview' || name === 'inspect_asset'
-        ? await this.observe(images, name === 'preview' ? '成片抽帧或故事板' : '素材截图')
+      name === 'preview_canvas' || name === 'inspect_media'
+        ? await this.observe(images, name === 'preview_canvas' ? '成片抽帧或故事板' : '素材截图')
         : IMAGE_INPUT_NOTICE;
     return [...content.filter((block) => block.type === 'text'), { type: 'text', text }];
   }

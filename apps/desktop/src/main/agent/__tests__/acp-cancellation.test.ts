@@ -98,8 +98,8 @@ it('断开工具桥同时取消运行中及排队的抽帧请求，原会话凭�
       active.write(
         JSON.stringify({
           id,
-          name: 'preview',
-          input: { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' },
+          name: 'preview_canvas',
+          input: { atSec: [0 / 30], aspectRatio: '16:9' },
         }) + '\n',
       );
     }
@@ -114,9 +114,12 @@ it('断开工具桥同时取消运行中及排队的抽帧请求，原会话凭�
     await once(denied, 'close');
     const next = await connect(bridge.token);
     await once(next, 'data');
-    next.write(JSON.stringify({ id: 'retry', name: 'inspect_clip', input: {} }) + '\n');
+    next.write(JSON.stringify({ id: 'retry', name: 'inspect_work', input: {} }) + '\n');
     const [response] = await once(next, 'data');
-    expect(JSON.parse(String(response))).toEqual({ id: 'retry', output: { matches: [] } });
+    expect(JSON.parse(String(response))).toMatchObject({
+      id: 'retry',
+      output: { outline: expect.any(Object) },
+    });
   } finally {
     for (const socket of sockets) socket.destroy();
     await bridge.close();
@@ -161,11 +164,11 @@ it('长连接单独取消导出保留并行抽帧，停止回合再取消抽帧'
     await once(socket, 'connect');
     send({ token: bridge.token });
     await once(socket, 'data');
-    send({ id: 'a', name: 'export', input: { kind: 'video' } });
+    send({ id: 'a', name: 'export_work', input: { kind: 'video' } });
     send({
       id: 'b',
-      name: 'preview',
-      input: { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' },
+      name: 'preview_canvas',
+      input: { atSec: [0 / 30], aspectRatio: '16:9' },
     });
     await vi.waitFor(() => expect(running.size).toBe(2));
     send({ cancel: 'a' });

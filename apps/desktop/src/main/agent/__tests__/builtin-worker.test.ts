@@ -247,7 +247,7 @@ it('回合、工具和流事件按方向解码，不能把主动事件当成 RPC
     expect(WorkerReplySchema.safeParse(message).success).toBe(false);
   }
   for (const event of [
-    { type: 'tool_call', turnId: 'turn', callId: 'call', name: 'preview', args: {} },
+    { type: 'tool_call', turnId: 'turn', callId: 'call', name: 'preview_canvas', args: {} },
     { type: 'stream_event', turnId: 'turn', event: 'text', delta: '完成' },
   ]) {
     expect(WorkerReplySchema.parse(event)).toEqual(event);

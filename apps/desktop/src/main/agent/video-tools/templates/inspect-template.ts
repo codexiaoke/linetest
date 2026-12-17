@@ -1,14 +1,13 @@
 import {
   DirectorPackIdSchema,
   findBuiltinStyleKit,
-  type VideoToolInput,
-  type VideoToolOutput,
+  type TemplateToolSchemas,
 } from '@linetest/contracts';
 import type { ToolContext } from '../tool-context.js';
 
 function stripThumbnail(
-  template: VideoToolOutput<'inspect_template'>,
-): VideoToolOutput<'inspect_template'> {
+  template: ReturnType<typeof TemplateToolSchemas.inspect_template.output.parse>,
+): ReturnType<typeof TemplateToolSchemas.inspect_template.output.parse> {
   if (!('thumbnailDataUrl' in template) || template.thumbnailDataUrl === undefined) return template;
   const copy = { ...template };
   delete copy.thumbnailDataUrl;
@@ -16,7 +15,10 @@ function stripThumbnail(
 }
 
 /** 已装配目录时以其层级和来源为准，避免同名模板被内置项替换；对外输出剥离 Base64 缩略图。 */
-export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'inspect_template'>) {
+export function inspectTemplateTool(
+  ctx: ToolContext,
+  input: ReturnType<typeof TemplateToolSchemas.inspect_template.input.parse>,
+) {
   const { templates } = ctx.services;
   const template = templates
     ? templates.inspect(input)
@@ -28,7 +30,7 @@ export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'ins
   if (DirectorPackIdSchema.safeParse(input.id).success)
     throw new Error(
       message +
-        '。旧版粗剪 packId 已并入统一风格包，请用 search_templates(kind="style_kit") 检索，并传 styleKitId 给 apply_style_kit 或 storyboard_draft。',
+        '。旧版粗剪 packId 已并入统一风格包，请用 inspect_work(templateKind="style_kit") 检索，并在 edit_timeline 的 set_style 中传入 styleKitId。',
     );
   if (
     input.kind &&
@@ -37,7 +39,7 @@ export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'ins
   )
     throw new Error(
       message +
-        '。请用 kind=style_kit（或省略 kind）查看风格包，整片换肤用 apply_style_kit 的 styleKitId。',
+        '。请用 kind=style_kit（或省略 kind）查看风格包，整片换肤用 set_style 的 styleKitId。',
     );
   if (input.kind && templates) {
     const actual = templates.inspect({ id: input.id });
@@ -49,5 +51,5 @@ export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'ins
       );
     }
   }
-  throw new Error(message + '。请从 search_templates 取有效 id。');
+  throw new Error(message + '。请从 inspect_work 的 templates 取有效 id。');
 }

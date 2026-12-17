@@ -49,7 +49,10 @@ const extracting = new WeakMap<
   }
 >();
 
-async function prepareVoice(ctx: ToolContext, video: AssetRecord) {
+async function prepareVoice(
+  ctx: ToolContext,
+  video: AssetRecord,
+): Promise<ReturnType<typeof prepareVoiceExtract>> {
   const { editor, services, work, queue, request } = ctx;
   const known = editor.reusableVideoVoice(video);
   if (known) return known;
@@ -136,7 +139,19 @@ async function bindVideoOriginalAudio(
 ) {
   ctx.base.assertCanGenerate();
   const analysis = ctx.services.analysis?.understanding(video.id);
-  const audible = payloads.filter((p) => p.sourceAudio?.mode !== 'off');
+  const requested = payloads.filter((p) => p.sourceAudio?.mode !== 'off');
+  const audible = requested.filter(
+    (p) =>
+      !p.playback ||
+      (p.playback.mode === 'play' &&
+        p.playback.speed === 1 &&
+        !p.playback.reverse &&
+        !p.playback.loop),
+  );
+  if (requested.length !== audible.length) {
+    state.warnings.push({ assetId: video.id, message: '变速、倒放、循环或定格片段不播放原声' });
+    if (!audible.length) return;
+  }
   try {
     if (analysis?.sha256 === video.sha256 && !analysis.audio.hasAudio) {
       throw new VideoWithoutAudioError();
@@ -162,7 +177,7 @@ async function bindVideoOriginalAudio(
   }
 }
 
-/** 只处理普通放置入口，不接管精剪、录屏或蒙太奇的声音。作品已按原片指纹去重，
+/** 高层排片与底层提案共用原声绑定。作品已按原片指纹去重，
  * 同张卡每个视频最多抽一次，音轨内容相同的不同视频再按 WAV 指纹共用一份暂存。 */
 export async function proposeMediaEdit(
   ctx: ToolContext,

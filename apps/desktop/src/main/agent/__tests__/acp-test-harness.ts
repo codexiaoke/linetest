@@ -118,9 +118,9 @@ const app = agent()
     const old = await request('tools/call', { name: 'inspect_frames', arguments: {} }).catch(String);
     if (!String(old).includes('未知工具')) throw Error('旧工具名未返回未知工具');
     const invalid = await request('tools/call', {
-      name: 'inspect_clip', arguments: { clipId: 'a', path: 'scenes/b.ts' },
+      name: 'inspect_work', arguments: { clipIds: [] },
     });
-    if (!invalid.isError || !JSON.stringify(invalid.content).includes('单独传 path'))
+    if (!invalid.isError || !JSON.stringify(invalid.content).includes('clipIds'))
       throw Error('缺少中文参数纠错');
     if (list.tools.some((t) => !t.description)) throw Error('缺少视频工具说明');
     if (list.tools.some((t) => t.outputSchema !== undefined))
@@ -191,7 +191,7 @@ const app = agent()
     }
     if (text === '纯文本抽帧') {
       const result = await request('tools/call', {
-        name:'preview', arguments:{mode:'frames',frameIndices:[0],aspectRatio:'16:9'}
+        name:'preview_canvas', arguments:{atSec:[0],aspectRatio:'16:9'}
       });
       for (const blocks of [params.prompt, result.content]) {
         if (blocks.some(b => b.type === 'image') || !blocks.some(b => b.text.includes('设置 → AI 导演') && b.text.includes('用文字描述界面')))
@@ -201,23 +201,23 @@ const app = agent()
       return {stopReason:'end_turn'};
     }
     if (text === '读取私有会话作品') {
-      const outline = await request('tools/call', { name: 'get_work_outline', arguments: {} });
-      if (JSON.parse(outline.content[0].text).title !== '合成工程') throw Error('未连接到当前作品');
+      const outline = await request('tools/call', { name: 'inspect_work', arguments: {} });
+      if (JSON.parse(outline.content[0].text).outline.title !== '合成工程') throw Error('未连接到当前作品');
       return { stopReason: 'end_turn' };
     }
     if (text === '取消单次抽帧' || text === '停止抽帧回合') {
       const task = request('tools/call', {
-        name: 'preview', arguments: { mode: 'frames', frameIndices: [1], aspectRatio: '16:9' },
+        name:'preview_canvas', arguments: {  atSec:[1/30], aspectRatio: '16:9' },
       });
       const requestId = count;
       if (text === '取消单次抽帧') {
         // 同一连接后发的查询返回时，前一请求已分派给抽帧器。
-        await request('tools/call', { name: 'get_work_outline', arguments: {} });
+        await request('tools/call', { name: 'inspect_work', arguments: {} });
         bridge.stdin.write(JSON.stringify({
           jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId },
         }) + '\n');
-        const next = await request('tools/call', { name: 'get_work_outline', arguments: {} });
-        if (!next.structuredContent.title) throw Error('取消导致长连接不可用');
+        const next = await request('tools/call', { name: 'inspect_work', arguments: {} });
+        if (!next.structuredContent.outline.title) throw Error('取消导致长连接不可用');
         void task.catch(() => {});
       } else {
         await task;
@@ -230,34 +230,25 @@ const app = agent()
         if (result.isError) throw Error(name + ' ' + JSON.stringify(result.content));
         return result;
       }
-      const outline = (await call('get_work_outline', {})).structuredContent;
+      const outline = (await call('inspect_work', {})).structuredContent.outline;
       const clipId = outline.tracks.find((t) => t.kind === 'main').clips[0].id;
-      const clip = (await call('inspect_clip', { clipId })).structuredContent.clip;
+      const clip = (await call('inspect_work', { clipId })).structuredContent.clips[0].clip;
       if (!clip.locks.locked) throw Error('片段定稿状态不一致');
-      const provenance = (await call('inspect_clip', { clipId, includeProvenance: true })).structuredContent;
-      if (provenance.provenance.length) throw Error('意外的出处记录');
-      const frames = await call('preview', { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' });
+      const provenance = (await call('inspect_work', { clipId, includeProvenance: true })).structuredContent;
+      if (provenance.clips[0].provenance.length) throw Error('意外的出处记录');
+      const frames = await call('preview_canvas', {  atSec:[0/30], aspectRatio: '16:9' });
       if (
         frames.content[0]?.type !== 'image' ||
         JSON.stringify(JSON.parse(frames.content.find((b) => b.type === 'text').text)) !==
-          JSON.stringify({frames: [{frameIndex: 0, issues: []}]}) ||
+          JSON.stringify({mode:'frames',frames: [{frameIndex: 0,timeSec:0, issues: []}]}) ||
         frames.structuredContent.frames[0].frameIndex !== 0 ||
         'image' in frames.structuredContent.frames[0]
       )
         throw Error('抽帧响应无效');
-      const take = { clipId, takeId: 'new', label: '备选' };
-      const proposals = [
+const proposals=[
+ ['edit_timeline',{ops:[{op:'update_clip',clipId,atSec:1}]}],
         [
-          'propose_scene',
-          {
-            kind: 'primitive',
-            ...take,
-            summary: '原语',
-            scene: { kind: 'primitive_scene', objects: [], actions: [] },
-          },
-        ],
-        [
-          'propose_timeline_edit',
+          'edit_timeline',
           {
             summary: '音量',
             commands: [{
@@ -272,10 +263,7 @@ const app = agent()
             }],
           },
         ],
-        [
-          'propose_narration',
-          { mode: 'text', ...take, summary: '旁白', narration: { kind: 'narration', text: '测试', words: [] } },
-        ],
+['edit_timeline',{ops:[{op:'remove_clip',clipId}]}],
       ];
       for (const [name, args] of proposals) {
         const result = await call(name, args);
@@ -306,7 +294,7 @@ const app = agent()
     await update('agent_message_chunk', '正在');
     await update('agent_message_chunk', '提案');
     const result = await request('tools/call', {
-      name: 'propose_timeline_edit',
+      name: 'edit_timeline',
       arguments: {
         summary: '改竖屏',
         commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
@@ -465,12 +453,12 @@ export function modeFixture(id = 'codex', script = 'agent.mjs', ...flags: string
   return { start, create, calls, key, config, store, agent };
 }
 
-export const outlineInput = { server: 'linetest', tool: 'get_work_outline', arguments: {} };
+export const outlineInput = { server: 'linetest', tool: 'inspect_work', arguments: {} };
 
 export const outlineCall = {
   sessionUpdate: 'tool_call',
   toolCallId: 'exec-outline',
-  title: 'linetest: get_work_outline',
+  title: 'linetest: inspect_work',
   kind: 'execute',
   rawInput: outlineInput,
 } as const;

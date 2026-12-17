@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  PreviewBranches,
-  ClipDetails,
+  VideoToolSchemas,
   ClipSchema,
   TICKS_PER_SECOND,
   type VideoToolOutput,
@@ -127,19 +126,23 @@ afterEach(() => {
 });
 
 describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
-  it('get_work_outline 附带轻摘要，inspect_clip 默认省去历史版本与逐词数组', async () => {
+  it('inspect_work 附带轻摘要，inspect_work 默认省去历史版本与逐词数组', async () => {
     const { editor, queue } = createTestWork();
     const inspector: FrameInspectorPort = { inspect: vi.fn() };
     const signal = new AbortController().signal;
 
-    const outline = (await videoTool({
-      editor,
-      queue,
-      frames: inspector,
-      name: 'get_work_outline',
-      input: {},
-      request: signal,
-    })) as VideoToolOutput<'get_work_outline'>;
+    const outline = VideoToolSchemas.inspect_work.output.shape.outline.unwrap().parse(
+      VideoToolSchemas.inspect_work.output.parse(
+        await videoTool({
+          editor,
+          queue,
+          frames: inspector,
+          name: 'inspect_work',
+          input: {},
+          request: signal,
+        }),
+      ).outline,
+    );
     const mainClips = outline.tracks.find((t) => t.kind === 'main')?.clips ?? [];
     expect(mainClips[0]).toMatchObject({
       id: 'scene-1',
@@ -155,51 +158,67 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       preview: '模型吐字慢，芯片却在等数据。',
     });
 
-    const compactMain = (await videoTool({
-      editor,
-      queue,
-      frames: inspector,
-      name: 'inspect_clip',
-      input: { clipId: 'scene-1' },
-      request: signal,
-    })) as ReturnType<typeof ClipDetails.output.parse>;
+    const compactMain = VideoToolSchemas.inspect_work.output.shape.clips.unwrap().element.parse(
+      VideoToolSchemas.inspect_work.output.parse(
+        await videoTool({
+          editor,
+          queue,
+          frames: inspector,
+          name: 'inspect_work',
+          input: { clipId: 'scene-1' },
+          request: signal,
+        }),
+      ).clips?.[0],
+    );
     expect(compactMain.clip.takes).toHaveLength(1);
     expect(compactMain.clip.takes[0]?.id).toBe('t-v2');
     expect(compactMain.otherTakes).toEqual([
       { id: 't-v1', label: '初稿', kind: 'primitive_scene' },
     ]);
 
-    const fullMain = (await videoTool({
-      editor,
-      queue,
-      frames: inspector,
-      name: 'inspect_clip',
-      input: { clipId: 'scene-1', includeAllTakes: true },
-      request: signal,
-    })) as ReturnType<typeof ClipDetails.output.parse>;
+    const fullMain = VideoToolSchemas.inspect_work.output.shape.clips.unwrap().element.parse(
+      VideoToolSchemas.inspect_work.output.parse(
+        await videoTool({
+          editor,
+          queue,
+          frames: inspector,
+          name: 'inspect_work',
+          input: { clipId: 'scene-1', includeAllTakes: true },
+          request: signal,
+        }),
+      ).clips?.[0],
+    );
     expect(fullMain.clip.takes).toHaveLength(2);
     expect(fullMain.otherTakes).toBeUndefined();
 
-    const compactVoice = (await videoTool({
-      editor,
-      queue,
-      frames: inspector,
-      name: 'inspect_clip',
-      input: { clipId: 'voice-1' },
-      request: signal,
-    })) as ReturnType<typeof ClipDetails.output.parse>;
+    const compactVoice = VideoToolSchemas.inspect_work.output.shape.clips.unwrap().element.parse(
+      VideoToolSchemas.inspect_work.output.parse(
+        await videoTool({
+          editor,
+          queue,
+          frames: inspector,
+          name: 'inspect_work',
+          input: { clipId: 'voice-1' },
+          request: signal,
+        }),
+      ).clips?.[0],
+    );
     expect(compactVoice.wordCount).toBe(3);
     const vPayload = compactVoice.clip.takes[0]?.payload;
     expect(vPayload?.kind === 'narration' ? vPayload.words : undefined).toEqual([]);
 
-    const fullVoice = (await videoTool({
-      editor,
-      queue,
-      frames: inspector,
-      name: 'inspect_clip',
-      input: { clipId: 'voice-1', includeWords: true },
-      request: signal,
-    })) as ReturnType<typeof ClipDetails.output.parse>;
+    const fullVoice = VideoToolSchemas.inspect_work.output.shape.clips.unwrap().element.parse(
+      VideoToolSchemas.inspect_work.output.parse(
+        await videoTool({
+          editor,
+          queue,
+          frames: inspector,
+          name: 'inspect_work',
+          input: { clipId: 'voice-1', includeWords: true },
+          request: signal,
+        }),
+      ).clips?.[0],
+    );
     const vFullPayload = fullVoice.clip.takes[0]?.payload;
     expect(vFullPayload?.kind === 'narration' ? vFullPayload.words.length : 0).toBe(3);
 
@@ -207,16 +226,16 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       editor,
       queue,
       frames: inspector,
-      name: 'inspect_clip',
+      name: 'inspect_work',
       input: { clipIds: ['scene-1', 'voice-1'], includeWords: true },
       request: signal,
-    })) as { clips: Array<ReturnType<typeof ClipDetails.output.parse>> };
+    })) as { clips: Array<NonNullable<VideoToolOutput<'inspect_work'>['clips']>[number]> };
     expect(batched.clips.map((item) => item.clip.id)).toEqual(['scene-1', 'voice-1']);
     const batchedVoice = batched.clips[1]?.clip.takes[0]?.payload;
     expect(batchedVoice?.kind === 'narration' ? batchedVoice.words.length : 0).toBe(3);
   });
 
-  it('preview(storyboard) 支持全片、单片段与时间段动态采样，落盘到只读沙箱目录并支持 saveOnly 与 LRU 清理', async () => {
+  it('preview_canvas 分镜 支持全片、单片段与时间段动态采样，落盘到只读沙箱目录并支持 saveOnly 与 LRU 清理', async () => {
     const { dir, editor, queue } = createTestWork();
     const inspectMock = vi.fn<FrameInspectorPort['inspect']>(async (_work, input) => ({
       frames: input.frameIndices.map((frameIndex) => ({ frameIndex, issues: [] })),
@@ -229,12 +248,13 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       editor,
       queue,
       frames: { inspect: inspectMock },
-      name: 'preview',
-      input: { mode: 'storyboard', sampleCount: 4 },
+      name: 'preview_canvas',
+      input: {},
       request: signal,
-    })) as ReturnType<typeof PreviewBranches.storyboard.output.parse>;
+    })) as ReturnType<(typeof VideoToolSchemas.preview_canvas.output.options)[0]['parse']>;
     expect(board.mode).toBe('storyboard');
-    expect(board.frames.length).toBe(4);
+    expect(board.frames).toHaveLength(9);
+    expect(board.review).toBeDefined();
     expect(board.contactSheet?.mimeType).toBe('image/jpeg');
     expect(board.previewPath?.startsWith(`${AGENT_PREVIEW_DIR}/`)).toBe(true);
     const fullPreviewPath = join(dir, board.previewPath ?? '');
@@ -250,10 +270,10 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       editor,
       queue,
       frames: { inspect: inspectMock },
-      name: 'preview',
-      input: { mode: 'storyboard', clipId: 'scene-2', sampleCount: 6, saveOnly: true },
+      name: 'preview_canvas',
+      input: { clipId: 'scene-2', sampleCount: 6, saveOnly: true },
       request: signal,
-    })) as ReturnType<typeof PreviewBranches.storyboard.output.parse>;
+    })) as ReturnType<(typeof VideoToolSchemas.preview_canvas.output.options)[0]['parse']>;
     expect(clipMotion.mode).toBe('clip');
     expect(clipMotion.frames.length).toBe(6);
     expect(clipMotion.frames.every((f) => f.clipId === 'scene-2')).toBe(true);
@@ -265,10 +285,10 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       editor,
       queue,
       frames: { inspect: inspectMock },
-      name: 'preview',
-      input: { mode: 'storyboard', startSec: 1, endSec: 4, sampleCount: 5 },
+      name: 'preview_canvas',
+      input: { rangeSec: [1, 4], sampleCount: 5 },
       request: signal,
-    })) as ReturnType<typeof PreviewBranches.storyboard.output.parse>;
+    })) as ReturnType<(typeof VideoToolSchemas.preview_canvas.output.options)[0]['parse']>;
     expect(rangeMotion.mode).toBe('range');
     expect(rangeMotion.frames[0]?.timeSec).toBe(1);
     expect(rangeMotion.frames.at(-1)?.timeSec).toBeLessThanOrEqual(4);
@@ -284,7 +304,7 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
     expect(kept.length).toBeLessThanOrEqual(MAX_AGENT_PREVIEW_FILES);
   });
 
-  it('preview(video) 快速输出局部轻量 MP4 至 .linetest/agent-preview/ 并裁剪混音区间', async () => {
+  it('preview_canvas 视频 快速输出局部轻量 MP4 至 .linetest/agent-preview/ 并裁剪混音区间', async () => {
     const { dir, editor, queue } = createTestWork();
     const signal = new AbortController().signal;
     const exportWork = vi.fn<NonNullable<VideoToolServices['exportWork']>>(
@@ -301,11 +321,11 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       editor,
       queue,
       frames: { inspect: vi.fn() },
-      name: 'preview',
-      input: { mode: 'video', clipId: 'scene-2', maxEdge: 641, fps: 15, includeAudio: true },
+      name: 'preview_canvas',
+      input: { video: true, clipId: 'scene-2', maxEdge: 641, fps: 15, includeAudio: true },
       request: signal,
       services: { exportWork },
-    })) as ReturnType<typeof PreviewBranches.video.output.parse>;
+    })) as ReturnType<(typeof VideoToolSchemas.preview_canvas.output.options)[1]['parse']>;
 
     expect(out.previewPath.startsWith(`${AGENT_PREVIEW_DIR}/`)).toBe(true);
     expect(out.previewPath.endsWith('.mp4')).toBe(true);

@@ -76,17 +76,14 @@ function collectScenes(
 ) {
   const ids = new Set<string>();
   if (card.status === 'blocked_by_lock') return [];
-  const scene = name === 'propose_scene' || name === 'propose_custom_scene';
+  const scene = name === 'write_scene';
   for (const command of records(card.commands)) {
     const clip = record(command.clip);
     const id = clip.id ?? command.clipId;
     if (typeof id !== 'string') continue;
     const takes = [...records(clip.takes), record(command.take)];
     // 自定义画面可能同卡创建点击音效，不能把音效片段计为新的画面版本。
-    if (
-      name === 'propose_custom_scene' &&
-      !takes.some((t) => record(t.payload).kind === 'custom_scene')
-    )
+    if (name === 'write_scene' && !takes.some((t) => record(t.payload).kind === 'custom_scene'))
       continue;
     if (
       scene ||
@@ -123,24 +120,25 @@ export function extractQualitySignals(name: string, input: unknown, output: unkn
   const data = record(output);
   const args = record(input);
   const result: Signals = { hard: [], advice: [], scenes: [], previewed: false };
-  if (name === 'preview') {
+  if (name === 'export_work') issueSignals(record(data.preflight).issues, result);
+  if (name === 'preview_canvas') {
     previewSignals(data, result);
-  } else if (name.startsWith('propose_')) {
+  } else if (['write_scene', 'edit_timeline', 'speak_narration'].includes(name)) {
     issueSignals(data.diagnostics, result);
     result.scenes = collectScenes(name, record(data.card), args);
     if (
-      name === 'propose_custom_scene' &&
+      name === 'write_scene' &&
       /(?:编译|冒烟|试跑).*(?:失败|未返回|异常)|(?:compile|smoke).*fail/iu.test(
         String(data.message),
       )
     )
       result.hard.push('自定义画面校验失败');
-  } else if (name === 'export' && args.kind === 'preflight' && data.ok === false)
+  } else if (name === 'export_work' && args.kind === 'preflight' && data.ok === false)
     result.hard.push('导出预检阻断');
   if (
-    name === 'preview' ||
-    name.startsWith('propose_') ||
-    (name === 'export' && args.kind === 'preflight')
+    name === 'preview_canvas' ||
+    ['write_scene', 'edit_timeline', 'speak_narration'].includes(name) ||
+    (name === 'export_work' && args.kind === 'preflight')
   )
     issueSignals(data.issues, result);
   return { ...result, hard: [...new Set(result.hard)], advice: [...new Set(result.advice)] };

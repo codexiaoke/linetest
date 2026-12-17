@@ -37,20 +37,19 @@ function fixture(work = coreDomain.create('界面复刻', '16:9'), frames = unav
   const editor = new WorkEditor(repo, new SessionLog(repo.index, () => {}), coreDomain, () => {});
   const queue = new JobQueue();
   const propose = async (options = {}) =>
-    VideoToolSchemas.propose_custom_scene.output.parse(
+    VideoToolSchemas.write_scene.output.parse(
       await videoTool({
         editor,
         queue,
         frames,
-        name: 'propose_custom_scene',
+        name: 'write_scene',
         input: {
           runtime: 'html',
           summary: '演示保存',
           label: '保存',
           takeId: 'demo',
           fileName: 'save.ts',
-          startTick: 90_000,
-          durationTicks: 60_000,
+          ...(!('clipId' in options) && { atSec: 1.5, durationSec: 1 }),
           props: { at: 0.2 },
           code: source,
           ...options,
@@ -183,8 +182,6 @@ it('同名源码返修保留旧候选，重排本镜头的点击，关闭音效�
     clipId,
     takeId: 'second',
     props: { at: 0.4 },
-    startTick: 0,
-    durationTicks: 5,
   });
   expect(next.stagingPath).not.toBe(first.stagingPath);
   const preview = editor.previewCard(next.card.cardId).work;
@@ -271,8 +268,7 @@ it('复刻候选读取词锚解析后的起点和画幅覆盖，审阅前移动�
   const candidate = await propose({
     clipId: main.id,
     takeId: 'new',
-    startTick: 0,
-    durationTicks: 10,
+
     code,
   });
   expect(
@@ -298,7 +294,7 @@ it('避开已定稿的音效所在区间，同一批重叠点击另建音轨，�
   await expect(propose({ clipId: target.id, takeId: 'locked' })).rejects.toThrow(/定稿/);
   await expect(propose()).rejects.toThrow(/定稿/);
   const overlay = await propose({
-    trackId: 'overlay',
+    track: 'overlay',
     code: source.replace('at: durationSec - 0.01', 'at: 0.22'),
   });
   const view = editor.previewCard(overlay.card.cardId).work;
@@ -320,7 +316,7 @@ it('点击路径抛错时拒绝制卡，试跑 24 帧上限不截短音效事件
     export function renderFrame(){return '<button data-lt-id="save">保存</button>'}`;
   const evaluate = vi.spyOn(runtime, 'evaluateHtmlCustomScene');
   try {
-    const result = await propose({ code, durationTicks: 180_000 });
+    const result = await propose({ code, durationSec: 3 });
     expect(evaluate).toHaveBeenCalledTimes(24);
     expect(sounds(editor.previewCard(result.card.cardId).work)).toHaveLength(30);
   } finally {

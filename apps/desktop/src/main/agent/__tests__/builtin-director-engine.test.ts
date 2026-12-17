@@ -96,7 +96,9 @@ beforeEach(() => {
     }),
     listPluginTools: () => [],
     executeVideoTool: async () => ({
-      frames: [{ frameIndex: 0, image: { mimeType: 'image/png', data: 'QUJD' }, issues: [] }],
+      frames: [
+        { frameIndex: 0, timeSec: 0, image: { mimeType: 'image/png', data: 'QUJD' }, issues: [] },
+      ],
     }),
   };
   host = create();
@@ -135,8 +137,8 @@ it('用户未确认数据说明前不启动；切换对话后工具、用量和�
     type: 'tool_call',
     turnId,
     callId: 'call',
-    name: 'preview',
-    args: { mode: 'frames', frameIndices: [0] },
+    name: 'preview_canvas',
+    args: { atSec: [0 / 30] },
   });
   await vi.waitFor(() => expect(current().receipts).toHaveLength(1));
   expect(JSON.stringify(current().receipts)).not.toContain('QUJD');
@@ -236,8 +238,8 @@ it('视觉关闭时只传降级说明，损坏或版本不一致的记录均不�
       type: 'tool_call',
       turnId: turn.turnId,
       callId: 'frame',
-      name: 'preview',
-      args: { mode: 'frames', frameIndices: [0] },
+      name: 'preview_canvas',
+      args: { atSec: [0 / 30] },
     });
     await vi.waitFor(() => expect(current().receipts.length).toBe(index + 1));
     expect(JSON.stringify(current().receipts)).toContain(IMAGE_INPUT_NOTICE);
@@ -307,7 +309,7 @@ it('压缩严格按模型窗口上限触发，保护 Prompt Cache 图片与正�
     {
       role: 'toolResult',
       timestamp: 0,
-      toolName: 'preview',
+      toolName: 'preview_canvas',
       toolCallId: 'id',
       isError: false,
       content: [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }],
@@ -395,13 +397,13 @@ it('LLM 压缩优先输出结构化交接摘要，截断时安全降级，且不
   expect(truncatedFallback).toMatchObject({ mode: 'fallback', fallbackReason: 'truncated' });
   expect(truncatedFallback?.summary).not.toContain('半截摘要');
   expect(truncatedFallback?.summary).toContain('card-1');
-  // 规则降级摘要必须跳过 read_skill 手册示例 ID，且按完整实体保留不截破字段名。
+  // 规则降级摘要必须跳过 inspect_work 手册示例 ID，且按完整实体保留不截破字段名。
   const withSkillExample = compactMessages(
     [
       userText('做视频\n<work-state-delta>{"locks":[]}</work-state-delta>'),
       {
         role: 'toolResult',
-        toolName: 'read_skill',
+        toolName: 'inspect_work',
         toolCallId: 'sk1',
         isError: false,
         timestamp: 0,
@@ -433,7 +435,7 @@ it('LLM 压缩优先输出结构化交接摘要，截断时安全降级，且不
         model: 'text',
         timestamp: 0,
         stopReason: 'toolUse',
-        content: [{ type: 'toolCall', id: 's1', name: 'read_skill', arguments: {} }],
+        content: [{ type: 'toolCall', id: 's1', name: 'inspect_work', arguments: {} }],
         usage: {
           input: 0,
           output: 0,
@@ -445,7 +447,7 @@ it('LLM 压缩优先输出结构化交接摘要，截断时安全降级，且不
       },
       {
         role: 'toolResult',
-        toolName: 'read_skill',
+        toolName: 'inspect_work',
         toolCallId: 's1',
         isError: false,
         timestamp: 0,
@@ -538,7 +540,7 @@ it('单轮长工具链压缩时保留最后一次调用及回执，去掉旧批�
     model: 'text',
     timestamp: 0,
     stopReason: 'toolUse' as const,
-    content: [{ type: 'toolCall' as const, id: callId, name: 'read_skill', arguments: {} }],
+    content: [{ type: 'toolCall' as const, id: callId, name: 'inspect_work', arguments: {} }],
     usage: {
       input: 0,
       output: 0,
@@ -552,7 +554,7 @@ it('单轮长工具链压缩时保留最后一次调用及回执，去掉旧批�
     assistant(id),
     {
       role: 'toolResult' as const,
-      toolName: 'read_skill',
+      toolName: 'inspect_work',
       timestamp: 0,
       toolCallId: id,
       isError: false,

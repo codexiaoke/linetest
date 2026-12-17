@@ -1,115 +1,23 @@
-import type { VideoToolInput, WorkDocument } from '@linetest/contracts';
+import { randomUUID } from 'node:crypto';
 import {
-  AutoEditBranches,
+  WorkVisualThemeSchema,
   EditProposalSchema,
-  NarrationText,
-  SceneBranches,
-  VideoToolSchemas,
+  TimelineEditInputSchema,
   formatShortCardId,
   variableAffectedClips,
+  findBuiltinStyleKit,
+  type VideoToolInput,
+  type WorkDocument,
 } from '@linetest/contracts';
-import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
-import { planCaptureIdleTrim } from '../../../domains/capture/index.js';
-import {
-  mergePortraitWarnings,
-  samplePortraitLayoutWarnings,
-} from '../../../domains/media/index.js';
+import { planBulkStylePolish, secToTicks } from '@linetest/core';
 import type { ToolContext } from '../tool-context.js';
+import { EditDraft, type TimelineOp } from './edit-draft.js';
+import { placeMedia, updateClip } from './media-ops.js';
+import { setAudio } from './audio-package.js';
 import { proposeMediaPlacement } from './media-placement.js';
 
-/** 竖屏重排提案：先在投影上抽帧审计，再生成修改卡。 */
-export async function proposePortraitReflowTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof AutoEditBranches.portrait_reflow.input.parse>,
-) {
-  const { editor, request, work, propose } = ctx;
-  const { summary, clipIds, defaultFit, supersedesCardId } = input;
-  if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
-  const clips = work.tracks.flatMap((track) => track.clips);
-  const known = new Set(clips.map(({ id }) => id));
-  const missing = clipIds?.filter((id) => !known.has(id));
-  if (missing?.length) throw new Error('找不到竖屏重排片段：' + missing.join('、'));
-  const { commands, warnings } = planPortraitReflow(work, {
-    ...(clipIds && { clipIds }),
-    ...(defaultFit && { defaultFit }),
-  });
-  if (!commands.length) {
-    const locked = warnings
-      .filter(({ reason }) => reason === 'manual_check')
-      .map(({ clipId }) => clipId);
-    const reason = locked.length
-      ? '片段已定稿锁定：' + locked.join('、')
-      : '所选片段已满足竖屏构图，无需调整';
-    throw new Error(`${reason}（warningCount: ${warnings.length}）`);
-  }
-  const projected = editor.domain.apply(work, commands);
-  const frameWarnings = await samplePortraitLayoutWarnings(projected, editor.repo.directory, {
-    clipIds,
-    analysis: ctx.services.analysis,
-    signal: request,
-  });
-  request.throwIfAborted();
-  const mergedWarnings = mergePortraitWarnings(warnings, frameWarnings);
-  const compositionWarnings = mergedWarnings.filter((w) => w.compositionKind).map((w) => w.message);
-  return AutoEditBranches.portrait_reflow.output.parse({
-    ...propose(summary ?? '竖屏布局重排', commands, [], supersedesCardId),
-    warningCount: mergedWarnings.length,
-    ...(compositionWarnings.length && { compositionWarnings }),
-  });
-}
-
-/** 按阅读语速调整静音台词时长的提案。 */
-export function proposeSilentPacingTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof AutoEditBranches.silent_pacing.input.parse>,
-) {
-  const { editor, work, propose } = ctx;
-  const { summary, cpm, supersedesCardId } = input;
-  if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
-  const commands = buildSilentPacingCommands(work, cpm);
-  if (!commands.length) throw new Error('没有需要调整时长的静音台词');
-  return AutoEditBranches.silent_pacing.output.parse({
-    ...propose(summary ?? '调整静音台词阅读时长', commands, [], supersedesCardId),
-    updatedClipCount: commands.length,
-  });
-}
-
-/** 裁剪录屏等待区间的提案；读取旁车期间作品变化时拒绝。 */
-export async function proposeTrimCaptureIdlesTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof AutoEditBranches.trim_capture_idles.input.parse>,
-) {
-  const { editor, request, work, propose } = ctx;
-  const { summary, clipId, supersedesCardId } = input;
-  if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
-  const { commands, trimmedSpanCount } = await planCaptureIdleTrim(editor, clipId, request, work);
-  if (editor.repo.work !== ctx.base.accepted) throw new Error('读取等待区间时作品已更新，请重试');
-  request.throwIfAborted();
-  if (!commands.length) throw new Error('当前录屏取段中没有可裁剪的等待区间');
-  return AutoEditBranches.trim_capture_idles.output.parse({
-    ...propose(summary ?? '裁剪录屏等待区间', commands, [], supersedesCardId),
-    trimmedSpanCount,
-  });
-}
-
-/** 待审卡直接撤回；已接受卡只生成撤销请求，必须由创作者批准。 */
-export function withdrawChangeCardTool(
-  ctx: ToolContext,
-  input: VideoToolInput<'withdraw_change_card'>,
-) {
-  const { editor } = ctx;
-  const { cardId, reason } = input;
-  const withdrawn = editor.withdraw(cardId, reason);
-  return VideoToolSchemas.withdraw_change_card.output.parse({
-    cardId: withdrawn.cardId,
-    shortId: formatShortCardId(withdrawn.cardId),
-    status: withdrawn.status,
-    ...(withdrawn.undoOfCardId && { undoOfCardId: withdrawn.undoOfCardId }),
-    reason: withdrawn.withdrawnReason ?? reason,
-  });
-}
-
-type TimelineEditCommand = VideoToolInput<'propose_timeline_edit'>['commands'][number];
+type Input = VideoToolInput<'edit_timeline'>;
+type TimelineEditCommand = NonNullable<Input['commands']>[number];
 
 function normalizeMediaTakesForCommand(
   work: WorkDocument,
@@ -152,48 +60,121 @@ function normalizeTimelineCommand(
   if (previous?.durationTicks) command.annotation.durationTicks ??= previous.durationTicks;
 }
 
-/** 通用时间轴改动提案。 */
-export async function proposeTimelineEditTool(
+function setStyle(
   ctx: ToolContext,
-  input: VideoToolInput<'propose_timeline_edit'>,
+  draft: EditDraft,
+  op: Extract<TimelineOp, { op: 'set_style' }>,
 ) {
-  const { supersedesCardId, summary, commands, tunableParams, stagingScenePaths } = input;
-  const proposal = { summary, commands, tunableParams, stagingScenePaths };
-  const disabledZooms = new Set<string>();
-  for (const command of proposal.commands) {
-    normalizeTimelineCommand(ctx.work, command, disabledZooms);
+  const { styleKitId, blueprintId, visualTheme, aspectRatio, pronunciationDict, variables } = op;
+  if (aspectRatio) draft.add({ type: 'set_aspect_ratio', aspectRatio });
+  if (styleKitId) {
+    const kit =
+      ctx.services.templates?.resolveStyleKit(styleKitId) ?? findBuiltinStyleKit(styleKitId);
+    if (!kit) throw new Error('找不到指定风格包：' + styleKitId);
+    const { duckingEnabled, duckingGainDb } = kit.audioPackage;
+    draft.add({
+      type: 'apply_style_kit',
+      styleKitId,
+      styleKitName: kit.name,
+      blueprintId,
+      visualTheme: kit.visualTheme,
+      audioMix: { duckingEnabled, duckingGainDb },
+    });
   }
-  const result = await proposeMediaPlacement(ctx, EditProposalSchema.parse(proposal), {
+  if (visualTheme)
+    draft.add({
+      type: 'set_visual_theme',
+      visualTheme: WorkVisualThemeSchema.parse({ ...draft.work.visualTheme, ...visualTheme }),
+    });
+  const { colorGrade, gradeIntensity, defaultTransition, transitionDurationSec } = op;
+  draft.add(
+    ...planBulkStylePolish(draft.work, {
+      idFactory: randomUUID,
+      ...(colorGrade && { colorGrade }),
+      ...(gradeIntensity !== undefined && { gradeIntensity }),
+      ...(defaultTransition && { defaultTransition }),
+      ...(transitionDurationSec && { transitionDurationSec }),
+    }),
+  );
+  if (pronunciationDict) draft.add({ type: 'set_pronunciation_dict', rules: pronunciationDict });
+  for (const variable of variables ?? []) draft.add({ type: 'set_variable', variable });
+}
+
+function plan(ctx: ToolContext, draft: EditDraft, op: TimelineOp) {
+  switch (op.op) {
+    case 'place_media':
+      return placeMedia(ctx, draft, op);
+    case 'update_clip':
+      return updateClip(ctx, draft, op);
+    case 'set_audio':
+      return setAudio(draft, op);
+    case 'set_style':
+      return setStyle(ctx, draft, op);
+    case 'split_clip':
+      return draft.add({
+        type: 'split_clip',
+        clipId: op.clipId,
+        atTick: secToTicks(op.atSec),
+        newClipId: randomUUID(),
+      });
+    case 'remove_clip':
+      return draft.add({ type: 'remove_clip', clipId: op.clipId, closeGap: op.ripple });
+  }
+}
+
+/** 待审卡直接撤回，已接受卡须经撤销卡确认。其他改动始终按顺序组成单卡。 */
+export async function editTimelineTool(ctx: ToolContext, input: Input) {
+  const { withdrawCardId, reason, summary = '时间轴修改', supersedesCardId } = input;
+  if (withdrawCardId && reason) {
+    const card = ctx.editor.withdraw(withdrawCardId, reason);
+    return {
+      cardId: card.cardId,
+      shortId: formatShortCardId(card.cardId),
+      status: card.status,
+      ...(card.undoOfCardId && { undoOfCardId: card.undoOfCardId }),
+      reason: card.withdrawnReason ?? reason,
+    };
+  }
+  const draft = new EditDraft(ctx.work);
+  let commands;
+  if (input.commands) {
+    commands = TimelineEditInputSchema.parse({ summary, commands: input.commands }).commands;
+    for (const command of commands)
+      normalizeTimelineCommand(ctx.work, command, draft.disabledZooms);
+  } else {
+    for (const op of input.ops ?? []) plan(ctx, draft, op);
+    commands = draft.commands;
+  }
+  if (!commands.length) throw new Error('没有可应用的时间轴修改，请检查所选目标和定稿锁');
+  const proposal = EditProposalSchema.parse({ summary, commands });
+  const result = await proposeMediaPlacement(ctx, proposal, {
     supersedesCardId,
-    disabledZooms,
+    disabledZooms: draft.disabledZooms,
+    audioDrafts: draft.audioDrafts,
   });
+  return editReceipt(input, result, proposal.commands);
+}
+
+function editReceipt(
+  input: Input,
+  result: Awaited<ReturnType<typeof proposeMediaPlacement>>,
+  commands: ReturnType<typeof EditProposalSchema.parse>['commands'],
+) {
+  const createdClipIds = commands.flatMap((c) =>
+    c.type === 'add_clip' ? [c.clip.id] : c.type === 'split_clip' ? [c.newClipId] : [],
+  );
   // 工具桥会压缩 card，改字风险也要放到顶层回执中。
   const context = result.card.commandContext ?? [];
   const variableClips = variableAffectedClips(result.card);
   const audioWarnings = context.flatMap((c) => c.audioWarning ?? []);
+  if (input.ops?.some((op) => 'privacyBlur' in op && op.privacyBlur?.radius !== undefined))
+    audioWarnings.push('隐私模糊当前采用标准强度，未应用指定的 radius。');
   const anchorWarnings = context.flatMap((c) => c.anchorWarning ?? []);
   return {
     ...result,
+    ...(createdClipIds.length && { createdClipIds }),
     ...(variableClips.length && { variableClips }),
     ...(audioWarnings.length && { audioWarnings }),
     ...(anchorWarnings.length && { anchorWarnings }),
   };
-}
-
-/** 以新候选挂载原语画面并切换采用。 */
-export function proposePrimitiveSceneTool(
-  ctx: ToolContext,
-  p: ReturnType<typeof SceneBranches.primitive.input.parse>,
-) {
-  const { take } = ctx;
-  return take(p, p.scene);
-}
-
-/** 以新候选挂载旁白文本并切换采用。 */
-export function proposeNarrationTool(
-  ctx: ToolContext,
-  p: ReturnType<typeof NarrationText.input.parse>,
-) {
-  const { take } = ctx;
-  return take(p, p.narration);
 }

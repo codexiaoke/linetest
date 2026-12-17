@@ -18,7 +18,7 @@ export {
 };
 
 const placeholder =
-  '[历史图片引用：已于前序步骤检视，如需重新查看请再次调用 preview 或 inspect_asset]';
+  '[历史图片引用：已于前序步骤检视，如需重新查看请再次调用 preview_canvas 或 inspect_media]';
 const text = z.object({
   type: z.literal('text'),
   text: z.string(),
@@ -140,6 +140,22 @@ export function plainMessageText(message: Message): string {
     .join(' ');
 }
 
+/** 技能正文可能含示例 ID。组合查询只剔除 markdown，保留同次读取的真实大纲和片段。 */
+export function summaryMessageText(message: Message) {
+  const text = plainMessageText(message);
+  if (message.role !== 'toolResult' || message.toolName !== 'inspect_work') return text;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value && typeof value === 'object' && 'markdown' in value) {
+      const data = { ...value };
+      Reflect.deleteProperty(data, 'markdown');
+      return JSON.stringify(data);
+    }
+    return text;
+  } catch {
+    return '[已读取制作规范手册]';
+  }
+}
 export const SUMMARY_OPEN_TAG = '<video-production-summary>';
 export const SUMMARY_CLOSE_TAG = '</video-production-summary>';
 
@@ -160,12 +176,9 @@ function joinRecentComplete(values: Iterable<string>, limit: number): string {
 }
 
 function collectRuleEntities(
-  message: Message,
   line: string,
   buckets: { cards: Set<string>; locks: Set<string>; assets: Set<string>; latestState: string },
 ) {
-  // 跳过 read_skill 文档正文，避免把技能手册中的示例 assetId / cardId 混入真实作品实体。
-  if (message.role === 'toolResult' && message.toolName === 'read_skill') return;
   for (const match of line.matchAll(
     /"(cardId|shortId|assetId|assetIds|locked|locks|lockedClipIds|clipId|takeId|fileName|status)"\s*:\s*("[^"]*"|\[[^\]]*\]|true|false|\{[^}]*\})/gu,
   )) {
@@ -191,7 +204,7 @@ function ruleSummarize(history: Message[], maxChars: number): string {
     latestState: '',
   };
   for (const message of history) {
-    const line = plainMessageText(message);
+    const line = summaryMessageText(message);
     if (message.role === 'user') {
       const cleanLine = stripWorkStateDelta(line);
       const goal = cleanLine.startsWith(SUMMARY_OPEN_TAG)
@@ -199,7 +212,7 @@ function ruleSummarize(history: Message[], maxChars: number): string {
         : cleanLine;
       if (goal) goals.push(goal.slice(0, 800));
     }
-    collectRuleEntities(message, line, buckets);
+    collectRuleEntities(line, buckets);
   }
   const limit = Math.max(96, Math.floor(maxChars / 5));
   const stateItems = buckets.latestState ? [...buckets.locks, buckets.latestState] : buckets.locks;

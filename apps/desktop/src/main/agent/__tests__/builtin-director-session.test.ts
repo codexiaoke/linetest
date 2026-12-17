@@ -58,7 +58,7 @@ async function cards(worker: TestWorker, turnId: string) {
     type: 'tool_call',
     turnId,
     callId: 'proposal',
-    name: 'propose_timeline_edit',
+    name: 'edit_timeline',
     args: {
       summary: '原会话修改卡',
       commands: [{ type: 'add_track', track: { id: 'voice-added', kind: 'voice', title: '旁白' } }],
@@ -69,7 +69,7 @@ async function cards(worker: TestWorker, turnId: string) {
     type: 'tool_call',
     turnId,
     callId: 'pick',
-    name: 'request_from_user',
+    name: 'ask_user',
     args: { kind: 'pick_files', reason: '原会话素材' },
   });
   await vi.waitFor(() => expect(worker.receipts).toHaveLength(2));
@@ -316,7 +316,7 @@ it('后台对话自动接受修改后同步刷新前台对话的待审卡状态'
       type: 'tool_call',
       turnId: first.turn.turnId,
       callId: 'bg-auto',
-      name: 'propose_timeline_edit',
+      name: 'edit_timeline',
       args: {
         summary: '后台自动新增同 ID 轨道',
         commands: [

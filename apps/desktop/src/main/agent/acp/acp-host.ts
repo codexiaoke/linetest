@@ -143,7 +143,7 @@ export class AcpHostManager implements DirectorRuntime {
 
   private async callTool(name: VideoToolName, input: unknown, signal: AbortSignal) {
     const result = await this.host.tool(name, input, signal);
-    if ((name !== 'inspect_asset' && name !== 'preview') || this.images) return result;
+    if ((name !== 'inspect_media' && name !== 'preview_canvas') || this.images) return result;
     return stripToolOutputImages(name, result);
   }
 

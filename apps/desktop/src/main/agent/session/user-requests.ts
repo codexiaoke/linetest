@@ -79,7 +79,7 @@ function checkConsent(
 export function requestFromUser(
   host: RequestHost,
   config: SpeechRecognitionSummary,
-  input: VideoToolInput<'request_from_user'>,
+  input: VideoToolInput<'ask_user'>,
   options: { redact?: TextRedaction; conversationId?: string | undefined } = {},
 ) {
   const key = options.redact;

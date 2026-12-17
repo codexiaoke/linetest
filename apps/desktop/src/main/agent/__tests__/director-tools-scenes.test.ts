@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { PreviewBranches, SceneBranches, SceneSource, SingleNarration } from '@linetest/contracts';
+import { VideoToolSchemas } from '@linetest/contracts';
 import { buildCompactMcpToolResult } from '../../../acp-bridge/compact-tools.js';
 import { add, clip, narration, openWork, png, primitive } from './director-tools-harness.js';
 
@@ -34,28 +34,25 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
     ),
   );
   const before = f.manifest();
-  const other = await f.call('propose_timeline_edit', {
+  const other = await f.edit({
     summary: '其他正在试看的卡',
     commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
   });
   await f.review(other.card.cardId, 'preview');
-  const template = SceneBranches.template.output.parse(
-    await f.call('propose_scene', {
-      kind: 'template',
+  const template = VideoToolSchemas.write_scene.output.parse(
+    await f.call('write_scene', {
       templateId: 'canvas_blueprint_orbit',
       summary: '加入舞台',
-      startTick: 0,
+      atSec: 0,
     }),
   );
   expect(template.card.status).toBe('pending');
   expect(f.surface).toHaveBeenCalledTimes(2);
-  const source = SceneSource.output.parse(
-    await f.call('inspect_clip', { path: template.stagingPath }),
-  );
-  expect(source.source).toContain('renderFrame');
-  const input = { aspectRatio: '16:9', frameIndices: [0] };
-  const projection = PreviewBranches.frames.output.parse(
-    await f.call('preview', { mode: 'frames', ...input, cardId: template.card.cardId }),
+  const source = (await f.call('inspect_work', { path: template.stagingPath })).sceneSource;
+  expect(source?.source).toContain('renderFrame');
+  const input = { aspectRatio: '16:9', atSec: [0 / 30] };
+  const projection = VideoToolSchemas.preview_canvas.output.options[0].parse(
+    await f.call('preview_canvas', { ...input, cardId: template.card.cardId }),
   );
   expect(f.surface).toHaveBeenCalledTimes(3);
   expect(f.surface.mock.lastCall?.[0]).toMatchObject({ path: template.stagingPath });
@@ -68,32 +65,32 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
     expect.objectContaining({ kind: 'outside_safe_area', elementIds: ['note'] }),
   );
   expect(f.host.getSnapshot().view).toMatchObject({ status: 'preview', cardId: other.card.cardId });
-  await f.call('preview', { mode: 'frames', ...input });
+  await f.call('preview_canvas', { ...input });
   expect(f.capture.mock.lastCall?.[0]).not.toContain('data-surface-runtime');
   expect(f.manifest()).toBe(before);
-  await expect(f.call('preview', { mode: 'frames', ...input, cardId: 'missing' })).rejects.toThrow(
+  await expect(f.call('preview_canvas', { ...input, cardId: 'missing' })).rejects.toThrow(
     '修改卡不存在',
   );
   await f.review(template.card.cardId, 'accept');
   const promoted = template.stagingPath.replace('scenes/.staging/', 'scenes/');
   expect(existsSync(join(f.directory, template.stagingPath))).toBe(false);
-  expect(readFileSync(join(f.directory, promoted), 'utf8')).toBe(source.source);
+  expect(readFileSync(join(f.directory, promoted), 'utf8')).toBe(source?.source);
   expect(f.manifest()).toContain(promoted);
   await expect(
-    f.call('preview', { mode: 'frames', ...input, cardId: template.card.cardId }),
+    f.call('preview_canvas', { ...input, cardId: template.card.cardId }),
   ).rejects.toThrow('待审修改卡');
 });
 
 it('入场淡入与零透明度均自由放行，不产生审美限制警告', async () => {
   const f = await openWork();
   const propose = (opacity: string) =>
-    f.call('propose_custom_scene', {
+    f.call('write_scene', {
       summary: '透明度抽检',
       runtime: 'html',
       fileName: 'fade.ts',
       takeId: 'fade',
       label: '淡入',
-      durationTicks: 60_000,
+      durationSec: 1,
       code: `export function renderFrame({ progress }) {
         return {html:'<div>标题</div>',css:'div{opacity:'+(${opacity})+'}'}
       }`,
@@ -115,13 +112,13 @@ it('HTML 自定义画面完整保留 3D 变换与现代样式，试看和接受�
           progress === 1 ? 'button{will-change:transform}' : 'button{opacity:0}'
       };
     }`;
-  const result = await f.call('propose_custom_scene', {
+  const result = await f.call('write_scene', {
     summary: '界面交互',
     runtime: 'html',
     fileName: 'ui.ts',
     takeId: 'demo',
     label: '保存',
-    durationTicks: 60_000,
+    durationSec: 1,
     code,
   });
   const { card, stagingPath, diagnostics } = result;
@@ -135,10 +132,9 @@ it('HTML 自定义画面完整保留 3D 变换与现代样式，试看和接受�
   const view = f.host.getSnapshot().view;
   assert(view.status === 'preview');
   expect(view.work.assets).toHaveLength(1);
-  await f.call('preview', {
-    mode: 'frames',
+  await f.call('preview_canvas', {
     aspectRatio: '16:9',
-    frameIndices: [6],
+    atSec: [6 / 30],
     cardId: card.cardId,
   });
   const html = f.capture.mock.lastCall?.[0];
@@ -149,13 +145,13 @@ it('HTML 自定义画面完整保留 3D 变换与现代样式，试看和接受�
   expect(html).not.toContain('noopBody');
   expect(f.surface).not.toHaveBeenCalled();
   await f.review(card.cardId, 'accept');
-  await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [6] });
+  await f.call('preview_canvas', { aspectRatio: '16:9', atSec: [6 / 30] });
   expect(f.capture.mock.lastCall?.[0]).toBe(html);
 
   const clipId = f.work().tracks.find((t) => t.kind === 'main')?.clips[0]?.id;
   assert(clipId);
   const clean = 'export function renderFrame({width}: {width:number}){return "<b>按钮</b>"}';
-  const next = await f.call('propose_custom_scene', {
+  const next = await f.call('write_scene', {
     clipId,
     summary: '修正界面',
     runtime: 'html',
@@ -166,16 +162,16 @@ it('HTML 自定义画面完整保留 3D 变换与现代样式，试看和接受�
   });
   expect(next).not.toHaveProperty('diagnostics');
   await f.review(next.card.cardId, 'accept');
-  expect(await f.call('inspect_clip', { clipId, includeSource: true })).toMatchObject({
+  expect((await f.call('inspect_work', { clipId, includeSource: true })).clips?.[0]).toMatchObject({
     source: { path: 'scenes/fixed.ts', source: clean },
   });
-  await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [0] });
+  await f.call('preview_canvas', { aspectRatio: '16:9', atSec: [0 / 30] });
   expect(f.capture.mock.lastCall?.[0]).toContain('<b>按钮</b>');
 });
 
 it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确报错', async () => {
   const f = await openWork();
-  const scene = await f.call('propose_custom_scene', {
+  const scene = await f.call('write_scene', {
     summary: '固定源码',
     fileName: 'frozen.ts',
     label: '画面',
@@ -193,7 +189,7 @@ it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确�
     return inspect(...args);
   });
   // 真实导演常省略画幅：抽帧应按被抽作品画幅，而不是报参数校验失败。
-  await f.call('preview', { mode: 'frames', frameIndices: [0], cardId: scene.card.cardId });
+  await f.call('preview_canvas', { atSec: [0 / 30], cardId: scene.card.cardId });
   expect(inspectSpy).toHaveBeenCalledOnce();
   expect(inspectSpy.mock.lastCall?.[1]).toMatchObject({ aspectRatio: '16:9' });
   expect(f.capture.mock.lastCall?.[0]).toContain('ORIGINAL');
@@ -202,9 +198,9 @@ it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确�
   writeFileSync(path, original);
   await f.review(scene.card.cardId, 'accept');
   rmSync(join(f.directory, 'scenes/frozen.ts'));
-  await expect(
-    f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [0] }),
-  ).rejects.toThrow('自定义画面无法抽帧');
+  await expect(f.call('preview_canvas', { aspectRatio: '16:9', atSec: [0 / 30] })).rejects.toThrow(
+    '自定义画面无法抽帧',
+  );
 });
 
 it('暂存名跨会话保留，拒绝与删除只清理所属卡，清单 inode 保持不变', async () => {
@@ -221,10 +217,10 @@ it('暂存名跨会话保留，拒绝与删除只清理所属卡，清单 inode 
     label: '候选画面',
     code: 'export function evalFrame() { return "<svg/>"; }',
   };
-  const first = await f.call('propose_custom_scene', scene);
+  const first = await f.call('write_scene', scene);
   const firstConv = f.host.getSnapshot().session.activeConversationId;
   if (!firstConv) throw Error('缺少首个会话');
-  await f.call('propose_narration', { mode: 'synthesize', clipIds: ['voice'] });
+  await f.call('speak_narration', { synthesize: true, clipIds: ['voice'] });
   const firstWav = readdirSync(audio)[0];
   if (!firstWav) throw Error('缺少待审配音');
   const firstPath = join(f.directory, first.stagingPath);
@@ -232,18 +228,17 @@ it('暂存名跨会话保留，拒绝与删除只清理所属卡，清单 inode 
   renameSync(firstPath, firstSource);
 
   await f.newConversation();
-  const second = await f.call('propose_custom_scene', scene);
+  const second = await f.call('write_scene', scene);
   expect(second.stagingPath).not.toBe(first.stagingPath);
   renameSync(firstSource, firstPath);
   await expect(
-    f.call('propose_timeline_edit', {
+    f.edit({
       summary: '引用其他待审卡的暂存名',
       commands: first.card.commands,
-      stagingScenePaths: [first.stagingPath],
     }),
-  ).rejects.toThrow('暂存文件已关联待审卡');
-  const secondNarration = SingleNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['voice'] }),
+  ).rejects.toThrow(/暂存|stagingScenePaths/);
+  const secondNarration = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', { synthesize: true, clipIds: ['voice'] }),
   );
   const secondWav = readdirSync(audio).find((name) => name !== firstWav);
   if (!secondWav) throw Error('第二张配音卡须有独立暂存文件');
@@ -277,13 +272,11 @@ it('模板按解析时间判断重叠，也拦截制卡后抢占的主画区间'
       }),
     ),
   ]);
-  const input = { summary: '插入舞台', templateId: 'canvas_blueprint_orbit', startTick: 50_000 };
-  await expect(f.call('propose_scene', { kind: 'template', ...input })).rejects.toThrow(
-    '目标区间已占用',
-  );
+  const input = { summary: '插入舞台', templateId: 'canvas_blueprint_orbit', atSec: 5 / 6 };
+  await expect(f.call('write_scene', { ...input })).rejects.toThrow('目标区间已占用');
   expect(f.surface).not.toHaveBeenCalled();
-  const { card, stagingPath } = SceneBranches.template.output.parse(
-    await f.call('propose_scene', { kind: 'template', ...input, startTick: 62_000 }),
+  const { card, stagingPath } = VideoToolSchemas.write_scene.output.parse(
+    await f.call('write_scene', { ...input, atSec: 62 / 60 }),
   );
   await f.command(add('main', clip('manual', primitive, 63_000, 64_000)));
   const before = f.manifest();
@@ -292,7 +285,7 @@ it('模板按解析时间判断重叠，也拦截制卡后抢占的主画区间'
   expect(existsSync(join(f.directory, stagingPath))).toBe(true);
 });
 
-it('真实导演工具链路：原位模板替换 → preview(frames) 投影抽帧 → 接受落盘并保留原 take', async () => {
+it('真实导演工具链路：原位模板替换 → preview_canvas 投影抽帧 → 接受落盘并保留原 take', async () => {
   const f = await openWork();
   await f.command([
     add('main', clip('scene-formula', primitive, 0, 180_000)),
@@ -300,10 +293,9 @@ it('真实导演工具链路：原位模板替换 → preview(frames) 投影抽�
   ]);
   const before = f.manifest();
 
-  // 1. 原位替换已有主画片段，无需先插片尾再 inspect_clip(path)
-  const replaced = SceneBranches.template.output.parse(
-    await f.call('propose_scene', {
-      kind: 'template',
+  // 1. 原位替换已有主画片段，无需先插片尾再 inspect_work(path)
+  const replaced = VideoToolSchemas.write_scene.output.parse(
+    await f.call('write_scene', {
       summary: '原位替换为公式推演原理模板',
       clipId: 'scene-formula',
       templateId: 'principle_formula_stage',
@@ -320,12 +312,11 @@ it('真实导演工具链路：原位模板替换 → preview(frames) 投影抽�
   expect(existsSync(join(f.directory, replaced.stagingPath))).toBe(true);
   expect(f.manifest()).toBe(before);
 
-  // 2. 用 preview(frames)(cardId) 抽取待审替换卡的投影帧，验证走暂存 canvas2d 表面且不污染正式作品
-  const projection = PreviewBranches.frames.output.parse(
-    await f.call('preview', {
-      mode: 'frames',
+  // 2. 用 preview_canvas(cardId) 抽取待审替换卡的投影帧，验证走暂存 canvas2d 表面且不污染正式作品
+  const projection = VideoToolSchemas.preview_canvas.output.options[0].parse(
+    await f.call('preview_canvas', {
       aspectRatio: '16:9',
-      frameIndices: [15],
+      atSec: [15 / 30],
       cardId: replaced.card.cardId,
     }),
   );
@@ -357,7 +348,7 @@ it('真实导演工具链路：原位模板替换 → preview(frames) 投影抽�
   });
 
   // 接受后正式作品直接抽帧也命中已转正的模板源码
-  await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [15] });
+  await f.call('preview_canvas', { aspectRatio: '16:9', atSec: [15 / 30] });
   expect(f.surface.mock.lastCall?.[0]).toMatchObject({
     clipId: 'scene-formula',
     path: promoted,

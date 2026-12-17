@@ -63,7 +63,7 @@ function resolveSingleSkill(
     const label = available.find((item) => item.id === rawId)?.label ?? rawId;
     const capped =
       content.length > 6000
-        ? content.slice(0, 6000) + '\n（已截断，完整细则可调 read_skill）'
+        ? content.slice(0, 6000) + '\n（已截断，完整细则可调 inspect_work 的 skill 参数）'
         : content;
     return { tag: { id: rawId, label }, block: `### 技能：${label}（${rawId}）\n${capped}` };
   } catch {

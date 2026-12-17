@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import {
-  ExportBranches,
+  type VideoToolInput,
   type ExportPreset,
   type WorkCut,
   type WorkDocument,
@@ -22,30 +22,22 @@ import { EXPORT_STALL_TIMEOUT_MS } from '../../../infra/job-queue.js';
 import { awaitToolJob, confinedExportPath, type ToolContext } from '../tool-context.js';
 
 /** 导出前只读预检。 */
-export async function preflightExportTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof ExportBranches.preflight.input.parse>,
-) {
+export async function preflightExportTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
   const { editor, request, work } = ctx;
   const { aspectRatios, cutId } = input;
   const cut = cutId ? resolveCut(work, cutId) : undefined;
-  return ExportBranches.preflight.output.parse(
-    await runExportPreflight(work, editor.repo.directory, {
-      aspectRatios: aspectRatios ?? [exportAspectRatio(work, cut)],
-      signal: request,
-      analysis: ctx.services.analysis,
-      cut,
-    }),
-  );
+  return await runExportPreflight(work, editor.repo.directory, {
+    aspectRatios: aspectRatios ?? [exportAspectRatio(work, cut)],
+    signal: request,
+    analysis: ctx.services.analysis,
+    cut,
+  });
 }
 
 /** 导出字幕，输出路径限定在作品 `exports/` 内。 */
-export function exportSubtitlesTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof ExportBranches.subtitles.input.parse>,
-) {
+export function exportSubtitlesTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
   const { editor, work } = ctx;
-  const { format, outputPath, bilingual, cutId, aspectRatio } = input;
+  const { format = 'srt', outputPath, bilingual, cutId, aspectRatio } = input;
   const cut = cutId ? resolveCut(work, cutId) : undefined;
   const target = confinedExportPath(editor.repo.directory, {
     requested: outputPath,
@@ -53,13 +45,13 @@ export function exportSubtitlesTool(
     ext: format,
     cutTitle: cut?.title,
   });
-  const cues = collectSubtitleCues(work, { bilingual, cut, aspectRatio });
+  const cues = collectSubtitleCues(work, { bilingual: bilingual ?? false, cut, aspectRatio });
   const { file: written, cueCount } = writeSubtitleCues(cues, format, target, !outputPath);
-  return ExportBranches.subtitles.output.parse({
+  return {
     outputPath: 'exports/' + basename(written),
     format,
     cueCount,
-  });
+  };
 }
 
 function resolveBaseExportPreset(
@@ -96,7 +88,7 @@ const RESOLUTION_LONG_EDGE: Readonly<Record<'720p' | '1080p' | '4k', readonly [n
 
 function resolveVideoPresetAndOverlay(
   ctx: ToolContext,
-  input: ReturnType<typeof ExportBranches.video.input.parse>,
+  input: VideoToolInput<'export_work'>,
   cut: WorkCut | undefined,
 ) {
   let base = resolveBaseExportPreset(ctx.work, input.preset, ctx.services.defaultExportPreset?.());
@@ -198,10 +190,7 @@ async function verifyExportedFile(
 }
 
 /** 预检通过后入队导出成片，输出路径限定在作品 `exports/` 内。 */
-export async function exportVideoTool(
-  ctx: ToolContext,
-  input: ReturnType<typeof ExportBranches.video.input.parse>,
-) {
+export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
   const { editor, queue, request, services, work } = ctx;
   const { outputPath, cutId } = input;
   if (!input.layer && input.includeSubtitles !== undefined)
@@ -248,10 +237,10 @@ export async function exportVideoTool(
   );
   const written = await awaitToolJob(ctx, job);
   const verification = await verifyExportedFile(written, preset, overlay, request);
-  return ExportBranches.video.output.parse({
+  return {
     outputPath: 'exports/' + basename(written),
     preflight,
     ...(verification ? { verification } : {}),
     ...(overlay && { overlay: buildOverlayReceipt(overlay) }),
-  });
+  };
 }

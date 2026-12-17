@@ -1,10 +1,10 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { BatchNarration, SingleNarration, type Take, type WorkCommand } from '@linetest/contracts';
+import { VideoToolSchemas, type Take, type WorkCommand } from '@linetest/contracts';
 import { add, clip, narration, openWork, primitive, wave } from './director-tools-harness.js';
 
-it('主进程集成：真实多幕短 WAV 批量配音时钳位防错位、整幕叠加/音效/底乐同步并上报 clampedMainClips 与 beatsNeedRealign', async () => {
+it('主进程集成：真实多幕短 WAV 批量配音时钳位防错位、整幕叠加/音效/底乐同步并上报时长钳位和节拍提示', async () => {
   const f = await openWork();
   const sec = (s: number) => Math.round(s * 60_000);
   const primitiveWithAction = (
@@ -153,9 +153,9 @@ it('主进程集成：真实多幕短 WAV 批量配音时钳位防错位、整�
   );
 
   const before = f.manifest();
-  const result = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
+  const result = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
       clipIds: ['n1-1', 'n1-2', 'n1-3'],
       retimeStrategy: 'ripple',
       syncVisualTrack: true,
@@ -184,7 +184,7 @@ it('主进程集成：真实多幕短 WAV 批量配音时钳位防错位、整�
       unappliedSeconds: 3.6,
     }),
   ]);
-  expect(result.beatsNeedRealign).toEqual(['ov-act1']);
+
   expect(result.message).toContain('m1-1');
   expect(result.message).toContain('ov-act1');
   // 卡片内包含主画收缩/移动、旁白回退、叠加轨、音效与底乐裁尾命令
@@ -251,8 +251,8 @@ it.each(['auto', 'full_access'] as const)('%s 单句配音自动接受并可撤�
   await f.command(narration('solo', '自动配音。', 0, 60_000));
   const before = f.manifest();
   const undoCount = f.host.getSnapshot().undoCount;
-  const { card } = SingleNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['solo'] }),
+  const { card } = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', { synthesize: true, clipIds: ['solo'] }),
   );
   expect(card.status).toBe('accepted');
   expect(f.work().assets).toHaveLength(1);
@@ -282,9 +282,9 @@ it.each(['switch', 'trim', 'move'] as const)(
       add('main', clip('visual', primitive, 0, 60_000)),
       add('main', clip('tail', primitive, 60_000, 120_000)),
     ]);
-    const { card } = BatchNarration.output.parse(
-      await f.call('propose_narration', {
-        mode: 'synthesize',
+    const { card } = VideoToolSchemas.speak_narration.output.parse(
+      await f.call('speak_narration', {
+        synthesize: true,
         syncVisualTrack: true,
         clipIds: ['voice-first'],
       }),
@@ -301,10 +301,9 @@ it.each(['switch', 'trim', 'move'] as const)(
     await f.command(change[operation]);
     const before = f.manifest();
     await expect(
-      f.call('preview', {
-        mode: 'frames',
+      f.call('preview_canvas', {
         aspectRatio: '16:9',
-        frameIndices: [0],
+        atSec: [0 / 30],
         cardId: card.cardId,
       }),
     ).rejects.toThrow('旁白原稿或时间轴已变更');
@@ -385,7 +384,7 @@ it('批量配音拒绝造成片段、特效或原语动作的跨轨词锚失效'
   ]);
   const before = f.manifest();
   await expect(
-    f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+    f.call('speak_narration', { synthesize: true, syncVisualTrack: false }),
   ).rejects.toThrow(
     /anchored-clip（词锚 lost-clip）.*with-effect（词锚 lost-fx）.*with-action（词锚 lost-action）/u,
   );
@@ -402,7 +401,7 @@ it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完
   const original = f.manifest();
   const pending = join(f.directory, '.linetest/pending-audio');
   f.synthesizer.mockRejectedValueOnce(new Error('首句合成失败'));
-  await expect(f.call('propose_narration', { mode: 'synthesize' })).rejects.toThrow(
+  await expect(f.call('speak_narration', { synthesize: true })).rejects.toThrow(
     '已完成 0 句，失败 1 句：a（首句合成失败）',
   );
   expect(existsSync(pending)).toBe(false);
@@ -410,8 +409,8 @@ it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完
 
   // 首句成功、第二句失败时保留第一句并产出待审修改卡，同时返回失败句子与原因。
   f.synthesizer.mockResolvedValueOnce(wave(12)).mockRejectedValueOnce(new Error('第二句合成失败'));
-  const partial = BatchNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize' }),
+  const partial = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', { synthesize: true }),
   );
   expect(partial.synthesizedClipIds).toEqual(['a']);
   expect(partial.failedClips).toEqual([{ clipId: 'b', reason: '第二句合成失败' }]);
@@ -423,8 +422,8 @@ it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完
   expect(f.work().assets).toHaveLength(1);
 
   // 接受第一句后再次不传 clipIds，默认自动续配剩余未配音的第二句。
-  const rest = BatchNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize' }),
+  const rest = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', { synthesize: true }),
   );
   expect(rest.synthesizedClipIds).toEqual(['b']);
   expect(rest.failedClips).toBeUndefined();
@@ -452,34 +451,34 @@ it('批量配音默认先补缺，全部有声后重配，定稿锁拦截主画�
   ]);
   const before = f.manifest();
   await expect(
-    f.call('propose_narration', {
-      mode: 'synthesize',
+    f.call('speak_narration', {
+      synthesize: true,
       syncVisualTrack: true,
       clipIds: ['locked-voice'],
     }),
   ).rejects.toThrow('已定稿');
   expect(f.synthesizer).not.toHaveBeenCalled();
-  await expect(f.call('propose_narration', { mode: 'synthesize' })).rejects.toThrow(
+  await expect(f.call('speak_narration', { synthesize: true })).rejects.toThrow(
     '主画同步受定稿锁阻挡，请先解锁片段：locked-main',
   );
   expect(f.manifest()).toBe(before);
-  expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
-  const first = BatchNarration.output.parse(
-    await f.call('propose_narration', {
-      mode: 'synthesize',
+  expect((await f.outline()).pendingCardCount).toBe(0);
+  const first = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', {
+      synthesize: true,
       clipIds: ['a'],
       syncVisualTrack: false,
     }),
   );
   expect(first.visualSynced).toBe(false);
   await f.review(first.card.cardId, 'accept');
-  const missing = BatchNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  const missing = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', { synthesize: true, syncVisualTrack: false }),
   );
   expect(missing.synthesizedClipIds).toEqual(['b']);
   await f.review(missing.card.cardId, 'accept');
-  const redo = BatchNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  const redo = VideoToolSchemas.speak_narration.output.parse(
+    await f.call('speak_narration', { synthesize: true, syncVisualTrack: false }),
   );
   expect(redo.synthesizedClipIds).toEqual(['a', 'b']);
   expect(f.synthesizer.mock.calls.map(([text]) => text)).toEqual(['第一句。', '第二句。']);
@@ -497,7 +496,7 @@ it('批量配音从工作台取消后停止后续合成，保留原稿且没有�
     finishVoice = () => resolve(wave());
   });
   f.synthesizer.mockReturnValueOnce(pendingVoice);
-  const result = f.call('propose_narration', { mode: 'synthesize' });
+  const result = f.call('speak_narration', { synthesize: true });
   const cancelled = expect(result).rejects.toThrow('任务已取消');
   try {
     await vi.waitFor(() => expect(f.synthesizer).toHaveBeenCalledTimes(1));
@@ -508,7 +507,7 @@ it('批量配音从工作台取消后停止后续合成，保留原稿且没有�
   } finally {
     finishVoice();
   }
-  expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
+  expect((await f.outline()).pendingCardCount).toBe(0);
   expect(f.synthesizer).toHaveBeenCalledTimes(1);
   expect(f.manifest()).toBe(before);
 });
@@ -519,14 +518,16 @@ it('携带情绪、音调与分句语速覆盖的批量与单句配音卡能通�
     narration('n1', '软件删了怎么还在扣钱？', 0, 60_000),
     narration('n2', '快去检查自动续费。', 60_000, 120_000),
   ]);
-  const batch = BatchNarration.output.parse(
-    await auto.call('propose_narration', {
-      mode: 'synthesize',
+  const batch = VideoToolSchemas.speak_narration.output.parse(
+    await auto.call('speak_narration', {
+      synthesize: true,
       speed: 1.15,
       emotion: 'calm',
       pitch: 1,
-      emotionsByClip: { n1: 'surprised', n2: 'happy' },
-      speedsByClip: { n1: 1.2, n2: 1.15 },
+      items: [
+        { clipId: 'n1', text: '软件删了怎么还在扣钱？', emotion: 'surprised', speed: 1.2 },
+        { clipId: 'n2', text: '快去检查自动续费。', emotion: 'happy', speed: 1.15 },
+      ],
     }),
   );
   expect(batch.card.status).toBe('accepted');
@@ -537,11 +538,13 @@ it('携带情绪、音调与分句语速覆盖的批量与单句配音卡能通�
     narration('r1', '第一句带情绪。', 0, 60_000),
     narration('r2', '第二句提速。', 60_000, 120_000),
   ]);
-  const pending = BatchNarration.output.parse(
-    await reviewed.call('propose_narration', {
-      mode: 'synthesize',
-      emotionsByClip: { r1: 'fearful', r2: 'happy' },
-      speedsByClip: { r1: 1.18, r2: 1.15 },
+  const pending = VideoToolSchemas.speak_narration.output.parse(
+    await reviewed.call('speak_narration', {
+      synthesize: true,
+      items: [
+        { clipId: 'r1', text: '第一句带情绪。', emotion: 'fearful', speed: 1.18 },
+        { clipId: 'r2', text: '第二句提速。', emotion: 'happy', speed: 1.15 },
+      ],
     }),
   );
   expect(pending.card.status).toBe('pending');
@@ -549,14 +552,13 @@ it('携带情绪、音调与分句语速覆盖的批量与单句配音卡能通�
   const voiceClips = () => reviewed.work().tracks.find((t) => t.kind === 'voice')?.clips ?? [];
   expect(voiceClips().every((c) => c.takes.length === 2)).toBe(true);
 
-  const single = SingleNarration.output.parse(
-    await reviewed.call('propose_narration', {
-      mode: 'synthesize',
+  const single = VideoToolSchemas.speak_narration.output.parse(
+    await reviewed.call('speak_narration', {
+      synthesize: true,
       clipIds: ['r1'],
       speed: 1.2,
       emotion: 'surprised',
       pitch: 1,
-      takeLabel: '情绪重抽',
     }),
   );
   expect(single.card.status).toBe('pending');

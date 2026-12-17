@@ -2,12 +2,6 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import {
-  AutoEditBranches,
-  BatchNarration,
-  SceneBranches,
-  SingleNarration,
-} from '@linetest/contracts';
 import { SpeechRecognitionService } from '../../domains/speech/recognition/speech-recognition.js';
 import { synthesizeBgmPreset } from '../../domains/speech/audio/bgm-synth.js';
 import { synthesizeSfxPreset } from '../../domains/speech/audio/sfx-synth.js';
@@ -24,7 +18,7 @@ import {
   recognitionReply,
 } from './director-tools-harness.js';
 
-it('片尾微音效截断到原片长，竖屏空结果区分未知片段、定稿和无需调整', async () => {
+it('片尾微音效截断到原片长', async () => {
   const f = await openWork();
   await f.command([
     add('main', clip('full', primitive, 0, 60_000)),
@@ -33,28 +27,16 @@ it('片尾微音效截断到原片长，竖屏空结果区分未知片段、定�
       clip('locked', primitive, 0, 30_000, { locks: { locked: true, elementIds: [] } }),
     ),
   ]);
-  await expect(
-    f.call('propose_auto_edit', { kind: 'portrait_reflow', clipIds: ['full', 'typo'] }),
-  ).rejects.toThrow('找不到竖屏重排片段：typo');
-  await expect(
-    f.call('propose_auto_edit', { kind: 'portrait_reflow', clipIds: ['locked'] }),
-  ).rejects.toThrow('片段已定稿锁定：locked（warningCount: 1）');
-  await expect(
-    f.call('propose_auto_edit', { kind: 'portrait_reflow', clipIds: ['full'] }),
-  ).rejects.toThrow('无需调整（warningCount: 0）');
-  const { card } = AutoEditBranches.audio_package.output.parse(
-    await f.call('propose_auto_edit', {
-      kind: 'audio_package',
-      summary: '片尾轻响',
-      sfx: [{ sfxId: 'pop', startTick: 59_900, gainDb: -6 }],
-    }),
-  );
+  const { card } = await f.edit({
+    summary: '片尾轻响',
+    ops: [{ op: 'set_audio', sfx: [{ sfxId: 'pop', atSec: 59900 / 60000, gainDb: -6 }] }],
+  });
   await f.review(card.cardId, 'accept');
   expect(f.work().tracks.find(({ kind }) => kind === 'audio')?.clips[0]).toMatchObject({
     range: { startTick: 59_900, endTick: 60_000 },
     effects: [{ range: { startTick: 0, endTick: 100 } }],
   });
-  expect((await f.call('get_work_outline', {})).totalDurationTicks).toBe(60_000);
+  expect((await f.outline()).totalDurationTicks).toBe(60_000);
 });
 
 it('音频包装可待审试听和拒绝，接受时归档并复用既有授权，保持音效落点', async () => {
@@ -80,18 +62,14 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
   const audio = {
     summary: '短片声音包装',
     bgm: { presetId: 'tech_pulse', gainDb: -8 },
-    sfx: [{ sfxId: 'pop', startTick: 12_000, trackId: 'audio', gainDb: -3 }],
-    audioMix: { duckingEnabled: true, duckingGainDb: -14 },
+    sfx: [{ sfxId: 'pop', atSec: 0.2, trackId: 'audio', gainDb: -3 }],
+    ducking: { enabled: true, gainDb: -14 },
   };
-  const rejected = AutoEditBranches.audio_package.output.parse(
-    await f.call('propose_auto_edit', { kind: 'audio_package', ...audio }),
-  );
-  expect(readdirSync(join(f.directory, 'assets/generated'))).toHaveLength(2);
+  const rejected = await f.edit({ ops: [{ op: 'set_audio', ...audio }] });
+  expect(readdirSync(join(f.directory, 'assets/generated'))).toHaveLength(1);
   await f.review(rejected.card.cardId, 'reject');
   expect(readdirSync(join(f.directory, 'assets/generated'))).toEqual([]);
-  const { card } = AutoEditBranches.audio_package.output.parse(
-    await f.call('propose_auto_edit', { kind: 'audio_package', ...audio }),
-  );
+  const { card } = await f.edit({ ops: [{ op: 'set_audio', ...audio }] });
   expect(f.manifest()).toBe(before);
   await f.review(card.cardId, 'preview');
   const view = f.host.getSnapshot().view;
@@ -121,7 +99,7 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
     range: { startTick: 12_000, endTick: 12_000 + pop.durationTicks },
     effects: [{ kind: 'gain', gainDb: -3 }],
   });
-  expect(saved.audioMix).toEqual(audio.audioMix);
+  expect(saved.audioMix).toEqual({ duckingEnabled: true, duckingGainDb: -14 });
   expect(f.host.getSnapshot().undoCount).toBe(undoCount + 1);
   await f.host.dispatch({ type: 'undo' });
   expect(f.manifest()).toBe(before);
@@ -131,13 +109,9 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
 
 it('两张待审音效卡争用同一轨道时拒绝冲突的接受', async () => {
   const f = await openWork();
-  const input = { summary: '插入提示音', sfx: [{ sfxId: 'pop', startTick: 0 }] };
-  const first = AutoEditBranches.audio_package.output.parse(
-    await f.call('propose_auto_edit', { kind: 'audio_package', ...input }),
-  );
-  const next = AutoEditBranches.audio_package.output.parse(
-    await f.call('propose_auto_edit', { kind: 'audio_package', ...input }),
-  );
+  const input = { summary: '插入提示音', sfx: [{ sfxId: 'pop', atSec: 0 }] };
+  const first = await f.edit({ ops: [{ op: 'set_audio', ...input }] });
+  const next = await f.edit({ ops: [{ op: 'set_audio', ...input }] });
   await f.review(first.card.cardId, 'accept');
   const before = f.manifest();
   await expect(f.review(next.card.cardId, 'accept')).rejects.toThrow('音频轨道已被占用');
@@ -182,58 +156,29 @@ it('自动模式下导演编辑沿宿主接受流程逐张落盘，并可逐步�
     checkpoints.push(f.manifest());
     expect(f.host.getSnapshot().undoCount).toBe(initialUndo + checkpoints.length - 1);
   };
-  const pace = AutoEditBranches.silent_pacing.output.parse(
-    await f.call('propose_auto_edit', { kind: 'silent_pacing', cpm: 360 }),
+  checkAccepted(
+    (await f.edit({ ops: [{ op: 'update_clip', clipId: 'read', durationSec: 2 }] })).card,
   );
-  expect(pace.updatedClipCount).toBe(1);
-  checkAccepted(pace.card);
-
-  const portrait = AutoEditBranches.portrait_reflow.output.parse(
-    await f.call('propose_auto_edit', {
-      kind: 'portrait_reflow',
-      clipIds: ['record'],
-      defaultFit: 'blur_background',
-    }),
+  checkAccepted(
+    (
+      await f.edit({
+        ops: [
+          { op: 'set_style', aspectRatio: '9:16' },
+          { op: 'update_clip', clipId: 'record', fit: 'blur_background' },
+        ],
+      })
+    ).card,
   );
-  expect(portrait.card.commands).toMatchObject([
-    { type: 'set_transform', aspectRatio: '9:16', transform: { fit: 'blur_background' } },
-  ]);
-  expect(portrait.warningCount).toBeGreaterThanOrEqual(0);
-  checkAccepted(portrait.card);
-
-  const trim = AutoEditBranches.trim_capture_idles.output.parse(
-    await f.call('propose_auto_edit', { kind: 'trim_capture_idles', clipId: 'record' }),
-  );
-  expect(trim.trimmedSpanCount).toBe(1);
-  expect(f.work().tracks[0]?.clips.map(({ range }) => range)).toEqual([
-    { startTick: 0, endTick: 60_000 },
-    { startTick: 60_000, endTick: 180_000 },
-  ]);
-  checkAccepted(trim.card);
-
-  const template = SceneBranches.template.output.parse(
-    await f.call('propose_scene', {
-      kind: 'template',
-      summary: '新舞台',
-      templateId: 'canvas_blueprint_orbit',
-      startTick: 240_000,
-    }),
-  );
+  checkAccepted((await f.edit({ ops: [{ op: 'split_clip', clipId: 'record', atSec: 1 }] })).card);
+  const template = await f.call('write_scene', { templateId: 'canvas_blueprint_orbit', atSec: 4 });
   expect(existsSync(join(f.directory, template.stagingPath))).toBe(false);
   checkAccepted(template.card);
-
-  const speech = BatchNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  checkAccepted(
+    (await f.call('speak_narration', { synthesize: true, syncVisualTrack: false })).card,
   );
-  checkAccepted(speech.card);
-  const packaging = AutoEditBranches.audio_package.output.parse(
-    await f.call('propose_auto_edit', {
-      kind: 'audio_package',
-      summary: '添加音效',
-      sfx: [{ sfxId: 'pop', startTick: 0 }],
-    }),
+  checkAccepted(
+    (await f.edit({ ops: [{ op: 'set_audio', sfx: [{ sfxId: 'pop', atSec: 0 }] }] })).card,
   );
-  checkAccepted(packaging.card);
   for (const original of checkpoints.slice(0, -1).reverse()) {
     await f.host.dispatch({ type: 'undo' });
     expect(f.manifest()).toBe(original);
@@ -260,18 +205,14 @@ it.skipIf(!testFfmpeg)(
       );
       const before = f.manifest();
       const propose = async () => {
-        const { card } = AutoEditBranches.talking_head_cut.output.parse(
-          await f.call('propose_auto_edit', {
-            kind: 'talking_head_cut',
-            summary: '精剪口播',
-            assetId: video.id,
-          }),
-        );
-        const command = card.commands.find((c) => c.type === 'add_clip' && c.trackId === 'voice');
+        const { card } = await f.edit({
+          ops: [{ op: 'place_media', assetId: video.id, keepAudio: true }],
+        });
+        const command = card.commands.find((c) => c.type === 'add_clip');
         assert(command?.type === 'add_clip');
         const payload = command.clip.takes[0]?.payload;
-        assert(payload?.kind === 'narration' && payload.assetId);
-        return { cardId: card.cardId, id: payload.assetId };
+        assert(payload?.kind === 'media' && payload.sourceAudio?.mode === 'on');
+        return { cardId: card.cardId, id: payload.sourceAudio.assetId };
       };
       const a = await propose();
       const b = await propose();
@@ -285,10 +226,9 @@ it.skipIf(!testFfmpeg)(
       writeFileSync(join(f.directory, relative), '损坏');
       await expect(f.preview(a.cardId)).rejects.toThrow('指纹');
       expect(await f.preview(a.cardId, false)).toBeUndefined();
-      await f.call('preview', {
-        mode: 'frames',
+      await f.call('preview_canvas', {
         cardId: a.cardId,
-        frameIndices: [0],
+        atSec: [0],
         aspectRatio: '16:9',
       });
       await f.review(a.cardId, 'reject');
@@ -308,17 +248,13 @@ it.skipIf(!testFfmpeg)('配音、底乐、音效三种待审卡各自生成有�
   f.synthesizer.mockResolvedValue(tone());
   await f.command(narration('line', '你好', 0, 60000));
   const before = f.manifest();
-  const { card } = SingleNarration.output.parse(
-    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['line'] }),
-  );
+  const { card } = await f.call('speak_narration', { clipIds: ['line'], synthesize: true });
   await f.preview(card.cardId);
   for (const input of [
     { bgm: { presetId: 'tech_pulse' } },
-    { sfx: [{ sfxId: 'pop', startTick: 0 }] },
+    { sfx: [{ sfxId: 'pop', atSec: 0 }] },
   ]) {
-    const { card: pkgCard } = AutoEditBranches.audio_package.output.parse(
-      await f.call('propose_auto_edit', { kind: 'audio_package', summary: '声音包装', ...input }),
-    );
+    const { card: pkgCard } = await f.edit({ ops: [{ op: 'set_audio', ...input }] });
     await f.preview(pkgCard.cardId);
   }
   expect(f.manifest()).toBe(before);

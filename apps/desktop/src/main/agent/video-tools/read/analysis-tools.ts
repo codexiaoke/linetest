@@ -1,6 +1,13 @@
+import { ticksToSec } from '@linetest/core';
+import { importOrGenerateMediaTool } from '../propose/media-assets.js';
 import { readFileSync } from 'node:fs';
 import type { AssetRecord, AssetUnderstanding, VideoToolInput } from '@linetest/contracts';
-import { normalizeTranscriptText, TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
+import {
+  normalizeTranscriptText,
+  type TickRange,
+  type VideoToolOutput,
+  type VisualNote,
+} from '@linetest/contracts';
 import {
   initialAnalysisStatus,
   mediaMime,
@@ -44,69 +51,99 @@ async function loadContactSheetIfWanted(
   );
 }
 
-async function buildAnalyzedAssetOutput(
-  ctx: ToolContext,
-  service: AssetAnalysisService,
-  asset: AssetRecord,
-  input: VideoToolInput<'inspect_asset'>,
-) {
-  const message = input.retryAnalysis
-    ? await service.retry(asset.id, 'director', ctx.request)
-    : undefined;
-  ctx.request.throwIfAborted();
-  const analysis = service.status(asset.id);
-  if (!analysis) {
-    throw new Error(
-      '找不到这个素材，或素材分析服务还没准备好。先用 get_work_outline（includeAssets: true）确认素材 ID。',
-    );
-  }
-  const result = service.understanding(asset.id);
-  const sourceFrames = input.frameAtSec
-    ? await extractFrames(ctx, asset.id, input.frameAtSec)
-    : undefined;
-  const base = {
-    ...(sourceFrames && { sourceFrames }),
-    assetId: asset.id,
-    ...directorAssetPath(asset),
-    analysis,
-    ...(message && { message }),
-    durationTicks: result?.durationTicks ?? asset.durationTicks,
-  };
-  if (!result) return VideoToolSchemas.inspect_asset.output.parse(base);
+type Input = VideoToolInput<'inspect_media'>;
 
-  const shouldLoadSheet =
-    input.include?.keyframes !== false &&
-    result.keyframes.length > 0 &&
-    (!input.retryAnalysis || analysis.status === 'done');
-  const sheet = await loadContactSheetIfWanted(ctx, service, asset.id, shouldLoadSheet);
-  return VideoToolSchemas.inspect_asset.output.parse({
-    ...base,
-    ...sheet,
-    shots: result.shots.map((s) => ({
-      ...s,
-      startSec: s.startTick / TICKS_PER_SECOND,
-      endSec: s.endTick / TICKS_PER_SECOND,
-    })),
-    audio: result.audio,
-    transcript: formatAssetTranscript(result.transcript, input.include?.words),
-  });
+function seconds({ startTick, endTick }: TickRange) {
+  return { inSec: ticksToSec(startTick), outSec: ticksToSec(endTick) };
 }
 
-/** 查询只使用已经完成的分析，不等待后台队列。外部原件只显示文件名，缓存位置不进入返回值。 */
-export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'inspect_asset'>) {
-  const { assetId, folderId, relativePath } = input;
-  if (folderId && relativePath) return inspectAuthorizedFolderFile(ctx, folderId, relativePath);
-  if (!assetId) throw new Error('请传 assetId，或同时传 folderId 与 relativePath');
-
-  const service = ctx.services.analysis;
-  const asset = ctx.work.assets.find((a) => a.id === assetId);
-  if (asset?.kind === 'image') return inspectImageAsset(ctx, asset);
-  if (!asset || !service) {
-    throw new Error(
-      '找不到这个素材，或素材分析服务还没准备好。先用 get_work_outline（includeAssets: true）确认素材 ID。',
-    );
+async function saveNotes(ctx: ToolContext, assetId: string, { shotNotes, visualNote }: Input) {
+  const notes: Record<number, VisualNote> = {};
+  for (const [key, value] of Object.entries(shotNotes ?? {})) {
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index < 0 || String(index) !== key)
+      throw new Error('场记镜头序号必须是非负整数');
+    notes[index] = value;
   }
-  return buildAnalyzedAssetOutput(ctx, service, asset, input);
+  const saved = await ctx.services.analysis?.saveVisualNotes(
+    assetId,
+    { ...(visualNote && { visualNote }), ...(shotNotes && { shotNotes: notes }) },
+    ctx.request,
+  );
+  if (!saved) throw new Error('场记未保存，请等待图片或视频分析完成后再试');
+  return saved;
+}
+
+async function visualMedia(
+  ctx: ToolContext,
+  asset: AssetRecord,
+  input: Input,
+  result?: AssetUnderstanding,
+) {
+  if (asset.kind === 'image') return inspectImageAsset(ctx, asset);
+  const service = ctx.services.analysis;
+  if (asset.kind !== 'video' || !service) return {};
+  const sourceFrames = input.framesAtSec
+    ? await extractFrames(ctx, asset.id, input.framesAtSec)
+    : undefined;
+  const sheet = await loadContactSheetIfWanted(
+    ctx,
+    service,
+    asset.id,
+    Boolean(result?.keyframes.length && (input.includeContactSheet ?? !sourceFrames)),
+  );
+  return { ...sheet, ...(sourceFrames && { sourceFrames }) };
+}
+
+/** 写入前要求唯一的素材目标，避免组合请求只执行检索却让导演误以为场记已保存。 */
+export async function inspectMediaTool(ctx: ToolContext, input: Input) {
+  const { importFrom, query, assetId, folderId, relativePath } = input;
+  const writing = input.visualNote || input.shotNotes;
+  if (writing && (!assetId || importFrom || query || folderId))
+    throw new Error('保存场记请单独指定 assetId');
+  if (importFrom) return importOrGenerateMediaTool(ctx, importFrom);
+  if (query) return searchAssetsTool(ctx, input, query);
+  if (folderId && relativePath) return inspectAuthorizedFolderFile(ctx, folderId, relativePath);
+  return inspectAsset(ctx, input, Boolean(writing));
+}
+
+async function inspectAsset(ctx: ToolContext, input: Input, writing: boolean) {
+  const { assetId } = input;
+  const asset = ctx.work.assets.find((a) => a.id === assetId);
+  const service = ctx.services.analysis;
+  if (!asset || (!service && asset.kind !== 'image'))
+    throw new Error('找不到这个素材，或素材分析服务还没准备好。先用 inspect_work 确认素材 ID。');
+  const result = writing ? await saveNotes(ctx, asset.id, input) : service?.understanding(asset.id);
+  const message = input.retryAnalysis
+    ? await service?.retry(asset.id, 'director', ctx.request)
+    : undefined;
+  ctx.request.throwIfAborted();
+  const durationTicks = result?.durationTicks ?? asset.durationTicks;
+  return {
+    assetId,
+    ...directorAssetPath(asset),
+    analysis: service?.status(asset.id) ?? initialAnalysisStatus(asset),
+    ...(message && { message }),
+    ...(durationTicks && { durationTicks, durationSec: ticksToSec(durationTicks) }),
+    ...(await visualMedia(ctx, asset, input, result)),
+    ...(result && details(result, input.includeWords)),
+  };
+}
+
+function details(result: AssetUnderstanding, includeWords?: boolean) {
+  return {
+    composition: result.composition,
+    visualNote: result.visualNote,
+    cleanSegments: result.cleanSegments?.map((s) => ({ ...seconds(s), text: s.text })),
+    shots: result.shots.map((s) => ({
+      ...s,
+      startSec: ticksToSec(s.startTick),
+      endSec: ticksToSec(s.endTick),
+      usableRangesSec: s.usableRanges?.map(seconds),
+    })),
+    audio: result.audio,
+    transcript: formatAssetTranscript(result.transcript, includeWords),
+  };
 }
 
 // 从用户已授权文件夹读取文稿正文或预览图片，无需先导入时间轴。
@@ -119,19 +156,23 @@ async function inspectAuthorizedFolderFile(
     throw new Error('当前作品尚未配置授权素材文件夹');
   }
   const resolved = ctx.services.resolveAuthorizedFile(folderId, relativePath);
+  // 未入库的授权文件没有分析任务，预览只返回本次读取的数据。
+  const analysis = {
+    status: 'skipped',
+    progress: 0,
+    shotCount: 0,
+    segmentCount: 0,
+    transcriptStatus: 'not_applicable',
+  };
   if (isSupportedDocumentFile(resolved.absolutePath)) {
     const doc = readLocalDocumentFile(resolved.absolutePath);
-    return VideoToolSchemas.inspect_asset.output.parse({
+    return {
       folderId: resolved.folder.id,
       relativePath: resolved.relativePath,
       documentText: doc.text,
       ...(doc.truncated && { truncated: true }),
-      analysis: {
-        status: 'skipped',
-        shotCount: 0,
-        transcriptStatus: 'not_applicable',
-      },
-    });
+      analysis,
+    };
   }
   const mime = mediaMime(resolved.absolutePath);
   if (mime?.startsWith('image/')) {
@@ -144,24 +185,20 @@ async function inspectAuthorizedFolderFile(
       },
     );
     const { width, height, data } = await awaitToolJob(ctx, job);
-    return VideoToolSchemas.inspect_asset.output.parse({
+    return {
       folderId: resolved.folder.id,
       relativePath: resolved.relativePath,
-      analysis: {
-        status: 'skipped',
-        shotCount: 0,
-        transcriptStatus: 'not_applicable',
-      },
+      analysis,
       image: { mimeType: 'image/jpeg', data },
       imageSize: { width, height },
-    });
+    };
   }
   throw new Error(
-    '音视频文件请先用 add_media（source: local）加入作品，再调用 inspect_asset 查看镜头与转写。',
+    '音视频文件请先用 inspect_media 的 importFrom 加入作品，再调用 inspect_media 查看镜头与转写。',
   );
 }
 
-// 静态图没有时间轴，跳过分析、重试和视频取帧，直接按登记指纹读取。
+// 静态图没有时间轴，跳过视频取帧，直接按登记指纹读取。
 async function inspectImageAsset(ctx: ToolContext, asset: AssetRecord) {
   const job = ctx.queue.enqueue(
     { kind: 'inspect_frames', title: '查看图片素材' },
@@ -179,13 +216,10 @@ async function inspectImageAsset(ctx: ToolContext, asset: AssetRecord) {
     },
   );
   const { width, height, data } = await awaitToolJob(ctx, job);
-  return VideoToolSchemas.inspect_asset.output.parse({
-    assetId: asset.id,
-    ...directorAssetPath(asset),
-    analysis: ctx.services.analysis?.status(asset.id) ?? initialAnalysisStatus(asset),
+  return {
     image: { mimeType: 'image/jpeg', data },
     imageSize: { width, height },
-  });
+  };
 }
 
 /** 原片抽帧沿用宿主任务的取消与断线机制，不需要时间轴片段或修改卡。 */
@@ -200,62 +234,76 @@ async function extractFrames(ctx: ToolContext, assetId: string, times: number[])
   );
 }
 
-interface TranscriptMatch {
-  assetId: string;
-  path: string;
-  external?: true;
-  segmentIndex: number;
-  startTick: number;
-  endTick: number;
-  text: string;
-  before: string | undefined;
-  after: string | undefined;
-}
+type Match = Extract<VideoToolOutput<'inspect_media'>, { matches: unknown }>['matches'][number];
 
-function collectSegmentMatches(
-  asset: AssetRecord,
-  segments: ReadonlyArray<{ startTick: number; endTick: number; text: string }>,
-  needle: string,
-  state: { matches: TranscriptMatch[]; limit: number },
-) {
-  for (const [i, s] of segments.entries()) {
-    if (state.matches.length >= state.limit) break;
-    if (!normalizeTranscriptText(s.text).includes(needle)) continue;
-    state.matches.push({
-      assetId: asset.id,
-      ...directorAssetPath(asset),
-      segmentIndex: i,
-      startTick: s.startTick,
-      endTick: s.endTick,
-      text: s.text,
-      before: segments[i - 1]?.text,
-      after: segments[i + 1]?.text,
-    });
+function* searchable(result: AssetUnderstanding) {
+  if (result.transcript.status === 'done') {
+    const { segments } = result.transcript.result;
+    for (const [i, s] of segments.entries())
+      yield {
+        matchKind: 'transcript' as const,
+        segmentIndex: i,
+        ...seconds(s),
+        text: s.text,
+        before: segments[i - 1]?.text,
+        after: segments[i + 1]?.text,
+      };
+  }
+  if (result.visualNote)
+    yield {
+      matchKind: 'visual_note' as const,
+      text: noteText(result.visualNote),
+      inSec: 0,
+      outSec: ticksToSec(result.durationTicks ?? 0),
+    };
+  for (const shot of result.shots) {
+    if (shot.visualNote)
+      yield {
+        matchKind: 'visual_note' as const,
+        shotIndex: shot.index,
+        ...seconds(shot),
+        text: noteText(shot.visualNote),
+      };
   }
 }
 
-/** 在当前选定素材中统计转写覆盖范围，即使命中数已达上限也计入后续已转写素材。 */
-export function searchAssetsTool(ctx: ToolContext, input: VideoToolInput<'search_assets'>) {
-  const { assetIds, query, limit } = input;
+function noteText(note: VisualNote) {
+  return [note.summary, ...(note.subjects ?? []), note.action, note.visibleText]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** 命中上限仅截断结果，转写覆盖率仍按全部选中音视频统计。 */
+function searchAssetsTool(ctx: ToolContext, { assetIds, limit }: Input, query: string) {
   const needle = normalizeTranscriptText(query);
   if (!needle) throw new Error('查询需包含空白和标点以外的文字');
-  const selected = assetIds && new Set(assetIds);
-  const matches: TranscriptMatch[] = [];
-  let total = 0;
-  let transcribed = 0;
-  for (const asset of ctx.work.assets) {
-    if ((selected && !selected.has(asset.id)) || (asset.kind !== 'audio' && asset.kind !== 'video'))
-      continue;
-    total++;
+  const selected = new Set(assetIds);
+  const matches: Match[] = [];
+  let total = 0,
+    transcribed = 0;
+  const assets = ctx.work.assets.filter((asset) => !selected.size || selected.has(asset.id));
+  for (const asset of assets) {
     const result = ctx.services.analysis?.understanding(asset.id);
-    if (result?.transcript.status !== 'done') continue;
-    transcribed++;
-    collectSegmentMatches(asset, result.transcript.result.segments, needle, { matches, limit });
+    if (asset.kind === 'audio' || asset.kind === 'video') {
+      total++;
+      if (result?.transcript.status === 'done') transcribed++;
+    }
+    if (!result || matches.length >= limit) continue;
+    const location = directorAssetPath(asset);
+    for (const entry of searchable(result)) {
+      if (!normalizeTranscriptText(entry.text).includes(needle)) continue;
+      matches.push({
+        assetId: asset.id,
+        ...('external' in location ? { externalFileName: location.path } : { path: location.path }),
+        ...entry,
+      });
+      if (matches.length >= limit) break;
+    }
   }
-  return VideoToolSchemas.search_assets.output.parse({
+  return {
     matches,
     transcribed,
     total,
     coverage: '已转写 ' + transcribed + ' 个素材 / 共 ' + total + ' 个视听素材',
-  });
+  };
 }

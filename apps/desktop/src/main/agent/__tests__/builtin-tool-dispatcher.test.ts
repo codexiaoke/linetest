@@ -53,14 +53,14 @@ afterEach(() => {
   repository.close();
   rmSync(repository.directory, { recursive: true, force: true });
 });
-it('18 个核心完整对象工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
+it('8 个核心完整对象工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
   expect(dispatcher.tools.map((t) => t.name)).toEqual([
     ...Object.keys(VideoToolSchemas),
     'update_plan',
     'web_search',
     'web_fetch',
   ]);
-  expect(dispatcher.tools).toHaveLength(21);
+  expect(dispatcher.tools).toHaveLength(11);
   // 全部内置导演工具须顶层 type=object 且零 $ref，兼顾完整嵌套字段与主流厂商兼容性。
   for (const tool of dispatcher.tools) {
     expect(tool.parameters.type).toBe('object');
@@ -68,16 +68,16 @@ it('18 个核心完整对象工具与三个原生工具保持稳定，校验失�
   }
   expect(JSON.stringify(dispatcher.tools).length).toBeLessThan(60_000);
   const autoEditSchema = JSON.stringify(
-    dispatcher.tools.find((t) => t.name === 'propose_auto_edit')?.parameters,
+    dispatcher.tools.find((t) => t.name === 'edit_timeline')?.parameters,
   );
-  expect(autoEditSchema).toContain('visual');
+  expect(autoEditSchema).toContain('place_media');
   const previewSchema = JSON.stringify(
-    dispatcher.tools.find((t) => t.name === 'preview')?.parameters,
+    dispatcher.tools.find((t) => t.name === 'preview_canvas')?.parameters,
   );
-  expect(previewSchema).toContain('仅 frames 模式');
+  expect(previewSchema).toContain('atSec');
   const results = await dispatcher.dispatchBatch(
     [
-      call('preview', { mode: 'frames', frameIndices: [-1] }),
+      call('preview_canvas', { atSec: [-1 / 30] }),
       call('update_plan', { entries: [{ content: 'x', status: 'invalid' }] }),
       call('web_search', { query: 'x' }),
       call('web_fetch', { url: 'http://localhost' }),
@@ -85,7 +85,7 @@ it('18 个核心完整对象工具与三个原生工具保持稳定，校验失�
     signal,
   );
   expect(results.every((item) => item.isError)).toBe(true);
-  expect(JSON.stringify(results)).toMatch(/frameIndices.0/);
+  expect(JSON.stringify(results)).toMatch(/atSec.0/);
   expect(JSON.stringify(results)).toContain('entries.0.status');
   expect(JSON.stringify(results)).toContain('联网查资料已关闭');
   expect(work.executeVideoTool).not.toHaveBeenCalled();
@@ -136,19 +136,15 @@ it('完全访问跳过偏好表单但保留三种物理操作，重复调用只�
     reason: '选风格',
     fields: [{ id: 'style', label: '风格', options: ['快', '慢'] }],
   };
-  const formCall = call('request_from_user', form);
+  const formCall = call('ask_user', form);
   expect(JSON.stringify(await dispatcher.dispatch(formCall, signal))).toContain('自主推进');
-  const file = call('request_from_user', request, 'pick');
+  const file = call('ask_user', request, 'pick');
   const results = await dispatcher.dispatchBatch(
     [
       file,
       file,
-      call('request_from_user', { kind: 'record_voice', reason: '录音' }, 'voice'),
-      call(
-        'request_from_user',
-        { kind: 'transcribe_consent', reason: '转写', assetIds: ['a'] },
-        'consent',
-      ),
+      call('ask_user', { kind: 'record_voice', reason: '录音' }, 'voice'),
+      call('ask_user', { kind: 'transcribe_consent', reason: '转写', assetIds: ['a'] }, 'consent'),
     ],
     signal,
   );
@@ -164,24 +160,24 @@ it('连续读并发，写跨派发器按作品互斥，返回顺序独立于读�
   const b = gate();
   const firstWrite = gate();
   work.executeVideoTool = async (name, args) => {
-    const tag = name === 'request_from_user' ? JSON.stringify(args) : name;
+    const tag = name === 'ask_user' ? JSON.stringify(args) : name;
     order.push(tag);
-    if (name === 'read_skill') await a.promise;
-    if (name === 'get_work_outline') await b.promise;
+    if (name === 'preview_canvas') await a.promise;
+    if (name === 'inspect_work') await b.promise;
     if (tag.includes('需要素材')) await firstWrite.promise;
     return { ok: true };
   };
   const batch = dispatcher.dispatchBatch(
     [
-      call('read_skill'),
-      call('get_work_outline'),
-      call('request_from_user', request),
-      call('read_skill', {}, 'last'),
+      call('preview_canvas'),
+      call('inspect_work'),
+      call('ask_user', request),
+      call('preview_canvas', {}, 'last'),
     ],
     signal,
   );
   const other = new ToolDispatcher(work, id).dispatch(
-    call('request_from_user', { ...request, reason: '第二次' }),
+    call('ask_user', { ...request, reason: '第二次' }),
     signal,
   );
   await vi.waitFor(() => expect(order).toHaveLength(2));
@@ -193,9 +189,9 @@ it('连续读并发，写跨派发器按作品互斥，返回顺序独立于读�
   expect(order[2]).toContain('需要素材');
   firstWrite.resolve();
   expect((await batch).map((item) => item.callId)).toEqual([
-    'read_skill',
-    'get_work_outline',
-    'request_from_user',
+    'preview_canvas',
+    'inspect_work',
+    'ask_user',
     'last',
   ]);
   await other;
@@ -240,7 +236,7 @@ it('计划写回发起对话，插件只用宿主入口，路径、二进制和�
   work.executeVideoTool = async () => {
     throw new Error('失败 /private/tmp/秘密');
   };
-  expect(JSON.stringify(await run.dispatch(call('read_skill'), signal))).not.toContain('秘密');
+  expect(JSON.stringify(await run.dispatch(call('preview_canvas'), signal))).not.toContain('秘密');
 });
 
 const scene = {
@@ -276,7 +272,7 @@ it('同一片段自动接受后误传旧卡号，按新候选制卡，手动模�
   work.log.add('agent', { kind: 'modification', card });
   const args = { ...scene, supersedesCardId: '#d57fe37f' };
   const run = (clipId: string, callId: string) =>
-    dispatcher.dispatch(call('propose_custom_scene', { ...args, clipId }, callId), signal);
+    dispatcher.dispatch(call('write_scene', { ...args, clipId }, callId), signal);
   const execute = vi.fn(async (_name: string, input: unknown) => input);
   work.executeVideoTool = execute;
   expect(JSON.stringify(await run('intro', 'a'))).toContain('自动接受');
@@ -288,24 +284,37 @@ it('同一片段自动接受后误传旧卡号，按新候选制卡，手动模�
     expect(input).toHaveProperty('supersedesCardId', '#d57fe37f');
 });
 
-it('批量配音回执明确区分本批发声时长、实际终点和全片秒数', async () => {
-  work.executeVideoTool = async (name) =>
-    name === 'get_work_outline'
-      ? { totalDurationTicks: 3_790_942 }
-      : {
-          rangesByClip: {
-            last: { startTick: 3_730_942, endTick: 3_790_942 },
-            first: { startTick: 60_000, endTick: 120_000 },
-          },
-        };
-  const outline = await dispatcher.dispatch(call('get_work_outline'), signal);
-  expect(JSON.stringify(outline.content)).toContain('63.182');
-  const batch = await dispatcher.dispatch(
-    call('propose_narration', { mode: 'synthesize' }),
+it('自动接受后只纠正同一批目标的时间轴和配音请求', async () => {
+  const card = sceneCard();
+  work.log.add('agent', { kind: 'modification', card });
+  const execute = vi.fn(async (_name: string, input: unknown) => input);
+  work.executeVideoTool = execute;
+  const supersedesCardId = card.cardId;
+  const ops = [{ op: 'update_clip', clipId: 'intro', durationSec: 2 }];
+  const items = [{ clipId: 'intro', text: '新稿' }];
+  await dispatcher.dispatchBatch(
+    [
+      call('edit_timeline', { ops, supersedesCardId }, 'e'),
+      call('speak_narration', { items, supersedesCardId }, 's'),
+      call('speak_narration', { items, clipIds: ['other'], supersedesCardId }, 'mixed'),
+    ],
     signal,
   );
-  expect(JSON.stringify(batch.content)).toContain('本批配音合计 2.000 秒，最晚结束于 63.182 秒');
-  expect(JSON.stringify(batch.content)).toContain('重配');
+  expect(execute.mock.calls[0]?.[1]).not.toHaveProperty('supersedesCardId');
+  expect(execute.mock.calls[1]?.[1]).not.toHaveProperty('supersedesCardId');
+  expect(execute.mock.calls[2]?.[1]).toHaveProperty('supersedesCardId', card.cardId);
+});
+
+it('大纲和批量配音保留秒数，投影时长不由语音时长推断', async () => {
+  work.executeVideoTool = async (name) =>
+    name === 'inspect_work'
+      ? { outline: { totalDurationSec: 63.182 } }
+      : { clipIds: ['last', 'first'], durationSecByClip: { first: 1, last: 1.125 } };
+  const outline = await dispatcher.dispatch(call('inspect_work'), signal);
+  expect(JSON.stringify(outline.content)).toContain('63.182');
+  const batch = await dispatcher.dispatch(call('speak_narration', { synthesize: true }), signal);
+  expect(JSON.stringify(batch.content)).toContain('1.125');
+  expect(JSON.stringify(batch.content)).not.toContain('63.182');
 });
 
 it('已自动接受的卡改为抽取当前正式时间轴，待审卡保留投影', async () => {
@@ -316,21 +325,18 @@ it('已自动接受的卡改为抽取当前正式时间轴，待审卡保留投�
     card: { ...card, cardId: 'pending', status: 'pending', autoAccepted: false },
   });
   const run = (cardId: string) =>
-    dispatcher.dispatch(
-      call('preview', { mode: 'frames', cardId, frameIndices: [3] }, cardId),
-      signal,
-    );
+    dispatcher.dispatch(call('preview_canvas', { cardId, atSec: [3 / 30] }, cardId), signal);
   const result = await run(card.cardId);
   expect(JSON.stringify(result)).toContain('正式时间轴');
   expect(work.executeVideoTool).toHaveBeenCalledWith(
-    'preview',
-    { mode: 'frames', frameIndices: [3] },
+    'preview_canvas',
+    expect.objectContaining({ atSec: [3 / 30] }),
     signal,
     id,
   );
   await run('pending');
   expect(work.executeVideoTool).toHaveBeenLastCalledWith(
-    'preview',
+    'preview_canvas',
     expect.objectContaining({ cardId: 'pending' }),
     signal,
     id,
@@ -344,7 +350,7 @@ it('反复排版失败按片段提示，成功后清零，不增加回合也不�
     diagnostics: broken ? [{ code: 'text_truncated', message: '标题' }] : [],
   });
   const propose = async (callId: string) =>
-    JSON.stringify(await dispatcher.dispatch(call('propose_custom_scene', scene, callId), signal));
+    JSON.stringify(await dispatcher.dispatch(call('write_scene', scene, callId), signal));
   expect(await propose('1')).not.toContain('连续');
   expect(await propose('2')).not.toContain('连续');
   expect(await propose('3')).toContain('连续 3 版');
@@ -356,47 +362,43 @@ it('反复排版失败按片段提示，成功后清零，不增加回合也不�
   expect(await propose('7')).not.toContain('连续');
 });
 
-it('内置导演只吸附 0.2 秒内的底乐接缝，包含、重复和明显重叠仍报错', async () => {
-  const segment = { startTick: 0, endTick: 60_000, presetId: 'minimal_focus' };
-  const run = (startTick: number, endTick: number) =>
-    dispatcher.dispatch(
+it('导入和写场记都要等待在途读取，后续预览不能越过写入', async () => {
+  const pending = gate();
+  const order: string[] = [];
+  work.executeVideoTool = async (name, args) => {
+    order.push(name);
+    if ('query' in Object(args)) await pending.promise;
+    return {};
+  };
+  const result = dispatcher.dispatchBatch(
+    [
+      call('inspect_media', { query: '开场' }, 'r'),
+      call('inspect_media', { assetId: 'a', visualNote: { summary: '白天' } }, 'note'),
+      call('inspect_media', { assetId: 'a', shotNotes: { 0: { summary: '下雨' } } }, 'shot'),
       call(
-        'propose_auto_edit',
-        {
-          kind: 'audio_package',
-          summary: '底乐',
-          bgmSegments: [{ ...segment, startTick, endTick }, segment],
-        },
-        String(startTick),
+        'inspect_media',
+        { importFrom: { source: 'local', folderId: 'f', relativePath: 'a.jpg' } },
+        'import',
       ),
-      signal,
-    );
-  const result = await run(48_000, 100_000);
-  expect(result.isError).toBe(false);
-  expect(JSON.stringify(result)).toContain('底乐');
-  expect(work.executeVideoTool).toHaveBeenCalledWith(
-    'propose_auto_edit',
-    expect.objectContaining({
-      bgmSegments: [
-        expect.objectContaining({ startTick: 48_000 }),
-        expect.objectContaining({ endTick: 48_000 }),
-      ],
-    }),
+      call('preview_canvas', {}, 'p'),
+    ],
     signal,
-    id,
   );
-  for (const [a, b] of [
-    [47_999, 100_000],
-    [50_000, 55_000],
-    [0, 60_000],
-  ] as const)
-    expect((await run(a, b)).isError).toBe(true);
-  expect(work.executeVideoTool).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(order).toEqual(['inspect_media']));
+  pending.resolve();
+  expect((await result).every((r) => !r.isError)).toBe(true);
+  expect(order).toEqual([
+    'inspect_media',
+    'inspect_media',
+    'inspect_media',
+    'inspect_media',
+    'preview_canvas',
+  ]);
 });
 
 it('结构化质检区分建议和硬伤，按类别去重', () => {
   const tips = extractQualitySignals(
-    'preview',
+    'preview_canvas',
     {},
     {
       frames: [{ issues: [{ kind: 'font_too_small' }] }, { issues: [{ kind: 'text_overflow' }] }],
@@ -408,7 +410,7 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
   expect(tips.advice).toContain('text_overflow');
   expect(
     extractQualitySignals(
-      'preview',
+      'preview_canvas',
       {},
       {
         frames: [
@@ -426,17 +428,17 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
   ).toEqual(['overflow', 'face_occluded', 'text_occluded']);
   expect(
     extractQualitySignals(
-      'export',
+      'export_work',
       { kind: 'preflight' },
       { ok: false, issues: [{ severity: 'error', category: 'missing_asset' }] },
     ).hard,
   ).toContain('missing_asset');
-  expect(
-    extractQualitySignals('propose_custom_scene', {}, { message: '冒烟测试失败' }).hard,
-  ).toHaveLength(1);
+  expect(extractQualitySignals('write_scene', {}, { message: '冒烟测试失败' }).hard).toHaveLength(
+    1,
+  );
   expect(
     extractQualitySignals(
-      'preview',
+      'preview_canvas',
       {},
       {
         frames: [{ issues: [] }],
@@ -448,7 +450,7 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
   ).toContain('main_track_gap');
   expect(
     extractQualitySignals(
-      'export',
+      'export_work',
       { kind: 'preflight' },
       {
         ok: true,
@@ -472,13 +474,10 @@ it('后台对话只纠正本对话自动接受的卡，未知、歧义和其他�
   const execute = vi.fn(async (_name: string, input: unknown) => input);
   work.executeVideoTool = execute;
   const preview = (cardId: string, callId = cardId) =>
-    dispatcher.dispatch(
-      call('preview', { mode: 'frames', cardId, frameIndices: [1] }, callId),
-      signal,
-    );
+    dispatcher.dispatch(call('preview_canvas', { cardId, atSec: [1 / 30] }, callId), signal);
   await preview('#d57fe37f');
   await dispatcher.dispatch(
-    call('propose_custom_scene', { ...scene, supersedesCardId: card.cardId }),
+    call('write_scene', { ...scene, supersedesCardId: card.cardId }),
     signal,
   );
   expect(execute.mock.calls[0]?.[1]).not.toHaveProperty('cardId');
@@ -490,7 +489,7 @@ it('后台对话只纠正本对话自动接受的卡，未知、歧义和其他�
   for (const ref of ['unknown', 'foreground', '#d57fe37f']) {
     await preview(ref, 'check-' + ref);
     expect(execute).toHaveBeenLastCalledWith(
-      'preview',
+      'preview_canvas',
       expect.objectContaining({ cardId: ref }),
       signal,
       id,
@@ -504,46 +503,30 @@ it('未知卡不抢先截断正式工具的校验错误', async () => {
     throw Error('正式投影校验失败');
   };
   const result = await dispatcher.dispatch(
-    call('preview', { mode: 'frames', cardId: 'unknown', frameIndices: [0] }),
+    call('preview_canvas', { cardId: 'unknown', atSec: [0 / 30] }),
     signal,
   );
   expect(result.content).toEqual([{ type: 'text', text: '正式投影校验失败' }]);
 });
 
-it('单句和批量按录音实长及正文字符数报告字数与语速，单句不误报超时催促', async () => {
-  const words = [{ id: 'word', text: '**听见**，世界！', startTick: 0, endTick: 60_000 }];
+it('配音回执保留部分失败和真实时长，未失败句不误报超时', async () => {
   work.executeVideoTool = async () => ({
-    clipId: 'vo-1',
-    durationTicks: 120_000,
-    workDurationTicks: 600_000,
-    words,
+    clipIds: ['a', 'b'],
+    synthesizedClipIds: ['a'],
+    durationSecByClip: { a: 2.125 },
+    failedClips: [{ clipId: 'b', reason: '服务繁忙' }],
   });
-  const single = await dispatcher.dispatch(
-    call('propose_narration', { mode: 'synthesize', clipIds: ['vo-1'] }, 'one'),
+  const result = await dispatcher.dispatch(
+    call('speak_narration', { synthesize: true, clipIds: ['a', 'b'] }),
     signal,
   );
-  const singleText = JSON.stringify(single.content);
-  expect(singleText).toContain('vo-1 2.00s（4字，2.0字/秒）；全片当前 10.000 秒。');
-  expect(singleText).not.toContain('超时');
-  work.executeVideoTool = async () => ({
-    durationByClip: { 'vo-1': 120_000, 'vo-2': 60_000 },
-    rangesByClip: {
-      'vo-1': { startTick: 0, endTick: 120_000 },
-      'vo-2': { startTick: 180_000, endTick: 240_000 },
-    },
-    wordsByClip: { 'vo-1': words, 'vo-2': words },
-  });
-  const batch = await dispatcher.dispatch(
-    call('propose_narration', { mode: 'synthesize' }),
-    signal,
-  );
-  const batchText = JSON.stringify(batch.content);
-  expect(batchText).toContain('vo-1 2.00s（4字，2.0字/秒） · vo-2 1.00s（4字，4.0字/秒）');
-  expect(batchText).toContain('如需缩时');
-  expect(batchText).toContain('只重配改动句');
+  const text = JSON.stringify(result.content);
+  expect(text).toContain('2.125');
+  expect(text).toContain('服务繁忙');
+  expect(text).not.toContain('超时');
 });
 
-it('search_templates 与 inspect_template 按只读并发执行，不互相阻塞写锁', async () => {
+it('检索与查看模板 按只读并发执行，不互相阻塞写锁', async () => {
   let active = 0;
   let peak = 0;
   let release: (() => void) | undefined;
@@ -560,8 +543,8 @@ it('search_templates 与 inspect_template 按只读并发执行，不互相阻�
   };
   await dispatcher.dispatchBatch(
     [
-      call('search_templates', {}, 's1'),
-      call('inspect_template', { id: 'style_deep_space' }, 'i1'),
+      call('inspect_work', { templateQuery: '深空' }, 's1'),
+      call('inspect_work', { templateId: 'style_deep_space' }, 'i1'),
     ],
     signal,
   );

@@ -64,7 +64,7 @@ async function modelReply(req: IncomingMessage, res: ServerResponse) {
             index: 0,
             id: 'call-' + payloads.length,
             type: 'function',
-            function: { name: 'preview', arguments: '{"mode":"frames","frameIndices":[0]}' },
+            function: { name: 'preview_canvas', arguments: '{"atSec":[0]}' },
           },
         ],
       },
@@ -250,7 +250,7 @@ function turn(baseUrl: string, turnId: string) {
     transcript: [],
     tools: [
       {
-        name: 'preview',
+        name: 'preview_canvas',
         description: '抽帧',
         parameters: { type: 'object', properties: { mode: { type: 'string' } } },
       },
@@ -407,7 +407,7 @@ async function checkEngine(baseUrl: string) {
       resolveTurnReferences: () => ({ references: [], text: '' }),
       listPluginTools: () => [],
       executeVideoTool: async (name, _input, _signal, conversation) => {
-        assert.equal(name, 'preview');
+        assert.equal(name, 'preview_canvas');
         assert.equal(conversation, id);
         calls++;
         return {

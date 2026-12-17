@@ -8,7 +8,6 @@ import {
   DirectorPackSchema,
   SCENE_TEMPLATE_CATALOG,
   TICKS_PER_SECOND,
-  type VideoToolOutput,
 } from '@linetest/contracts';
 import { compileCustomSceneModule } from '@linetest/scene-runtime';
 import { transpileCustomSceneSource } from '../../infra/media/custom-scene-compiler.js';
@@ -74,27 +73,8 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
     }
   });
 
-  it('read_skill(style-packs) 与 propose_auto_edit(storyboard_draft) 单卡完成多幕粗剪、同步旁白、转场与循环底乐', async () => {
+  it('propose_auto_edit(storyboard_draft) 兼容旧版 packId，同时支持统一 styleKitId/blueprintId 与多层 overlays', async () => {
     const { dir, editor, queue } = createTempWork();
-
-    const listed = (await videoTool({
-      editor,
-      queue,
-      frames: dummyInspector,
-      name: 'read_skill',
-      input: { name: 'style-packs' },
-      request: new AbortController().signal,
-    })) as VideoToolOutput<'read_skill'>;
-    expect(
-      DirectorPackSchema.array()
-        .parse(JSON.parse(listed.markdown))
-        .map((p) => p.id),
-    ).toEqual([
-      'tech_explainer_scifi',
-      'editorial_paper_essay',
-      'engineering_blueprint',
-      'short_vertical_punch',
-    ]);
 
     const draft = (await videoTool({
       editor,
@@ -161,6 +141,8 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
       request: new AbortController().signal,
     })) as ReturnType<typeof AutoEditBranches.storyboard_draft.output.parse>;
 
+    expect(draft.styleKitId).toBe('style_deep_space');
+    expect(draft.packId).toBe('tech_explainer_scifi');
     expect(draft.card.status).toBe('pending');
     expect(draft.createdMainClipIds).toHaveLength(3);
     expect(draft.createdVoiceClipIds).toHaveLength(3);
@@ -170,17 +152,19 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
       expect(existsSync(join(dir, staged))).toBe(true);
     }
 
-    // 接受粗剪卡：主题、3 幕主画、3 条旁白、2 处转场与循环底乐一次性生效。
+    // 接受粗剪卡：主题、3 幕主画、3 条旁白、2 处轮换转场与循环底乐一次性生效。
     editor.review(draft.card.cardId, 'accept');
     const updated = editor.repo.work;
     expect(updated.visualTheme.presetId).toBe('cyber_dark');
+    expect(updated.templateContext?.styleKitId).toBe('style_deep_space');
     expect(updated.audioMix?.duckingEnabled).toBe(true);
     expect(updated.tracks.find((t) => t.kind === 'main')?.clips).toHaveLength(3);
     expect(updated.tracks.find((t) => t.kind === 'voice')?.clips).toHaveLength(3);
     expect(updated.tracks.find((t) => t.kind === 'audio')?.clips).toHaveLength(1);
     expect(updated.transitions).toHaveLength(2);
+    expect(new Set(updated.transitions.map((t) => t.kind)).size).toBe(2);
 
-    // 再次调用 propose_auto_edit(storyboard_draft) 时顺延在已有片段后追加，不发生重叠；同时支持切 9:16 且不附带底乐。
+    // 再次调用：使用统一 styleKitId + blueprintId + HTML 主画 + 透明口播叠层。
     const appended = (await videoTool({
       editor,
       queue,
@@ -188,28 +172,47 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
       name: 'propose_auto_edit',
       input: {
         kind: 'storyboard_draft',
-        summary: '追加竖屏反差对比幕',
-        packId: 'short_vertical_punch',
+        summary: '追加竖屏多层口播幕',
+        styleKitId: 'style_neon_pulse',
+        blueprintId: 'bp_talking_short_punch',
         aspectRatio: '9:16',
         includeBgm: false,
         scenes: [
           {
-            title: '数据反差',
-            durationSec: 3.5,
+            title: '观点纠偏',
+            durationSec: 4,
             visual: {
               kind: 'template',
-              templateId: 'canvas_metric_hero',
-              props: { title: '延迟对比', beforeValue: '6.87 ms', afterValue: '0.045 ms' },
+              templateId: 'html_kinetic_headline',
+              props: {
+                lines: ['先做对结构', '再打磨细节'],
+                strikeLine: '堆砌无用特效',
+              },
             },
+            overlays: [
+              {
+                templateId: 'html_talking_lower_third',
+                props: { name: '林舟', role: '架构师', placement: 'bottom_left' },
+                durationSec: 3,
+              },
+            ],
           },
         ],
       },
       request: new AbortController().signal,
     })) as ReturnType<typeof AutoEditBranches.storyboard_draft.output.parse>;
 
-    expect(appended.totalDurationTicks).toBe(Math.round(13.5 * TICKS_PER_SECOND));
+    expect(appended.styleKitId).toBe('style_neon_pulse');
+    expect(appended.blueprintId).toBe('bp_talking_short_punch');
+    expect(appended.createdOverlayClipIds).toHaveLength(1);
+    expect(appended.totalDurationTicks).toBe(14 * TICKS_PER_SECOND);
     editor.review(appended.card.cardId, 'accept');
     expect(editor.repo.work.aspectRatio).toBe('9:16');
+    expect(editor.repo.work.templateContext).toEqual({
+      styleKitId: 'style_neon_pulse',
+      blueprintId: 'bp_talking_short_punch',
+    });
     expect(editor.repo.work.tracks.find((t) => t.kind === 'main')?.clips).toHaveLength(4);
+    expect(editor.repo.work.tracks.find((t) => t.kind === 'overlay')?.clips).toHaveLength(1);
   });
 });

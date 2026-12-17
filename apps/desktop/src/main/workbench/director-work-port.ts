@@ -67,7 +67,9 @@ function buildVideoToolServices(
     templates: {
       search: (input) => ctx.templates.search(input),
       inspect: ({ kind, id }) => ctx.templates.inspect(kind, id),
+      resolveComponent: (id) => ctx.templates.resolveComponent(id),
       resolveStyleKit: (id) => ctx.templates.resolveStyleKit(id),
+      resolveBlueprint: (id) => ctx.templates.resolveBlueprint(id),
       materializeComponent: (input) => ctx.templates.materializeComponent(input),
     },
     analysis: current.analysis,
@@ -153,6 +155,7 @@ export function referenceSource(
     ...view,
     conversationId: id,
     analysis,
+    templates: ctx.templates,
     redactionKey: ctx.redact,
     ...(view.status === 'preview' && {
       previewId: view.cardId ?? view.planId,
@@ -196,7 +199,15 @@ export async function executeVideoTool(
   assertLive(ctx, work);
   const { name, input, signal, conversationId } = call;
   const request = AbortSignal.any([signal, work.media.signal]);
-  if (['search_templates', 'inspect_template', 'apply_style_kit', 'propose_scene'].includes(name)) {
+  if (
+    [
+      'search_templates',
+      'inspect_template',
+      'apply_style_kit',
+      'propose_scene',
+      'propose_auto_edit',
+    ].includes(name)
+  ) {
     await awaitWithAbort(ensureTemplatesLoaded(ctx), request);
     assertLive(ctx, work);
   }

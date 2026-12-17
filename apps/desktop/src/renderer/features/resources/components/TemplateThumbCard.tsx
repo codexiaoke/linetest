@@ -1,5 +1,10 @@
-import type { WorkbenchSnapshot } from '@linetest/contracts';
-import { clearActiveTimelineDrag, writeTimelineDrag, type Send } from '../../../shared/model';
+import { promptReferenceLabel, type WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  clearActiveTimelineDrag,
+  writeTimelineDrag,
+  type DraftReference,
+  type Send,
+} from '../../../shared/model';
 import { Button } from '../../../shared/ui';
 import { SceneTemplatePreviewIcon } from './SceneTemplatePreviewIcon';
 import { PrimitivePreviewIcon } from './PrimitivePreviewIcon';
@@ -32,7 +37,7 @@ function Preview({ item }: { item: ComponentEntry }) {
   );
 }
 
-/** 只有旧场景标识能走既有拖拽协议，目录插入与导演引用始终使用画件自身的标识。 */
+/** 全部活跃画件统一支持拖入时间轴、一键插入与结构化模板引用芯片。 */
 export function TemplateThumbCard({
   item,
   editable,
@@ -42,21 +47,26 @@ export function TemplateThumbCard({
   item: ComponentEntry;
   editable: boolean;
   send: Send | undefined;
-  suggest: ((prompt: string) => void) | undefined;
+  suggest: ((prompt: string, reference?: DraftReference) => void) | undefined;
 }) {
-  const legacyId = editable && item.source === 'builtin' ? item.legacySceneTemplateId : undefined;
+  const ref = {
+    kind: 'template' as const,
+    templateKind: 'component' as const,
+    templateId: item.id,
+  };
+  const chip: DraftReference = { ...ref, label: promptReferenceLabel(ref, item.name) };
   const prompt = '请使用画件模板「' + item.name + '」（' + item.id + '）制作下一段画面：';
   return (
     <article
       className={s.card}
       data-kind={item.id}
       title={item.description}
-      draggable={Boolean(legacyId)}
+      draggable={editable}
       onDragStart={(event) => {
-        if (legacyId)
+        if (editable)
           writeTimelineDrag(event.dataTransfer, {
-            kind: 'scene_template',
-            templateId: legacyId,
+            kind: 'component_template',
+            templateId: item.id,
             preferredTrackKind: item.trackPreference === 'overlay' ? 'overlay' : 'main',
             durationTicks: item.defaultDurationTicks,
           });
@@ -81,7 +91,7 @@ export function TemplateThumbCard({
           size="xs"
           disabled={!suggest}
           aria-label={'让导演用 ' + item.name}
-          onClick={() => suggest?.(prompt)}
+          onClick={() => suggest?.(prompt, chip)}
         >
           让导演用
         </Button>

@@ -3,17 +3,18 @@
  *
  * 识别优先级与安全原则：
  * 1. 源码首行 `// @linetest-template <templateId>@<runtimeVersion>` 为权威版本标记；
- * 2. 无标记的旧作品源码视为「版本未知、可刷新」，但必须经 `payload.templateId` 或各内置模板的
- *    结构特征可靠识别出唯一模板 ID，绝不误伤手写 `propose_custom_scene` 画面；
- * 3. 疑似模板来源却无法可靠唯一识别（如特征冲突、未知模板标识、已大幅手改）的片段归入
- *    `unidentified`，由调用方原样上报，绝不盲目覆盖。
+ * 2. Canvas/Three 模板对照 `SCENE_TEMPLATE_RUNTIME_VERSION`，内置 HTML 画件对照 `HTML_BUILTIN_RUNTIME_VERSION`；
+ * 3. 无标记旧源码仅在 `payload.templateId` 或唯一结构特征可靠匹配时标为落后，绝不误伤手写画面。
  */
 
 import {
+  HTML_BUILTIN_RUNTIME_VERSION,
+  isBuiltinHtmlTemplateId,
   isSceneTemplateId,
   parseSceneTemplateHeader,
   SCENE_TEMPLATE_IDS,
   SCENE_TEMPLATE_RUNTIME_VERSION,
+  type BuiltinHtmlTemplateId,
   type Clip,
   type CustomScene,
   type SceneTemplateId,
@@ -27,48 +28,54 @@ import {
   templateIdFromScenePath,
 } from './template-signatures.js';
 
+/** 支持宿主版本核验与一键刷新的内置模板标识（Canvas/Three + 内置 HTML）。 */
+export type BuiltinRefreshableTemplateId = SceneTemplateId | BuiltinHtmlTemplateId;
+
+export function isRefreshableTemplateId(id: string): id is BuiltinRefreshableTemplateId {
+  return isSceneTemplateId(id) || isBuiltinHtmlTemplateId(id);
+}
+
+/** 按模板运行时轨道返回当前期望版本号，分轨演进互不干扰。 */
+export function expectedTemplateRuntimeVersion(templateId: BuiltinRefreshableTemplateId): number {
+  return isBuiltinHtmlTemplateId(templateId)
+    ? HTML_BUILTIN_RUNTIME_VERSION
+    : SCENE_TEMPLATE_RUNTIME_VERSION;
+}
+
 /** 单个自定义画面源码的模板归属与运行时版本检测结果。 */
 export type SceneTemplateInspection =
   | {
       readonly status: 'current';
-      readonly templateId: SceneTemplateId;
+      readonly templateId: BuiltinRefreshableTemplateId;
       readonly runtimeVersion: number;
     }
   | {
       readonly status: 'outdated';
-      readonly templateId: SceneTemplateId;
+      readonly templateId: BuiltinRefreshableTemplateId;
       /** 旧版无头部标记源码的版本号记为 `null`（版本未知、可刷新）。 */
       readonly runtimeVersion: number | null;
       readonly detectedBy: 'header' | 'payload' | 'legacy_signature';
     }
-  | {
-      readonly status: 'unidentified';
-      readonly reason: string;
-    }
-  | {
-      readonly status: 'not_template';
-    };
+  | { readonly status: 'unidentified'; readonly reason: string }
+  | { readonly status: 'not_template' };
 
-/** 全片扫描发现的可刷新落后模板片段。 */
 export interface OutdatedTemplateClip {
   readonly clipId: string;
   readonly clipTitle: string;
   readonly clip: Clip;
   readonly payload: CustomScene;
-  readonly templateId: SceneTemplateId;
+  readonly templateId: BuiltinRefreshableTemplateId;
   readonly runtimeVersion: number | null;
   readonly detectedBy: 'header' | 'payload' | 'legacy_signature';
 }
 
-/** 全片扫描发现的已是最新版本的模板片段。 */
 export interface CurrentTemplateClip {
   readonly clipId: string;
   readonly clipTitle: string;
-  readonly templateId: SceneTemplateId;
+  readonly templateId: BuiltinRefreshableTemplateId;
   readonly runtimeVersion: number;
 }
 
-/** 全片扫描发现的疑似模板但无法可靠识别的片段。 */
 export interface UnidentifiedTemplateClip {
   readonly clipId: string;
   readonly clipTitle: string;
@@ -76,13 +83,11 @@ export interface UnidentifiedTemplateClip {
   readonly reason: string;
 }
 
-/** 全片扫描发现的缺失源码或非模板片段记录（主要用于 `clipIds` 显式点名时的跳过反馈）。 */
 export interface NonTemplateClipRecord {
   readonly clipId: string;
   readonly clipTitle: string;
 }
 
-/** 全片扫描发现的源码不可读片段记录。 */
 export interface MissingTemplateSourceClip {
   readonly clipId: string;
   readonly clipTitle: string;
@@ -90,7 +95,6 @@ export interface MissingTemplateSourceClip {
   readonly reason: string;
 }
 
-/** 全片模板版本体检结果。 */
 export interface WorkSceneTemplateAudit {
   readonly currentRuntimeVersion: number;
   readonly outdated: readonly OutdatedTemplateClip[];
@@ -111,14 +115,11 @@ interface MutableAuditBuckets {
 }
 
 function inspectHeaderMatch(
-  payloadTemplateId: SceneTemplateId | undefined,
+  payloadTemplateId: BuiltinRefreshableTemplateId | undefined,
   header: { readonly templateId: string; readonly runtimeVersion: number },
 ): SceneTemplateInspection {
-  if (!isSceneTemplateId(header.templateId)) {
-    return {
-      status: 'unidentified',
-      reason: `源码头部声明了未知模板标识「${header.templateId}」`,
-    };
+  if (!isRefreshableTemplateId(header.templateId)) {
+    return { status: 'unidentified', reason: `源码头部声明了未知模板标识「${header.templateId}」` };
   }
   if (payloadTemplateId !== undefined && payloadTemplateId !== header.templateId) {
     return {
@@ -127,7 +128,7 @@ function inspectHeaderMatch(
     };
   }
   const { templateId, runtimeVersion } = header;
-  return runtimeVersion < SCENE_TEMPLATE_RUNTIME_VERSION
+  return runtimeVersion < expectedTemplateRuntimeVersion(templateId)
     ? { status: 'outdated', templateId, runtimeVersion, detectedBy: 'header' }
     : { status: 'current', templateId, runtimeVersion };
 }
@@ -165,24 +166,27 @@ function inspectMatchedBodySignatures(
   };
 }
 
-/**
- * 检查单个 `custom_scene` 候选源码的模板归属与运行时版本状态。
- * - 已带 `@linetest-template <id>@<version>` 头部时直接按版本号与当前常量比对；
- * - 无头部标记时通过 `payload.templateId` 与源码特征做交叉校验，确保旧版模板可识别且不误伤手写画面。
- */
+/** 检查单个 `custom_scene` 候选源码的模板归属与运行时版本状态。 */
 export function inspectSceneTemplateSource(
   payload: Pick<CustomScene, 'path' | 'templateId'>,
   rawSource: string,
 ): SceneTemplateInspection {
-  // 新画件有独立版本体系，不能凭相似的文件名或源码特征用旧物化器覆盖。
   const idFromPayload = payload.templateId;
-  if (idFromPayload !== undefined && !isSceneTemplateId(idFromPayload)) {
-    return { status: 'unidentified', reason: `该画件不支持旧版模板刷新：${idFromPayload}` };
+  if (idFromPayload !== undefined && !isRefreshableTemplateId(idFromPayload)) {
+    return { status: 'unidentified', reason: `该画件不支持内置模板自动刷新：${idFromPayload}` };
   }
   const header = parseSceneTemplateHeader(rawSource);
   if (header !== null) return inspectHeaderMatch(idFromPayload, header);
 
-  // 无头部版本标记：区分为旧版物化模板、疑似但不可靠模板、或纯手写自定义画面。
+  if (idFromPayload !== undefined && isBuiltinHtmlTemplateId(idFromPayload)) {
+    return {
+      status: 'outdated',
+      templateId: idFromPayload,
+      runtimeVersion: null,
+      detectedBy: 'payload',
+    };
+  }
+
   const idFromPath = templateIdFromScenePath(payload.path);
   const matchedBodyIds = SCENE_TEMPLATE_IDS.filter((id) => TEMPLATE_BODY_MATCHERS[id](rawSource));
   const pathLooksTemplate = idFromPath !== undefined || looksLikeTemplatePath(payload.path);
@@ -264,41 +268,33 @@ function recordInspection(
 ): void {
   const { clip, payload, includeNonTemplate } = context;
   const identity = { clipId: clip.id, clipTitle: clip.title };
-  switch (result.status) {
-    case 'current': {
-      const { templateId, runtimeVersion } = result;
-      buckets.current.push({ ...identity, templateId, runtimeVersion });
-      return;
-    }
-    case 'outdated':
-      buckets.outdated.push({
-        ...identity,
-        clip,
-        payload,
-        templateId: result.templateId,
-        runtimeVersion: result.runtimeVersion,
-        detectedBy: result.detectedBy,
-      });
-      return;
-    case 'unidentified':
-      buckets.unidentified.push({ ...identity, path: payload.path, reason: result.reason });
-      return;
-    case 'not_template':
-      if (includeNonTemplate) buckets.notTemplate.push(identity);
+  if (result.status === 'current') {
+    buckets.current.push({
+      ...identity,
+      templateId: result.templateId,
+      runtimeVersion: result.runtimeVersion,
+    });
+  } else if (result.status === 'outdated') {
+    buckets.outdated.push({
+      ...identity,
+      clip,
+      payload,
+      templateId: result.templateId,
+      runtimeVersion: result.runtimeVersion,
+      detectedBy: result.detectedBy,
+    });
+  } else if (result.status === 'unidentified') {
+    buckets.unidentified.push({ ...identity, path: payload.path, reason: result.reason });
+  } else if (includeNonTemplate) {
+    buckets.notTemplate.push(identity);
   }
 }
 
-/**
- * 扫描作品中各片段当前采用的模板源码，区分最新、落后可刷新、无法识别与源码缺失。
- * 当提供 `stagedSources`（如待审修改卡投影抽帧）时优先读取暂存源码，避免误读旧磁盘文件。
- */
+/** 扫描作品中各片段当前采用的模板源码，区分最新、落后可刷新、无法识别与源码缺失。 */
 export function auditWorkSceneTemplates(
   work: WorkDocument,
   directory: string,
-  options: {
-    readonly stagedSources?: StagedSources;
-    readonly clipIds?: readonly string[];
-  } = {},
+  options: { readonly stagedSources?: StagedSources; readonly clipIds?: readonly string[] } = {},
 ): WorkSceneTemplateAudit {
   const includeNonTemplate = options.clipIds !== undefined;
   const buckets: MutableAuditBuckets = {
@@ -346,5 +342,5 @@ export function formatOutdatedTemplatesNotice(outdated: readonly OutdatedTemplat
     })
     .join('、');
   const suffix = outdated.length > 3 ? ` 等 ${outdated.length} 个片段` : '';
-  return `${outdated.length} 个模板可刷新（${sample}${suffix}，可调用 propose_scene({ kind: "refresh_templates" }) 升级至当前运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}）`;
+  return `${outdated.length} 个模板可刷新（${sample}${suffix}，可调用 propose_scene({ kind: "refresh_templates" }) 升级至当前最新运行时）`;
 }

@@ -49,8 +49,7 @@ export interface PlannedVlogOverlay {
     | 'overlay_location_stamp'
     | 'overlay_letterbox_caption'
     | 'overlay_camera_rec'
-    | 'overlay_polaroid_note'
-    | 'overlay_chapter_card';
+    | 'overlay_polaroid_note';
   trackSlot: 'captions' | 'frame' | 'letterbox';
   range: TickRange;
   title: string;

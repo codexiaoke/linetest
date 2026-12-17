@@ -8,6 +8,7 @@ export {
 } from './stage/scene-templates.js';
 export {
   auditWorkSceneTemplates,
+  expectedTemplateRuntimeVersion,
   formatOutdatedTemplatesNotice,
 } from './versioning/template-versioning.js';
 export * from './capture/index.js';

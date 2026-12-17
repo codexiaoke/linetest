@@ -734,11 +734,13 @@ export function renderFrame(ctx) {
         const cmpStr = __pTlFmt(compareTotal) + (unitStr ? ' ' + unitStr : '');
 
         if (portrait) {
-          // 竖屏底部对比卡：左侧加速比大字，右侧基准 vs 对比总时长。
+          // 竖屏底部对比卡：上区左侧加速比大字、右侧基准 vs 对比总时长；带 summaryText 时在下区留出单行结论带。
+          const hasNote = Boolean(summaryText);
+          const upperH = hasNote ? Math.round(160 * u) : summaryBox.height;
           const leftW = summaryBox.width * 0.42;
           const splitX = summaryBox.x + leftW;
-          pen.line(splitX, summaryBox.y + 24 * u, splitX, summaryBox.y + summaryBox.height - 24 * u, pal.edge, 2 * u);
-          pen.text(spTitle, summaryBox.x + leftW / 2, summaryBox.y + 52 * u, {
+          pen.line(splitX, summaryBox.y + 20 * u, splitX, summaryBox.y + upperH - 18 * u, pal.edge, 2 * u);
+          pen.text(spTitle, summaryBox.x + leftW / 2, summaryBox.y + (hasNote ? 42 : 52) * u, {
             size: secondaryPx,
             minSize: tickPx,
             color: pal.muted,
@@ -746,9 +748,9 @@ export function renderFrame(ctx) {
             weight: 700,
             maxWidth: leftW - 28 * u,
           });
-          pen.text(spValue, summaryBox.x + leftW / 2, summaryBox.y + 144 * u, {
-            size: Math.round(62 * u),
-            minSize: Math.round(44 * u),
+          pen.text(spValue, summaryBox.x + leftW / 2, summaryBox.y + (hasNote ? 112 : 144) * u, {
+            size: Math.round((hasNote ? 54 : 62) * u),
+            minSize: Math.round(38 * u),
             color: heroCol,
             align: 'center',
             weight: 800,
@@ -757,44 +759,61 @@ export function renderFrame(ctx) {
 
           const rx = splitX + 28 * u;
           const rw = summaryBox.x + summaryBox.width - rx - 28 * u;
-          pen.text(compare.baselineLabel, rx, summaryBox.y + 46 * u, {
+          const row1Y = summaryBox.y + (hasNote ? 36 : 46) * u;
+          const bar1Y = summaryBox.y + (hasNote ? 62 : 78) * u;
+          const row2Y = summaryBox.y + (hasNote ? 102 : 138) * u;
+          const bar2Y = summaryBox.y + (hasNote ? 128 : 170) * u;
+          pen.text(compare.baselineLabel, rx, row1Y, {
             size: secondaryPx,
             minSize: tickPx,
             color: pal.muted,
             align: 'left',
             weight: 600,
-            maxWidth: rw * 0.62,
+            maxWidth: rw * 0.58,
           });
-          pen.text(baseStr, rx + rw, summaryBox.y + 46 * u, {
-            size: Math.round(40 * u),
-            minSize: Math.round(40 * u),
+          pen.text(baseStr, rx + rw, row1Y, {
+            size: Math.round(36 * u),
+            minSize: tickPx,
             color: pal.warning,
             align: 'right',
             weight: 800,
-            maxWidth: rw * 0.38,
+            maxWidth: rw * 0.42,
           });
           const maxDur = Math.max(1e-6, baselineTotal, compareTotal);
-          pen.box(rx, summaryBox.y + 78 * u, rw, 12 * u, { fill: pal.panelAlt, radius: 6 * u });
-          pen.box(rx, summaryBox.y + 78 * u, Math.max(12 * u, rw * (baselineTotal / maxDur)), 12 * u, { fill: pal.warning, radius: 6 * u });
+          pen.box(rx, bar1Y, rw, 11 * u, { fill: pal.panelAlt, radius: 6 * u });
+          pen.box(rx, bar1Y, Math.max(12 * u, rw * (baselineTotal / maxDur)), 11 * u, { fill: pal.warning, radius: 6 * u });
 
-          pen.text(compare.compareLabel, rx, summaryBox.y + 138 * u, {
+          pen.text(compare.compareLabel, rx, row2Y, {
             size: secondaryPx,
             minSize: tickPx,
             color: pal.muted,
             align: 'left',
             weight: 600,
-            maxWidth: rw * 0.62,
+            maxWidth: rw * 0.58,
           });
-          pen.text(cmpStr, rx + rw, summaryBox.y + 138 * u, {
-            size: Math.round(40 * u),
-            minSize: Math.round(40 * u),
+          pen.text(cmpStr, rx + rw, row2Y, {
+            size: Math.round(36 * u),
+            minSize: tickPx,
             color: heroCol,
             align: 'right',
             weight: 800,
-            maxWidth: rw * 0.38,
+            maxWidth: rw * 0.42,
           });
-          pen.box(rx, summaryBox.y + 170 * u, rw, 12 * u, { fill: pal.panelAlt, radius: 6 * u });
-          pen.box(rx, summaryBox.y + 170 * u, Math.max(12 * u, rw * (compareTotal / maxDur)), 12 * u, { fill: heroCol, radius: 6 * u });
+          pen.box(rx, bar2Y, rw, 11 * u, { fill: pal.panelAlt, radius: 6 * u });
+          pen.box(rx, bar2Y, Math.max(12 * u, rw * (compareTotal / maxDur)), 11 * u, { fill: heroCol, radius: 6 * u });
+
+          if (hasNote) {
+            const sepY = summaryBox.y + upperH;
+            pen.line(summaryBox.x + 24 * u, sepY, summaryBox.x + summaryBox.width - 24 * u, sepY, pal.edge, 1.5 * u);
+            pen.text(summaryText, summaryBox.x + summaryBox.width / 2, sepY + (summaryBox.height - upperH) / 2, {
+              size: secondaryPx,
+              minSize: tickPx,
+              color: pal.ink,
+              align: 'center',
+              weight: 650,
+              maxWidth: summaryBox.width - 48 * u,
+            });
+          }
         } else {
           // 横屏右侧总时长与加速比卡片。
           const px = summaryBox.x + 26 * u;

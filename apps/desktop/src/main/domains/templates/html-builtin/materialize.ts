@@ -1,5 +1,7 @@
 import {
+  CustomSceneSchema,
   formatSceneTemplateHeader,
+  HTML_BUILTIN_RUNTIME_VERSION,
   isBuiltinHtmlTemplateId,
   type BuiltinHtmlTemplateId,
   type CustomScene,
@@ -13,6 +15,7 @@ import bento from './sources/bento.tpl.js?raw';
 import editorial from './sources/editorial.tpl.js?raw';
 import punch from './sources/punch.tpl.js?raw';
 import hud from './sources/hud.tpl.js?raw';
+import lowerThird from './sources/lower-third.tpl.js?raw';
 import keynote from './sources/keynote.tpl.js?raw';
 import app from './sources/app.tpl.js?raw';
 import architecture from './sources/architecture.tpl.js?raw';
@@ -27,6 +30,7 @@ const bodies: Record<BuiltinHtmlTemplateId, string> = {
   html_talking_editorial_card: editorial,
   html_talking_punch_banner: punch,
   html_talking_tech_hud: hud,
+  html_talking_lower_third: lowerThird,
   html_keynote_stat_hero: keynote,
   html_app_walkthrough_frame: app,
   html_principle_architecture: architecture,
@@ -44,7 +48,7 @@ export function validateBuiltinHtmlTemplateProps(
   if (!isBuiltinHtmlTemplateId(templateId))
     return { ok: false, message: '未知 HTML 画件 ' + templateId };
   const result = propsSchema(templateId).safeParse(props, { error: z.locales.zhCN().localeError });
-  if (result.success) return { ok: true, data: result.data };
+  if (result.success) return { ok: true, data: CustomSceneSchema.shape.props.parse(result.data) };
   const message = result.error.issues
     .map((issue) => ['props', ...issue.path].join('.') + '：' + issue.message)
     .join('；');
@@ -59,7 +63,7 @@ export function buildBuiltinHtmlTemplate(templateId: string, props?: unknown) {
   const checked = validateBuiltinHtmlTemplateProps(templateId, props);
   if (!checked.ok) throw new Error(checked.message);
   const source = [
-    formatSceneTemplateHeader(templateId, 1),
+    formatSceneTemplateHeader(templateId, HTML_BUILTIN_RUNTIME_VERSION),
     `const opaqueBackdrop = ${meta.opaqueBackdrop};`,
     prelude,
     bodies[templateId],

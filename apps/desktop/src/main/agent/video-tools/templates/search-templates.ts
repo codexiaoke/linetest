@@ -9,11 +9,17 @@ function searchBuiltinStyles({ kind, source, genre, query }: SearchInput): Searc
   if ((kind && kind !== 'style_kit') || (source && source !== 'builtin')) {
     return { items: [], total: 0 };
   }
-  const keyword = query?.trim().toLowerCase();
+  const tokens = (query ?? '')
+    .trim()
+    .toLowerCase()
+    .split(/[\s,，、/]+/u)
+    .filter(Boolean);
   const items = BUILTIN_STYLE_KITS.filter((kit) => {
     if (genre && !kit.genres.includes(genre)) return false;
-    const fields = [kit.id, kit.name, kit.tagline, kit.description, ...kit.tags, ...kit.genres];
-    return !keyword || fields.some((field) => field.toLowerCase().includes(keyword));
+    const fields = [kit.id, kit.name, kit.tagline, kit.description, ...kit.tags, ...kit.genres].map(
+      (field) => field.toLowerCase(),
+    );
+    return tokens.every((token) => fields.some((field) => field.includes(token)));
   }).map(({ id, name, tagline, source, genres, tags }) => ({
     kind: 'style_kit' as const,
     id,

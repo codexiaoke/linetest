@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  Clip,
-  ProposedCommand,
-  ResolvedTimeline,
-  TickRange,
-  Track,
-  VideoToolInput,
-  WorkDocument,
+import {
+  isContainerTemplateId,
+  type Clip,
+  type CustomScene,
+  type ProposedCommand,
+  type ResolvedTimeline,
+  type TickRange,
+  type Track,
+  type VideoToolInput,
+  type WorkDocument,
 } from '@linetest/contracts';
 import { tickRangeToFrameBounds } from '@linetest/core';
-import type { ContainerLayout } from '@linetest/scene-runtime';
+import { containerLayout, type ContainerLayout } from '@linetest/scene-runtime';
 import type { ToolContext } from '../tool-context.js';
 
 type TemplateInput = Extract<VideoToolInput<'propose_scene'>, { kind: 'template' }>;
@@ -164,7 +166,7 @@ export function planContainer(
 }
 
 /** 变换只重设构图，两种画幅各自保留原裁切窗口，不改候选、取段、原声与特效。 */
-function placeMedia(clip: Clip, layout: ContainerLayout, index: number) {
+export function placeMedia(clip: Clip, layout: ContainerLayout, index: number) {
   const commands: ProposedCommand[] = [];
   for (const aspectRatio of ['16:9', '9:16'] as const) {
     const rect = layout[aspectRatio][index];
@@ -188,4 +190,57 @@ function placeMedia(clip: Clip, layout: ContainerLayout, index: number) {
     });
   }
   return commands;
+}
+
+/** 刷新素材容器时同步生成已绑定素材的双画幅 set_transform；缺绑定或素材已锁时安全跳过。 */
+export function planContainerRefreshBindings(
+  work: WorkDocument,
+  item: {
+    readonly clipId: string;
+    readonly clipTitle: string;
+    readonly templateId: string;
+    readonly payload: CustomScene;
+  },
+):
+  | {
+      readonly ok: true;
+      readonly commands: ProposedCommand[];
+      readonly mediaIds: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly reason: 'unbound_container' | 'locked';
+      readonly message: string;
+    } {
+  const mediaIds = item.payload.containerMediaClipIds;
+  if (!mediaIds?.length || !isContainerTemplateId(item.templateId)) {
+    return {
+      ok: false,
+      reason: 'unbound_container',
+      message: '旧版素材容器未记录绑定素材片段，为避免画面洞口错位已跳过自动刷新',
+    };
+  }
+  const allClips = work.tracks.flatMap((track) => track.clips);
+  const layout = containerLayout(item.templateId, item.payload.props);
+  const commands: ProposedCommand[] = [];
+  for (let i = 0; i < mediaIds.length; i += 1) {
+    const clipId = mediaIds[i];
+    const target = allClips.find((c) => c.id === clipId);
+    if (!target) {
+      return {
+        ok: false,
+        reason: 'unbound_container',
+        message: `容器绑定的素材片段「${clipId}」已不存在，已跳过自动刷新`,
+      };
+    }
+    if (target.locks.locked || target.locks.elementIds.length > 0) {
+      return {
+        ok: false,
+        reason: 'locked',
+        message: `容器绑定的素材片段「${target.title || target.id}」已被定稿锁定，已跳过模板刷新`,
+      };
+    }
+    commands.push(...placeMedia(target, layout, i));
+  }
+  return { ok: true, commands, mediaIds };
 }

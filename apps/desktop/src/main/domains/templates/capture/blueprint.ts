@@ -51,7 +51,12 @@ function styleFor(input: SaveWorkAsBlueprintInput, id: string, genre: TemplateGe
     genres: [genre],
     tags: input.tags ?? [],
     visualTheme: work.visualTheme,
-    palettePreview: { background, foreground, accent, surface: background },
+    palettePreview: {
+      background,
+      foreground,
+      accent,
+      surface: work.visualTheme.surface ?? background,
+    },
     audioPackage: { ...base.audioPackage, ...WorkAudioMixConfigSchema.parse(work.audioMix ?? {}) },
     preferredTransition: base.preferredTransition,
     pacing: {
@@ -110,7 +115,7 @@ function extractStructure(input: SaveWorkAsBlueprintInput, genre: TemplateGenre)
   for (const track of work.tracks) if (track.kind !== 'main') track.clips.forEach(component);
   if (!recommended.size)
     recommended.add(
-      BUILTIN_HTML_COMPONENTS.find((c) => c.genres.includes(genre))?.id ?? 'canvas_chapter_title',
+      BUILTIN_HTML_COMPONENTS.find((c) => c.genres.includes(genre))?.id ?? 'html_kinetic_headline',
     );
   return { beats, recommendedComponentIds: [...recommended] };
 }

@@ -9,7 +9,7 @@ import {
   type TransitionSpec,
   type WorkCommand,
 } from '@linetest/contracts';
-import { applyCommandToCopy } from './command-draft.js';
+import { applyCommandToCopy, resolveStyleKitTransition } from './command-draft.js';
 import { changedLockTimings } from './lock-timing.js';
 import { protectedElements, variableLockConflicts, type LockConflict } from './lock-targets.js';
 import { splitAnchorMoves } from '../timeline/clip-window.js';
@@ -108,20 +108,26 @@ function collectAnnotationTargets(
   if (command.annotation.clipId) targets.add(command.annotation.clipId);
 }
 
-/** 跳过定稿端点时草稿不改这些转场；其余情况只对实际变化的两端查锁。 */
+/** 跳过定稿端点时草稿不改这些转场；其余情况按与草稿一致的目标转场逐条查锁。 */
 function collectStyleTransitionTargets(
   work: ProjectedWork,
   command: ApplyStyleKitCommand,
   targets: Set<string>,
 ): void {
-  const preference = command.preferredTransition;
-  if (!preference || command.skipLockedTransitions) return;
-  for (const transition of work.transitions) {
-    if (
-      transition.kind !== preference.type ||
-      transition.durationTicks !== preference.durationTicks
-    )
+  if (
+    (!command.preferredTransition && !command.transitionPalette?.length) ||
+    command.skipLockedTransitions
+  ) {
+    return;
+  }
+  for (let i = 0; i < work.transitions.length; i += 1) {
+    const transition = work.transitions[i];
+    if (!transition) continue;
+    const next = resolveStyleKitTransition(command, transition, i);
+    if (!next) continue;
+    if (transition.kind !== next.kind || transition.durationTicks !== next.durationTicks) {
       addTransitionTargets(targets, transition);
+    }
   }
 }
 

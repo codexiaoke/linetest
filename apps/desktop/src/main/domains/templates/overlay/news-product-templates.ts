@@ -8,7 +8,8 @@ import { newsProductOverlayLayout } from '@linetest/scene-runtime';
 const bug = `
   const start = props.live ? 134 : 26;
   if (props.live) {
-    dot(31, 37, 8, '#f34c52');
+    const pulse = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(seconds * Math.PI * 2));
+    dot(31, 37, 8, '#f34c52', pulse);
     text('直播', 51, 37, 60, 26, 700);
     bar(113, 21, 2, 32, ink, .3);
   }
@@ -216,9 +217,9 @@ export function renderFrame(ctx) {
   g.translate(x0,y0);
   g.scale(unit,unit);
   g.beginPath();
-  g.roundRect(0,0,w,h,${id.startsWith('overlay_news_') ? 0 : 16});
-  g.globalAlpha = alpha * .94;
-  g.fillStyle = theme.background;
+  g.roundRect(0,0,w,h,${id === 'overlay_news_ticker' ? 0 : id === 'overlay_news_bug' ? 10 : 16});
+  g.globalAlpha = alpha * .92;
+  g.fillStyle = theme.surface || theme.background;
   g.fill();
   g.globalAlpha = alpha;
   ${draw}

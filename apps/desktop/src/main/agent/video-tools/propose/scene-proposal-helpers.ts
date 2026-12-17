@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import {
   CustomSceneSchema,
   VideoToolSchemas,
+  isContainerTemplateId,
   isOverlayTemplateId,
   isSceneTemplateId,
+  overlayPlacements,
   resolveTemplateProps,
   type AnchorSpec,
   type Clip,
@@ -29,8 +31,10 @@ export interface PreparedSceneRequest {
   readonly anchorStartTick?: number | undefined;
   readonly addTrack?: ReturnType<typeof planContainer>['addTrack'];
   readonly containerCommands?: ProposedCommand[] | undefined;
+  readonly containerMediaClipIds?: readonly string[] | undefined;
   readonly storedProps?: CustomSceneInput['props'] | undefined;
   readonly resolvedTemplateId?: TemplateId | undefined;
+  readonly placementOptions?: readonly string[] | undefined;
   readonly explicitPlacement: boolean;
 }
 
@@ -102,7 +106,23 @@ function resolveTemplatePlacementFields(
   };
 }
 
-/** 旧画件沿用原有源码与布局生成器，其他画件只接受宿主物化的源码和参数。 */
+function resolvePlacementOptions(
+  templateId: TemplateId,
+  meta?: {
+    supportsAutoPlacement?: boolean | undefined;
+    placementOptions?: readonly string[] | undefined;
+  },
+): readonly string[] | undefined {
+  if (meta?.supportsAutoPlacement && meta.placementOptions?.length) return meta.placementOptions;
+  if (isOverlayTemplateId(templateId)) return overlayPlacements(templateId);
+  return undefined;
+}
+
+function defaultOpaqueBackdrop(templateId: TemplateId): boolean {
+  return !isOverlayTemplateId(templateId) && !isContainerTemplateId(templateId);
+}
+
+/** 优先走统一注册表物化（同时支持个人覆盖、内置 HTML 与旧模板），未装配目录时回退到旧构建器。 */
 function materializeTemplate(ctx: ToolContext, input: TemplateSceneInput) {
   const { clipId, templateId, props } = input;
   const targetTitle = clipId
@@ -110,29 +130,38 @@ function materializeTemplate(ctx: ToolContext, input: TemplateSceneInput) {
     : input.clipTitle;
   const clipTitle = targetTitle || clipId || input.summary;
   const { variables } = ctx.work;
-  if (isSceneTemplateId(templateId))
-    return buildWorkTemplate(templateId, props, variables, clipTitle);
   const { templates } = ctx.services;
-  if (!templates?.materializeComponent) throw new Error('尚未接入该画件模板：' + templateId);
-  const component = templates.materializeComponent({
-    templateId,
-    clipTitle,
-    ...(props && { props }),
-    ...(variables && { variables }),
-  });
-  // 试跑使用本次投影中的变量值，写入候选则保留变量引用。
-  const storedProps = CustomSceneSchema.shape.props.parse(component.props);
+  if (templates?.materializeComponent) {
+    const component = templates.materializeComponent({
+      templateId,
+      clipTitle,
+      ...(props && { props }),
+      ...(variables && { variables }),
+    });
+    const meta = templates.resolveComponent?.(templateId);
+    const storedProps = CustomSceneSchema.shape.props.parse(component.props);
+    return {
+      meta: {
+        id: templateId,
+        label: meta?.name ?? clipTitle,
+        runtime: component.runtime,
+        durationTicks: component.durationTicks,
+      },
+      code: component.source,
+      defaultProps: resolveTemplateProps(templateId, storedProps, variables),
+      storedProps,
+      opaqueBackdrop: component.opaqueBackdrop ?? defaultOpaqueBackdrop(templateId),
+      layout: component.layout,
+      placementOptions: resolvePlacementOptions(templateId, meta),
+    };
+  }
+  if (!isSceneTemplateId(templateId)) throw new Error('尚未接入该画件模板：' + templateId);
+  const built = buildWorkTemplate(templateId, props, variables, clipTitle);
   return {
-    meta: {
-      id: templateId,
-      label: clipTitle,
-      runtime: component.runtime,
-      durationTicks: component.durationTicks,
-    },
-    code: component.source,
-    defaultProps: resolveTemplateProps(templateId, storedProps, variables),
-    storedProps,
-    opaqueBackdrop: component.opaqueBackdrop,
+    ...built,
+    opaqueBackdrop: defaultOpaqueBackdrop(templateId),
+    layout: 'layout' in built ? built.layout : undefined,
+    placementOptions: resolvePlacementOptions(templateId),
   };
 }
 
@@ -145,28 +174,16 @@ function overlayTarget(ctx: ToolContext, input: TemplateSceneInput, opaqueBackdr
   return { trackId: addTrack.id, addTrack };
 }
 
-/** 统一准备模板与手写画面，校验通过后才允许进入暂存区。 */
-export function prepareSceneRequest(
-  ctx: ToolContext,
-  input: CustomSceneInput | TemplateSceneInput,
-): PreparedSceneRequest {
-  if (!('kind' in input)) {
-    const parsed = VideoToolSchemas.propose_custom_scene.input.parse(input);
-    const takeId = uniqueTakeIdForClip(ctx, parsed.clipId, parsed.takeId);
-    return {
-      parsed: takeId === parsed.takeId ? parsed : { ...parsed, takeId },
-      isTemplate: false,
-      explicitPlacement: false,
-    };
-  }
+function prepareTemplateRequest(ctx: ToolContext, input: TemplateSceneInput): PreparedSceneRequest {
   const { clipId, takeId, takeLabel, anchor } = input;
   const anchorStartTick = anchor ? resolveAnchorStartTick(ctx, anchor) : undefined;
   const template = materializeTemplate(ctx, input);
-  const overlay =
-    'opaqueBackdrop' in template ? overlayTarget(ctx, input, template.opaqueBackdrop) : undefined;
-  const { meta, code, defaultProps, storedProps } = template;
-  const container =
-    'layout' in template ? planContainer(ctx, input, template.layout, anchorStartTick) : undefined;
+  const { meta, code, defaultProps, storedProps, placementOptions } = template;
+  // 容器始终优先走专用布局与叠放规划，避免普通透明叠层选轨覆盖容器轨道约束。
+  const container = template.layout
+    ? planContainer(ctx, input, template.layout, anchorStartTick)
+    : undefined;
+  const overlay = container ? undefined : overlayTarget(ctx, input, template.opaqueBackdrop);
   const parsed = VideoToolSchemas.propose_custom_scene.input.parse({
     summary: input.summary,
     clipId,
@@ -188,9 +205,27 @@ export function prepareSceneRequest(
     anchorStartTick,
     addTrack: container?.addTrack ?? overlay?.addTrack,
     containerCommands: container?.commands,
+    containerMediaClipIds:
+      container && input.media?.length ? input.media.map((slot) => slot.clipId) : undefined,
     storedProps,
     resolvedTemplateId: meta.id,
+    placementOptions,
     explicitPlacement: input.props?.placement !== undefined,
+  };
+}
+
+/** 统一准备模板与手写画面，校验通过后才允许进入暂存区。 */
+export function prepareSceneRequest(
+  ctx: ToolContext,
+  input: CustomSceneInput | TemplateSceneInput,
+): PreparedSceneRequest {
+  if ('kind' in input) return prepareTemplateRequest(ctx, input);
+  const parsed = VideoToolSchemas.propose_custom_scene.input.parse(input);
+  const takeId = uniqueTakeIdForClip(ctx, parsed.clipId, parsed.takeId);
+  return {
+    parsed: takeId === parsed.takeId ? parsed : { ...parsed, takeId },
+    isTemplate: false,
+    explicitPlacement: false,
   };
 }
 
@@ -246,6 +281,26 @@ export function resolveTargetTrackAndClip(
   return { track, targetClip: undefined };
 }
 
+function buildSmokeFrame(p: CustomSceneInput, work: ToolContext['work'], stagingPath: string) {
+  const portrait = work.aspectRatio === '9:16';
+  const timeSec = work.fps.numerator > 0 ? (45 * work.fps.denominator) / work.fps.numerator : 0;
+  return {
+    clipId: p.clipId ?? 'smoke-preview',
+    path: stagingPath,
+    runtime: p.runtime,
+    frameIndex: 45,
+    localFrame: 45,
+    totalFrames: 90,
+    progress: 0.5,
+    timeSec,
+    width: portrait ? 1080 : 1920,
+    height: portrait ? 1920 : 1080,
+    fps: work.fps,
+    theme: work.visualTheme,
+    props: p.props,
+  };
+}
+
 export async function smokeCheckCustomScene(
   ctx: ToolContext,
   options: {
@@ -257,40 +312,14 @@ export async function smokeCheckCustomScene(
 ) {
   const { work, inspector, editor, request } = ctx;
   const { parsed: p, isTemplate, stagingPath, transpiled } = options;
-  const width = work.aspectRatio === '9:16' ? 1080 : 1920;
-  const height = work.aspectRatio === '9:16' ? 1920 : 1080;
+  const surface = buildSmokeFrame(p, work, stagingPath);
   if (p.runtime === 'svg') {
-    evaluateCustomScene(transpiled, {
-      frameIndex: 0,
-      localFrame: 0,
-      totalFrames: 90,
-      progress: 0.5,
-      width,
-      height,
-      fps: work.fps,
-      theme: work.visualTheme,
-      props: p.props,
-    });
+    evaluateCustomScene(transpiled, { ...surface, frameIndex: 0, localFrame: 0 });
     return;
   }
   if (inspector.smokeRenderSurface && (p.runtime === 'canvas2d' || p.runtime === 'three')) {
-    const timeSec = work.fps.numerator > 0 ? (45 * work.fps.denominator) / work.fps.numerator : 0;
     await inspector.smokeRenderSurface({
-      surface: {
-        clipId: p.clipId ?? 'smoke-preview',
-        path: stagingPath,
-        runtime: p.runtime,
-        frameIndex: 45,
-        localFrame: 45,
-        totalFrames: 90,
-        progress: 0.5,
-        timeSec,
-        width,
-        height,
-        fps: work.fps,
-        theme: work.visualTheme,
-        props: p.props,
-      },
+      surface: { ...surface, runtime: p.runtime },
       compiledSource: transpiled,
       work,
       workDirectory: editor.repo.directory,
@@ -304,25 +333,26 @@ export async function smokeCheckCustomScene(
 export async function maybePlaceOverlayTemplate(
   ctx: ToolContext,
   prepared: PreparedSceneRequest,
-  options: {
-    stagingPath: string;
-    transpiled: string;
-    commands: ProposedCommand[];
-  },
+  options: { stagingPath: string; transpiled: string; commands: ProposedCommand[] },
 ) {
-  const { parsed: p, isTemplate, resolvedTemplateId, storedProps, explicitPlacement } = prepared;
+  const { parsed: p, isTemplate, resolvedTemplateId, storedProps, placementOptions } = prepared;
   if (
     !isTemplate ||
     !resolvedTemplateId ||
-    !isOverlayTemplateId(resolvedTemplateId) ||
+    !placementOptions?.length ||
     typeof p.props.placement !== 'string'
   ) {
     return [];
   }
+  const entry = {
+    compiled: options.transpiled,
+    explicit: prepared.explicitPlacement,
+    placementOptions,
+  };
   const placements = await placeOverlays(
     ctx.editor,
     options.commands,
-    new Map([[options.stagingPath, { compiled: options.transpiled, explicit: explicitPlacement }]]),
+    new Map([[options.stagingPath, entry]]),
     { analysis: ctx.services.analysis, signal: ctx.request, base: ctx.work },
   );
   if (placements[0]) {

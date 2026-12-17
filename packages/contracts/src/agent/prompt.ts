@@ -6,6 +6,7 @@ import {
   TickRangeSchema,
   TICKS_PER_SECOND,
 } from '../shared/time.js';
+import { TemplateIdSchema, TemplateKindSchema } from '../templates/template-system.js';
 
 /** 帧图像内容块直接传输 Base64 数据（PNG 或 JPEG），不接受任意本地文件路径。 */
 export const FrameImageSchema = z.strictObject({
@@ -78,6 +79,11 @@ export const PromptReferenceSchema = z.discriminatedUnion('kind', [
   reference.extend({ kind: z.literal('clip'), clipId: referenceId }),
   reference.extend({ kind: z.literal('range'), range: TickRangeSchema }),
   reference.extend({ kind: z.literal('annotation'), annotationId: referenceId }),
+  reference.extend({
+    kind: z.literal('template'),
+    templateKind: TemplateKindSchema,
+    templateId: TemplateIdSchema,
+  }),
 ]);
 /** 输入草稿与消息记录共用的结构化引用。 */
 export type PromptReference = z.infer<typeof PromptReferenceSchema>;
@@ -96,6 +102,8 @@ export function promptReferenceKey(ref: PromptReference): string {
       return 'annotation:' + ref.annotationId;
     case 'range':
       return 'range:' + ref.range.startTick + ':' + ref.range.endTick;
+    case 'template':
+      return 'template:' + ref.templateKind + ':' + ref.templateId;
   }
 }
 /** 草稿和历史气泡共用显示规则。传入素材文件名、片段标题、原句或批注正文，按 Unicode 码点截字。 */
@@ -121,6 +129,15 @@ export function promptReferenceLabel(ref: PromptReference, text: string): string
       return line || '未命名片段';
     case 'asset':
       return line;
+    case 'template': {
+      const prefix =
+        ref.templateKind === 'style_kit'
+          ? '风格：'
+          : ref.templateKind === 'blueprint'
+            ? '配方：'
+            : '模板：';
+      return prefix + (line || ref.templateId);
+    }
   }
 }
 

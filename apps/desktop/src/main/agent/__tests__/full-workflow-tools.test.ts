@@ -84,7 +84,7 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       });
 
     const skills = await callTool('read_skill', {});
-    expect(skills).toMatchObject({ markdown: expect.stringContaining('style-packs：') });
+    expect(skills).toMatchObject({ markdown: expect.stringContaining('explainer：') });
 
     // 2. 查看资产与配音引擎状态。
     const assetsRes = (await callTool('get_work_outline', { includeAssets: true })) as {

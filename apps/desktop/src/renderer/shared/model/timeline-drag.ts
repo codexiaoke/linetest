@@ -7,6 +7,7 @@ import {
   type EffectSpec,
   type SceneTemplateId,
   type SfxPresetId,
+  type TemplateId,
   type TrackKind,
   type WorkCommand,
 } from '@linetest/contracts';
@@ -68,6 +69,12 @@ export type TimelineDragPayload =
   | {
       kind: 'scene_template';
       templateId: SceneTemplateId;
+      preferredTrackKind: TrackKind;
+      durationTicks: number;
+    }
+  | {
+      kind: 'component_template';
+      templateId: TemplateId;
       preferredTrackKind: TrackKind;
       durationTicks: number;
     }

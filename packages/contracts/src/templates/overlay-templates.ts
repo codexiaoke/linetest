@@ -42,8 +42,9 @@ export const OverlayTalkingCalloutPropsSchema = z.strictObject({
     .optional(),
 });
 
-/** 片名必填，副标和章节信息只在提供时占用版面。 */
+/** 片名必填，章节号、副标和元信息只在提供时占用版面（兼容并吸收旧章节卡）。 */
 export const OverlayVlogTitlePropsSchema = z.strictObject({
+  chapter: text.max(16).optional(),
   title: text.max(18),
   subtitle: text.max(36).optional(),
   meta: text.max(28).optional(),
@@ -76,6 +77,7 @@ export const OverlayCameraRecPropsSchema = z.strictObject({
   meta: text.max(32).optional(),
   timecodeOffsetSec: z.number().nonnegative().default(0),
   showCrosshair: z.boolean().default(false),
+  showBattery: z.boolean().optional(),
   accentColor,
 });
 
@@ -188,6 +190,8 @@ export const ContainerTemplateSchemas = {
   overlay_split_screen: z.strictObject({
     /** 省略时横屏左右分屏、竖屏上下分屏，显式方向在两个画幅中保持一致。 */
     direction: z.enum(['horizontal', 'vertical']).optional(),
+    /** 首槽占比（0.3–0.7），缺省等分 0.5；竖屏教程常用 0.62 呈现上大演示、下真人出镜。 */
+    splitRatio: z.number().min(0.3).max(0.7).optional(),
     firstLabel: text.max(16).optional(),
     secondLabel: text.max(16).optional(),
     divider: z.boolean().default(true),
@@ -196,6 +200,8 @@ export const ContainerTemplateSchemas = {
     placement: z
       .enum(['top_left', 'top_right', 'bottom_left', 'bottom_right'])
       .default('top_right'),
+    /** 小窗形态：默认圆角矩形，circle 圆形头像窗、portrait_card 竖构图圆角人像窗适合口播讲解。 */
+    shape: z.enum(['rounded', 'circle', 'portrait_card']).optional(),
   }),
 } satisfies Record<ContainerTemplateId, z.ZodType>;
 

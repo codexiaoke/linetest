@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ACTIVE_BUILTIN_HTML_TEMPLATE_IDS,
   BUILTIN_HTML_TEMPLATE_METAS,
   BUILTIN_STYLE_KITS,
   SceneBranches,
@@ -73,7 +74,7 @@ it('经工作台工具套接字检索并应用风格，接受前保持原作，�
     visualTheme: kit.visualTheme,
   });
   const { markdown } = await call('read_skill', { name: 'packaging', file: 'templates.md' });
-  for (const { id } of [...BUILTIN_STYLE_KITS, ...BUILTIN_HTML_TEMPLATE_METAS]) {
+  for (const id of [...BUILTIN_STYLE_KITS.map((k) => k.id), ...ACTIVE_BUILTIN_HTML_TEMPLATE_IDS]) {
     expect(markdown).toContain(id);
   }
 });
@@ -82,7 +83,7 @@ it('区分粗剪套件和风格包，技能批读按顺序去重且沿用文件�
   const { call } = fixture();
   await expect(
     call('inspect_template', { kind: 'component', id: 'editorial_paper_essay' }),
-  ).rejects.toThrow(/storyboard_draft.*packId/u);
+  ).rejects.toThrow(/style_kit.*styleKitId/u);
   await expect(call('inspect_template', { kind: 'component', id: styleKitId })).rejects.toThrow(
     /style_kit.*styleKitId/u,
   );
@@ -203,6 +204,7 @@ it('换肤仅生成一条领域命令，接受后大纲保留配方并更新主�
       visualTheme: kit.visualTheme,
       audioMix,
       preferredTransition: kit.preferredTransition,
+      ...(kit.transitionPalette ? { transitionPalette: kit.transitionPalette } : {}),
     },
   ]);
   expect(repo.work).toEqual(work);

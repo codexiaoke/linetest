@@ -50,28 +50,28 @@ function assertTemplateRuntimeVersionSynced(
   }
 }
 
-const RECORDED_TEMPLATE_RUNTIME_VERSION = 4;
+const RECORDED_TEMPLATE_RUNTIME_VERSION = 5;
 
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
-  overlay_news_bug: '633383b3b8c2c9551e82b587433c4d12f762c18d62e746da0dd00de9ebef2ba4',
-  overlay_news_ticker: '0f9ac265a1e6cc9e7a329419f94876f30780fb8936ee917e67946e5f75ca70b7',
-  overlay_part_callout: '86503b45a151154205e76cd312fbed7aa0e06c3e9e3d21e68c150b706c51dd6e',
-  overlay_spec_card: '55169aace82d5303ed5cf67d475ef8baebbc82ad01046d59bb6daa4ac0dc991f',
-  overlay_quote_card: '62df95ea308b090d8b3fb890f772e1cf1e1541efcb2cb69ace0642736167794b',
-  overlay_price_tag: '367e578050243bfebb96a6a18295ba74f04fb7ec39478608df261b7a98c44f04',
-  overlay_phone_mockup: '07967e32c3d9f8ba7789be3472c72df21dffa5f1ecf496d3193fb2b10ec9d7f3',
-  overlay_laptop_mockup: '7fc82d11c4ca7e62f4dea04a80e64b174d97daa65098ed81b7cc290e67e263c8',
-  overlay_split_screen: 'ee3427ab20f9b187f5f85b26d986e33523df598c1f52d0091096d6f0ebf3db1c',
-  overlay_picture_in_picture: 'eee0e985fce8bd8e08bb27b0886ae6542e513b4e339521730d2b6187095983ad',
-  overlay_keyword_pop: '7e0cbdf5bd1db2f4d27cd107d3066d8de27327aceb3bfca22e3ac3c3979c1c9d',
-  overlay_talking_callout: 'da78adf349cf0de348fc9a429a433efa51b6f9183fc1c2171de587d0af334e6e',
-  overlay_vlog_title: '7b8d387e1ed6e99efa8e64242994b5b8ee42d2eaa6dd8aaee1c0f649bbfb0e7b',
+  overlay_news_bug: 'baa162795d41b33edc1326e972d077d5f33a2eaecf20dc1b2e8018205e07bf2f',
+  overlay_news_ticker: '03b5e32118a8fd3fccbf3ff9ffa61995d1c77ee523d2f4ce2ddc6e34e4cc7df5',
+  overlay_part_callout: '4b069cf75a614610a89be98328927c708666f7bd5329fc9a4fcc5bc23fb0b409',
+  overlay_spec_card: '5cc878c12f5be4f3c55e8c06642082d3bf678f9fdeacd44fed808840addbff34',
+  overlay_quote_card: '2855d179a21bf8a11e845c4eb76a52f5b761496135d12d289a53f98536d22888',
+  overlay_price_tag: 'f8463dd6085508d0e1b6aec25d78b12b9353ba2e1740bac024838a7254f94678',
+  overlay_phone_mockup: '97c092590730ce4cecc1e83f6b6ef188729678304f317af2c369f02038ad0f84',
+  overlay_laptop_mockup: '942e71ddeac6ee6de5c978b7aa77441eee919ceebef3bee38d2e8ab8123fec5e',
+  overlay_split_screen: 'd15e4c520120a7529a43f061e68fd44e1ace8fd1b3e1e6cd74643cc5534c0325',
+  overlay_picture_in_picture: '49b8c4fdb85bc87c36159b4f6b43e90da48c00a194b45602737c74ba69493d31',
+  overlay_keyword_pop: '2de2e153a1a4a14453b6029735a332886b88b541a8a7ca28f33183093902db42',
+  overlay_talking_callout: '9cd3eae6a2c65a3a3e904d43a8f4024295d8a47179dd8000026e8c30c01505a4',
+  overlay_vlog_title: 'ff4a12086f380f365cbee8e9dc716e9d0949c03d7e473107b22957d6c94953f9',
   overlay_location_stamp: 'bea7dad6945053c5a4dd715419d90760a0e5323174567b42aca7a80f8183e23e',
   overlay_letterbox_caption: '521e28c8d3ff09c2f56561896de9b5396b79d6aebfeeca187c33ad2cb70b2771',
-  overlay_camera_rec: 'd3854fc095643233d292dd57b032dd002eeee5b2f0aada513bc08ea037172e0d',
-  overlay_polaroid_note: '55dede7e23984f9e8c2ae86bf139ff58a65e096bfa9604aac20380ab4f2c4141',
+  overlay_camera_rec: '7f3ef074aa88088c63957c81401e19552802bcb43d0ae8ede2a9a7b4f194052c',
+  overlay_polaroid_note: '738d4ea74589aef96d3c17a4cca79e8b78c91f8f78aaff86b02b5fa4b5b080bf',
   overlay_chapter_card: 'f341eec4617ef94a83a118fe7f71eb358716425721993a61cf87b37e1ef88cc4',
-  three_hero_stage: 'c9f89ab581e1ce514edf39cb979940e0368c7683de825f97d46d6c0a95bcead2',
+  three_hero_stage: '5ffcbaf6b2a900e19532bf3e8ffc8ff85cc7ae0677449e5791625b99b0eedb9d',
   canvas_blueprint_orbit: 'eb4530683a197bc6479fa27bdfb942c9f87cb5e0a3b5c5b17a4f2113ca2a8001',
   canvas_corkboard_stage: '71e9ce34014e69d7c09b828b4a18cea881b668e83937219e247fec793fbd1915',
   canvas_wish_pond_stage: '40473c17d4b9dcb258dbb284046f19ec588ddd268aba1c1395996b1349246929',
@@ -84,7 +84,7 @@ const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> =
   principle_distribution_compare:
     '5031dafd747a77a4ce511d1c492780f776f7c963d0197912377066aaf20cd717',
   principle_param_sweep: 'a73f056c8154a0a8c29f0c486a60bfc8e4ac17dcdc6f0185e395b3f4ce7c76ae',
-  principle_timeline_bars: 'ea69d44c770e58f6b856f10d14d47e392868e21a36c33b93aec26edde82000f5',
+  principle_timeline_bars: 'd12dc018ce0c87e43288017a4c75f6b002629e001080556bfa748960bba68112',
 };
 
 describe('原理与舞台模板运行时版本标记与哈希守护', () => {
@@ -196,5 +196,28 @@ describe('原理与舞台模板运行时版本标记与哈希守护', () => {
         formulaLegacy,
       ).status,
     ).toBe('unidentified');
+
+    // 内置 HTML 画件分轨按 HTML_BUILTIN_RUNTIME_VERSION 检测。
+    expect(
+      inspectSceneTemplateSource(
+        { path: 'scenes/html_kinetic_headline-1.ts', templateId: 'html_kinetic_headline' },
+        '// @linetest-template html_kinetic_headline@1\nexport function renderFrame() { return { html: "<div>ok</div>" }; }',
+      ),
+    ).toEqual({
+      status: 'outdated',
+      templateId: 'html_kinetic_headline',
+      runtimeVersion: 1,
+      detectedBy: 'header',
+    });
+    expect(
+      inspectSceneTemplateSource(
+        { path: 'scenes/html_kinetic_headline-2.ts', templateId: 'html_kinetic_headline' },
+        '// @linetest-template html_kinetic_headline@2\nexport function renderFrame() { return { html: "<div>ok</div>" }; }',
+      ),
+    ).toEqual({
+      status: 'current',
+      templateId: 'html_kinetic_headline',
+      runtimeVersion: 2,
+    });
   });
 });

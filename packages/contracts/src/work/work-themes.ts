@@ -24,6 +24,8 @@ export const VisualThemePresetIdSchema = z.enum([
 /** 成片仅使用作品自身提供的色板与字体，预览窗和离屏窗口读取同一份值。 */
 export const WorkVisualThemeSchema = z.strictObject({
   background: color,
+  /** 卡片与浮层表面色，缺省时由渲染层按底色明暗极性派生，不改写旧作品文档形状。 */
+  surface: color.optional(),
   foreground: color,
   accent: color,
   fontFamily: IdSchema,

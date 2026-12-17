@@ -23,39 +23,47 @@ const device = `
   const rim = (phone ? 18 : 26)*u;
   const top = phone ? rim : 38*u;
   const outer = radius + rim;
-  // 取成片明暗两色间的浅色段，上下轻微明暗变化保留金属质感。
-  const {r,g:green,b} = ctx.motion.hexToRgb(theme.background);
-  const dark = .2126*r+.7152*green+.0722*b < 128;
-  const metal = light => ctx.motion.mixHex(theme.background,theme.foreground,dark ? light : 1-light);
-  const shell = g.createLinearGradient(0,y-top,0,y+h+rim);
-  shell.addColorStop(0,metal(.9));
-  shell.addColorStop(1,metal(.68));
+  // 中性钛银金属外壳与深黑内边框不随浅色/高饱和主题染偏色，亮银外沿与底座保留硬件层次。
+  const shell = g.createLinearGradient(x-rim,y-top,x+w+rim,y+h+rim);
+  shell.addColorStop(0,'#dcdfe3');
+  shell.addColorStop(.5,'#c4c7cd');
+  shell.addColorStop(1,'#a8acb3');
+  const innerBezel = '#0c0f15';
   g.save();
-  g.shadowColor = theme.background;
-  g.shadowBlur = 55*u;
-  g.shadowOffsetY = 30*u;
+  g.shadowColor = 'rgba(0,0,0,0.48)';
+  g.shadowBlur = 58*u;
+  g.shadowOffsetY = 28*u;
   panel(x-rim,y-top,w+2*rim,h+top+rim,outer,shell);
   g.restore();
-  panel(x-rim+4*u,y-top+4*u,w+2*rim-8*u,h+top+rim-8*u,outer-4*u,theme.background);
+  panel(x-rim+4*u,y-top+4*u,w+2*rim-8*u,h+top+rim-8*u,Math.max(0,outer-4*u),innerBezel);
+  g.strokeStyle = 'rgba(255,255,255,0.42)';
+  g.lineWidth = 1.5*u;
+  g.beginPath();
+  g.roundRect(x-rim+1*u,y-top+1*u,w+2*rim-2*u,h+top+rim-2*u,outer);
+  g.stroke();
   if (phone) {
-    panel(x-rim-3*u,y+h*.22,4*u,62*u,2*u,shell);
-    panel(x-rim-3*u,y+h*.31,4*u,62*u,2*u,shell);
-    panel(x+w+rim-u,y+h*.28,4*u,96*u,2*u,shell);
+    panel(x-rim-3.5*u,y+h*.21,4*u,62*u,2*u,'#b8bcc3');
+    panel(x-rim-3.5*u,y+h*.30,4*u,62*u,2*u,'#b8bcc3');
+    panel(x+w+rim-.5*u,y+h*.27,4*u,96*u,2*u,'#b8bcc3');
     openScreen(screens[0],radius);
     if (props.notch) {
-      panel(x+w*.34,y-12*u,w*.32,44*u,21*u,theme.background);
-      panel(x+w*.43,y+9*u,w*.14,5*u,3*u,shell);
-      panel(x+w*.595,y+7*u,9*u,9*u,5*u,metal(.54));
+      // 灵动岛胶囊悬浮于屏幕顶部安全区内，替代旧式平顶刘海。
+      const dw = w*.33, dh = 34*u, dx = x+(w-dw)/2, dy = y+6*u;
+      panel(dx,dy,dw,dh,dh/2,'#090b10');
+      panel(dx+dw*.72,dy+dh*.32,12*u,12*u,6*u,'#1b2538');
+      panel(dx+dw*.745,dy+dh*.39,4.5*u,4.5*u,2.5*u,'#4b7bd9');
     }
   } else {
-    panel(x+w/2-6*u,y-24*u,12*u,12*u,6*u,metal(.54));
+    panel(x+w/2-6*u,y-24*u,12*u,12*u,6*u,'#2e3748');
+    panel(x+w/2-2.5*u,y-20.5*u,5*u,5*u,2.5*u,'#4b7bd9');
     const base = y+h+rim-5*u;
     const overhang = (height > width ? 68 : 154)*u;
-    const plate = g.createLinearGradient(0,base,0,base+47*u);
-    plate.addColorStop(0,metal(.94));
-    plate.addColorStop(1,metal(.76));
-    panel(x-overhang,base,w+2*overhang,47*u,[4*u,4*u,44*u,44*u],plate);
-    panel(x+w*.41,base,w*.18,12*u,[0,0,10*u,10*u],metal(.7));
+    const plate = g.createLinearGradient(0,base,0,base+48*u);
+    plate.addColorStop(0,'#e4e5e7');
+    plate.addColorStop(.5,'#d1d3d6');
+    plate.addColorStop(1,'#b8babf');
+    panel(x-overhang,base,w+2*overhang,48*u,[4*u,4*u,44*u,44*u],plate);
+    panel(x+w*.41,base,w*.18,12*u,[0,0,10*u,10*u],'#a9acb2');
     openScreen(screens[0],0);
   }`;
 
@@ -71,22 +79,62 @@ const split = `
     openScreen(box,props.divider ? 22*u : 0);
     const label = i ? props.secondLabel : props.firstLabel;
     if (!label) return;
-    g.font = '600 '+32*u+'px '+theme.fontFamily;
+    g.font = '700 '+30*u+'px '+theme.fontFamily+',"PingFang SC","Noto Sans CJK SC",sans-serif';
     g.textBaseline = 'middle';
-    const w = Math.min(box.width-48*u,g.measureText(label).width+56*u);
-    panel(box.x+24*u,box.y+24*u,w,62*u,14*u,theme.background);
-    panel(box.x+38*u,box.y+40*u,5*u,30*u,2*u,theme.accent);
+    const w = Math.min(box.width-48*u,g.measureText(label).width+62*u);
+    g.save();
+    g.globalAlpha = .88;
+    panel(box.x+22*u,box.y+22*u,w,58*u,16*u,theme.surface || theme.background);
+    g.restore();
+    g.strokeStyle = 'rgba(255,255,255,0.22)';
+    g.lineWidth = 1.5*u;
+    g.beginPath();
+    g.roundRect(box.x+22*u,box.y+22*u,w,58*u,16*u);
+    g.stroke();
+    panel(box.x+36*u,box.y+36*u,6*u,30*u,3*u,theme.accent);
     g.fillStyle = theme.foreground;
-    g.fillText(label,box.x+55*u,box.y+56*u,w-56*u);
+    g.fillText(label,box.x+54*u,box.y+52*u,w-60*u);
   });`;
 
 const inset = `
   const {x,y,width:w,height:h} = screens[1];
   const u = Math.min(width,height)/1080;
-  // 外沿必须包住素材矩形四角，避免方形素材从圆角描边外露出。
-  panel(x-14*u,y-14*u,w+28*u,h+28*u,34*u,theme.background);
-  panel(x-8*u,y-8*u,w+16*u,h+16*u,28*u,theme.accent);
-  openScreen(screens[1],20*u);`;
+  const shape = props.shape || 'rounded';
+  const frameBg = theme.surface || theme.background;
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,0.42)';
+  g.shadowBlur = 32*u;
+  g.shadowOffsetY = 12*u;
+  // 外壳严格包住素材矩形四角，确保方形画面不从圆角或圆形描边外漏出。
+  if (shape === 'circle') {
+    const cx = x + w / 2, cy = y + h / 2, r = Math.min(w, h) / 2 - 4*u;
+    panel(x-14*u,y-14*u,w+28*u,h+28*u,38*u,frameBg);
+    g.restore();
+    g.strokeStyle = 'rgba(255,255,255,0.22)';
+    g.lineWidth = 1.8*u;
+    g.beginPath();
+    g.roundRect(x-14*u,y-14*u,w+28*u,h+28*u,38*u);
+    g.stroke();
+    g.beginPath();
+    g.arc(cx,cy,r+6*u,0,Math.PI*2);
+    g.fillStyle = theme.accent;
+    g.fill();
+    g.save();
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath();
+    g.arc(cx,cy,r,0,Math.PI*2);
+    g.fillStyle = theme.foreground.slice(0,7);
+    g.fill();
+    g.restore();
+  } else {
+    const pad = shape === 'portrait_card' ? 12*u : 14*u;
+    const outerR = shape === 'portrait_card' ? 34*u : 34*u;
+    const innerR = shape === 'portrait_card' ? 24*u : 22*u;
+    panel(x-pad,y-pad,w+2*pad,h+2*pad,outerR,frameBg);
+    g.restore();
+    panel(x-6*u,y-6*u,w+12*u,h+12*u,innerR+4*u,theme.accent);
+    openScreen(screens[1],innerR);
+  }`;
 
 /** 制卡时固化两套洞口，任意顺序抽帧都只按当前像素尺寸缩放，不再测量素材。 */
 export function buildContainerTemplate(
@@ -141,10 +189,10 @@ export function renderFrame(ctx) {
       ? ''
       : `g.fillStyle = theme.background;
   g.fillRect(0,0,width,height);
-  const glow = g.createRadialGradient(width*.5,height*.4,0,width*.5,height*.4,Math.max(width,height)*.64);
+  const glow = g.createRadialGradient(width*.5,height*.38,0,width*.5,height*.38,Math.max(width,height)*.66);
   glow.addColorStop(0,theme.accent);
   glow.addColorStop(1,theme.background);
-  g.globalAlpha = .27;
+  g.globalAlpha = .24;
   g.fillStyle = glow;
   g.fillRect(0,0,width,height);
   g.globalAlpha = 1;`

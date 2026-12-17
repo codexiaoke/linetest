@@ -270,7 +270,10 @@ it('六套包装各守其槽位、避开切点，微音效跟随实际入场并�
   );
   const plan = planVlogMontage(doc, input);
   const edited = applyCommands(doc, plan.commands);
-  expect(new Set(plan.overlays.map((o) => o.templateId)).size).toBe(6);
+  expect(new Set(plan.overlays.map((o) => o.templateId)).size).toBe(5);
+  expect(
+    plan.overlays.some((o) => o.templateId === 'overlay_vlog_title' && o.props.chapter === '02'),
+  ).toBe(true);
   expect(plan.summary.overlayCount).toBe(plan.overlays.length);
   for (const slot of ['captions', 'frame', 'letterbox']) {
     let end = 0;

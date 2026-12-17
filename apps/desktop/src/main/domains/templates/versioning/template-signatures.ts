@@ -82,11 +82,14 @@ export const TEMPLATE_BODY_MATCHERS: Readonly<
   principle_param_sweep: (src) =>
     hasPrinciplePrelude(src) &&
     (src.includes('__pSweepDist') ||
-      (src.includes('props.curves') && src.includes('props.xAxis') && src.includes('props.yAxis'))),
+      ((src.includes('props.curves') || src.includes('props.series')) &&
+        src.includes('props.xAxis') &&
+        src.includes('props.yAxis'))),
   principle_timeline_bars: (src) =>
     hasPrinciplePrelude(src) &&
     (src.includes('__pTlNiceTicks') ||
-      (src.includes('props.lanes') && src.includes('props.compareLanes'))),
+      (src.includes('props.lanes') &&
+        (src.includes('props.compareLanes') || src.includes('props.compare')))),
   three_hero_stage: (src) =>
     src.includes("env.motion.createRng('hero-stars')") && src.includes('RoundedBoxGeometry'),
   canvas_blueprint_orbit: (src) =>

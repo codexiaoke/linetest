@@ -450,7 +450,7 @@ it('各要点可随片段进度、默认节奏或同时亮出', () => {
   expect(all(10).texts).toContain('第四条');
 });
 
-it('导演模板卡可指定叠加轨，缺轨后使用主画轨', async () => {
+it('导演模板卡可指定叠加轨，缺轨时自动新建叠加轨而不落入主画轨', async () => {
   await withTemplateWork(async (host) => {
     const insert = (templateId: OverlayTemplateId) =>
       acceptEdit(host, 'propose_scene', {
@@ -476,8 +476,9 @@ it('导演模板卡可指定叠加轨，缺轨后使用主画轨', async () => {
     applyFixture(host, { type: 'remove_track', trackId: overlay.id });
     await insert('overlay_talking_callout');
     expect(
-      currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,
+      currentWork(host).tracks.find((t) => t.kind === 'overlay')?.clips[0]?.takes[0]?.payload,
     ).toMatchObject({ templateId: 'overlay_talking_callout' });
+    expect(currentWork(host).tracks.find((t) => t.kind === 'main')?.clips).toHaveLength(0);
   });
 });
 
@@ -526,7 +527,7 @@ it('引语保留 60 字原文，连续标点不被挤到行首', () => {
   expect(lines.every((line) => !/[，。？！]/.test(line.charAt(0)))).toBe(true);
 });
 
-it('角标整段常驻，关掉直播后隐藏红点与直播字样', () => {
+it('角标整段常驻，直播红点按帧确定性呼吸闪烁，关掉直播后隐藏红点与直播字样', () => {
   const live = frameRenderer(
     'overlay_news_bug',
     { title: '新闻', live: true, timeLabel: '12:30' },
@@ -534,11 +535,17 @@ it('角标整段常驻，关掉直播后隐藏红点与直播字样', () => {
     1080,
   );
   expect(live(0).texts).toEqual(['直播', '新闻', '12:30']);
-  expect(live(0)).toEqual(live(50));
-  expect(live(100)).toEqual(live(50));
-  const plain = frameRenderer('overlay_news_bug', { title: '新闻' }, 1080, 1920)(50);
-  expect(plain.texts).toEqual(['新闻']);
-  expect(plain.operations.some((op) => op[0] === 'arc')).toBe(false);
+  expect(live(50).texts).toEqual(['直播', '新闻', '12:30']);
+  expect(live(100).texts).toEqual(['直播', '新闻', '12:30']);
+  // 30fps 下直播红点随时间确定性呼吸闪烁，半周期与初相位亮度不同，整周期回归同亮度。
+  const redFillAlpha = (frame: number) =>
+    live(frame).operations.find((op) => op[0] === 'fill' && op[1] === '#f34c52')?.[2];
+  expect(Number(redFillAlpha(0))).toBeCloseTo(Number(redFillAlpha(30)), 6);
+  expect(Number(redFillAlpha(0))).not.toBeCloseTo(Number(redFillAlpha(8)), 2);
+  const plain = frameRenderer('overlay_news_bug', { title: '新闻' }, 1080, 1920);
+  expect(plain(50).texts).toEqual(['新闻']);
+  expect(plain(0)).toEqual(plain(50));
+  expect(plain(50).operations.some((op) => op[0] === 'arc')).toBe(false);
 });
 
 it('部件引线只在入场时脉冲一次，价格保留两位小数并给原价划线', () => {

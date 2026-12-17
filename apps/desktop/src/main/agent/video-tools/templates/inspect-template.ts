@@ -2,10 +2,20 @@ import {
   DirectorPackIdSchema,
   findBuiltinStyleKit,
   type VideoToolInput,
+  type VideoToolOutput,
 } from '@linetest/contracts';
 import type { ToolContext } from '../tool-context.js';
 
-/** 已装配目录时以其层级和来源为准，避免同名模板被内置项替换。 */
+function stripThumbnail(
+  template: VideoToolOutput<'inspect_template'>,
+): VideoToolOutput<'inspect_template'> {
+  if (!('thumbnailDataUrl' in template) || template.thumbnailDataUrl === undefined) return template;
+  const copy = { ...template };
+  delete copy.thumbnailDataUrl;
+  return copy;
+}
+
+/** 已装配目录时以其层级和来源为准，避免同名模板被内置项替换；对外输出剥离 Base64 缩略图。 */
 export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'inspect_template'>) {
   const { templates } = ctx.services;
   const template = templates
@@ -13,11 +23,12 @@ export function inspectTemplateTool(ctx: ToolContext, input: VideoToolInput<'ins
     : input.kind === 'style_kit'
       ? findBuiltinStyleKit(input.id)
       : undefined;
-  if (template) return template;
+  if (template) return stripThumbnail(template);
   const message = '找不到指定模板：' + input.id;
   if (DirectorPackIdSchema.safeParse(input.id).success)
     throw new Error(
-      message + '。这是粗剪套件，请用 propose_auto_edit 的 storyboard_draft 分支传 packId。',
+      message +
+        '。旧版粗剪 packId 已并入统一风格包，请用 search_templates(kind="style_kit") 检索，并传 styleKitId 给 apply_style_kit 或 storyboard_draft。',
     );
   if (
     input.kind !== 'style_kit' &&

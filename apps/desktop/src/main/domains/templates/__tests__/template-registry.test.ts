@@ -200,11 +200,20 @@ it('来源由提供器决定，同名条目按个人、模板包、内置、远�
   expect(registry.inspect('component', blueprint.id)).toBeUndefined();
   const results = registry.search({});
   expect(results.items).toHaveLength(5);
-  expect(results.total).toBe(40);
+  // 8 个退居历史兼容集的内置旧画件不参与新建搜索，但仍可通过 resolveComponent/inspect 识别打开旧工程。
+  expect(results.total).toBe(32);
   expect(results.items[0]).toMatchObject({ id: component.id, userPriority: true, source: 'user' });
   expect(results.items[1]?.userPriority).toBe(false);
   expect(results.items[0]).not.toHaveProperty('defaultProps');
   expect(TemplateToolSchemas.search_templates.output.parse(results)).toEqual(results);
+  expect(registry.search({ query: 'canvas_wish_pond_stage' }).total).toBe(0);
+  expect(registry.resolveComponent('canvas_wish_pond_stage')?.catalogTier).toBe('legacy');
+  // 多词分词 AND 检索与无 kind 时的多层级均衡召回（含配方、风格包与画件）。
+  expect(registry.search({ query: '深空 原理' }).items[0]?.id).toBe('style_deep_space');
+  const balanced = registry.search({ genre: 'kinetic', limit: 5 });
+  expect(new Set(balanced.items.map((item) => item.kind))).toEqual(
+    new Set(['blueprint', 'style_kit', 'component']),
+  );
   expect(registry.search({ limit: 12 }).items).toHaveLength(12);
   expect(() => registry.search({ limit: 13 })).toThrow();
   for (const query of ['LOCAL_Title', '个人片头', '柔光', '开篇', '海盐']) {

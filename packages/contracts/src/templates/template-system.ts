@@ -31,26 +31,62 @@ export type TemplateGenre = z.infer<typeof TemplateGenreSchema>;
 export const TemplateTrackPreferenceSchema = z.enum(['main', 'overlay', 'either']);
 export type TemplateTrackPreference = z.infer<typeof TemplateTrackPreferenceSchema>;
 
-/** 编辑器和导演共享声明式字段，缺省值只能是相应的字面量。 */
-export const TemplatePropFieldSchema = z
+/** 对象列表的标量子字段描述（禁止递归嵌套），供拼贴卡与指标侧栏等结构化列表复用。 */
+export const TemplatePropSubFieldSchema = z
   .strictObject({
     key: IdSchema,
     label: IdSchema,
-    type: z.enum(['string', 'number', 'boolean', 'color', 'enum', 'string_list']),
+    type: z.enum(['string', 'number', 'boolean', 'color', 'enum']),
     required: z.boolean(),
-    defaultValue: z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]).optional(),
     options: z.array(IdSchema).min(1).optional(),
     min: z.number().optional(),
     max: z.number().optional(),
     description: z.string().optional(),
   })
+  .refine(({ min, max }) => min === undefined || max === undefined || min <= max, '参数上下限颠倒');
+export type TemplatePropSubField = z.infer<typeof TemplatePropSubFieldSchema>;
+
+const PropObjectRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+
+/** 编辑器和导演共享声明式字段，缺省值只能是相应的字面量或受限标量对象数组。 */
+export const TemplatePropFieldSchema = z
+  .strictObject({
+    key: IdSchema,
+    label: IdSchema,
+    type: z.enum(['string', 'number', 'boolean', 'color', 'enum', 'string_list', 'object_list']),
+    required: z.boolean(),
+    defaultValue: z
+      .union([
+        z.string(),
+        z.number(),
+        z.boolean(),
+        z.array(z.string()),
+        z.array(PropObjectRowSchema),
+      ])
+      .optional(),
+    options: z.array(IdSchema).min(1).optional(),
+    itemFields: z.array(TemplatePropSubFieldSchema).min(1).max(8).optional(),
+    min: z.number().optional(),
+    max: z.number().optional(),
+    description: z.string().optional(),
+  })
   .refine(({ min, max }) => min === undefined || max === undefined || min <= max, '参数上下限颠倒')
+  .refine(
+    ({ type, itemFields }) => type !== 'object_list' || Boolean(itemFields?.length),
+    'object_list 必须声明 itemFields',
+  )
   .refine(({ type, defaultValue: value, options, min, max }) => {
     if (value === undefined) return true;
     if (type === 'number')
       return typeof value === 'number' && value >= (min ?? value) && value <= (max ?? value);
     if (type === 'boolean') return typeof value === 'boolean';
-    if (type === 'string_list') return Array.isArray(value);
+    if (type === 'string_list')
+      return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+    if (type === 'object_list')
+      return (
+        Array.isArray(value) &&
+        value.every((entry) => typeof entry === 'object' && entry !== null && !Array.isArray(entry))
+      );
     return typeof value === 'string' && (type !== 'enum' || !options || options.includes(value));
   }, '默认值与字段声明不符');
 export type TemplatePropField = z.infer<typeof TemplatePropFieldSchema>;
@@ -96,6 +132,16 @@ export const ComponentTemplateMetaSchema = z.strictObject({
   runtime: CustomSceneRuntimeSchema,
   opaqueBackdrop: z.boolean(),
   trackPreference: TemplateTrackPreferenceSchema,
+  /** 目录分级：legacy 仅保留旧工程识别与只读兼容，不进入默认画廊与新建检索。 */
+  catalogTier: z.enum(['active', 'legacy']).optional(),
+  /** 仅自由浮卡声明支持自动避让，容器、全幅取景框与定点标注显式关闭。 */
+  supportsAutoPlacement: z.boolean().optional(),
+  /** 支持自动选位时的合法位置枚举（统一 snake_case，兼容旧 kebab-case 输入）。 */
+  placementOptions: z.array(IdSchema).min(1).optional(),
+  /** 素材容器所需绑定的媒体槽位数量，普通画件省略。 */
+  mediaSlotCount: z.int().positive().max(4).optional(),
+  /** 内置物化器当前运行时版本，供统一刷新与失效摘要使用。 */
+  runtimeVersion: z.int().positive().optional(),
   supportedAspectRatios,
   defaultDurationTicks: TickSchema.positive(),
   propsFields: z.array(TemplatePropFieldSchema).default([]),
@@ -113,6 +159,8 @@ export const StyleKitSchema = z.strictObject({
   visualTheme: WorkVisualThemeSchema,
   audioPackage: DirectorPackSchema.shape.audioPackage,
   preferredTransition: DirectorPackSchema.shape.preferredTransition,
+  /** 可选多幕交替转场调色板，新建多幕时按叙事语义轮换选用。 */
+  transitionPalette: z.array(DirectorPackSchema.shape.preferredTransition).min(1).max(6).optional(),
   pacing: DirectorPackSchema.shape.pacing,
   palettePreview: z.strictObject({
     background: z.string(),

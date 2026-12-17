@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import {
+  BUILTIN_STYLE_KITS,
   DEFAULT_WORK_VISUAL_THEME,
-  WORK_VISUAL_THEME_PRESETS,
+  findBuiltinStyleKit,
   type AspectRatio,
 } from '@linetest/contracts';
 import type { Send } from '../../shared/model';
@@ -16,16 +17,19 @@ import {
   TextField,
 } from '../../shared/ui';
 
-const PRESETS = [
+const STYLE_OPTIONS = [
   { value: 'default', label: '默认风格' },
-  ...WORK_VISUAL_THEME_PRESETS.map(({ id, label }) => ({ value: id, label })),
+  ...BUILTIN_STYLE_KITS.map(({ id, name, tagline }) => ({
+    value: id,
+    label: `${name} · ${tagline}`,
+  })),
 ];
 
-/** 创建课程时选择保存目录；成片风格独立于当前工作台外观。 */
+/** 创建课程时选择保存目录与统一风格包；成片风格独立于当前工作台外观。 */
 export function CreateCourseDialog({ send, close }: { send: Send; close: () => void }) {
   const [title, setTitle] = useState('');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
-  const [preset, setPreset] = useState('default');
+  const [styleKitId, setStyleKitId] = useState('default');
   const [creating, setCreating] = useState(false);
 
   return (
@@ -36,6 +40,8 @@ export function CreateCourseDialog({ send, close }: { send: Send; close: () => v
           event.preventDefault();
           if (creating || !title.trim()) return;
           const description = String(new FormData(event.currentTarget).get('description')).trim();
+          const selectedKit =
+            styleKitId === 'default' ? undefined : findBuiltinStyleKit(styleKitId);
           setCreating(true);
           try {
             const created = await send({
@@ -45,9 +51,8 @@ export function CreateCourseDialog({ send, close }: { send: Send; close: () => v
               styleTemplate: {
                 aspectRatio,
                 fps: { numerator: 30, denominator: 1 },
-                visualTheme:
-                  WORK_VISUAL_THEME_PRESETS.find(({ id }) => id === preset)?.theme ??
-                  DEFAULT_WORK_VISUAL_THEME,
+                visualTheme: selectedKit?.visualTheme ?? DEFAULT_WORK_VISUAL_THEME,
+                ...(selectedKit ? { styleKitId: selectedKit.id } : {}),
               },
             });
             if (created) close();
@@ -82,8 +87,13 @@ export function CreateCourseDialog({ send, close }: { send: Send; close: () => v
           />
         </div>
         <div className={primitives.fieldGroup}>
-          <span>成片视觉预设</span>
-          <Select aria-label="成片视觉预设" options={PRESETS} value={preset} onChange={setPreset} />
+          <span>成片风格包</span>
+          <Select
+            aria-label="成片风格包"
+            options={STYLE_OPTIONS}
+            value={styleKitId}
+            onChange={setStyleKitId}
+          />
         </div>
         <Button type="submit" variant="primary" size="md" disabled={creating || !title.trim()}>
           {creating ? '正在创建…' : '选择目录并创建'}

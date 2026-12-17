@@ -18,7 +18,7 @@ function collectShotCaptions(
   const captions: Pick<PlannedVlogOverlay, 'templateId' | 'title' | 'props'>[] = [];
   if (spec.chapterCard) {
     captions.push({
-      templateId: 'overlay_chapter_card',
+      templateId: 'overlay_vlog_title',
       title: spec.chapterCard.title,
       props: { ...spec.chapterCard },
     });

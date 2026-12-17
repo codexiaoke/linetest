@@ -1,18 +1,28 @@
 function layout(ctx, g) {
-  const { badge, headline, subtext, placement } = ctx.props;
-  const w = g.tall ? 826 : 1140;
-  const y = placement === 'top' ? g.y + 6 : g.tall ? 444 : 244;
-  const headlineSize = fit(headline, w - 126, g.tall ? 98 : 104);
-  const p = ctx.motion.beat(ctx.progress, 0, 0.2);
-  const flag = `<div class="row" style="padding:0 50px">
-    <span class="pill" style="font-size:${fit(badge, w * 0.28, 27)}px">${esc(badge)}</span>
-    ${text(subtext, w * 0.47, 32, 'font-weight:700;color:var(--ink)')}</div>`;
-  const title = `<div style="background:var(--key);clip-path:polygon(3% 0,100% 0,97% 100%,0 100%);font-size:${headlineSize}px;font-weight:950;text-align:center;line-height:154px;color:var(--base)">${esc(headline)}</div>`;
+  const { badge = '', headline, subtext = '', placement = 'top' } = ctx.props;
+  const hasBadge = String(badge).trim().length > 0;
+  const hasSub = String(subtext).trim().length > 0;
+  const hasTopRow = hasBadge || hasSub;
+  const w = g.tall ? 836 : 1140;
+  const h = hasTopRow ? 214 : 152;
+  const y = placement === 'top' ? g.y + 8 : g.tall ? 430 : 228;
+  const headlineSize = fit(headline, w - 128, g.tall ? 88 : 96);
+  const p = enter(ctx, 0, 0.28);
+  const flag = hasTopRow
+    ? `<div class="row" style="padding:0 36px;height:56px">${
+        hasBadge
+          ? `<span class="pill" style="font-size:${fit(badge, w * 0.28, 25)}px">${esc(badge)}</span>`
+          : '<span></span>'
+      }${hasSub ? text(subtext, w * 0.56, 28, 'font-weight:700;color:var(--ink)') : ''}</div>`
+    : '';
+  const titleH = hasTopRow ? 138 : 132;
+  const title =
+    `<div style="height:${titleH}px;display:flex;align-items:center;justify-content:center;background:var(--key);border-radius:20px;margin:0 14px 12px;font-size:${headlineSize}px;font-weight:950;letter-spacing:-.02em;color:var(--base)">${esc(headline)}</div>`;
   const item = tile(
     'punch',
-    [g.x + (g.span - w) / 2, y, w, 232],
-    `justify-content:space-between;background:var(--stock);border-radius:34px 0 34px 0;padding-top:12px;border-top:${8 * p}px solid var(--hot)`,
+    [g.x + (g.span - w) / 2, y, w, h],
+    `justify-content:space-between;background:var(--glass);border:1.5px solid var(--border);border-radius:28px;padding-top:${hasTopRow ? 10 : 10}px;border-top:${Math.max(2, Math.round(7 * p))}px solid var(--hot);box-shadow:var(--shadow)`,
     flag + title,
   );
-  return [pop(ctx, item, 0, -46)];
+  return [pop(ctx, item, 0, -34)];
 }

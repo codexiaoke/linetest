@@ -76,7 +76,10 @@ export const templateWorkHandlers = {
       styleKitName: kit.name,
       visualTheme: kit.visualTheme,
       ...(req.applyAudioMix !== false && { audioMix: styleAudioMix(kit) }),
-      ...(req.applyTransitions && { preferredTransition: kit.preferredTransition }),
+      ...(req.applyTransitions && {
+        preferredTransition: kit.preferredTransition,
+        ...(kit.transitionPalette && { transitionPalette: kit.transitionPalette }),
+      }),
     };
     current.editor.command([command]);
   },

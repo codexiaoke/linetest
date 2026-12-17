@@ -9,7 +9,9 @@ import {
   TemplateIdSchema,
   TemplateKindSchema,
   TemplateSourceSchema,
+  TemplateTrackPreferenceSchema,
 } from '../../templates/template-system.js';
+import { CustomSceneRuntimeSchema } from '../../work/payload.js';
 import { proposalOptions, proposedCard } from './shared.js';
 
 // 搜索只给选择所需的摘要，避免把每套画件的参数表与默认值都带进上下文。
@@ -20,6 +22,9 @@ const summary = z.strictObject({
   tagline: IdSchema,
   source: TemplateSourceSchema,
   userPriority: z.boolean(),
+  category: ComponentTemplateMetaSchema.shape.category.optional(),
+  runtime: CustomSceneRuntimeSchema.optional(),
+  trackPreference: TemplateTrackPreferenceSchema.optional(),
   genres: z.array(TemplateGenreSchema).optional(),
   tags: z.array(z.string().min(1)).optional(),
   supportedAspectRatios: z.array(AspectRatioSchema).optional(),

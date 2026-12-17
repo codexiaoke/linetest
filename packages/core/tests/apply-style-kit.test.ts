@@ -185,3 +185,44 @@ it('提案后新增定稿锁会重新拦截试看、接受与按卡还原', () =
     /定稿/,
   );
 });
+
+it('仅修改 surface 主题表面色也会被定稿锁拦截，且转场调色板与保留种类模式与锁检查严格一致', () => {
+  const doc = timeline();
+  getClip(doc, 'a').locks.locked = true;
+  expectBlocked(doc, { ...style, visualTheme: { ...doc.visualTheme, surface: '#172337' } }, ['a']);
+
+  const unlocked = timeline();
+  const palette = [
+    { type: 'zoom_through', durationTicks: 24_000 },
+    { type: 'blur_dissolve', durationTicks: 24_000 },
+    { type: 'whip_pan', durationTicks: 18_000 },
+  ] as const;
+  const varied = executeWorkCommand(unlocked, {
+    ...style,
+    visualTheme: unlocked.visualTheme,
+    transitionPalette: [...palette],
+  });
+  expect(varied.transitions.map((t) => [t.kind, t.durationTicks])).toEqual([
+    ['zoom_through', 24_000],
+    ['blur_dissolve', 24_000],
+    ['whip_pan', 18_000],
+  ]);
+
+  const second = varied.transitions[1];
+  expect(second).toBeDefined();
+  if (second) {
+    second.kind = 'cut';
+    second.durationTicks = 0;
+  }
+  const preserved = executeWorkCommand(varied, {
+    ...style,
+    visualTheme: varied.visualTheme,
+    preferredTransition: { type: 'fade', durationTicks: 15_000 },
+    preserveTransitionKinds: true,
+  });
+  expect(preserved.transitions.map((t) => [t.kind, t.durationTicks])).toEqual([
+    ['zoom_through', 15_000],
+    ['cut', 0],
+    ['whip_pan', 15_000],
+  ]);
+});

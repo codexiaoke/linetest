@@ -1,51 +1,51 @@
 ---
 name: talking-head
-description: 口播与知识分享：把对镜讲话剪干净（去气口、语气词、重复），跳剪处推近，关键词和要点挂在话上。用户要剪口播、访谈、讲解录像时读。
+description: 当用户要剪口播、访谈或对镜讲解录像，需要去气口、语气词、重复或加口播包装与画中画时读。
 ---
 
-# 口播精剪
+# 口播精剪与包装
 
-口播的主角是人和他说的话。目标是让观众觉得“这个人讲得很顺”，而不是“剪得很花”。
+口播的主角是人和他说的话。目标是让观众觉得“这个人讲得很顺、信息一眼懂”，而不是“剪得很花”。
 
 ## 1. 先听懂素材
 
-- 用 `inspect_asset` 看这段视频的镜头、转写和静音段，确认转写已经完成。还在识别中就告诉用户稍等，不要按半截转写剪。
-- 通读转写，找出三类内容：**要保留的**（完整的观点、必要的停顿）、**要去掉的**（长气口、“嗯”“那个”、说错重说的半句）、**值得强调的**（核心观点、数字、术语）。
-- 用户只说“剪干净”时，按默认力度处理；说了“只要第二段”“开头那段不要”这类要求时，先用 `search_assets` 或转写定位到对应句子。
+- 用 `inspect_asset` 看镜头、转写和静音段，确认转写已经完成；仍在识别中时请用户稍等。
+- 通读转写，分出三类内容：**要保留的**（完整观点、自然停顿）、**要去掉的**（长气口、“嗯”“那个”、说错重说）、**值得强化或切画面的**（开头钩子、反常识纠偏、3 点方法论、案例演示、关键数字）。
 
-## 2. 一键粗剪
+## 2. 一键精剪气口与跳切
 
 用 `propose_auto_edit`（`kind: talking_head_cut`）生成精剪卡：
 
-- `trimLongPauses` 去长气口，`maxPauseSeconds` 超过多久算长（默认约 0.8 秒），`keepPauseSeconds` 剪完留多少呼吸（0.2–0.3 秒最自然）。
-- `removeFillers` 去独立的语气词和紧挨着的重复短语。
-- `jumpCutPunchIn` 在跳剪处交替轻推近，掩盖画面跳动；`punchInScale` 推近倍率，1.08–1.12 不显眼又有效。
-- `selectedSegmentIndices` 只保留指定的句子；`subtitleStyle` 一般用 `cinema`。
-
-**原片只在素材库里时**（用户刚导入，最常见）：不传 `replaceClipId`，精剪版直接放进时间轴，接在已有内容后面。
-
-**原片已经在时间轴上时**：传 `replaceClipId` 为原片在主画面轨上的片段 ID（从 `get_work_outline` 里找）。精剪版会放在原片的位置，原片和它的原声一起移除，后面的内容自动前移接上。这时不传 `replaceClipId`，原片会留在前面，只适合用户明确要“另做一版”的情况。
-
-拿到结果后，把节省了多少时长、去掉了几处气口和语气词，用一句话告诉用户。结果里 `misalignedClipIds` 不为空时，说明原片上原来叠着的包装或跨过原片的片段没有跟着移动，告诉用户这些位置需要检查，精剪卡被接受后再逐个调整。
-
-如果返回只有句级转写（`wordLevelAvailable: false`），说明这次只能按整句剪，去语气词会不够精细。
+- `trimLongPauses` 去长气口（`maxPauseSeconds` 约 0.8 秒，`keepPauseSeconds` 留 0.2–0.3 秒呼吸），`removeFillers` 去独立口癖与重复。
+- `jumpCutPunchIn` 在跳剪处交替轻推近（`punchInScale` 1.08–1.12），掩盖跳切感；`subtitleStyle` 优先 `cinema`（快节奏竖屏可用 `pill`）。
+- 原片仅在素材库时不传 `replaceClipId`；原片已在时间轴上时传 `replaceClipId` 原地替换并顺移后续内容。
+- 提交后简报节省时长与去除的气口/口癖数；若 `misalignedClipIds` 非空或 `wordLevelAvailable: false`，如实提醒。
 
 ## 3. 检查切点
 
-用 `preview` 看几个跳剪点前后，确认三件事：字头字尾没被吃掉；句意完整，没有把“不是……而是……”剪成半句；推近前后人脸位置不跳。有问题就调参数重提，传 `supersedesCardId` 取代旧卡。
+用 `preview` 抽检跳剪点前后：字头字尾没吃字、句意完整、推近前后人脸不乱跳。有问题用 `supersedesCardId` 重提。
 
-## 4. 包装挂在话上
+## 4. 头部口播导演手法（精剪接受后叠加）
 
-精剪卡被接受后，再加包装（细节见 `packaging` 技能）：
+先用 `search_templates`（`genre: 'talking_head'`）选好统一风格包与画件，再把包装挂在旁白词锚上（细节见 `packaging/references/templates.md`）：
 
-- **关键词**：一句话的核心词用 `overlay_keyword_pop`，挂靠到旁白里这个词出现的位置。
-- **要点**：连续讲几点时用 `overlay_talking_callout`，随讲述逐条亮出。
-- **克制**：一分钟里两三处就够，不是每句都要加。元素放在人物留白的一侧，不挡脸、不挡手势、不压字幕。
+- **主讲出场名牌**：前 3 秒叠 `html_talking_lower_third`（姓名、头衔与身份标签），说完介绍自然退场。
+- **重音钩子横幅**：开头反常识提问或强转折打 `html_talking_punch_banner`（9:16 自动落在额头上方安全区，8 字以内最佳）。
+- **逻辑要点卡与技术 HUD**：
+  - 连续讲 2–4 个要点用 `html_talking_editorial_card`；横屏放人物留白侧，**9:16 竖屏优先 `placement: 'bottom_card'`** 悬在胸口与双行字幕之间不挡脸。
+  - 技术口播亮参数用 `html_talking_tech_hud`（支持滚动数字与比例条，同样支持 `bottom_card`）。
+  - 单个重音词用 `overlay_keyword_pop` 轻弹出。
+- **切出卡与纠偏反差**：
+  - 讲到误区纠偏时，保留原声作 L-cut，短暂切出满屏 `html_kinetic_headline`（传 `strikeLine` 红线划掉误区）或 `html_quote_spotlight` 金句卡，再切回人物。
+- **画中画与对比分屏**：
+  - 切入教程、PPT、原理图（如 `html_principle_architecture`）或网页演示时，用 `overlay_picture_in_picture` 把主讲人缩进角落（横屏推荐 `shape: 'circle'` 圆形头像，或 `shape: 'portrait_card'` 竖卡，自动避让底部双行字幕）。
+  - 前后对比或双方案对照用 `overlay_split_screen`（可用 `splitRatio: 0.62` 做主次分明的非对称分屏）。
+- **克制原则**：一分钟 3–5 处节奏变化即可，不传 `placement` 时宿主自动避开人脸与主体。
 
 ## 5. 声音
 
-需要背景音乐时，用 `propose_auto_edit`（`kind: audio_package`）铺一条轻的底乐，打开人声闪避，确保每个字都听得清。口播的底乐宁轻勿重，细节见 `voice-audio` 技能。
+口播底乐宁轻勿重：用 `propose_auto_edit`（`kind: audio_package`）铺轻柔底乐（推荐 `-14 dB`），打开人声闪避（`-9 dB`），确保人声清晰透亮，细节见 `voice-audio`。
 
 ## 交付前
 
-用 `preview` 抽开头、几处包装元素出现的时刻和结尾，横竖屏都要交付时两种画幅分别看。流程见 `review` 技能。
+用 `preview` 抽检开头名牌/钩子、要点卡、画中画切点与结尾，横竖屏都要交付时分别检查，流程见 `review`。

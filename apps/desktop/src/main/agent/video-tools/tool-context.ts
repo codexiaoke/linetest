@@ -5,7 +5,9 @@ import {
   EditProposalSchema,
   type AssetRecord,
   type ClipPayload,
+  type ComponentTemplateMeta,
   type CustomSceneRuntime,
+  type DirectorBlueprint,
   type EditProposal,
   type ExportPreset,
   type MediaPluginPublicSummary,
@@ -19,6 +21,7 @@ import {
   type WorkVariable,
 } from '@linetest/contracts';
 import type { PluginMedia, SpeechPlugin } from '@linetest/plugin-sdk';
+import type { ContainerLayout } from '@linetest/scene-runtime';
 import { workPath } from '../../infra/acp-policy.js';
 import type { DirectorSkillsLoader } from '../session/skills-loader.js';
 import { safeExportTitle, type exportWorkToMp4 } from '../../domains/export/index.js';
@@ -52,7 +55,9 @@ export interface DirectorTemplateServices {
   inspect: (
     input: VideoToolInput<'inspect_template'>,
   ) => VideoToolOutput<'inspect_template'> | undefined;
+  resolveComponent?: (id: TemplateId) => ComponentTemplateMeta | undefined;
   resolveStyleKit: (id: TemplateId) => StyleKit | undefined;
+  resolveBlueprint?: (id: TemplateId) => DirectorBlueprint | undefined;
   /** 物化结果仍须经过与手写画面相同的编译、净化和暂存检查。 */
   materializeComponent?: (input: {
     templateId: TemplateId;
@@ -65,6 +70,7 @@ export interface DirectorTemplateServices {
     props: Record<string, unknown>;
     durationTicks: number;
     opaqueBackdrop?: boolean;
+    layout?: ContainerLayout;
   };
 }
 

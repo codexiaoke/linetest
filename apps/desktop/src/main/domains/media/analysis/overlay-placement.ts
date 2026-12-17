@@ -26,23 +26,25 @@ type Receipt = NonNullable<
   ReturnType<typeof SceneBranches.template.output.parse>['placements']
 >[number];
 /** 显式位置以校验前的参数为准，Zod 补齐后的默认值不能视为导演指定。 */
-export type PlacementRequests = Map<string, { compiled: string; explicit: boolean }>;
+export type PlacementRequests = Map<
+  string,
+  { compiled: string; explicit: boolean; placementOptions?: readonly string[] }
+>;
 
 function placementTargets(commands: readonly WorkCommand[], requests: PlacementRequests) {
   return commands.flatMap((cmd) => {
     if (cmd.type !== 'add_clip' && cmd.type !== 'add_take') return [];
     const clipId = cmd.type === 'add_clip' ? cmd.clip.id : cmd.clipId;
     const payload = cmd.type === 'add_clip' ? cmd.clip.takes[0]?.payload : cmd.take.payload;
-    if (
-      payload?.kind !== 'custom_scene' ||
-      !payload.templateId ||
-      !isOverlayTemplateId(payload.templateId)
-    )
-      return [];
+    if (payload?.kind !== 'custom_scene' || !payload.templateId) return [];
     const request = requests.get(payload.path);
     const placement = payload.props.placement;
     if (!request || typeof placement !== 'string') return [];
-    const options = request.explicit ? [placement] : overlayPlacements(payload.templateId);
+    const fallbackOptions = isOverlayTemplateId(payload.templateId)
+      ? overlayPlacements(payload.templateId)
+      : [];
+    const options = request.explicit ? [placement] : (request.placementOptions ?? fallbackOptions);
+    if (!options.length) return [];
     return [{ clipId, payload, placement, options, explicit: request.explicit }];
   });
 }

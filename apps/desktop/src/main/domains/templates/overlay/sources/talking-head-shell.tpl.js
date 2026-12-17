@@ -1,6 +1,14 @@
 __LT_HEADER__
-const ink = 'rgb(250,251,253)';
-const muted = 'rgb(208,217,229)';
+let ink = 'rgb(250,251,253)';
+let muted = 'rgb(208,217,229)';
+let badgeBg = 'rgba(255,255,255,.14)';
+function isDarkBg(hex) {
+  const s = String(hex || '#101215').replace('#', '');
+  const r = parseInt(s.slice(0, 2), 16) || 0;
+  const gg = parseInt(s.slice(2, 4), 16) || 0;
+  const b = parseInt(s.slice(4, 6), 16) || 0;
+  return 0.299 * r + 0.587 * gg + 0.114 * b < 140;
+}
 function clamp(value) { return Math.max(0, Math.min(1, value)); }
 // 测量入口没有 Canvas 句柄，按全宽字预留一至两行。绘制时再按实际字形宽度折行。
 function lineCount(text, width, size) {
@@ -63,15 +71,19 @@ export function renderFrame(ctx) {
   const g = ctx.ctx2d;
   const w = box.width / box.unit;
   const h = box.height / box.unit;
+  const dark = isDarkBg(ctx.theme.background);
+  ink = dark ? 'rgb(250,251,253)' : 'rgb(24,24,27)';
+  muted = dark ? 'rgb(208,217,229)' : 'rgb(82,88,102)';
+  badgeBg = dark ? 'rgba(255,255,255,.14)' : 'rgba(15,23,42,.09)';
   g.save();
   g.translate(box.x, box.y);
   g.scale(box.unit, box.unit);
   g.globalAlpha = box.alpha;
-  // 分层阴影收在测量框内，玻璃面板只覆盖局部，背景保留透明像素。
-  panel(g, 0, 4, w, h - 4, 22, 'rgba(5,9,16,.10)');
-  panel(g, 2, 3, w - 4, h - 6, 20, 'rgba(5,9,16,.17)');
-  panel(g, 4, 1, w - 8, h - 8, 18, 'rgba(17,23,36,.86)');
-  g.strokeStyle = 'rgba(255,255,255,.48)';
+  // 随作品明暗极性切换磨砂玻璃外壳，保证浅色与深色主题都具备高可读对比度。
+  panel(g, 0, 4, w, h - 4, 22, dark ? 'rgba(5,9,16,.12)' : 'rgba(15,23,42,.08)');
+  panel(g, 2, 3, w - 4, h - 6, 20, dark ? 'rgba(5,9,16,.18)' : 'rgba(15,23,42,.12)');
+  panel(g, 4, 1, w - 8, h - 8, 18, dark ? 'rgba(17,23,36,.88)' : 'rgba(252,252,250,.92)');
+  g.strokeStyle = dark ? 'rgba(255,255,255,.32)' : 'rgba(15,23,42,.14)';
   g.lineWidth = 1.5;
   g.stroke();
   g.textBaseline = 'top';

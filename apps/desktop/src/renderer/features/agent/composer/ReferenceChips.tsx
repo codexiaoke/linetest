@@ -5,6 +5,7 @@ import {
   File01Icon,
   Film02Icon,
   Image01Icon,
+  LayoutGridIcon,
   Message01Icon,
   Note01Icon,
   TimelineIcon,
@@ -32,6 +33,8 @@ function referenceIcon(ref: PromptReference) {
       return Clock01Icon;
     case 'annotation':
       return Note01Icon;
+    case 'template':
+      return LayoutGridIcon;
   }
 }
 

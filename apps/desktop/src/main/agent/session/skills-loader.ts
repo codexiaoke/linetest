@@ -1,7 +1,6 @@
 import { closeSync, constants, openSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
-  DIRECTOR_PACK_CATALOG,
   DirectorSkillsStateSchema,
   type DirectorSkillSummary,
   type DirectorSkillsState,
@@ -33,13 +32,10 @@ const BUILTIN_SKILL_META: Record<string, { label: string; category: 'genre' | 'c
   'screen-capture': { label: '录屏精剪', category: 'capability' },
   review: { label: '成片自检与打磨', category: 'capability' },
   'timeline-basics': { label: '时间轴精细编辑', category: 'capability' },
-  'style-packs': { label: '风格套件粗剪', category: 'capability' },
 };
 
 const README =
   '每个技能使用 <名称>/SKILL.md，可在同目录 references/ 放置 Markdown 参考文件。编辑后请在设置页重新加载。';
-const STYLE_PACKS_DESCRIPTION =
-  '风格套件：一键粗剪可用的整套主题、配乐与节奏预设。用 propose_auto_edit 的 storyboard_draft 之前读。';
 
 type PromptFile = 'system' | 'first-turn' | 'permission-approval' | 'permission-auto';
 const FALLBACK: Record<PromptFile, string> = {
@@ -164,10 +160,6 @@ export class DirectorSkillsLoader {
     const errors: string[] = [];
     const skills = new Map<string, ParsedSkill>();
     scanSkillsDirectory(this.builtinDir, skills, errors);
-    skills.set('style-packs', {
-      description: STYLE_PACKS_DESCRIPTION,
-      markdown: truncateSkillText(JSON.stringify(DIRECTOR_PACK_CATALOG, null, 2)),
-    });
     const builtins = new Map(skills);
     if (this.overridesDir) {
       scanLegacyOverrides(this.overridesDir, skills, errors);

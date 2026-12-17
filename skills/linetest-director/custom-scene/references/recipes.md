@@ -1,6 +1,6 @@
 # 自定义画面代码配方
 
-以下为可直接提交的 JavaScript 场景文件。每套按 `aspectRatio` 对应的实际宽高布局。
+可直接提交的 JavaScript 场景文件，每套按画幅实际宽高布局。
 
 ## Canvas 2D：层次光晕与请求管线
 
@@ -14,7 +14,6 @@ export function setup(env) {
     dots: Array.from({ length: 36 }, () => [rng.range(0.08, 0.92), rng.range(0.15, 0.75)]),
   };
 }
-
 export function renderFrame(ctx, state) {
   const { ctx2d: g, clear, width: w, height: h, progress, theme, motion } = ctx;
   const size = Math.min(w, h);
@@ -39,7 +38,6 @@ export function renderFrame(ctx, state) {
   g.fillRect(0, 0, w, h);
   g.fillStyle = motion.withAlpha(theme.foreground, 0.23);
   for (const [x, y] of state.dots) g.fillRect(w * x, h * y, size * 0.002, size * 0.002);
-
   g.lineCap = 'round';
   g.lineWidth = size * 0.007;
   g.strokeStyle = motion.withAlpha(theme.accent, 0.24);
@@ -52,7 +50,6 @@ export function renderFrame(ctx, state) {
   g.moveTo(startX, startY);
   g.lineTo(dotX, dotY);
   g.stroke();
-
   g.textAlign = portrait ? 'left' : 'center';
   g.textBaseline = 'middle';
   g.font = `600 ${Math.round(size * 0.045)}px ${theme.fontFamily}`;
@@ -65,7 +62,6 @@ export function renderFrame(ctx, state) {
     g.fillStyle = theme.foreground;
     g.fillText(label, x + (portrait ? size * 0.05 : 0), y + (portrait ? 0 : size * 0.065));
   });
-
   g.shadowColor = theme.accent;
   g.shadowBlur = size * 0.035;
   g.fillStyle = theme.foreground;
@@ -82,12 +78,11 @@ export function renderFrame(ctx, state) {
 
 ```js
 export function setup({ props }) {
-  const values = Array.isArray(props.values)
-    ? props.values.filter((value) => typeof value === 'number' && Number.isFinite(value))
-    : [];
+  const values = (Array.isArray(props.values) ? props.values : []).filter(
+    (v) => typeof v === 'number' && Number.isFinite(v),
+  );
   return { values: values.length > 1 ? values : [0.16, 0.32, 0.28, 0.61, 0.68, 0.87] };
 }
-
 export function renderFrame(ctx, state) {
   const { ctx2d: g, clear, width: w, height: h, progress, theme, motion } = ctx;
   const size = Math.min(w, h);
@@ -108,7 +103,6 @@ export function renderFrame(ctx, state) {
   g.roundRect(left, h * 0.22, right - left, h * 0.52, size * 0.028);
   g.fill();
   g.stroke();
-
   g.fillStyle = theme.foreground;
   g.font = `700 ${Math.round(size * 0.055)}px ${theme.fontFamily}`;
   g.textBaseline = 'middle';
@@ -120,7 +114,6 @@ export function renderFrame(ctx, state) {
     g.lineTo(x1, y);
     g.stroke();
   }
-
   const values = state.values;
   const last = values.length - 1;
   const step = motion.ease('easeInOutCubic', motion.segment(progress, 0.12, 0.84)) * last;
@@ -158,7 +151,6 @@ export function setup(env) {
   const rim = new THREE.DirectionalLight(theme.accent, 2.0);
   rim.position.set(-3, -1, -3);
   scene.add(key, rim, new THREE.HemisphereLight(0xffffff, 0x36405a, 0.8));
-
   const geometry = new addons.RoundedBoxGeometry(0.78, 0.78, 0.68, 4, 0.14);
   const nodes = [-1, 0, 1].map((i) => {
     const material = new THREE.MeshStandardMaterial({
@@ -173,9 +165,7 @@ export function setup(env) {
     scene.add(node);
     return node;
   });
-
-  const [first, middle, last] = nodes;
-  const points = [first, middle, last].map((node) => node.position.clone().setZ(-0.2));
+  const points = nodes.map((node) => node.position.clone().setZ(-0.2));
   const edge = new THREE.BufferGeometry().setFromPoints(points);
   scene.add(new THREE.Line(edge, new THREE.LineBasicMaterial({ color: theme.accent })));
   const signal = new THREE.Mesh(
@@ -188,7 +178,6 @@ export function setup(env) {
   });
   return { nodes, signal, composer };
 }
-
 export function renderFrame(ctx, state) {
   const { camera, width, height, progress, motion } = ctx;
   const portrait = width < height;

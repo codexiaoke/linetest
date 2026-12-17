@@ -4,6 +4,8 @@ import {
   isBuiltinHtmlTemplateId,
   isContainerTemplateId,
   isOverlayTemplateId,
+  isRetiredSceneTemplateId,
+  overlayPlacements,
   resolveTemplateProps,
   SCENE_TEMPLATE_IDS,
   SCENE_TEMPLATE_RUNTIME_VERSION,
@@ -22,6 +24,7 @@ import {
   validateBuiltinHtmlTemplateProps,
 } from '../html-builtin/index.js';
 import { buildSceneTemplate } from '../stage/scene-templates.js';
+import { legacyTemplatePropsFields } from './legacy-props-fields.js';
 import type { HtmlMaterializer } from './materialize.js';
 
 // 编译时要求每个旧 ID 都有检索文案；题材与渲染技术、所在轨道无关。
@@ -79,12 +82,24 @@ function legacyComponent(id: SceneTemplateId) {
   const overlay = isOverlayTemplateId(id) || isContainerTemplateId(id);
   const category = isContainerTemplateId(id) ? 'container' : meta.category;
   const description = 'description' in meta ? meta.description : descriptions[meta.id];
+  const placements = isOverlayTemplateId(id) ? overlayPlacements(id) : [];
+  const mediaSlotCount = isContainerTemplateId(id)
+    ? id === 'overlay_split_screen' || id === 'overlay_picture_in_picture'
+      ? 2
+      : 1
+    : undefined;
   return ComponentTemplateMetaSchema.parse({
     id,
     legacySceneTemplateId: id,
     source: 'builtin',
     license: 'MIT',
     version: SCENE_TEMPLATE_RUNTIME_VERSION + '.0.0',
+    runtimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+    catalogTier: isRetiredSceneTemplateId(id) ? 'legacy' : 'active',
+    ...(placements.length
+      ? { supportsAutoPlacement: true, placementOptions: [...placements] }
+      : { supportsAutoPlacement: false }),
+    ...(mediaSlotCount !== undefined ? { mediaSlotCount } : {}),
     name: meta.label,
     tagline,
     description,
@@ -99,6 +114,7 @@ function legacyComponent(id: SceneTemplateId) {
     trackPreference: overlay ? 'overlay' : 'main',
     supportedAspectRatios: ['16:9', '9:16'],
     defaultDurationTicks: meta.durationTicks,
+    propsFields: [...legacyTemplatePropsFields(id)],
     defaultProps,
   });
 }

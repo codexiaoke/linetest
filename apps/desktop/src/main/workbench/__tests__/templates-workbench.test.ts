@@ -41,7 +41,7 @@ function pause() {
 
 it('启动自动发布完整目录，个人目录刷新只公开元数据', async () => {
   await withMediaWork(async (host, _, root) => {
-    await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(43));
+    await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(44));
     const { templates } = host.getSnapshot();
     expect(templates.styleKits).toHaveLength(6);
     expect(templates.blueprints).toHaveLength(12);
@@ -77,7 +77,7 @@ it('启动扫描尚未完成时，导演首轮检索和配方建项等待同一�
       });
       await Promise.resolve();
       gate.resume();
-      await expect(search).resolves.toMatchObject({ total: 43 });
+      await expect(search).resolves.toMatchObject({ total: 33 });
       await create;
       expect(currentWork(host).templateContext).toEqual({ blueprintId, styleKitId: neon });
       expect(listTemplates).toHaveBeenCalledTimes(1);
@@ -102,7 +102,7 @@ it('创建时首份清单和导演首轮大纲都带配方，显式画幅和风�
       templateContext,
       visualTheme: kit.visualTheme,
       audioMix: { duckingGainDb, duckingEnabled },
-      aspectRatio: '16:9',
+      aspectRatio: '9:16',
     });
     expect(host.getSnapshot().undoCount).toBe(0);
     await expect(callDirector(host, 'get_work_outline', {})).resolves.toMatchObject({
@@ -168,7 +168,7 @@ it('直接换肤可保留闪避，整片定稿冲突不写清单或撤销记录'
     await host.dispatch({ ...changeStyle, styleKitId: neon });
     const styled = currentWork(host);
     expect(styled.templateContext?.styleKitId).toBe(neon);
-    expect(styled.audioMix?.duckingGainDb).toBe(-14);
+    expect(styled.audioMix?.duckingGainDb).toBe(-9);
     await host.dispatch({ ...changeStyle, applyAudioMix: false });
     const work = currentWork(host);
     expect(work.visualTheme).toEqual(findBuiltinStyleKit(swiss)?.visualTheme);
@@ -205,7 +205,10 @@ it('仅显式选择时替换转场，同一主题下仍检查转场两端的定�
     expect(currentWork(host).transitions[0]).toMatchObject(transition);
     await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: toClipId } });
     await host.dispatch({ ...changeStyle, applyTransitions: true });
-    expect(currentWork(host).transitions[0]).toMatchObject({ kind: 'wipe', durationTicks: 12000 });
+    expect(currentWork(host).transitions[0]).toMatchObject({
+      kind: 'whip_pan',
+      durationTicks: 24000,
+    });
   });
 });
 
@@ -316,7 +319,7 @@ it('目录刷新不等首帧，预热完成后广播 PNG，下一次复用缓存
       const catalog = host.getSnapshot().templates;
       expect(catalog.components.find((c) => c.id === headline)?.thumbnailDataUrl).toBe(url);
       await host.dispatch(refresh);
-      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(24);
+      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(45);
     },
     { renderTemplateThumbnail },
   );

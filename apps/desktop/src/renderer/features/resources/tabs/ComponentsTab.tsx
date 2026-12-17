@@ -1,12 +1,6 @@
 import { TICKS_PER_SECOND, type TrackKind } from '@linetest/contracts';
-import {
-  DashboardSpeed02Icon,
-  FunctionIcon,
-  MountainIcon,
-  Orbit01Icon,
-} from '@hugeicons/core-free-icons';
 import { ELEMENT_CLIP_NAMES, type ElementClipKind } from '../../../shared/model';
-import { Disclosure, Icon } from '../../../shared/ui';
+import { Disclosure } from '../../../shared/ui';
 import { GalleryCard } from '../components/GalleryCard';
 import s from '../components/GalleryCard.module.css';
 import { PrimitivePreviewIcon } from '../components/PrimitivePreviewIcon';
@@ -61,19 +55,7 @@ const DESCRIPTIONS = {
   math_formula: '排版数学表达式',
 };
 
-const COSMIC_WIDGETS = [
-  { id: 'wire_sphere', description: '网格勾勒球面', label: '线框球体', icon: Orbit01Icon },
-  {
-    id: 'dial_gauge',
-    description: '用表盘呈现数值',
-    label: '刻度仪表',
-    icon: DashboardSpeed02Icon,
-  },
-  { id: 'terrain_peak', description: '用线条描绘起伏', label: '地形山峰', icon: MountainIcon },
-  { id: 'formula_card', description: '科技风公式面板', label: '科幻公式卡', icon: FunctionIcon },
-] as const;
-
-/** 目录未刷新时仍提供原有的舞台和包装拖拽入口。 */
+/** 包装抽屉统一从模板目录渲染风格包与活跃画件，原语工具作为基础画板组件并列提供。 */
 export function ComponentsTab(props: Partial<ResourcePanelProps>) {
   const editable = (props.view?.status ?? 'base') === 'base';
   return (
@@ -134,32 +116,6 @@ export function ComponentsTab(props: Partial<ResourcePanelProps>) {
           </div>
         </div>
         <TemplateGallerySection {...props} advanced />
-        <div className={s.section}>
-          <h3>科幻原语</h3>
-          <div className={s.library}>
-            {COSMIC_WIDGETS.map((widget) => (
-              <GalleryCard
-                key={widget.id}
-                kind={widget.id}
-                label={widget.label}
-                description={widget.description}
-                dragPayload={
-                  editable
-                    ? {
-                        kind: 'cosmic_widget',
-                        widgetId: widget.id,
-                        label: widget.label,
-                        preferredTrackKind: 'overlay',
-                        durationTicks: DEFAULT_ELEMENT_DURATION,
-                      }
-                    : undefined
-                }
-              >
-                <Icon icon={widget.icon} size={23} />
-              </GalleryCard>
-            ))}
-          </div>
-        </div>
       </Disclosure>
     </>
   );

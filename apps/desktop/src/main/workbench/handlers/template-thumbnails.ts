@@ -16,7 +16,7 @@ async function thumbnailPng(image: { mimeType: string; data: string }) {
   return bitmap.resize(width >= height ? { width: 320 } : { height: 320 }).toPNG();
 }
 
-/** 只抽取片段中点一帧以避开淡入。源码从内存交给离屏沙箱，绝不借用前景作品目录。 */
+/** 只抽取片段中点一帧以避开淡入。支持内置与个人画件，源码从内存交给离屏沙箱。 */
 export async function renderTemplateFrame(
   templates: TemplateRegistry,
   frames: DirectorFrameInspector,
@@ -27,7 +27,7 @@ export async function renderTemplateFrame(
   const id =
     blueprint?.beats[0]?.componentId ?? blueprint?.recommendedComponentIds[0] ?? spec.templateId;
   const meta = templates.resolveComponent(id);
-  if (meta?.source !== 'builtin') return;
+  if (!meta) return;
   const component = templates.materializeComponent({ templateId: id });
   const { clip, path } = componentClip(meta, component, 0);
   const work = coreDomain.create(meta.name, spec.aspectRatio);
@@ -52,16 +52,17 @@ export async function renderTemplateFrame(
   if (image && !signal.aborted) return thumbnailPng(image);
 }
 
-/** 用户主动刷新才按需串行预热，缓存吞掉单帧失败；没有新图时不再触发二次扫描。 */
+/** 按需串行预热全部活跃画件（含 HTML、Canvas/Three、个人画件）与配方首帧。 */
 export async function warmTemplateThumbnails(ctx: WorkbenchHostContext) {
   const { frames, renderTemplateThumbnail } = ctx.options;
   if (!renderTemplateThumbnail && (!frames || frames === unavailableFrames)) return;
   const { blueprints, components } = ctx.templates.snapshot();
-  const entries = [...blueprints, ...components.filter((meta) => meta.runtime === 'html')];
+  const activeComponents = components.filter((meta) => meta.catalogTier !== 'legacy');
+  const entries = [...blueprints, ...activeComponents];
   let changed = false;
   for (const meta of entries) {
     if (ctx.shutdown.signal.aborted) return;
-    if (meta.source !== 'builtin' || meta.thumbnailDataUrl) continue;
+    if (meta.thumbnailDataUrl) continue;
     const spec = ctx.templates.thumbnailSpec(meta);
     if (await ctx.templateThumbnails.getOrRender(spec)) changed = true;
   }

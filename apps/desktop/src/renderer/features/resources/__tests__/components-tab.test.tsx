@@ -1,11 +1,11 @@
 import {
+  ACTIVE_BUILTIN_HTML_TEMPLATE_IDS,
   BUILTIN_HTML_TEMPLATE_METAS,
   BUILTIN_STYLE_KITS,
   CONTAINER_TEMPLATE_IDS,
   NEWS_PRODUCT_OVERLAY_IDS,
   TemplateCatalogSnapshotSchema,
   COLOR_GRADE_PRESETS,
-  SCENE_TEMPLATE_CATALOG,
 } from '@linetest/contracts';
 import { expect, it, vi } from 'vitest';
 import { ComponentsTab } from '../tabs/ComponentsTab';
@@ -28,59 +28,34 @@ function checkGallery(html: string, count: number, extraButtons = 0) {
   expect(html).not.toMatch(/点击应用|同步到全部主画/);
 }
 
-it('元素库优先展示实拍透明包装与常用卡片，进阶代码/原理/3D 收进折叠区且隐藏渲染引擎术语', () => {
+it('元素库未载入模板目录时仅展示基础原语卡片，不回退旧静态目录或不可编辑的科幻原语', () => {
   const { html } = renderActions(<ComponentsTab />);
   const sections = html.split(/<h3>(.*?)<\/h3>/).slice(1);
   expect(sections.filter((_, i) => i % 2 === 0)).toEqual([
-    '实拍透明包装',
     '常用标注与引用',
     '数据与对比',
     '贴纸与叙事',
     '代码与原理',
-    '3D 与动效舞台',
-    '原理模板',
-    '科幻原语',
   ]);
-  const overlayIds = SCENE_TEMPLATE_CATALOG.filter((t) => t.category === 'overlay').map(
-    (t) => t.id,
-  );
-  const stageIds = SCENE_TEMPLATE_CATALOG.filter((t) => t.category === 'stage').map((t) => t.id);
-  const principleIds = SCENE_TEMPLATE_CATALOG.filter((t) => t.category === 'principle').map(
-    (t) => t.id,
-  );
   expect(
     sections
       .filter((_, i) => i % 2 === 1)
       .map((section) => Array.from(section.matchAll(/data-kind="([^"]+)"/g), (match) => match[1])),
   ).toEqual([
-    overlayIds,
     ['callout_card', 'quote_card', 'pip_frame', 'narration'],
     ['data_chart', 'compare_table', 'metric_hud'],
     ['mascot_badge', 'kanban_board'],
     ['code_stepper', 'terminal_box', 'diagram_graph', 'queue_track', 'matrix_grid', 'math_formula'],
-    stageIds,
-    principleIds,
-    ['wire_sphere', 'dial_gauge', 'terrain_peak', 'formula_card'],
   ]);
   expect(html).toContain('进阶：代码、原理与 3D 舞台');
+  expect(html).not.toContain('科幻原语');
   expect(html).not.toContain('>Three.js</small>');
   expect(html).not.toContain('>Canvas 2D</small>');
-  checkGallery(html, Object.keys(ELEMENT_CLIP_NAMES).length + SCENE_TEMPLATE_CATALOG.length + 4, 1);
+  checkGallery(html, Object.keys(ELEMENT_CLIP_NAMES).length, 1);
   expect(html).not.toContain('镜头放大');
   expect(html).not.toContain('叠化');
   expect(html).not.toContain('在线素材与生成');
-  for (const name of [
-    ...Object.values(ELEMENT_CLIP_NAMES),
-    '线框球体',
-    '刻度仪表',
-    '地形山峰',
-    '科幻公式卡',
-  ])
-    expect(html).toContain(name);
-  for (const template of SCENE_TEMPLATE_CATALOG) {
-    expect(html).toContain(template.label);
-    expect(html).toContain(template.description);
-  }
+  for (const name of Object.values(ELEMENT_CLIP_NAMES)) expect(html).toContain(name);
 });
 
 it('特效抽屉按分组展示视觉特效和全部调色预设', () => {
@@ -198,23 +173,39 @@ it('风格包按作品标记当前，展示四色，换肤和请导演换肤各�
   click('让导演换肤 深空流光');
   expect(suggest).toHaveBeenCalledExactlyOnceWith(
     '请将成片风格换为「深空流光」（style_deep_space）。',
+    {
+      kind: 'template',
+      templateKind: 'style_kit',
+      templateId: 'style_deep_space',
+      label: '风格：深空流光',
+    },
   );
   expect(props.send).toHaveBeenCalledTimes(6);
 });
 
-it('个人模板置顶，首帧、HTML、包装与容器均可见，插入与导演草稿分别派发', () => {
+it('个人模板置顶、按创作意图分组且自动隐藏历史退役项，全部活跃画件可拖拽并附带结构化芯片', () => {
   const props = resourceProps();
   const suggest = vi.fn();
   const { html, click } = renderActions(
     <ComponentsTab {...props} templates={templates} onUseTemplateWithDirector={suggest} />,
   );
-  expect(html).toMatch(/我的模板.*手写版.*潮流 HTML 画件.*实拍透明包装.*数据、产品与容器/);
+  expect(html).toMatch(/我的模板.*手写版.*标题与章节.*口播与人物.*数据与产品.*素材容器/);
   expect(html).toContain('src="' + thumbnailDataUrl + '"');
-  expect(BUILTIN_HTML_TEMPLATE_METAS).toHaveLength(12);
-  for (const item of templates.components) expect(html).toContain('data-kind="' + item.id + '"');
+  expect(ACTIVE_BUILTIN_HTML_TEMPLATE_IDS).toHaveLength(11);
+  expect(html).not.toContain('data-kind="html_vlog_film_diary"');
+  expect(html).not.toContain('data-kind="html_vlog_dv_finder"');
+  for (const item of templates.components.filter((c) => c.catalogTier !== 'legacy')) {
+    expect(html).toContain('data-kind="' + item.id + '"');
+  }
   click('让导演用 节奏大字报');
   expect(suggest).toHaveBeenCalledExactlyOnceWith(
     '请使用画件模板「节奏大字报」（html_kinetic_headline）制作下一段画面：',
+    {
+      kind: 'template',
+      templateKind: 'component',
+      templateId: 'html_kinetic_headline',
+      label: '模板：节奏大字报',
+    },
   );
   expect(props.send).not.toHaveBeenCalled();
   click('插入 节奏大字报');

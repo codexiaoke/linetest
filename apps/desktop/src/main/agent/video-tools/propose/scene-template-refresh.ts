@@ -4,32 +4,49 @@ import {
   SCENE_TEMPLATE_RUNTIME_VERSION,
   SceneBranches,
   hasVariableReference,
+  isBuiltinHtmlTemplateId,
+  isContainerTemplateId,
   isPrincipleTemplateId,
   validatePrincipleTemplateProps,
+  type CustomSceneRuntime,
   type ProposedCommand,
-  type SceneTemplateId,
+  type TemplateId,
   type VideoToolInput,
+  type WorkDocument,
 } from '@linetest/contracts';
 import { compileCustomSceneModule } from '@linetest/scene-runtime';
-import { auditWorkSceneTemplates, buildWorkTemplate } from '../../../domains/templates/index.js';
+import {
+  BUILTIN_HTML_COMPONENTS,
+  auditWorkSceneTemplates,
+  buildBuiltinHtmlTemplate,
+  buildWorkTemplate,
+  expectedTemplateRuntimeVersion,
+  validateBuiltinHtmlTemplateProps,
+} from '../../../domains/templates/index.js';
 import { workPath } from '../../../infra/acp-policy.js';
 import { createFileAtomic } from '../../../infra/atomic-fs.js';
 import { transpileCustomSceneSource } from '../../../infra/media/custom-scene-compiler.js';
 import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from '../tool-context.js';
+import { planContainerRefreshBindings } from './container-proposal.js';
 
 type RefreshOutput = ReturnType<typeof SceneBranches.refresh_templates.output.parse>;
 type AuditResult = ReturnType<typeof auditWorkSceneTemplates>;
+type OutdatedItem = AuditResult['outdated'][number];
+type SkippedItem = RefreshOutput['skippedClips'][number];
 
 interface PlannedTemplateRefresh {
   clipId: string;
   clipTitle: string;
-  templateId: SceneTemplateId;
+  templateId: TemplateId;
   fromVersion: number | null;
+  toVersion: number;
   takeId: string;
   takeLabel: string;
-  runtime: 'canvas2d' | 'three';
+  runtime: CustomSceneRuntime;
   code: string;
   props: VideoToolInput<'propose_custom_scene'>['props'];
+  containerMediaClipIds?: readonly string[];
+  containerCommands: ProposedCommand[];
   stagingPath: string;
 }
 
@@ -68,9 +85,7 @@ function collectInitialSkippedClips(
   return skipped;
 }
 
-function skipReasonForOutdated(
-  item: AuditResult['outdated'][number],
-): RefreshOutput['skippedClips'][number] | undefined {
+function skipReasonForOutdated(item: OutdatedItem): SkippedItem | undefined {
   if (item.clip.locks.locked) {
     return {
       clipId: item.clipId,
@@ -89,6 +104,19 @@ function skipReasonForOutdated(
       message: `片段包含定稿锁定元素（${item.clip.locks.elementIds.join('、')}），已跳过模板刷新`,
     };
   }
+  if (isBuiltinHtmlTemplateId(item.templateId)) {
+    const checked = validateBuiltinHtmlTemplateProps(item.templateId, item.payload.props);
+    if (!checked.ok) {
+      return {
+        clipId: item.clipId,
+        clipTitle: item.clipTitle,
+        templateId: item.templateId,
+        reason: 'invalid_props',
+        message: checked.message,
+      };
+    }
+    return undefined;
+  }
   if (isPrincipleTemplateId(item.templateId) && !hasVariableReference(item.payload.props)) {
     const checked = validatePrincipleTemplateProps(item.templateId, item.payload.props);
     if (!checked.ok) {
@@ -102,6 +130,27 @@ function skipReasonForOutdated(
     }
   }
   return undefined;
+}
+
+function rebuildOutdatedSource(work: WorkDocument, item: OutdatedItem) {
+  if (isBuiltinHtmlTemplateId(item.templateId)) {
+    const meta = BUILTIN_HTML_COMPONENTS.find((entry) => entry.id === item.templateId);
+    const built = buildBuiltinHtmlTemplate(item.templateId, item.payload.props);
+    return {
+      id: item.templateId,
+      label: meta?.name ?? item.templateId,
+      runtime: built.runtime,
+      code: built.source,
+      storedProps: built.props,
+    };
+  }
+  const { meta, code, storedProps } = buildWorkTemplate(
+    item.templateId,
+    item.payload.props,
+    work.variables,
+    item.clipTitle || item.clipId,
+  );
+  return { id: meta.id, label: meta.label, runtime: meta.runtime, code, storedProps };
 }
 
 function planOutdatedRefreshes(
@@ -119,45 +168,57 @@ function planOutdatedRefreshes(
       skippedClips.push(skipped);
       continue;
     }
-    const { meta, code, storedProps } = buildWorkTemplate(
-      item.templateId,
-      item.payload.props,
-      work.variables,
-      item.clipTitle || item.clipId,
-    );
-    let stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
+    let containerCommands: ProposedCommand[] = [];
+    let containerMediaClipIds: readonly string[] | undefined;
+    if (isContainerTemplateId(item.templateId)) {
+      const bound = planContainerRefreshBindings(work, item);
+      if (!bound.ok) {
+        skippedClips.push({
+          clipId: item.clipId,
+          clipTitle: item.clipTitle,
+          templateId: item.templateId,
+          reason: bound.reason,
+          message: bound.message,
+        });
+        continue;
+      }
+      containerCommands = bound.commands;
+      containerMediaClipIds = bound.mediaIds;
+    }
+    const rebuilt = rebuildOutdatedSource(work, item);
+    const toVersion = expectedTemplateRuntimeVersion(item.templateId);
+    let stagingPath = nextStagingPath(editor, `${rebuilt.id}-${randomUUID().slice(0, 8)}.ts`);
     while (reservedPaths.has(stagingPath)) {
-      stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
+      stagingPath = nextStagingPath(editor, `${rebuilt.id}-${randomUUID().slice(0, 8)}.ts`);
     }
     reservedPaths.add(stagingPath);
-    const transpiled = transpileCustomSceneSource(code, stagingPath, meta.runtime);
-    compileCustomSceneModule(transpiled, meta.runtime);
+    const transpiled = transpileCustomSceneSource(rebuilt.code, stagingPath, rebuilt.runtime);
+    compileCustomSceneModule(transpiled, rebuilt.runtime);
 
-    let takeId = `refresh-${meta.id}-v${SCENE_TEMPLATE_RUNTIME_VERSION}-${randomUUID().slice(0, 8)}`;
+    let takeId = `refresh-${rebuilt.id}-v${toVersion}-${randomUUID().slice(0, 8)}`;
     while (item.clip.takes.some((t) => t.id === takeId)) {
-      takeId = `refresh-${meta.id}-v${SCENE_TEMPLATE_RUNTIME_VERSION}-${randomUUID().slice(0, 8)}`;
+      takeId = `refresh-${rebuilt.id}-v${toVersion}-${randomUUID().slice(0, 8)}`;
     }
     planned.push({
       clipId: item.clipId,
       clipTitle: item.clipTitle,
-      templateId: meta.id,
+      templateId: rebuilt.id,
       fromVersion: item.runtimeVersion,
+      toVersion,
       takeId,
-      takeLabel: `${meta.label}（v${SCENE_TEMPLATE_RUNTIME_VERSION}）`,
-      runtime: meta.runtime,
-      code,
-      props: storedProps,
+      takeLabel: `${rebuilt.label}（v${toVersion}）`,
+      runtime: rebuilt.runtime,
+      code: rebuilt.code,
+      props: rebuilt.storedProps,
+      ...(containerMediaClipIds ? { containerMediaClipIds } : {}),
+      containerCommands,
       stagingPath,
     });
   }
   return planned;
 }
 
-function formatRefreshMessage(
-  lead: string,
-  skippedCount: number,
-  unidentifiedCount: number,
-): string {
+function formatRefreshMessage(lead: string, skippedCount: number, unidentifiedCount: number) {
   const parts = [lead];
   if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个`);
   if (unidentifiedCount > 0) parts.push(`无法识别 ${unidentifiedCount} 个`);
@@ -175,6 +236,7 @@ function writePlannedTemplateStages(ctx: ToolContext, planned: readonly PlannedT
     writtenFullPaths.push(fullPath);
     stagingScenePaths.push(entry.stagingPath);
     commands.push(
+      ...entry.containerCommands,
       {
         type: 'add_take',
         clipId: entry.clipId,
@@ -187,6 +249,9 @@ function writePlannedTemplateStages(ctx: ToolContext, planned: readonly PlannedT
             runtime: entry.runtime,
             templateId: entry.templateId,
             props: entry.props,
+            ...(entry.containerMediaClipIds
+              ? { containerMediaClipIds: [...entry.containerMediaClipIds] }
+              : {}),
           },
         },
       },
@@ -197,7 +262,7 @@ function writePlannedTemplateStages(ctx: ToolContext, planned: readonly PlannedT
       clipTitle: entry.clipTitle,
       templateId: entry.templateId,
       fromVersion: entry.fromVersion,
-      toVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+      toVersion: entry.toVersion,
       takeId: entry.takeId,
       stagingPath: entry.stagingPath,
     });
@@ -205,7 +270,7 @@ function writePlannedTemplateStages(ctx: ToolContext, planned: readonly PlannedT
   return { commands, stagingScenePaths, writtenFullPaths, refreshedClips };
 }
 
-/** 扫描落后运行时版本的模板片段，沿用原参数重新生成源码并打包为单张修改卡。 */
+/** 扫描落后运行时版本的模板片段（含 Canvas/Three、内置 HTML 与绑定容器），打包为单张修改卡。 */
 export function proposeRefreshSceneTemplatesTool(
   ctx: ToolContext,
   p: ReturnType<typeof SceneBranches.refresh_templates.input.parse>,
@@ -252,9 +317,7 @@ export function proposeRefreshSceneTemplatesTool(
   if (editor.repo.work !== ctx.base.accepted) throw new Error('模板刷新期间作品已修改，请重试');
   const staged = writePlannedTemplateStages(ctx, planned);
   try {
-    const summary =
-      p.summary ??
-      `刷新 ${staged.refreshedClips.length} 个模板至运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}`;
+    const summary = p.summary ?? `刷新 ${staged.refreshedClips.length} 个模板至当前最新运行时`;
     const card = editor.propose(
       EditProposalSchema.parse({
         summary,
@@ -271,7 +334,7 @@ export function proposeRefreshSceneTemplatesTool(
       unidentifiedClips,
       stagingScenePaths: staged.stagingScenePaths,
       message: formatRefreshMessage(
-        `已生成修改卡，刷新 ${staged.refreshedClips.length} 个模板至运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}`,
+        `已生成修改卡，刷新 ${staged.refreshedClips.length} 个模板至当前最新运行时`,
         skippedClips.length,
         unidentifiedClips.length,
       ),

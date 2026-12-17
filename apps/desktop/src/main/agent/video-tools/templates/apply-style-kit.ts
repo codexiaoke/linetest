@@ -18,7 +18,10 @@ export function applyStyleKitTool(ctx: ToolContext, input: VideoToolInput<'apply
     styleKitName: kit.name,
     visualTheme: kit.visualTheme,
     ...(input.applyAudioMix !== false && { audioMix: { duckingEnabled, duckingGainDb } }),
-    ...(input.applyTransitions && { preferredTransition: kit.preferredTransition }),
+    ...(input.applyTransitions && {
+      preferredTransition: kit.preferredTransition,
+      ...(kit.transitionPalette && { transitionPalette: kit.transitionPalette }),
+    }),
   };
   return ctx.propose(
     input.summary ?? '整片应用「' + kit.name + '」',

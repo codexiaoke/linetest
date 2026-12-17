@@ -1,60 +1,43 @@
 ---
 name: packaging
-description: 画面包装：在素材上叠加透明元素（关键词、要点卡、人名条、标注、图表），选用舞台和原理模板，摆放避开人脸和字幕。需要给画面加包装元素时读。
+description: 当用户要给画面加关键词、要点卡、人名条、标注、图表等包装元素，或要选用模板、原语、舞台时读。
 ---
 
 # 画面包装
 
-素材负责真实，包装负责表达。包装元素是压在素材上的透明层，或者是代码画出来的整幕画面。好的包装让观众更快看懂，而不是让画面更满。
+素材负责真实，包装负责表达。包装是压在素材上的透明层，或代码画出的整幕画面；好的包装让观众更快看懂，而不是让画面更满。
 
 ## 先看用户选了什么
 
-按大纲里的 `templateContext` 和画廊芯片逐项 `inspect_template`。没有指定时用 `search_templates` 按题材、画幅筛选，优先合适的个人模板，再查详情。配方定节拍，风格包用 `apply_style_kit` 统一全片，画件按查到的参数用 `propose_scene`（`kind: template`）投放。六套风格和十二套 HTML 画件的适用场景见 `templates.md`。
+按大纲里的 `templateContext` 和画廊芯片逐项 `inspect_template`。没有指定时用 `search_templates` 按题材、画幅筛选，优先个人模板。配方定节拍，风格包用 `apply_style_kit` 统一全片，画件用 `propose_scene`（`kind: template`）投放。选模速查见 `templates.md`。
 
-## 先选手段
+## 决策树
 
-| 想表达什么                                             | 用什么                                            | 参考                |
-| ------------------------------------------------------ | ------------------------------------------------- | ------------------- |
-| 一句话里的关键词                                       | 透明包装模板 `overlay_keyword_pop`                | `templates.md`      |
-| 连续几条要点                                           | 透明包装模板 `overlay_talking_callout`            | `templates.md`      |
-| 引语、数据、对比、指标、代码、终端、关系图、画中画     | 14 类原语，`propose_scene`（`kind: primitive`）   | `primitives.md`     |
-| 算法流程、公式推演、矩阵、分布对比、参数曲线、耗时对比 | 6 套原理模板，`propose_scene`（`kind: template`） | `templates.md`      |
-| 片头、章节页、核心指标反差、流程总览                   | 7 套舞台模板                                      | `templates.md`      |
-| 指向画面里的东西：圈、划线、引线、印章                 | 特效 `annotation`                                 | `effects.md`        |
-| 推近、聚焦、遮挡隐私                                   | 特效 `zoom`、`focus`、`privacy`                   | `effects.md`        |
-| 演示软件或网页怎么操作（光标、点击、界面变化）         | 界面复刻                                          | `ui-replica` 技能   |
-| 以上都做不到的独特画面                                 | 自定义画面代码                                    | `custom-scene` 技能 |
+1. 标准模板或原语能清晰表达，优先用模板，其次原语，再次特效，不为能用现成的需求写代码。
+2. 需要定制交互、仿真界面或复杂叙事画面，用 `custom-scene`：HTML 优先，Canvas 2D 用于数据图与算法演示，Three.js 用于真三维。
 
-优先顺序：模板 → 原语 → 特效 → 自定义代码。能用现成的就不要写代码。
-
-旅行 Vlog 的六套透明包装按镜头选用。开场用片名，换地点用无框地点邮戳，纯音乐空镜可只加宽银幕黑边。保留拍摄现场感时叠加复古取景框，个人手记用拍立得便签，旅程分段用电影章节卡。各模板的参数与示例见 `templates.md`。
+| 想表达                                                 | 用什么                                                                                                                                 | 参考            |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| 口播名牌、要点卡、重音横幅、指标 HUD、关键词           | `html_talking_lower_third`、`html_talking_editorial_card`、`html_talking_punch_banner`、`html_talking_tech_hud`、`overlay_keyword_pop` | `templates.md`  |
+| 标题大字报、纠偏切出卡、模块拼贴、数据反差、引文、收尾 | `html_kinetic_headline`、`html_bento_showcase`、`html_keynote_stat_hero`、`html_quote_spotlight`、`html_outro_cta_card`                | `templates.md`  |
+| 样机、分屏与圆形/竖卡画中画                            | `overlay_phone_mockup`、`overlay_laptop_mockup`、`overlay_split_screen`、`overlay_picture_in_picture`                                  | `templates.md`  |
+| 引语、数据、对比、指标、代码、终端、关系图             | 14 类原语，`propose_scene`（`kind: primitive`）                                                                                        | `primitives.md` |
+| 算法流程、公式推演、分布对比、耗时甘特                 | 6 套原理模板与 `html_principle_architecture`                                                                                           | `templates.md`  |
+| 3D 几何开场主视觉                                      | `three_hero_stage`                                                                                                                     | `templates.md`  |
+| 圈、划线、引线、推近、聚焦、遮挡隐私                   | 特效                                                                                                                                   | `effects.md`    |
+| 相邻幕的转场                                           | 转场                                                                                                                                   | `effects.md`    |
+| 演示软件或网页操作                                     | 界面复刻                                                                                                                               | `ui-replica`    |
+| 以上都做不到的画面                                     | 自定义画面                                                                                                                             | `custom-scene`  |
 
 ## 摆放规则
 
-- **不挡人**：包装放在人物留白的一侧，不压脸、不压手势、不压画面主体。
-- **先看构图**：`inspect_asset` 的每个镜头带 `composition`：`faceCount` 人脸数，`subjects` 主体（`category` 是类别，如 `person`、`car`、`dog`，带框），`text` 画面里原有文字的框，`emptyArea` 最大的一块空白。框都是 `{ x, y, width, height }`，以原素材画面左上角为原点、按 0–1 比例。包装优先放进 `emptyArea`，避开 `subjects` 和 `text` 的框。带 `placement` 的实拍包装不写位置时，宿主会自动避开，见 `templates.md`“自动选位”。素材被裁切、缩放、放进容器或换成竖屏后，框的位置会变，放好后用 `preview` 抽帧确认。
-- 没有 `composition` 表示还没分析完，不等于画面是空的；`emptyArea` 为 `null` 表示画面满了，包装改用不透明底板，或放到下一个镜头。检测每个镜头只看中间一帧，镜头里人物走动时以抽帧为准。
-- **不挡字幕**：横屏底部 18%、竖屏底部 20% 留给字幕。
-- **留边**：四周留 8–10% 安全边距。
-- **一帧三四组**：同一画面最多一个主体、一组标签、一个证据或对照，再加字幕。
-- **挂在话上**：元素在旁白说到那个词时出现（用 `anchor` 挂靠词 ID），说完下一个意思前退场。
-- **克制**：一分钟两三处高光就够，不要每句话都加。连续堆文字卡是最常见的失败。
+- **不挡人**：包装放在人物留白一侧，不压脸、手势和主体。`inspect_asset` 的 `composition` 给出 `faceCount`、`subjects`、`text`、`emptyArea`（框为 0–1 比例）；优先放进 `emptyArea`。没有 `composition` 表示还没分析完，`emptyArea` 为 `null` 表示画面满了，改用不透明底板或放到下一镜。素材被裁切、缩放或改竖屏后位置会变，放好后抽帧确认。
+- **字幕净空统一为底部 18%**（竖屏同为 18%，双语按两行检查）；四周留 8–10% 安全边距。
+- **一帧三四组**：同一画面最多一个主体、一组标签、一个证据或对照，再加字幕；元素用 `anchor` 挂靠旁白词，说完退场。
+- **克制**：一分钟两三处高光即可，连续堆文字卡是最常见的失败。
 
-## 风格统一
+## 风格与复用
 
-一条片子用一套成片主题：配色、字体、底纹，以及字幕样式（一般用 `cinema`，在旁白里用 `**关键词**` 标出要强调的词）。主题和字幕设置见 `themes.md`。同一个对象在前后镜头里保持同样的颜色和位置，观众就能跟上。
+一条片子用一套成片主题和字幕样式（见 `themes.md`），同一对象在前后镜头里保持同样的颜色和位置。延续系列风格时先 `search_templates(source: 'user')`，优先 `userPriority: true` 的结果，`inspect_template` 核对参数和画幅后复用。
 
-## 参考文件
-
-用 `read_skill`（`name: packaging`，`file`）读取：
-
-- `primitives.md`：14 类原语的字段与示例、扩展组件、8 种语义动作
-- `templates.md`：透明包装、原理模板、舞台模板的参数和示例，节拍 `beats` 与多阶段 `stages`，旧模板一键刷新
-- `effects.md`：推近、聚焦、标注、隐私、光标、增益与各种转场
-- `themes.md`：五套成片主题、字幕样式与四套整体搭配
-
-## 复用个人模板
-
-创作者可以把满意的 AI 自定义画面存为个人画件，把成片存为个人配方，也可以通过 `.ltpack` 导入团队视觉包。
-延续系列风格时，先用 `search_templates(source: 'user')` 查找创作者已有的画件和风格。
-混合检索时，优先匹配结果中标有 `userPriority: true` 的个人模板，用 `inspect_template` 核对参数和画幅后再复用。
+参考文件（`read_skill`）：`primitives.md`（原语选用）、`templates.md`（模板速查）、`effects.md`（特效与转场）、`themes.md`（主题与字幕）。

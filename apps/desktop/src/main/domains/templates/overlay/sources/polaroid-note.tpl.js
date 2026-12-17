@@ -1,6 +1,13 @@
 
+function noteLines(note) {
+  if (!note) return [];
+  const chars = Array.from(note);
+  if (chars.length <= 15) return [note];
+  return [chars.slice(0, 15).join(''), chars.slice(15, 30).join('')];
+}
 function paperSize(props) {
-  return { width: 384, height: 114 + (props.note ? 40 : 0) + (props.date ? 32 : 0) };
+  const lines = noteLines(props.note);
+  return { width: 384, height: 114 + lines.length * 34 + (props.date ? 36 : 0) };
 }
 function contentSize(props) {
   const paper = paperSize(props);
@@ -17,18 +24,20 @@ function drawPolaroidNote(g, props, w, h, accent, family, entry, unit) {
   g.translate(w / 2, h / 2);
   g.rotate(props.tiltDegrees * Math.PI / 180);
   g.translate(-pw / 2, -ph / 2);
-  g.shadowColor = 'rgba(40,30,20,.30)';
-  g.shadowBlur = 10 * unit;
-  g.shadowOffsetY = 4 * unit;
+  g.shadowColor = 'rgba(40,30,20,.32)';
+  g.shadowBlur = 12 * unit;
+  g.shadowOffsetY = 5 * unit;
   g.fillStyle = '#faf4e7';
   g.fillRect(0, 0, pw, ph);
   g.shadowColor = 'transparent';
-  g.fillStyle = 'rgba(205,187,150,.76)';
+  g.fillStyle = 'rgba(205,187,150,.78)';
   g.fillRect(pw / 2 - 45, -10, 90, 22);
-  line(g, props.title, 26, 53, pw - 52, 35, '"Kaiti SC","STKaiti",cursive', '#3d322b', 'left');
+  line(g, props.title, 26, 53, pw - 52, 34, '"Kaiti SC","STKaiti","KaiTi","Noto Serif CJK SC",serif', '#3d322b', 'left');
   g.fillStyle = '#d7cbba';
   g.fillRect(26, 84, pw - 52, 1.5);
-  if (props.note) line(g, props.note, 26, 112, pw - 52, 22, family, '#65594c', 'left');
+  noteLines(props.note).forEach((row, idx) => {
+    line(g, row, 26, 112 + idx * 32, pw - 52, 22, family, '#65594c', 'left');
+  });
   if (props.date) {
     g.save();
     g.fillStyle = accent;

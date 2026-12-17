@@ -5,10 +5,23 @@ import {
 } from '@linetest/contracts';
 import { z } from 'zod';
 
-// 编辑器和沙箱物化共用同一份字段声明。变量仅允许替代文字、数值或单个列表项。
+// 编辑器和沙箱物化共用同一份字段声明。变量仅允许替代文字、数值或列表项内的标量字段。
 function line(key: string, label: string, defaultValue: string, max: number): TemplatePropField {
-  return { key, label, type: 'string', defaultValue, required: false, max };
+  return {
+    key,
+    label,
+    type: 'string',
+    defaultValue,
+    required: defaultValue !== '',
+    min: defaultValue === '' ? 0 : 1,
+    max,
+  };
 }
+
+function optLine(key: string, label: string, defaultValue: string, max: number): TemplatePropField {
+  return { key, label, type: 'string', defaultValue, required: false, min: 0, max };
+}
+
 function list(
   key: string,
   label: string,
@@ -25,83 +38,160 @@ function list(
     max: range[1],
   };
 }
+
 function placement(defaultValue: string, options: string[]): TemplatePropField {
   return { key: 'placement', label: '位置', type: 'enum', required: false, options, defaultValue };
 }
 
+function choice(
+  key: string,
+  label: string,
+  defaultValue: string,
+  options: string[],
+): TemplatePropField {
+  return { key, label, type: 'enum', required: false, options, defaultValue };
+}
+
+function flag(key: string, label: string, defaultValue: boolean): TemplatePropField {
+  return { key, label, type: 'boolean', required: false, defaultValue };
+}
+
+const textOrVar = (min: number, max: number) =>
+  z.string().trim().min(min).max(max).or(VariableReferenceSchema);
+
+const cardObjectSchema = z.strictObject({
+  label: textOrVar(1, 16),
+  value: textOrVar(1, 16),
+  detail: textOrVar(1, 20),
+});
+
+const metricObjectSchema = z.strictObject({
+  name: textOrVar(1, 16),
+  value: textOrVar(1, 16),
+  ratio: z.number().min(0).max(1).or(VariableReferenceSchema).optional(),
+});
+
+const pointObjectSchema = z.strictObject({
+  text: textOrVar(1, 28),
+  detail: textOrVar(0, 32).optional(),
+  highlight: z.boolean().optional(),
+});
+
+const stepObjectSchema = z.strictObject({
+  title: textOrVar(1, 20),
+  detail: textOrVar(0, 28).optional(),
+});
+
 export const fields: Record<BuiltinHtmlTemplateId, TemplatePropField[]> = {
   html_kinetic_headline: [
-    line('eyebrow', '眉题', '街头摄影 · 第三课', 26),
+    optLine('eyebrow', '眉题', '核心观点', 26),
     list('lines', '标题分行', ['等一束光', '落在', '快门之前'], [2, 4]),
-    line('accentWord', '强调词', '', 16),
-    line('footnote', '脚注', '看准明暗交界，再按下快门。', 36),
+    optLine('accentWord', '强调词', '', 16),
+    optLine('strikeLine', '纠偏划线句', '', 22),
+    optLine('footnote', '脚注', '看准明暗交界，再按下快门。', 36),
   ],
   html_bento_showcase: [
     line('title', '标题', '口袋录音机', 24),
     line('heroLabel', '主指标', '连续录音', 16),
-    line('heroValue', '主数值', '36 h', 12),
-    line('heroSub', '主说明', '从日出，录到第二天的夜晚', 28),
+    line('heroValue', '主数值', '36 h', 14),
+    optLine('heroSub', '主说明', '从日出，录到第二天的夜晚', 28),
     {
-      ...list(
-        'cards',
-        '指标卡',
-        ['机身重量|42 g|轻装出门', '存储空间|64 GB|本地保存', '拾音距离|5 m|围桌访谈'],
-        [2, 3],
-      ),
-      description: '每项填写「标签|数值|说明」',
+      key: 'cards',
+      label: '指标卡',
+      type: 'object_list',
+      required: false,
+      min: 2,
+      max: 3,
+      description: '每张卡填写标签、数值与说明（兼容旧版「标签|数值|说明」格式）',
+      itemFields: [
+        { key: 'label', label: '标签', type: 'string', required: true, max: 16 },
+        { key: 'value', label: '数值', type: 'string', required: true, max: 16 },
+        { key: 'detail', label: '说明', type: 'string', required: true, max: 20 },
+      ],
+      defaultValue: [
+        { label: '机身重量', value: '42 g', detail: '轻装出门' },
+        { label: '存储空间', value: '64 GB', detail: '本地保存' },
+        { label: '拾音距离', value: '5 m', detail: '围桌访谈' },
+      ],
     },
   ],
   html_talking_editorial_card: [
-    placement('top-left', ['top-left', 'top-right', 'left', 'right']),
-    line('kicker', '栏目', '采访笔记', 14),
-    line('title', '卡片标题', '如何追问', 16),
-    list('points', '要点', ['先复述原话', '问当时的细节', '留几秒空白'], [1, 3]),
+    placement('top_right', ['top_right', 'top_left', 'right', 'left', 'bottom_card']),
+    optLine('kicker', '栏目', '口播提要', 14),
+    line('title', '卡片标题', '三个关键动作', 18),
+    list('points', '要点', ['先抛核心结论', '给真实案例佐证', '留出停顿消化'], [1, 4]),
+    choice('revealMode', '展开方式', 'stagger', ['stagger', 'all']),
   ],
   html_talking_punch_banner: [
-    placement('top', ['top', 'upper-center']),
-    line('badge', '角标', '拍摄提醒', 10),
-    line('headline', '重音大字', '先听，再拍', 18),
-    line('subtext', '补充说明', '戴上耳机确认现场声', 26),
+    placement('top', ['top', 'upper_center']),
+    optLine('badge', '角标', '重点强调', 12),
+    line('headline', '重音大字', '先定节奏，再讲细节', 18),
+    optLine('subtext', '补充说明', '前 3 秒决定完播率', 26),
   ],
   html_talking_tech_hud: [
-    placement('right', ['right', 'left']),
-    line('moduleName', '模块名', '音频引擎', 16),
+    placement('right', ['right', 'left', 'bottom_card']),
+    line('moduleName', '模块名', '实时管线', 16),
     {
-      ...list('metrics', '参数', ['延迟|12 ms', '采样率|48 kHz', '位深|24 bit'], [1, 4]),
-      description: '每项填写「指标|读数」',
+      key: 'metrics',
+      label: '参数',
+      type: 'object_list',
+      required: false,
+      min: 1,
+      max: 4,
+      description: '每项填写指标名、读数与可选比例（兼容旧版「指标|读数」格式）',
+      itemFields: [
+        { key: 'name', label: '指标', type: 'string', required: true, max: 16 },
+        { key: 'value', label: '读数', type: 'string', required: true, max: 16 },
+        { key: 'ratio', label: '进度比例', type: 'number', required: false, min: 0, max: 1 },
+      ],
+      defaultValue: [
+        { name: '端到端延迟', value: '12 ms' },
+        { name: '采样精度', value: '48 kHz' },
+        { name: '吞吐占比', value: '86%' },
+      ],
     },
-    line('codeTag', '代码标识', 'audio.input', 22),
+    optLine('codeTag', '代码标识', 'pipeline.audio', 24),
+    flag('countUp', '数字滚动', true),
+  ],
+  html_talking_lower_third: [
+    placement('bottom_left', ['bottom_left', 'bottom_right', 'top_left', 'top_right']),
+    line('name', '姓名', '林舟', 16),
+    optLine('role', '头衔说明', '产品架构师 · AI 视频工作流', 26),
+    optLine('badge', '身份标签', '主讲人', 12),
   ],
   html_keynote_stat_hero: [
-    line('eyebrow', '眉题', '一次导出，省下多少时间？', 32),
+    optLine('eyebrow', '眉题', '一次导出，省下多少时间？', 32),
     line('beforeLabel', '对比前', '原始耗时', 16),
-    line('beforeValue', '原数值', '48 s', 12),
+    line('beforeValue', '原数值', '48 s', 14),
     line('afterLabel', '对比后', '优化后', 16),
-    line('afterValue', '新数值', '12 s', 12),
-    line('deltaTag', '变化', '耗时减少 75%', 18),
-    line('caption', '口径说明', '同一台设备 · 同一段 4K 素材', 40),
+    line('afterValue', '新数值', '12 s', 14),
+    optLine('deltaTag', '变化', '耗时减少 75%', 20),
+    optLine('caption', '口径说明', '同一台设备 · 同一段 4K 素材', 40),
   ],
   html_app_walkthrough_frame: [
     line('appName', '应用名', '随身笔记', 16),
-    line('stepBadge', '步骤', '步骤 02', 12),
+    optLine('stepBadge', '步骤', '步骤 02', 12),
     line('headline', '标题', '出发前，记得离线保存', 22),
-    list('items', '设置项', ['同步笔记', '离线保存', '自动备份', '使用蜂窝网络'], [3, 4]),
+    list('items', '设置项', ['同步笔记', '离线保存', '自动备份', '使用蜂窝网络'], [3, 5]),
     {
       key: 'activeIndex',
       label: '目标行序号',
       type: 'number',
       min: 0,
-      max: 3,
+      max: 4,
       defaultValue: 1,
       required: false,
       description: '从 0 开始计数',
     },
-    line('tip', '操作提示', '提前下载附件，断网也能看。', 36),
+    choice('action', '交互动作', 'enable', ['enable', 'disable', 'tap']),
+    choice('device', '界面外壳', 'phone', ['phone', 'desktop']),
+    optLine('statusLabel', '结果胶囊', '', 10),
+    optLine('tip', '操作提示', '提前下载附件，断网也能流畅查阅。', 36),
   ],
   html_principle_architecture: [
     line('title', '标题', '一张照片如何变小', 24),
-    line('subtitle', '总结', '先找出重复信息，再用更短的编码表示。', 40),
-    list('steps', '链路节点', ['切分像素块', '分离频率', '量化系数', '压缩编码'], [3, 4]),
+    optLine('subtitle', '总结', '先找出重复信息，再用更短的编码表示。', 42),
+    list('steps', '链路节点', ['切分像素块', '分离频率', '量化系数', '压缩编码'], [3, 6]),
   ],
   html_vlog_film_diary: [
     line('location', '地点', '东山岛', 16),
@@ -126,50 +216,93 @@ export const fields: Record<BuiltinHtmlTemplateId, TemplatePropField[]> = {
   html_quote_spotlight: [
     line('quote', '引言', '潮水退去以后，岸边才露出整座岛的轮廓。', 72),
     line('author', '署名', '林舟', 18),
-    line('source', '出处', '海岛手记 · 第三页', 30),
-    line('highlight', '强调词', '轮廓', 20),
+    optLine('source', '出处', '海岛手记 · 第三页', 30),
+    optLine('highlight', '强调词', '轮廓', 20),
   ],
   html_outro_cta_card: [
-    line('eyebrow', '眉题', '街头摄影 · 本期练习', 24),
-    line('title', '标题', '带着这三点出门', 22),
-    list('takeaways', '总结', ['找一处明暗交界', '等一个人入画', '只按一次快门'], [2, 3]),
-    line('ctaLabel', '行动号召', '去拍一张吧', 18),
+    optLine('eyebrow', '眉题', '本期总结', 24),
+    line('title', '标题', '记住这三步', 22),
+    list(
+      'takeaways',
+      '总结',
+      ['先定结构节奏', '主画面一次说清一件事', '最后落到可执行动作'],
+      [2, 4],
+    ),
+    optLine('ctaLabel', '行动号召', '立即上手试试', 18),
   ],
 };
 
-function listItem(key: string) {
-  const count = key === 'cards' ? 3 : key === 'metrics' ? 2 : 1;
+function pipeListItem(count: 2 | 3) {
   return z
     .string()
     .trim()
     .min(1)
-    .refine(
-      (value) => {
-        const parts = count === 1 ? [value] : value.split('|');
-        return (
-          parts.length === count &&
-          parts.every((part) => part.trim().length > 0 && part.length <= (count === 1 ? 24 : 16))
-        );
-      },
-      count === 1 ? '每项最多 24 个字' : `请用 | 分隔 ${count} 个非空字段，每段最多 16 个字`,
-    );
+    .refine((value) => {
+      const parts = value.split('|');
+      return (
+        parts.length === count && parts.every((part) => part.trim().length > 0 && part.length <= 20)
+      );
+    }, `请用 | 分隔 ${count} 个非空字段，每段最多 20 个字`);
+}
+
+function plainListItem(maxLen: number) {
+  return z.string().trim().min(1).max(maxLen, `每项最多 ${maxLen} 个字`);
+}
+
+function normalizePlacementAlias(raw: unknown): unknown {
+  if (typeof raw !== 'string') return raw;
+  return raw.trim().replaceAll('-', '_');
+}
+
+function arrayFieldSchema(field: TemplatePropField) {
+  const { key, min = 0, max = 1, defaultValue } = field;
+  if (key === 'cards') {
+    const defaults = z.array(cardObjectSchema).parse(defaultValue ?? []);
+    return z
+      .array(z.union([cardObjectSchema, pipeListItem(3), VariableReferenceSchema]))
+      .min(min)
+      .max(max)
+      .default(() => defaults.map((entry) => ({ ...entry })));
+  }
+  if (key === 'metrics') {
+    const defaults = z.array(metricObjectSchema).parse(defaultValue ?? []);
+    return z
+      .array(z.union([metricObjectSchema, pipeListItem(2), VariableReferenceSchema]))
+      .min(min)
+      .max(max)
+      .default(() => defaults.map((entry) => ({ ...entry })));
+  }
+  const defaults = Array.isArray(defaultValue)
+    ? defaultValue.filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  const item =
+    key === 'points'
+      ? z.union([plainListItem(28), pointObjectSchema, VariableReferenceSchema])
+      : key === 'steps'
+        ? z.union([plainListItem(20), stepObjectSchema, VariableReferenceSchema])
+        : z.union([plainListItem(26), VariableReferenceSchema]);
+  return z
+    .array(item)
+    .min(min)
+    .max(max)
+    .default(() => [...defaults]);
 }
 
 function fieldSchema(field: TemplatePropField) {
   const { type, options, min = 0, max = 1, key, defaultValue } = field;
-  if (type === 'enum') return z.enum(options ?? []).default(String(defaultValue));
-  if (type === 'string_list')
-    return z
-      .array(listItem(key).or(VariableReferenceSchema))
-      .min(min)
-      .max(max)
-      .default(() => (Array.isArray(defaultValue) ? [...defaultValue] : []));
-  if (type === 'number')
+  if (type === 'enum') {
+    const base = z.enum(options ?? []).default(String(defaultValue));
+    return key === 'placement' ? z.preprocess(normalizePlacementAlias, base) : base;
+  }
+  if (type === 'boolean') return z.boolean().default(Boolean(defaultValue));
+  if (type === 'string_list' || type === 'object_list') return arrayFieldSchema(field);
+  if (type === 'number') {
     return z.int().min(min).max(max).or(VariableReferenceSchema).default(Number(defaultValue));
+  }
   return z
     .string()
     .trim()
-    .min(defaultValue === '' ? 0 : 1)
+    .min(min)
     .max(max)
     .or(VariableReferenceSchema)
     .default(String(defaultValue));

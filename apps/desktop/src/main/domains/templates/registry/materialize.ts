@@ -42,14 +42,17 @@ export type HtmlMaterializer = (
   clipTitle?: string,
 ) => MaterializedComponentResult | undefined;
 
-function fieldSchema(field: TemplatePropField) {
+function scalarFieldSchema(field: {
+  type: 'string' | 'number' | 'boolean' | 'color' | 'enum';
+  options?: readonly string[] | undefined;
+  min?: number | undefined;
+  max?: number | undefined;
+}) {
   switch (field.type) {
     case 'string':
       return z.string();
     case 'boolean':
       return z.boolean();
-    case 'string_list':
-      return z.array(z.string());
     case 'color':
       return z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
     case 'enum':
@@ -61,6 +64,28 @@ function fieldSchema(field: TemplatePropField) {
       return number;
     }
   }
+}
+
+function fieldSchema(field: TemplatePropField) {
+  if (field.type === 'string_list') return z.array(z.string());
+  if (field.type === 'object_list') {
+    const shape = Object.fromEntries(
+      (field.itemFields ?? []).map((sub) => {
+        const base = scalarFieldSchema(sub);
+        return [sub.key, sub.required ? base : base.optional()];
+      }),
+    );
+    let array = z.array(z.strictObject(shape));
+    if (field.min !== undefined) array = array.min(field.min);
+    if (field.max !== undefined) array = array.max(field.max);
+    return array;
+  }
+  return scalarFieldSchema({
+    type: field.type,
+    options: field.options,
+    min: field.min,
+    max: field.max,
+  });
 }
 
 function userProps(meta: ComponentTemplateMeta, input: MaterializeComponentInput) {

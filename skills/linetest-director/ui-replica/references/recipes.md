@@ -1,10 +1,8 @@
 # 界面复刻示例
 
-两套可以直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案。示例 1 片段时长 3.5 秒，示例 2 约 3.5 秒；改时长时同步调整 `pointerPath` 与镜头关键帧的秒数，节奏按技能第 4 节，不要为了凑时长放慢。
+三套可直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案；改时长时同步调整 `pointerPath` 与镜头关键帧秒数，节奏按技能第 4 节。
 
 ## 1. 设置页：打开开关，出现保存提示
-
-演示“点一个开关，界面给出反馈”。镜头和光标同时推向开关，提示出现后停住让观众读，最后拉回全景。
 
 `props`：
 
@@ -24,28 +22,22 @@
 }
 ```
 
-代码：
-
 ```js
 const esc = (s) =>
   String(s).replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-
-// 开关所在行的下标；光标与镜头都对准它。
-const TARGET_ROW = 1;
-
+const TARGET_ROW = 1; // 开关所在行的下标；光标与镜头都对准它
 export function pointerPath() {
   return [
     { at: 0.15, x: 0.3, y: 0.8 },
-    { at: 0.62, target: 'toggle', ease: 'easeInOutCubic' }, // 走过去，镜头同时推近
+    { at: 0.62, target: 'toggle', ease: 'easeInOutCubic' },
     { at: 0.75, target: 'toggle', click: true }, // 停稳后再点
     { at: 2.7, target: 'toggle' },
     { at: 3.1, x: 0.86, y: 0.86 },
   ];
 }
-
 export function renderFrame(ctx) {
   const L = ctx.props.labels;
   const k = ctx.width / 1920;
@@ -55,7 +47,6 @@ export function renderFrame(ctx) {
   const on = since >= 0.1; // 按下约 75 毫秒，松开后再切换状态
   const knob = on ? ctx.motion.beat(since, 0.1, 0.18, 'easeOutCubic') : 0;
   const toastIn = on ? ctx.motion.beat(since, 0.3, 0.3, 'easeOutCubic') : 0;
-
   const nav = L.nav
     .map((item, i) => `<div class="nav${i === 0 ? ' active' : ''}">${esc(item)}</div>`)
     .join('');
@@ -63,50 +54,31 @@ export function renderFrame(ctx) {
     .map((row, i) => {
       const isTarget = i === TARGET_ROW;
       const checked = isTarget ? on : i === 0;
-      return `<div class="row">
-        <div><div class="name">${esc(row.name)}</div><div class="hint">${esc(row.hint)}</div></div>
-        <div class="switch${checked ? ' on' : ''}"${isTarget ? ' data-lt-id="toggle"' : ''}>
-          <div class="knob" style="left:${px(4 + (isTarget ? knob : checked ? 1 : 0) * 28)}"></div>
-        </div>
-      </div>`;
+      return `<div class="row"><div><div class="name">${esc(row.name)}</div><div class="hint">${esc(row.hint)}</div></div>
+      <div class="switch${checked ? ' on' : ''}"${isTarget ? ' data-lt-id="toggle"' : ''}><div class="knob" style="left:${px(4 + (isTarget ? knob : checked ? 1 : 0) * 28)}"></div></div></div>`;
     })
     .join('');
   const toast =
     toastIn > 0
       ? `<div class="toast" data-lt-id="toast" style="transform:translateY(${px((1 - toastIn) * 24)});opacity:${toastIn}">${esc(L.toast)}</div>`
       : '';
-
   return {
-    html: `<div class="desk"><div class="win">
-      <div class="bar"><i></i><i></i><i></i><span>${esc(L.app)}</span></div>
-      <div class="body"><div class="side">${nav}</div>
-        <div class="main"><h1>${esc(L.title)}</h1>${rows}</div></div>
-      ${toast}
-    </div></div>`,
+    html: `<div class="desk"><div class="win"><div class="bar"><i></i><i></i><i></i><span>${esc(L.app)}</span></div>
+      <div class="body"><div class="side">${nav}</div><div class="main"><h1>${esc(L.title)}</h1>${rows}</div></div>${toast}</div></div>`,
     css: `
-      .desk { width:100%; height:100%; display:flex; align-items:center; justify-content:center;
-        background:linear-gradient(160deg,#eef2f7,#dfe6ef); font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
-      .win { position:relative; width:${px(1280)}; height:${px(760)}; border-radius:${px(16)}; background:#fff;
-        box-shadow:0 ${px(24)} ${px(60)} #1e293b2e; overflow:hidden; display:flex; flex-direction:column; }
-      .bar { height:${px(48)}; display:flex; align-items:center; gap:${px(8)}; padding:0 ${px(18)}; background:#f6f7f9; border-bottom:1px solid #e5e7eb; }
-      .bar i { width:${px(12)}; height:${px(12)}; border-radius:50%; background:#d1d5db; }
-      .bar span { margin-left:${px(12)}; font-size:${px(15)}; color:#6b7280; }
-      .body { flex:1; display:flex; }
-      .side { width:${px(240)}; padding:${px(20)} ${px(12)}; background:#fafafa; border-right:1px solid #eef0f3; }
-      .nav { padding:${px(10)} ${px(14)}; border-radius:${px(8)}; font-size:${px(17)}; color:#4b5563; }
-      .nav.active { background:#e8f0fe; color:#1d4ed8; font-weight:600; }
-      .main { flex:1; padding:${px(36)} ${px(48)}; }
-      h1 { margin:0 0 ${px(20)}; font-size:${px(30)}; color:#111827; }
-      .row { display:flex; align-items:center; justify-content:space-between; padding:${px(20)} 0; border-bottom:1px solid #f0f1f4; }
-      .name { font-size:${px(20)}; color:#111827; }
-      .hint { margin-top:${px(4)}; font-size:${px(15)}; color:#6b7280; }
-      .switch { position:relative; width:${px(60)}; height:${px(32)}; border-radius:${px(16)}; background:#d1d5db; }
-      .switch.on { background:#2563eb; }
-      .knob { position:absolute; top:${px(4)}; width:${px(24)}; height:${px(24)}; border-radius:50%; background:#fff; box-shadow:0 1px 3px #0003; }
-      .toast { position:absolute; left:50%; bottom:${px(40)}; margin-left:${px(-150)}; width:${px(300)}; padding:${px(14)} 0;
-        text-align:center; border-radius:${px(12)}; background:#111827; color:#fff; font-size:${px(18)}; }
-    `,
-    // 0.15–0.65 秒和光标一起推近，开关、它的名字和下方提示都留在画面里；停住读完提示，2.7–3.2 秒拉回全景。
+      .desk{width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(160deg,#eef2f7,#dfe6ef);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+      .win{position:relative;width:${px(1280)};height:${px(760)};border-radius:${px(16)};background:#fff;box-shadow:0 ${px(24)} ${px(60)} #1e293b2e;overflow:hidden;display:flex;flex-direction:column}
+      .bar{height:${px(48)};display:flex;align-items:center;gap:${px(8)};padding:0 ${px(18)};background:#f6f7f9;border-bottom:1px solid #e5e7eb}
+      .bar i{width:${px(12)};height:${px(12)};border-radius:50%;background:#d1d5db}.bar span{margin-left:${px(12)};font-size:${px(15)};color:#6b7280}
+      .body{flex:1;display:flex}.side{width:${px(240)};padding:${px(20)} ${px(12)};background:#fafafa;border-right:1px solid #eef0f3}
+      .nav{padding:${px(10)} ${px(14)};border-radius:${px(8)};font-size:${px(17)};color:#4b5563}.nav.active{background:#e8f0fe;color:#1d4ed8;font-weight:600}
+      .main{flex:1;padding:${px(36)} ${px(48)}}h1{margin:0 0 ${px(20)};font-size:${px(30)};color:#111827}
+      .row{display:flex;align-items:center;justify-content:space-between;padding:${px(20)} 0;border-bottom:1px solid #f0f1f4}
+      .name{font-size:${px(20)};color:#111827}.hint{margin-top:${px(4)};font-size:${px(15)};color:#6b7280}
+      .switch{position:relative;width:${px(60)};height:${px(32)};border-radius:${px(16)};background:#d1d5db}.switch.on{background:#2563eb}
+      .knob{position:absolute;top:${px(4)};width:${px(24)};height:${px(24)};border-radius:50%;background:#fff;box-shadow:0 1px 3px #0003}
+      .toast{position:absolute;left:50%;bottom:${px(40)};margin-left:${px(-150)};width:${px(300)};padding:${px(14)} 0;text-align:center;border-radius:${px(12)};background:#111827;color:#fff;font-size:${px(18)}}`,
+    // 0.15–0.65 秒和光标一起推近，开关、名字和提示都留在画面里；停住读完提示，2.7–3.2 秒拉回全景。
     camera: {
       x: ctx.motion.keyframes(t, [
         { at: 0.15, value: 0.5 },
@@ -132,9 +104,11 @@ export function renderFrame(ctx) {
 }
 ```
 
+要点：状态切换一律用 `ctx.ui.since(...)` 推出，不在别处另记时间。
+
 ## 2. 搜索框：输入关键词，出现结果并强调一行
 
-演示“输入、提交、等待、看结果”。打字按时间截断字符串，每秒 16 个字；加载用 0.4 秒的进度条；结果出来后用 `sweep` 强调最相关的一行。
+打字按时间截断字符串，每秒 16 个字；加载用 0.4 秒进度条；结果出来后用 `sweep` 强调最相关的一行。
 
 `props`：
 
@@ -144,17 +118,15 @@ export function renderFrame(ctx) {
     "placeholder": "搜索文档",
     "query": "导出 4K 视频",
     "button": "搜索",
+    "best": 1,
     "results": [
       { "title": "导出设置：分辨率与帧率", "path": "帮助中心 / 导出" },
       { "title": "如何导出 4K 视频", "path": "帮助中心 / 导出 / 常见问题" },
       { "title": "导出失败的常见原因", "path": "帮助中心 / 故障排查" }
-    ],
-    "best": 1
+    ]
   }
 }
 ```
-
-代码：
 
 ```js
 const esc = (s) =>
@@ -162,10 +134,8 @@ const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-
 const TYPE_START = 0.65; // 点中输入框后开始打字
 const CHARS_PER_SEC = 16;
-
 export function pointerPath(ctx) {
   const typed = Array.from(ctx.props.labels.query).length / CHARS_PER_SEC;
   const submitAt = TYPE_START + typed + 0.45;
@@ -179,7 +149,6 @@ export function pointerPath(ctx) {
     { at: submitAt + 0.45, x: 0.9, y: 0.9 },
   ];
 }
-
 export function renderFrame(ctx) {
   const L = ctx.props.labels;
   const k = ctx.width / 1920;
@@ -194,7 +163,6 @@ export function renderFrame(ctx) {
   const loading = submitted >= 0.1 && submitted < 0.5;
   const done = submitted >= 0.5;
   const bestAt = ctx.ui.clickedAt('search');
-
   const field =
     shown > 0
       ? esc(chars.slice(0, shown).join('')) +
@@ -205,40 +173,27 @@ export function renderFrame(ctx) {
         .map((r, i) => {
           const enter = ctx.motion.beat(submitted, 0.5 + i * 0.08, 0.25);
           if (enter <= 0) return ''; // 还没出场的行不输出，不用透明度 0 藏着
-          return `<div class="item" ${i === L.best ? 'data-lt-id="best"' : ''} style="opacity:${enter};transform:translateY(${px((1 - enter) * 12)})">
-            <div class="t">${esc(r.title)}</div><div class="p">${esc(r.path)}</div></div>`;
+          return `<div class="item" ${i === L.best ? 'data-lt-id="best"' : ''} style="opacity:${enter};transform:translateY(${px((1 - enter) * 12)})"><div class="t">${esc(r.title)}</div><div class="p">${esc(r.path)}</div></div>`;
         })
         .join('')
     : '';
-
   return {
-    html: `<div class="page"><div class="card">
-      <div class="search">
+    html: `<div class="page"><div class="card"><div class="search">
         <div class="input${focused ? ' focus' : ''}" data-lt-id="input">${field}</div>
-        <div class="btn" data-lt-id="search">${esc(L.button)}</div>
-      </div>
+        <div class="btn" data-lt-id="search">${esc(L.button)}</div></div>
       ${loading ? `<div class="bar"><div style="width:${Math.round(((submitted - 0.1) / 0.4) * 100)}%"></div></div>` : ''}
-      <div class="list">${results}</div>
-    </div></div>`,
+      <div class="list">${results}</div></div></div>`,
     css: `
-      .page { width:100%; height:100%; display:flex; justify-content:center; padding-top:${px(150)}; box-sizing:border-box;
-        background:#f4f6fb; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; }
-      .card { width:${px(1100)}; }
-      .search { display:flex; gap:${px(14)}; }
-      .input { flex:1; height:${px(64)}; display:flex; align-items:center; padding:0 ${px(22)}; border-radius:${px(14)};
-        background:#fff; border:2px solid #e3e7ee; font-size:${px(24)}; color:#111827; }
-      .input.focus { border-color:#2563eb; box-shadow:0 0 0 ${px(4)} #2563eb22; }
-      .ph { color:#9ca3af; }
-      .caret { display:inline-block; width:2px; height:${px(28)}; margin-left:2px; background:#2563eb; }
-      .btn { width:${px(140)}; height:${px(64)}; display:flex; align-items:center; justify-content:center; border-radius:${px(14)};
-        background:#2563eb; color:#fff; font-size:${px(22)}; font-weight:600; }
-      .bar { height:${px(4)}; margin-top:${px(18)}; border-radius:2px; background:#e5e7eb; overflow:hidden; }
-      .bar div { height:100%; background:#2563eb; }
-      .list { margin-top:${px(26)}; display:flex; flex-direction:column; gap:${px(12)}; }
-      .item { padding:${px(18)} ${px(22)}; border-radius:${px(12)}; background:#fff; border:1px solid #eceff4; }
-      .t { font-size:${px(22)}; color:#111827; }
-      .p { margin-top:${px(6)}; font-size:${px(16)}; color:#6b7280; }
-    `,
+      .page{width:100%;height:100%;display:flex;justify-content:center;padding-top:${px(150)};box-sizing:border-box;background:#f4f6fb;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+      .card{width:${px(1100)}}.search{display:flex;gap:${px(14)}}
+      .input{flex:1;height:${px(64)};display:flex;align-items:center;padding:0 ${px(22)};border-radius:${px(14)};background:#fff;border:2px solid #e3e7ee;font-size:${px(24)};color:#111827}
+      .input.focus{border-color:#2563eb;box-shadow:0 0 0 ${px(4)} #2563eb22}.ph{color:#9ca3af}
+      .caret{display:inline-block;width:2px;height:${px(28)};margin-left:2px;background:#2563eb}
+      .btn{width:${px(140)};height:${px(64)};display:flex;align-items:center;justify-content:center;border-radius:${px(14)};background:#2563eb;color:#fff;font-size:${px(22)};font-weight:600}
+      .bar{height:${px(4)};margin-top:${px(18)};border-radius:2px;background:#e5e7eb;overflow:hidden}.bar div{height:100%;background:#2563eb}
+      .list{margin-top:${px(26)};display:flex;flex-direction:column;gap:${px(12)}}
+      .item{padding:${px(18)} ${px(22)};border-radius:${px(12)};background:#fff;border:1px solid #eceff4}
+      .t{font-size:${px(22)};color:#111827}.p{margin-top:${px(6)};font-size:${px(16)};color:#6b7280}`,
     highlights:
       bestAt === undefined
         ? []
@@ -247,280 +202,117 @@ export function renderFrame(ctx) {
 }
 ```
 
-要点：
+要点：点击前重复一次同一 `target` 就会先停稳再点；`sweep` 刷过之后保持高亮到 `to`，同一时刻只强调一处。
 
-- 光标在点击前重复一次同一个 `target`，就会先停稳再点。两步之间光标一直在走，想让它早点到就加一个停留步。
-- 状态切换一律用 `ctx.ui.since(...)` 推出来，不要在别处另记时间。
-- `sweep` 是刷过之后保持高亮直到 `to`；同一时刻只强调一处。
+## 3. 参数化仿真手机壳（9:16 与 16:9 共用）
 
----
+`props.orientation` 取 `'9:16'` 或 `'16:9'`，`props.phoneSide` 取 `'left'` 或 `'right'`（仅 16:9 生效，相邻幕互换）。手机内部按 420px 基准排版，竖屏整体放大；规格见技能第 2 节。文案全部走 `props.labels`；复刻具体 App 时先核对其真实色板与导航，再替换 `accentColor` 与文案。
 
-## 3. 9:16 仿真手机 + 原生移动端设置页（真机壳 + 横向推页 + `camera` 推镜 + `touch` 触控）
+`props`：
 
-适用于任意手机系统或移动端 App 的竖屏操作演示。重点在于**既有高质感仿真手机（钛金属中框、侧边实体键、灵动岛、SVG 状态栏、底部 Home Indicator，屏幕 `overflow: hidden`）与原生分组列表/开关控件**，又在点击核心开关前通过 `camera` 平滑推进到 1.5x 大特写。复刻具体 App 时，先通过截图或公开资料核对目标软件的真实底色、强调色、导航结构与文案，再直接替换本骨架中的色板与 `props` 即可。
-
-```js
-const esc = (s) =>
-  String(s).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
-
-// 真实 SVG 状态栏信号/Wi-Fi/电池图标，严禁用灰块占位代替
-const STATUS_ICONS = `<svg viewBox="0 0 118 24" width="100%" height="100%" fill="#111827">
-  <rect x="0" y="14" width="4.5" height="8" rx="1.5"/><rect x="7" y="10" width="4.5" height="12" rx="1.5"/>
-  <rect x="14" y="6" width="4.5" height="16" rx="1.5"/><rect x="21" y="2" width="4.5" height="20" rx="1.5"/>
-  <path d="M40 18.5a2.6 2.6 0 1 1 5.2 0a2.6 2.6 0 0 1-5.2 0zm-5-4.5c4.2-4 11-4 15.2 0l-2 2.1c-3-2.8-8.2-2.8-11.2 0zm-4.5-4.5c6.7-6.2 17.5-6.2 24.2 0l-2 2.1c-5.5-5-14.7-5-20.2 0z"/>
-  <rect x="68" y="4" width="42" height="18" rx="5" fill="none" stroke="#111827" stroke-width="2.2" opacity=".45"/>
-  <rect x="71" y="7" width="33" height="12" rx="2.5"/><rect x="112" y="9" width="3.5" height="8" rx="1.5" opacity=".45"/>
-</svg>`;
-
-export function pointerPath() {
-  return [
-    { at: 0.25, x: 0.62, y: 0.72 },
-    { at: 0.78, target: 'entry-row' },
-    { at: 0.92, target: 'entry-row', click: true }, // 点进二级页触发原生横向推页
-    { at: 2.1, target: 'target-switch' },
-    { at: 2.28, target: 'target-switch', click: true }, // 推镜特写中关闭开关
-  ];
-}
-
-export function renderFrame(ctx) {
-  const L = ctx.props.labels;
-  const s = ctx.width / 1080;
-  const px = (v) => Math.round(v * s * 10) / 10 + 'px';
-  const t = ctx.timeSec;
-  const accent = String(ctx.props.accentColor ?? '#34C759');
-  const entered = ctx.ui.since('entry-row');
-  const pushP =
-    entered >= 0.08
-      ? ctx.motion.ease('easeOutCubic', ctx.motion.clamp((entered - 0.08) / 0.34))
-      : 0;
-  const toggled = ctx.ui.since('target-switch');
-  const offP =
-    toggled >= 0.08 ? ctx.motion.ease('easeOutCubic', ctx.motion.clamp((toggled - 0.08) / 0.2)) : 0;
-  const safe = offP > 0.5;
-  const clickAt = ctx.ui.clickedAt('target-switch') ?? 2.28;
-
-  return {
-    pointerStyle: 'touch',
-    camera: ctx.motion.cameraSequence(t, [
-      { at: 0, x: 0.5, y: 0.45, zoom: 1 },
-      { at: 1.45, x: 0.5, y: 0.45, zoom: 1 },
-      { at: clickAt - 0.25, x: 0.54, y: 0.44, zoom: 1.52, ease: 'easeInOutCubic' },
-      { at: clickAt + 1.15, x: 0.54, y: 0.44, zoom: 1.52 },
-      { at: clickAt + 1.75, x: 0.5, y: 0.45, zoom: 1.04, ease: 'easeOutCubic' },
-    ]),
-    css: `
-      .stage{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;padding-top:${px(96)};
-        background:${safe ? 'radial-gradient(ellipse 90% 60% at 50% 34%,#0d3e2b,#080c0b 74%)' : 'radial-gradient(ellipse 90% 60% at 50% 34%,#421619,#0b090a 74%)'};
-        font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
-      .head{width:${px(860)};display:flex;align-items:center;justify-content:space-between;margin-bottom:${px(24)}}
-      .title{font-size:${px(54)};font-weight:900;color:#fff;letter-spacing:-0.02em}
-      .pill{padding:${px(10)} ${px(22)};border-radius:999px;font-size:${px(26)};font-weight:800;color:#fff;
-        background:${safe ? '#10B981' : '#EF4444'}}
-      .phone-wrap{position:relative}
-      .btn-l1,.btn-l2,.btn-r{position:absolute;background:linear-gradient(180deg,#52565e,#23262b);border-radius:${px(4)}}
-      .btn-l1{left:${px(-7)};top:${px(220)};width:${px(7)};height:${px(96)}}
-      .btn-l2{left:${px(-7)};top:${px(344)};width:${px(7)};height:${px(96)}}
-      .btn-r{right:${px(-7)};top:${px(270)};width:${px(7)};height:${px(142)}}
-      .phone{position:relative;width:${px(820)};height:${px(1260)};padding:${px(18)};border-radius:${px(74)};
-        background:linear-gradient(145deg,#4f535b,#1b1d21 32%,#30343c 70%,#131518);
-        box-shadow:0 ${px(36)} ${px(96)} rgba(0,0,0,.72),0 0 ${px(76)} ${safe ? 'rgba(16,185,129,.34)' : 'rgba(239,68,68,.30)'},inset 0 0 0 ${px(2)} rgba(255,255,255,.16)}
-      .screen{position:relative;width:100%;height:100%;border-radius:${px(56)};background:#F2F2F7;overflow:hidden;color:#111827}
-      .status{position:relative;z-index:20;height:${px(80)};padding:${px(18)} ${px(44)} 0;display:flex;align-items:center;justify-content:space-between;background:#F2F2F7}
-      .time{font-size:${px(28)};font-weight:700;letter-spacing:-0.01em}
-      .island{position:absolute;left:50%;top:${px(18)};transform:translateX(-50%);width:${px(212)};height:${px(54)};border-radius:999px;background:#0a0a0c;
-        box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
-      .icons{width:${px(142)};height:${px(28)}}
-      .views{position:relative;height:${px(1144)};overflow:hidden}
-      .view{position:absolute;inset:0;background:#F2F2F7}
-      .app-nav{height:${px(92)};display:flex;align-items:center;justify-content:center;position:relative;font-size:${px(34)};font-weight:600;border-bottom:1px solid #e2e2e7}
-      .back{position:absolute;left:${px(28)};font-size:${px(32)};font-weight:400;color:#111827}
-      .sec{padding:${px(28)} ${px(34)} ${px(14)};font-size:${px(26)};color:#6B7280}
-      .grp{background:#FFFFFF}
-      .row{height:${px(108)};padding:0 ${px(34)};display:flex;align-items:center;justify-content:space-between;font-size:${px(34)};position:relative}
-      .row+.row::before{content:"";position:absolute;left:${px(34)};right:0;top:0;height:1px;background:#E5E5EA}
-      .row.hi{background:${safe ? '#ECFDF5' : '#FFF4F4'}}
-      .chev{color:#9CA3AF;font-size:${px(38)};font-weight:300}
-      .sw{position:relative;width:${px(106)};height:${px(62)};border-radius:999px;background:#E5E5EA}
-      .sw.on{background:${accent}}
-      .knob{position:absolute;top:${px(4)};width:${px(54)};height:${px(54)};border-radius:50%;background:#fff;box-shadow:0 ${px(3)} ${px(8)} rgba(0,0,0,.22)}
-      .note{padding:${px(22)} ${px(34)};font-size:${px(25)};line-height:1.5;color:#6B7280}
-      .home{position:absolute;z-index:30;left:50%;bottom:${px(16)};transform:translateX(-50%);width:${px(268)};height:${px(10)};border-radius:999px;background:#111827;opacity:.85}
-    `,
-    html: `<div class="stage">
-      <div class="head"><div class="title">${esc(safe ? L.doneTitle : L.warnTitle)}</div><div class="pill">${esc(safe ? L.doneBadge : L.warnBadge)}</div></div>
-      <div class="phone-wrap">
-        <div class="btn-l1"></div><div class="btn-l2"></div><div class="btn-r"></div>
-        <div class="phone"><div class="screen">
-          <div class="status"><span class="time">9:41</span><div class="island"></div><div class="icons">${STATUS_ICONS}</div></div>
-          <div class="views">
-            <div class="view" style="transform:translateX(${px(-pushP * 220)});opacity:${1 - pushP * 0.35}">
-              <div class="app-nav"><span class="back">‹ ${esc(L.parentBack)}</span><span>${esc(L.parentTitle)}</span></div>
-              <div class="sec">${esc(L.parentSection)}</div>
-              <div class="grp">
-                <div class="row"><span>${esc(L.siblingRow)}</span><div class="sw on"><i class="knob" style="left:${px(48)}"></i></div></div>
-                <div class="row" data-lt-id="entry-row"><span>${esc(L.entryRow)}</span><span class="chev">›</span></div>
-              </div>
-            </div>
-            ${
-              pushP > 0.001
-                ? `<div class="view" style="transform:translateX(${px((1 - pushP) * 784)});box-shadow:${px(-16)} 0 ${px(40)} rgba(0,0,0,.12)">
-                    <div class="app-nav"><span class="back">‹ ${esc(L.parentTitle)}</span><span>${esc(L.entryRow)}</span></div>
-                    <div class="sec">${esc(L.detailSection)}</div>
-                    <div class="grp">
-                      <div class="row"><span>${esc(L.rowA)}</span><div class="sw on"><i class="knob" style="left:${px(48)}"></i></div></div>
-                      <div class="row hi"><span>${esc(L.targetRow)}</span><div class="sw${safe ? '' : ' on'}" data-lt-id="target-switch"><i class="knob" style="left:${px(48 - 44 * offP)}"></i></div></div>
-                      <div class="row"><span>${esc(L.rowC)}</span><div class="sw"><i class="knob" style="left:${px(4)}"></i></div></div>
-                    </div>
-                    <div class="note">${esc(safe ? L.doneNote : L.warnNote)}</div>
-                  </div>`
-                : ''
-            }
-          </div>
-          <div class="home"></div>
-        </div></div>
-      </div>
-    </div>`,
-  };
+```json
+{
+  "orientation": "16:9",
+  "phoneSide": "left",
+  "accentColor": "#34C759",
+  "labels": {
+    "navBack": "返回",
+    "navTitle": "设置",
+    "rowA": "选项 A",
+    "rowB": "选项 B",
+    "targetRow": "目标开关",
+    "crumb": "设置 › 目标开关",
+    "beforeTitle": "开启时的状态",
+    "afterTitle": "关闭后的状态",
+    "beforeNote": "开启状态说明",
+    "afterNote": "关闭状态说明",
+    "beforeBadge": "待处理",
+    "afterBadge": "已完成"
+  }
 }
 ```
 
----
-
-## 4. 16:9 横屏仿真手机双栏演播室（左机右演 / 右机左演 + 实时状态联动 + `touch` 触控）
-
-在 `1920×1080` 宽银幕下演示手机 App 时，**绝不能把一台竖手机孤零零放在画布正中央、两边留出黑洞**！采用**非对称双栏演播室结构**：
-
-- **手机区（`418×832px`，`top: 46px`，底边严格止于 `878px` 以避让底部 18% 字幕）**：真实钛金属边框、侧边实体键、灵动岛、SVG 状态栏、原生移动端分组界面与底部 Home Indicator，`overflow: hidden` 防穿帮。
-- **实时联动叙事区（宽 `1180px`）**：放巨字标题、步骤面包屑、与手机操作**同一帧联动翻转**的后果对照板或状态矩阵，相邻两幕通过 `phoneSide: 'right'` 左右互换机位避免审美疲劳。
-- **关键操作时刻用 `camera` 向手机一侧轻推（`zoom: 1.32–1.48`）**，并始终显式返回 **`pointerStyle: 'touch'`**；严禁写 `@media (prefers-color-scheme)` 或 `devicePixelRatio` 等环境查询。
-
 ```js
-// 16:9 横屏通用「左机右演 · 仿真手机开关与右侧多卡状态墙实时联动」（html 运行时 + touch 触控）
 const esc = (s) =>
   String(s).replace(
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-
-const STATUS_SVG = `<svg viewBox="0 0 118 24" width="100%" height="100%" fill="#111827">
-  <rect x="0" y="14" width="4.5" height="8" rx="1.5"/><rect x="7" y="10" width="4.5" height="12" rx="1.5"/>
-  <rect x="14" y="6" width="4.5" height="16" rx="1.5"/><rect x="21" y="2" width="4.5" height="20" rx="1.5"/>
-  <path d="M40 18.5a2.6 2.6 0 1 1 5.2 0a2.6 2.6 0 0 1-5.2 0zm-5-4.5c4.2-4 11-4 15.2 0l-2 2.1c-3-2.8-8.2-2.8-11.2 0zm-4.5-4.5c6.7-6.2 17.5-6.2 24.2 0l-2 2.1c-5.5-5-14.7-5-20.2 0z"/>
-  <rect x="68" y="4" width="42" height="18" rx="5" fill="none" stroke="#111827" stroke-width="2.2" opacity=".45"/>
-  <rect x="71" y="7" width="33" height="12" rx="2.5"/><rect x="112" y="9" width="3.5" height="8" rx="1.5" opacity=".45"/>
-</svg>`;
-
-const LOCK_SVG = `<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
-
+const STATUS_SVG = `<svg viewBox="0 0 118 24" width="100%" height="100%" fill="#111827"><rect x="0" y="14" width="4.5" height="8" rx="1.5"/><rect x="7" y="10" width="4.5" height="12" rx="1.5"/><rect x="14" y="6" width="4.5" height="16" rx="1.5"/><rect x="21" y="2" width="4.5" height="20" rx="1.5"/><path d="M40 18.5a2.6 2.6 0 1 1 5.2 0a2.6 2.6 0 0 1-5.2 0zm-5-4.5c4.2-4 11-4 15.2 0l-2 2.1c-3-2.8-8.2-2.8-11.2 0zm-4.5-4.5c6.7-6.2 17.5-6.2 24.2 0l-2 2.1c-5.5-5-14.7-5-20.2 0z"/><rect x="68" y="4" width="42" height="18" rx="5" fill="none" stroke="#111827" stroke-width="2.2" opacity=".45"/><rect x="71" y="7" width="33" height="12" rx="2.5"/></svg>`;
 export function pointerPath() {
   return [
-    { at: 0.3, x: 0.28, y: 0.68 },
+    { at: 0.3, x: 0.5, y: 0.7 },
     { at: 1.65, target: 'demo-sw' },
     { at: 1.82, target: 'demo-sw', click: true },
   ];
 }
-
 export function renderFrame(ctx) {
   const L = ctx.props.labels;
-  const s = ctx.width / 1920;
+  const portrait = ctx.props.orientation === '9:16';
+  const flip = ctx.props.phoneSide === 'right';
+  const accent = String(ctx.props.accentColor ?? '#34C759');
+  const s = ctx.width / (portrait ? 1080 : 1920);
+  const k = portrait ? 1.95 : 1; // 手机内部 420px 基准，竖屏整体放大
+  const u = (v) => Math.round(v * k * s * 10) / 10 + 'px';
   const px = (v) => Math.round(v * s * 10) / 10 + 'px';
   const t = ctx.timeSec;
-  const accent = String(ctx.props.accentColor ?? '#34C759');
   const since = ctx.ui.since('demo-sw');
   const offP =
     since >= 0.08 ? ctx.motion.ease('easeOutCubic', ctx.motion.clamp((since - 0.08) / 0.22)) : 0;
   const safe = offP > 0.5;
-  const flip = ctx.props.phoneSide === 'right'; // 设为 true 即可切换「左叙事 + 右真机」打破连幕雷同
-
-  const items = Array.isArray(L.items)
-    ? L.items
-    : ['项目 A', '项目 B', '项目 C', '项目 D', '项目 E', '项目 F'];
-  const tiles = items
-    .map((label, i) => {
-      const hue = [24, 198, 340, 162, 42, 224][i % 6];
-      return `<div class="tile" style="background:linear-gradient(145deg,hsl(${hue} 44% 30%),hsl(${(hue + 28) % 360} 36% 16%))">
-        <div class="tile-blur" style="opacity:${offP}"></div>
-        ${safe ? `<div class="lock-dot">${LOCK_SVG}</div>` : `<div class="tag-num">${esc(label)}</div>`}
-      </div>`;
-    })
-    .join('');
-
+  const cx = portrait ? 0.5 : flip ? 0.72 : 0.28;
+  const zoom = portrait ? 1.5 : 1.38;
   return {
     pointerStyle: 'touch',
     camera: ctx.motion.cameraSequence(t, [
       { at: 0, x: 0.5, y: 0.48, zoom: 1 },
       { at: 1.15, x: 0.5, y: 0.48, zoom: 1 },
-      { at: 1.75, x: flip ? 0.72 : 0.28, y: 0.46, zoom: 1.38, ease: 'easeInOutCubic' },
-      { at: 2.75, x: flip ? 0.72 : 0.28, y: 0.46, zoom: 1.38 },
+      { at: 1.75, x: cx, y: 0.5, zoom, ease: 'easeInOutCubic' },
+      { at: 2.75, x: cx, y: 0.5, zoom },
       { at: 3.35, x: 0.5, y: 0.48, zoom: 1, ease: 'easeOutCubic' },
     ]),
     css: `
-      .stage{position:relative;width:100%;height:100%;padding:${px(46)} ${px(96)} ${px(196)};box-sizing:border-box;
-        display:flex;flex-direction:${flip ? 'row-reverse' : 'row'};align-items:center;justify-content:space-between;gap:${px(76)};
-        background:${safe ? 'radial-gradient(ellipse 68% 72% at 28% 45%,#0f402e,#080c0b 72%)' : 'radial-gradient(ellipse 68% 72% at 28% 45%,#43171b,#0b090b 72%)'};
-        font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#f8fafc;overflow:hidden}
-      .phone-wrap{position:relative;flex:none}
-      .btn-l,.btn-r{position:absolute;background:linear-gradient(180deg,#595e66,#22252a);border-radius:${px(3)}}
-      .btn-l{left:${px(-5)};top:${px(155)};width:${px(5)};height:${px(68)}}
-      .btn-r{right:${px(-5)};top:${px(185)};width:${px(5)};height:${px(96)}}
-      .phone{width:${px(418)};height:${px(832)};padding:${px(12)};border-radius:${px(54)};box-sizing:border-box;
-        background:linear-gradient(145deg,#575c64,#1b1d22 34%,#32363e 72%,#131518);
-        box-shadow:0 ${px(28)} ${px(72)} rgba(0,0,0,.68),0 0 ${px(64)} ${safe ? 'rgba(16,185,129,.34)' : 'rgba(239,68,68,.32)'},inset 0 0 0 1px rgba(255,255,255,.18)}
-      .screen{position:relative;width:100%;height:100%;border-radius:${px(42)};background:#F2F2F7;overflow:hidden;color:#111827}
-      .st{height:${px(50)};padding:${px(12)} ${px(26)} 0;display:flex;align-items:center;justify-content:space-between;font-size:${px(16)};font-weight:700;position:relative}
-      .isl{position:absolute;left:50%;top:${px(11)};transform:translateX(-50%);width:${px(116)};height:${px(30)};border-radius:999px;background:#0a0a0c}
-      .ico{width:${px(78)};height:${px(15)}}
-      .nav{height:${px(54)};display:flex;align-items:center;justify-content:center;position:relative;font-size:${px(20)};font-weight:600;border-bottom:1px solid #e2e2e7}
-      .back{position:absolute;left:${px(18)};font-size:${px(18)}}
-      .grp{margin-top:${px(14)};background:#FFFFFF}
-      .row{height:${px(64)};padding:0 ${px(20)};display:flex;align-items:center;justify-content:space-between;font-size:${px(19)};position:relative}
-      .row+.row::before{content:"";position:absolute;left:${px(20)};right:0;top:0;height:1px;background:#E5E5EA}
-      .row.hi{background:${safe ? '#ECFDF5' : '#FFF4F4'}}
-      .sub{color:#6B7280;font-size:${px(17)}}
-      .sw{position:relative;width:${px(62)};height:${px(36)};border-radius:999px;background:#E5E5EA;flex:none}
-      .sw.on{background:${accent}}
-      .knob{position:absolute;top:${px(3)};width:${px(30)};height:${px(30)};border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.22)}
-      .home{position:absolute;left:50%;bottom:${px(10)};transform:translateX(-50%);width:${px(148)};height:${px(6)};border-radius:999px;background:#111827;opacity:.82}
-      .board{flex:1;display:flex;flex-direction:column;gap:${px(26)}}
-      .crumb{display:inline-flex;align-self:flex-start;padding:${px(10)} ${px(22)};border-radius:999px;font-size:${px(22)};font-weight:700;
-        background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);color:#e2e8f0}
-      .h1{font-size:${px(68)};font-weight:900;line-height:1.18;letter-spacing:-0.02em}
-      .h1 em{font-style:normal;color:${safe ? '#34d399' : '#fb7185'}}
-      .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:${px(18)};padding:${px(24)};border-radius:${px(28)};
-        background:rgba(15,23,42,.58);border:2px solid ${safe ? 'rgba(16,185,129,.55)' : 'rgba(239,68,68,.45)'}}
-      .tile{position:relative;height:${px(156)};border-radius:${px(16)};overflow:hidden;display:flex;align-items:center;justify-content:center}
-      .tile-blur{position:absolute;inset:0;background:rgba(6,16,12,.72)}
-      .tag-num{position:relative;z-index:2;font-size:${px(22)};font-weight:800;color:rgba(255,255,255,.88)}
-      .lock-dot{position:relative;z-index:2;display:flex;align-items:center;justify-content:center}
-      .foot{display:flex;align-items:center;justify-content:space-between;padding:${px(18)} ${px(26)};border-radius:${px(18)};
-        background:${safe ? 'rgba(16,185,129,.18)' : 'rgba(239,68,68,.16)'};border:1px solid ${safe ? 'rgba(16,185,129,.48)' : 'rgba(239,68,68,.45)'};font-size:${px(26)};font-weight:700}
-    `,
+      .stage{position:relative;width:100%;height:100%;box-sizing:border-box;display:flex;align-items:center;overflow:hidden;gap:${px(portrait ? 40 : 76)};
+        flex-direction:${portrait ? 'column' : flip ? 'row-reverse' : 'row'};justify-content:${portrait ? 'flex-start' : 'space-between'};
+        padding:${portrait ? `${px(96)} ${px(60)} ${px(360)}` : `${px(46)} ${px(96)} ${px(196)}`};color:#f8fafc;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+        background:${safe ? 'radial-gradient(ellipse 70% 60% at 50% 40%,#0f402e,#080c0b 72%)' : 'radial-gradient(ellipse 70% 60% at 50% 40%,#43171b,#0b090b 72%)'}}
+      .phone-wrap{position:relative;flex:none}.btn-l,.btn-r{position:absolute;background:linear-gradient(180deg,#595e66,#22252a);border-radius:${u(3)}}
+      .btn-l{left:${u(-5)};top:${u(155)};width:${u(5)};height:${u(68)}}.btn-r{right:${u(-5)};top:${u(185)};width:${u(5)};height:${u(96)}}
+      .phone{width:${u(420)};height:${u(portrait ? 640 : 832)};padding:${u(12)};border-radius:${u(54)};box-sizing:border-box;background:linear-gradient(145deg,#575c64,#1b1d22 34%,#32363e 72%,#131518);
+        box-shadow:0 ${u(28)} ${u(72)} rgba(0,0,0,.68),0 0 ${u(64)} ${safe ? 'rgba(16,185,129,.34)' : 'rgba(239,68,68,.32)'}}
+      .screen{position:relative;width:100%;height:100%;border-radius:${u(42)};background:#F2F2F7;overflow:hidden;color:#111827}
+      .st{height:${u(50)};padding:${u(12)} ${u(26)} 0;display:flex;align-items:center;justify-content:space-between;font-size:${u(16)};font-weight:700;position:relative}
+      .isl{position:absolute;left:50%;top:${u(11)};transform:translateX(-50%);width:${u(116)};height:${u(30)};border-radius:999px;background:#0a0a0c}.ico{width:${u(78)};height:${u(15)}}
+      .nav{height:${u(54)};display:flex;align-items:center;justify-content:center;position:relative;font-size:${u(20)};font-weight:600;border-bottom:1px solid #e2e2e7;padding:0 ${u(84)}}
+      .back{position:absolute;left:${u(18)};font-size:${u(18)};font-weight:400}.grp{margin-top:${u(14)};background:#fff}
+      .row{height:${u(64)};padding:0 ${u(20)};display:flex;align-items:center;justify-content:space-between;font-size:${u(19)};position:relative}
+      .row+.row::before{content:"";position:absolute;left:${u(20)};right:0;top:0;height:1px;background:#E5E5EA}.row.hi{background:${safe ? '#ECFDF5' : '#FFF4F4'}}
+      .sw{position:relative;width:${u(62)};height:${u(36)};border-radius:999px;background:#E5E5EA;flex:none}.sw.on{background:${accent}}
+      .knob{position:absolute;top:${u(3)};width:${u(30)};height:${u(30)};border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.22)}
+      .home{position:absolute;left:50%;bottom:${u(10)};transform:translateX(-50%);width:${u(148)};height:${u(6)};border-radius:999px;background:#111827;opacity:.82}
+      .board{flex:1;display:flex;flex-direction:column;gap:${px(portrait ? 18 : 26)};align-items:${portrait ? 'center' : 'stretch'};text-align:${portrait ? 'center' : 'left'}}
+      .crumb{display:inline-flex;padding:${px(10)} ${px(22)};border-radius:999px;font-size:${px(portrait ? 30 : 22)};font-weight:700;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16)}
+      .h1{font-size:${px(portrait ? 76 : 64)};font-weight:900;line-height:1.2;color:${safe ? '#34d399' : '#fb7185'}}.note{font-size:${px(portrait ? 34 : 26)};line-height:1.5;color:#cbd5e1}
+      .badge{align-self:${portrait ? 'center' : 'flex-start'};padding:${px(12)} ${px(26)};border-radius:${px(16)};font-size:${px(portrait ? 34 : 26)};font-weight:700;
+        background:${safe ? 'rgba(16,185,129,.2)' : 'rgba(239,68,68,.18)'};border:1px solid ${safe ? 'rgba(16,185,129,.5)' : 'rgba(239,68,68,.45)'}}`,
     html: `<div class="stage">
+      ${portrait ? `<div class="board"><div class="crumb">${esc(L.crumb)}</div><div class="h1">${esc(safe ? L.afterTitle : L.beforeTitle)}</div></div>` : ''}
       <div class="phone-wrap"><div class="btn-l"></div><div class="btn-r"></div>
         <div class="phone"><div class="screen">
           <div class="st"><span>9:41</span><div class="isl"></div><div class="ico">${STATUS_SVG}</div></div>
           <div class="nav"><span class="back">‹ ${esc(L.navBack)}</span><span>${esc(L.navTitle)}</span></div>
-          <div class="grp">
-            <div class="row"><span>${esc(L.rowA)}</span><span class="sub">›</span></div>
-            <div class="row"><span>${esc(L.rowB)}</span><span class="sub">›</span></div>
-          </div>
-          <div class="grp">
-            <div class="row"><span>${esc(L.rowC)}</span><span class="sub">${esc(L.rowCValue)} ›</span></div>
-            <div class="row hi"><span>${esc(L.targetRow)}</span><div class="sw${safe ? '' : ' on'}" data-lt-id="demo-sw"><i class="knob" style="left:${px(29 - 26 * offP)}"></i></div></div>
-          </div>
+          <div class="grp"><div class="row"><span>${esc(L.rowA)}</span></div><div class="row"><span>${esc(L.rowB)}</span></div></div>
+          <div class="grp"><div class="row hi"><span>${esc(L.targetRow)}</span><div class="sw${safe ? '' : ' on'}" data-lt-id="demo-sw"><i class="knob" style="left:${u(29 - 26 * offP)}"></i></div></div></div>
           <div class="home"></div>
-        </div></div>
-      </div>
+        </div></div></div>
       <div class="board">
-        <div class="crumb">${esc(L.crumb)}</div>
-        <div class="h1">${esc(safe ? L.doneTitle : L.warnTitle)} <em>${esc(safe ? L.doneEm : L.warnEm)}</em></div>
-        <div class="grid">${tiles}</div>
-        <div class="foot"><span>${esc(safe ? L.doneFoot : L.warnFoot)}</span><span>${safe ? '✓ 已收紧' : '⚠ 待检查'}</span></div>
+        ${portrait ? '' : `<div class="crumb">${esc(L.crumb)}</div><div class="h1">${esc(safe ? L.afterTitle : L.beforeTitle)}</div>`}
+        <div class="note">${esc(safe ? L.afterNote : L.beforeNote)}</div>
+        <div class="badge">${esc(safe ? L.afterBadge : L.beforeBadge)}</div>
       </div>
     </div>`,
   };
 }
 ```
+
+要点：手机内尺寸走 `u()`，横竖屏只改 `k` 与容器排布；顶栏标题两侧留 84 基准像素，返回与标题不会相撞。状态翻转由 `ctx.ui.since('demo-sw')` 推出，右侧面板与机身氛围光同帧联动；相邻幕把 `phoneSide` 左右互换。

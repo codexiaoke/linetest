@@ -2,10 +2,10 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BUILTIN_STYLE_KITS,
   CourseSnapshotSchema,
   DEFAULT_WORK_VISUAL_THEME,
   DesktopRequestSchema,
-  WORK_VISUAL_THEME_PRESETS,
 } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import * as ui from '../../../shared/ui';
@@ -282,14 +282,15 @@ describe('课程工作区', () => {
     expect(draw({ ...course, staleHits: [] })).toContain('未发现过期出处');
   });
 
-  it('将新建课程的标题、简介、画幅和预设提交给宿主', async () => {
+  it('将新建课程的标题、简介、画幅和风格包提交给宿主', async () => {
     const send = sender();
     const close = vi.fn();
-    const preset = WORK_VISUAL_THEME_PRESETS[2];
+    const kit = BUILTIN_STYLE_KITS[3];
+    if (!kit) throw Error('缺少内置风格包');
     vi.mocked(React.useState)
       .mockImplementationOnce(() => [' 缓存原理 ', vi.fn()])
       .mockImplementationOnce(() => ['9:16', vi.fn()])
-      .mockImplementationOnce(() => [preset.id, vi.fn()]);
+      .mockImplementationOnce(() => [kit.id, vi.fn()]);
     const fields = new FormData();
     fields.set('description', ' 缓存从入门到调优 ');
     vi.stubGlobal(
@@ -300,7 +301,7 @@ describe('课程工作区', () => {
     );
 
     const { submit, html } = renderForm(<CreateCourseDialog send={send} close={close} />);
-    for (const value of ['课程标题', '简介', '16:9 横屏', '9:16 竖屏', preset.label])
+    for (const value of ['课程标题', '简介', '16:9 横屏', '9:16 竖屏', kit.name])
       expect(html).toContain(value);
     await submit();
     expect(send).toHaveBeenCalledWith({
@@ -310,7 +311,8 @@ describe('课程工作区', () => {
       styleTemplate: {
         aspectRatio: '9:16',
         fps: { numerator: 30, denominator: 1 },
-        visualTheme: preset.theme,
+        visualTheme: kit.visualTheme,
+        styleKitId: kit.id,
       },
     });
     expect(close).toHaveBeenCalledOnce();

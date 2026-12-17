@@ -163,7 +163,10 @@ export function WorkbenchPage({
         <ResourcePanel
           templates={snapshot.templates}
           templateNotice={snapshot.templateNotice}
-          onUseTemplateWithDirector={composer.api.suggest}
+          onUseTemplateWithDirector={(prompt, reference) => {
+            if (reference) composer.api.addReference(reference);
+            composer.api.suggest(prompt);
+          }}
           importNotice={snapshot.importNotice}
           assetAnalysis={snapshot.assetAnalysis}
           openRecognitionSettings={openRecognitionSettings}

@@ -1,5 +1,6 @@
 import {
   createMediaClip,
+  isContainerTemplateId,
   type AssetRecord,
   type TrackKind,
   type WorkCommand,
@@ -88,11 +89,67 @@ function dispatchSceneTemplateDrop(
   });
 }
 
+function overlappingVisualMediaClipId(input: DispatchLaneDropInput): string | undefined {
+  const { view, assets, dropTick } = input;
+  for (const track of view.work.tracks) {
+    if (track.kind !== 'main' && track.kind !== 'overlay') continue;
+    for (const clip of track.clips) {
+      if (clip.range.startTick > dropTick || clip.range.endTick <= dropTick) continue;
+      const payload = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
+      if (payload?.kind !== 'media' || payload.stream === 'audio') continue;
+      const asset = assets.get(payload.assetId);
+      if (asset && (asset.kind === 'video' || asset.kind === 'image')) return clip.id;
+    }
+  }
+  return undefined;
+}
+
+function dispatchComponentTemplateDrop(
+  dropped: Extract<LaneDropPayload, { kind: 'component_template' }>,
+  input: DispatchLaneDropInput,
+  targetTrack: TrackView | undefined,
+): void {
+  const { targetTrackId, dropTick, view, send } = input;
+  const singleSlotContainer =
+    dropped.templateId === 'overlay_phone_mockup' || dropped.templateId === 'overlay_laptop_mockup';
+  const boundId =
+    isContainerTemplateId(dropped.templateId) && singleSlotContainer
+      ? overlappingVisualMediaClipId(input)
+      : undefined;
+  const mediaOpt = boundId ? { mediaClipIds: [boundId] } : {};
+  if (targetTrackId === '__new_overlay__') {
+    const hiddenEmpty = view.work.tracks.find((t) => t.kind === 'overlay' && t.clips.length === 0);
+    void send({
+      type: 'insert_component_template',
+      templateId: dropped.templateId,
+      startTick: dropTick,
+      ...(hiddenEmpty ? { trackId: hiddenEmpty.id } : { newTrack: true }),
+      ...mediaOpt,
+    });
+    return;
+  }
+  const resolvedTrackId =
+    dropped.preferredTrackKind === 'overlay' && targetTrack?.kind !== 'overlay'
+      ? undefined
+      : targetTrack?.id;
+  void send({
+    type: 'insert_component_template',
+    templateId: dropped.templateId,
+    startTick: dropTick,
+    ...(resolvedTrackId ? { trackId: resolvedTrackId } : {}),
+    ...mediaOpt,
+  });
+}
+
 function dispatchPresetDrop(
   input: DispatchLaneDropInput,
   targetTrack: TrackView | undefined,
 ): boolean {
   const { dropped, dropTick, send } = input;
+  if (dropped.kind === 'component_template') {
+    dispatchComponentTemplateDrop(dropped, input, targetTrack);
+    return true;
+  }
   if (dropped.kind === 'scene_template') {
     dispatchSceneTemplateDrop(dropped, input, targetTrack);
     return true;

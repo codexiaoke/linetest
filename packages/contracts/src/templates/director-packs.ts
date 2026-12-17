@@ -3,6 +3,7 @@ import { IdSchema } from '../shared/fields.js';
 import { SceneTemplateIdSchema, type SceneTemplateId } from './scene-template-meta.js';
 import { BgmPresetIdSchema } from '../media/speech.js';
 import { AspectRatioSchema, TickSchema } from '../shared/time.js';
+import { TransitionSpecSchema } from '../work/composition.js';
 import { WorkVisualThemeSchema } from '../work/work.js';
 
 export { SceneTemplateIdSchema, type SceneTemplateId };
@@ -58,7 +59,7 @@ export const DirectorPackSchema = z.strictObject({
   }),
   recommendedTemplates: z.array(SceneTemplateIdSchema).min(1),
   preferredTransition: z.strictObject({
-    type: z.enum(['cut', 'fade', 'slide', 'push', 'wipe', 'zoom_dissolve']),
+    type: TransitionSpecSchema.shape.kind,
     durationTicks: TickSchema.nonnegative(),
   }),
   pacing: z.strictObject({

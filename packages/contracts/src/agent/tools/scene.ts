@@ -9,7 +9,6 @@ import {
 } from '../../templates/principle-templates.js';
 import {
   isContainerTemplateId,
-  SceneTemplateIdSchema,
   TemplateIdSchema,
   type TemplateId,
 } from '../../templates/scene-template-meta.js';
@@ -166,7 +165,7 @@ export const SceneBranches = {
         z.strictObject({
           clipId: IdSchema,
           clipTitle: z.string(),
-          templateId: SceneTemplateIdSchema,
+          templateId: TemplateIdSchema,
           fromVersion: z.int().positive().nullable(),
           toVersion: z.int().positive(),
           takeId: IdSchema,
@@ -177,13 +176,14 @@ export const SceneBranches = {
         z.strictObject({
           clipId: IdSchema,
           clipTitle: z.string(),
-          templateId: SceneTemplateIdSchema.optional(),
+          templateId: TemplateIdSchema.optional(),
           reason: z.enum([
             'up_to_date',
             'locked',
             'invalid_props',
             'not_template',
             'missing_source',
+            'unbound_container',
           ]),
           message: z.string().min(1),
         }),

@@ -6,9 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
 import {
+  ACTIVE_BUILTIN_HTML_TEMPLATE_IDS,
+  ACTIVE_SCENE_TEMPLATE_IDS,
   DEFAULT_WORK_VISUAL_THEME,
   BUILTIN_HTML_TEMPLATE_IDS,
   BUILTIN_STYLE_KITS,
+  HTML_BUILTIN_RUNTIME_VERSION,
+  isRetiredBuiltinHtmlTemplateId,
+  isRetiredSceneTemplateId,
   SCENE_TEMPLATE_IDS,
   TICKS_PER_SECOND,
   ComponentTemplateMetaSchema,
@@ -174,12 +179,14 @@ async function auditTimeline(
 
 it('目录与物化器一一对应，字段默认值与无参物化相同', () => {
   expect(BUILTIN_HTML_COMPONENTS.map((m) => m.id)).toEqual(BUILTIN_HTML_TEMPLATE_IDS);
-  expect(BUILTIN_HTML_COMPONENTS.filter((m) => !m.opaqueBackdrop)).toHaveLength(5);
+  expect(BUILTIN_HTML_COMPONENTS.filter((m) => !m.opaqueBackdrop)).toHaveLength(6);
   for (const meta of BUILTIN_HTML_COMPONENTS) {
     expect(ComponentTemplateMetaSchema.parse(meta)).toEqual(meta);
     expect(meta.trackPreference).toBe(meta.opaqueBackdrop ? 'main' : 'overlay');
     const built = buildBuiltinHtmlTemplate(meta.id);
-    expect(built.source.split('\n')[0]).toBe(formatSceneTemplateHeader(meta.id, 1));
+    expect(built.source.split('\n')[0]).toBe(
+      formatSceneTemplateHeader(meta.id, HTML_BUILTIN_RUNTIME_VERSION),
+    );
     expect(built.source).not.toMatch(
       /https?:\/\/|<script|\bon\w+=|\b(?:window|document|crypto|animation|transition)\b/i,
     );
@@ -212,7 +219,7 @@ it('非法数组、枚举、目标行和绑定均在物化前拒绝', () => {
     ['html_missing', {}],
     ['html_kinetic_headline', { lines: ['单行'] }],
     ['html_bento_showcase', { cards: ['缺分隔符', '标签||说明'] }],
-    ['html_talking_editorial_card', { points: ['一', '二', '三', '四'] }],
+    ['html_talking_editorial_card', { points: ['一', '二', '三', '四', '五'] }],
     ['html_talking_punch_banner', { placement: 'bottom' }],
     ['html_talking_tech_hud', { metrics: ['空读数|'] }],
     ['html_app_walkthrough_frame', { items: ['甲', '乙', '丙'], activeIndex: 3 }],
@@ -248,9 +255,11 @@ it('保留字段与数组项的作品变量，文案只能进入文本节点', (
   expect(frame.diagnostics).toEqual([]);
 });
 
-it('光标与按压表只点选指定行，松开后再给推荐标记', () => {
+it('光标与按压表只点选指定行，按 action 展示中性结果胶囊且不含演示硬编码文案', () => {
   const { source, props } = buildBuiltinHtmlTemplate('html_app_walkthrough_frame', {
     activeIndex: 2,
+    action: 'enable',
+    device: 'phone',
   });
   const clicks = evaluateHtmlScenePointerClicks(source, {
     width: 1920,
@@ -260,7 +269,7 @@ it('光标与按压表只点选指定行，松开后再给推荐标记', () => {
   });
   expect(clicks).toMatchObject([{ target: 'setting-2' }]);
   const at = clicks[0]?.at ?? 0;
-  expect(at).toBeCloseTo(2.28);
+  expect(at).toBeCloseTo(2.16);
   const scene = (timeSec: number) =>
     evaluateHtmlCustomScene(source, {
       width: 1920,
@@ -276,13 +285,13 @@ it('光标与按压表只点选指定行，松开后再给推荐标记', () => {
       fps: { numerator: 30, denominator: 1 },
       theme: BUILTIN_STYLE_KITS[0]?.visualTheme ?? DEFAULT_WORK_VISUAL_THEME,
     }).svg;
-  expect(scene(at)).toContain('data-lt-pointer');
-  expect(scene(at)).toContain('避坑');
+  expect(scene(at)).toContain('data-lt-pointer="touch"');
+  expect(scene(at)).not.toContain('避坑');
   expect(scene(at)).not.toContain('推荐');
-  expect(scene(at + 0.2)).toContain('推荐');
+  expect(scene(at + 0.2)).toContain('已开启');
 });
 
-it('配方覆盖全部画件，风格、节拍和推荐画件均有对应登记', () => {
+it('配方覆盖全部 33 套活跃画件且不含退役项，风格、节拍和推荐画件均有对应登记', () => {
   const registered = new Set<string>([...SCENE_TEMPLATE_IDS, ...BUILTIN_HTML_TEMPLATE_IDS]);
   expect(new Set(BUILTIN_DIRECTOR_BLUEPRINTS.map((b) => b.id)).size).toBe(12);
   expect(BUILTIN_DIRECTOR_BLUEPRINTS).toHaveLength(12);
@@ -291,11 +300,17 @@ it('配方覆盖全部画件，风格、节拍和推荐画件均有对应登记'
     expect(bp.source).toBe('builtin');
     expect(BUILTIN_STYLE_KITS.some((k) => k.id === bp.defaultStyleKitId)).toBe(true);
     expect(bp.supportedAspectRatios).toContain(bp.defaultAspectRatio);
-    for (const id of bp.recommendedComponentIds) expect(registered.has(id)).toBe(true);
+    for (const id of bp.recommendedComponentIds) {
+      expect(registered.has(id)).toBe(true);
+      expect(isRetiredSceneTemplateId(id)).toBe(false);
+      expect(isRetiredBuiltinHtmlTemplateId(id)).toBe(false);
+    }
     for (const beat of bp.beats) expect(bp.recommendedComponentIds).toContain(beat.componentId);
   }
   const all = BUILTIN_DIRECTOR_BLUEPRINTS.flatMap((b) => b.recommendedComponentIds);
-  expect(all).toEqual(expect.arrayContaining([...BUILTIN_HTML_TEMPLATE_IDS]));
+  expect(all).toEqual(
+    expect.arrayContaining([...ACTIVE_BUILTIN_HTML_TEMPLATE_IDS, ...ACTIVE_SCENE_TEMPLATE_IDS]),
+  );
 });
 
 function metaWithProps(id: string, props: object) {
@@ -437,13 +452,13 @@ it.skipIf(!electron)(
   40000,
 );
 
-it('默认内置注册表聚合 43 套画件、6 套风格与 12 套配方，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
+it('默认内置注册表聚合 44 套画件、6 套风格与 12 套配方，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
   const registry = new TemplateRegistry({
     providers: [createBuiltinTemplateProvider()],
     htmlMaterializer: builtinHtmlMaterializer,
   });
   const catalog = await registry.refresh();
-  expect(catalog.components).toHaveLength(43);
+  expect(catalog.components).toHaveLength(44);
   expect(catalog.styleKits).toHaveLength(6);
   expect(catalog.blueprints).toHaveLength(12);
   const built = registry.materializeComponent({

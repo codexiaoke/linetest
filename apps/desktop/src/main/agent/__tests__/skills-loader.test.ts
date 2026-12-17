@@ -12,7 +12,6 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DIRECTOR_PACK_CATALOG } from '@linetest/contracts';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { DirectorSkillsLoader } from '../session/skills-loader.js';
 
@@ -58,14 +57,13 @@ it('列内置与新增技能，用户同名覆盖，刷新删除后回到内置�
   expect(state.errors).toEqual([]);
   expect(loader.readSkill().split('\n')).toEqual([
     'explainer：用户讲解',
-    expect.stringMatching(/^style-packs：/),
     'legacy：用户标题',
     'plain：用户自定义偏好',
     'new：新技能',
   ]);
   expect(loader.readSkill('explainer')).toBe('用户正文');
   expect(loader.readSkill('plain')).toBe('旧偏好');
-  expect(JSON.parse(loader.readSkill('style-packs'))).toEqual(DIRECTOR_PACK_CATALOG);
+  expect(() => loader.readSkill('style-packs')).toThrow('未知技能');
   expect(loader.prompt('system')).toBe('导演\n' + loader.readSkill());
   expect(loader.prompt('first-turn')).toBe('first-turn');
   rmSync(join(overridesDir, 'explainer'), { recursive: true });

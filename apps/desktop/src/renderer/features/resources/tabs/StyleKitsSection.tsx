@@ -1,3 +1,5 @@
+import { promptReferenceLabel } from '@linetest/contracts';
+import type { DraftReference } from '../../../shared/model';
 import { Badge, Button, Disclosure } from '../../../shared/ui';
 import type { ResourcePanelProps } from '../model/types';
 import { DeleteTemplateAction } from '../templates/DeleteTemplateAction';
@@ -17,6 +19,12 @@ export function StyleKitsSection({
         {templates.styleKits.map((kit) => {
           const current = view?.work.templateContext?.styleKitId === kit.id;
           const palette = kit.palettePreview;
+          const ref = {
+            kind: 'template' as const,
+            templateKind: 'style_kit' as const,
+            templateId: kit.id,
+          };
+          const chip: DraftReference = { ...ref, label: promptReferenceLabel(ref, kit.name) };
           return (
             <article key={kit.id} className={s.card} data-current={current} title={kit.description}>
               <div className={s.palette} aria-hidden="true">
@@ -48,6 +56,7 @@ export function StyleKitsSection({
                   onClick={() =>
                     onUseTemplateWithDirector?.(
                       '请将成片风格换为「' + kit.name + '」（' + kit.id + '）。',
+                      chip,
                     )
                   }
                 >

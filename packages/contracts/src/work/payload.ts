@@ -82,6 +82,8 @@ export const CustomSceneSchema = z.strictObject({
   runtime: CustomSceneRuntimeSchema.optional(),
   /** 记录画件来源，缺少本地模板时仍能打开作品，手写画面可省略。 */
   templateId: TemplateIdSchema.optional(),
+  /** 素材容器按槽位顺序绑定的下层媒体片段 ID，供跨版本刷新安全同步双画幅变换。 */
+  containerMediaClipIds: z.array(IdSchema).min(1).max(2).optional(),
   props: z.record(z.string(), z.json()).default({}),
 });
 /** 开始及结束刻度相对于旁白片段入点；词 ID 供画面跨版本挂靠。 */

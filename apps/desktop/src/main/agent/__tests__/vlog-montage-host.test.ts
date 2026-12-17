@@ -168,6 +168,11 @@ it('导演单卡可试看全部模板与微音效，接受后文件归档、清�
       placement: 'top_left',
       warnings: [expect.stringContaining('没有可用的构图数据')],
     },
+    {
+      mode: 'default',
+      placement: 'center',
+      warnings: [expect.stringContaining('没有可用的构图数据')],
+    },
   ]);
   expect(card.summary).toBe('海边蒙太奇');
   expect(summary).toEqual(previewVlogMontage(before, undefined, options));

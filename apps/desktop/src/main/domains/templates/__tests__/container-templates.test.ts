@@ -6,7 +6,12 @@ import {
   NormalizedRectSchema,
   VideoToolSchemas,
 } from '@linetest/contracts';
-import { composeFrame, containerLayout, prepareWorkScenes } from '@linetest/scene-runtime';
+import {
+  composeFrame,
+  computeSubtitleOccupiedBounds,
+  containerLayout,
+  prepareWorkScenes,
+} from '@linetest/scene-runtime';
 import { expect, it, onTestFinished } from 'vitest';
 import { transpileCustomSceneSource } from '../../../infra/media/custom-scene-compiler.js';
 import { buildSceneTemplate } from '../stage/scene-templates.js';
@@ -205,7 +210,7 @@ it('与双行字幕重叠时由原有排版检查点名具体洞口', async () =
 });
 
 it.each(['top_left', 'top_right', 'bottom_left', 'bottom_right'])(
-  '画中画 %s 两种画幅均保留全幅主画面，小窗在指定角',
+  '画中画 %s 两种画幅均保留全幅主画面，小窗在指定角且严格避开底部双行字幕',
   (placement) => {
     const layout = containerLayout('overlay_picture_in_picture', { placement });
     for (const ratio of ['16:9', '9:16'] as const) {
@@ -214,15 +219,46 @@ it.each(['top_left', 'top_right', 'bottom_left', 'bottom_right'])(
       const height = ratio === '16:9' ? 1080 : 1920;
       expect(base).toEqual({ x: 0, y: 0, width: 1, height: 1 });
       if (!box) throw Error('缺少小窗');
-      const marginX = width * Math.min(box.x, 1 - box.x - box.width);
-      const marginY = height * Math.min(box.y, 1 - box.y - box.height);
-      expect(marginX).toBeCloseTo(marginY);
-      expect(box.width).toBeCloseTo(box.height);
+      const subTop = computeSubtitleOccupiedBounds({
+        aspectRatio: ratio,
+        widthPx: width,
+        heightPx: height,
+      }).topPx;
+      expect((box.y + box.height) * height).toBeLessThanOrEqual(subTop);
       expect(box.x + box.width / 2 < 0.5).toBe(placement.endsWith('left'));
       expect(box.y + box.height / 2 < 0.5).toBe(placement.startsWith('top'));
     }
   },
 );
+
+it('画中画支持 circle 圆形与 portrait_card 竖卡形态，分屏支持 splitRatio 非对称比例', () => {
+  const circle = containerLayout('overlay_picture_in_picture', {
+    placement: 'bottom_right',
+    shape: 'circle',
+  });
+  for (const ratio of ['16:9', '9:16'] as const) {
+    const [, box] = circle[ratio];
+    const width = ratio === '16:9' ? 1920 : 1080;
+    const height = ratio === '16:9' ? 1080 : 1920;
+    expect(box).toBeDefined();
+    if (box) expect(box.width * width).toBeCloseTo(box.height * height);
+  }
+  const portraitCard = containerLayout('overlay_picture_in_picture', {
+    placement: 'bottom_right',
+    shape: 'portrait_card',
+  });
+  const [, card169] = portraitCard['16:9'];
+  expect(card169).toBeDefined();
+  if (card169) expect((card169.width * 1920) / (card169.height * 1080)).toBeCloseTo(9 / 16, 1);
+
+  const split = containerLayout('overlay_split_screen', {
+    direction: 'horizontal',
+    splitRatio: 0.62,
+  });
+  const [left, right] = split['16:9'];
+  expect(left && right).toBeTruthy();
+  if (left && right) expect(left.width / (left.width + right.width)).toBeCloseTo(0.62, 2);
+});
 
 it('保留素材原有的横竖屏裁切，接受后可原位改成另一种容器', async () => {
   const { editor, propose } = setup(1);

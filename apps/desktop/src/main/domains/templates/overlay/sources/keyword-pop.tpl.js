@@ -10,7 +10,7 @@ function drawContent(g, props, w, accent, family) {
   if (props.badge || props.kicker) {
     let left = 24;
     if (props.badge) {
-      panel(g, left, y, 66, 29, 14, 'rgba(255,255,255,.14)');
+      panel(g, left, y, 66, 29, 14, badgeBg);
       drawText(g, props.badge, left + 10, y + 3, 46, 20, 1, 700, ink, family);
       left += 78;
     }

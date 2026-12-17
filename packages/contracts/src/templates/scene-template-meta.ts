@@ -87,6 +87,34 @@ export const SceneTemplateIdSchema = z.enum(SCENE_TEMPLATE_IDS);
 /** 内置场景模板标识联合类型。 */
 export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
 
+/** 已退居历史兼容集的旧场景模板：保留物化与识别以打开旧工程，不再进入默认画廊与新建检索。 */
+export const LEGACY_RETIRED_SCENE_TEMPLATE_IDS = [
+  'canvas_blueprint_orbit',
+  'canvas_corkboard_stage',
+  'canvas_wish_pond_stage',
+  'canvas_chapter_title',
+  'canvas_metric_hero',
+  'canvas_flow_pipeline',
+  'overlay_talking_callout',
+  'overlay_spec_card',
+  'overlay_chapter_card',
+] as const satisfies readonly SceneTemplateId[];
+
+const RETIRED_SCENE_TEMPLATE_SET: ReadonlySet<string> = new Set(LEGACY_RETIRED_SCENE_TEMPLATE_IDS);
+
+/** 判断旧场景模板是否已退居历史兼容集。 */
+export function isRetiredSceneTemplateId(id: string): boolean {
+  return RETIRED_SCENE_TEMPLATE_SET.has(id);
+}
+
+/** 当前对外可创作的活跃 Canvas/Three 场景模板（22 项）。 */
+export const ACTIVE_SCENE_TEMPLATE_IDS: readonly SceneTemplateId[] = Object.freeze(
+  SCENE_TEMPLATE_IDS.filter((id) => !RETIRED_SCENE_TEMPLATE_SET.has(id)),
+);
+
+/** 内置 HTML 画件运行时独立版本号，与旧 Canvas/Three 运行时版本分轨演进（v2 升级时间驱动入出场、质感表面与口播名牌）。 */
+export const HTML_BUILTIN_RUNTIME_VERSION = 2;
+
 /** 判断给定标识是否为已登记的内置场景模板。 */
 export function isSceneTemplateId(id: string): id is SceneTemplateId {
   return (SCENE_TEMPLATE_IDS as readonly string[]).includes(id);
@@ -99,6 +127,7 @@ export function isSceneTemplateId(id: string): id is SceneTemplateId {
  * 竖屏 2 行字幕净空推导、`measureElements`/`opaqueBackdrop` 遮蔽上报与 0.3s dip 阶段过渡。
  * v3 更新旅行透明包装的排版及电影黑边安全留白。
  * v4 更新素材容器的双画幅洞口、分屏默认方向与设备外框。
+ * v5 修复时间轴竖屏 summaryText、升级钛金属样机/圆形与竖卡画中画/非对称分屏与轻叠层质感。
  *
  * 规则：每当共享底座（`PRINCIPLE_SHARED_PRELUDE` / 阶段过渡 / 字幕净空 / `measureElements`）
  * 或任一已有模板渲染源码发生变更时，必须严格递增本版本号，
@@ -106,7 +135,7 @@ export function isSceneTemplateId(id: string): id is SceneTemplateId {
  * 并通过 `propose_scene` 一键刷新物化源码。
  * 对应单测会校验模板源码内容哈希快照与本版本号同步。
  */
-export const SCENE_TEMPLATE_RUNTIME_VERSION = 4;
+export const SCENE_TEMPLATE_RUNTIME_VERSION = 5;
 
 /** 物化模板源码首行机器可读版本标记的解析结果。 */
 export interface ParsedSceneTemplateHeader {

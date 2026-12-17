@@ -80,7 +80,16 @@ export type LaneDropTargetId = string | '__new_overlay__' | '__new_audio__';
 
 export type LaneDropPayload = Extract<
   TimelineDragPayload,
-  { kind: 'asset' | 'primitive' | 'cosmic_widget' | 'scene_template' | 'bgm_preset' | 'sfx_preset' }
+  {
+    kind:
+      | 'asset'
+      | 'primitive'
+      | 'cosmic_widget'
+      | 'scene_template'
+      | 'component_template'
+      | 'bgm_preset'
+      | 'sfx_preset';
+  }
 >;
 
 export function isLaneDropPayload(
@@ -92,6 +101,7 @@ export function isLaneDropPayload(
       payload.kind === 'primitive' ||
       payload.kind === 'cosmic_widget' ||
       payload.kind === 'scene_template' ||
+      payload.kind === 'component_template' ||
       payload.kind === 'bgm_preset' ||
       payload.kind === 'sfx_preset')
   );

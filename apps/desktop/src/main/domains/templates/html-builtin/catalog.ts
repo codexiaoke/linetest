@@ -10,9 +10,14 @@ import { fields, propsSchema } from './props-schemas.js';
 export const BUILTIN_HTML_COMPONENTS: readonly ComponentTemplateMeta[] = Object.freeze(
   BUILTIN_HTML_TEMPLATE_METAS.map((meta) => {
     const id = BuiltinHtmlTemplateIdSchema.parse(meta.id);
+    const propsFields = fields[id];
+    const placementOptions = propsFields.find((field) => field.key === 'placement')?.options;
     return ComponentTemplateMetaSchema.parse({
       ...meta,
-      propsFields: fields[id],
+      propsFields,
+      ...(meta.supportsAutoPlacement && placementOptions?.length
+        ? { placementOptions: [...placementOptions] }
+        : {}),
       defaultProps: propsSchema(id).parse({}),
     });
   }),

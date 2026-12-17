@@ -4,6 +4,7 @@ import {
   type ApplyStyleKitCommand,
   type Clip,
   type Track,
+  type TransitionSpec,
   type WorkCommand,
 } from '@linetest/contracts';
 import { moveClip, removeClip, splitClip } from '../timeline/clip-placement.js';
@@ -173,22 +174,51 @@ function applyRemoveVariable(work: ProjectedWork, variableId: string): void {
   variables.splice(variables.indexOf(variable), 1);
 }
 
+/** 统一计算换肤命令对单条转场的目标种类与时长，供草稿执行与定稿锁检查共用。 */
+export function resolveStyleKitTransition(
+  cmd: ApplyStyleKitCommand,
+  transition: Pick<TransitionSpec, 'kind' | 'durationTicks'>,
+  index: number,
+): { kind: TransitionSpec['kind']; durationTicks: number } | null {
+  const palette = cmd.transitionPalette;
+  const target =
+    palette && palette.length > 0 ? palette[index % palette.length] : cmd.preferredTransition;
+  if (!target) return null;
+  if (cmd.preserveTransitionKinds) {
+    if (transition.kind === 'cut') return { kind: 'cut', durationTicks: 0 };
+    return { kind: transition.kind, durationTicks: target.durationTicks };
+  }
+  return {
+    kind: target.type,
+    durationTicks: target.type === 'cut' ? 0 : target.durationTicks,
+  };
+}
+
 /** 风格包只覆盖指定维度，保留配方、转场端点、方向、曲线与音效。 */
 function applyStyleKit(work: ProjectedWork, cmd: ApplyStyleKitCommand): void {
   work.visualTheme = cmd.visualTheme;
-  work.templateContext = { ...work.templateContext, styleKitId: cmd.styleKitId };
+  work.templateContext = {
+    ...work.templateContext,
+    styleKitId: cmd.styleKitId,
+    ...(cmd.blueprintId ? { blueprintId: cmd.blueprintId } : {}),
+  };
   if (cmd.audioMix) work.audioMix = cmd.audioMix;
-  if (!cmd.preferredTransition) return;
+  if (!cmd.preferredTransition && !cmd.transitionPalette?.length) return;
   const locked = new Set<string>();
   if (cmd.skipLockedTransitions) {
     for (const clip of work.tracks.flatMap((track) => track.clips)) {
       if (clip.locks.locked) locked.add(clip.id);
     }
   }
-  for (const transition of work.transitions) {
-    if (locked.has(transition.fromClipId) || locked.has(transition.toClipId)) continue;
-    transition.kind = cmd.preferredTransition.type;
-    transition.durationTicks = cmd.preferredTransition.durationTicks;
+  for (let i = 0; i < work.transitions.length; i += 1) {
+    const transition = work.transitions[i];
+    if (!transition || locked.has(transition.fromClipId) || locked.has(transition.toClipId)) {
+      continue;
+    }
+    const next = resolveStyleKitTransition(cmd, transition, i);
+    if (!next) continue;
+    transition.kind = next.kind;
+    transition.durationTicks = next.durationTicks;
   }
 }
 

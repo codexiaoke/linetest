@@ -13,6 +13,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import type { AssetAnalysisService } from '../../domains/media/index.js';
+import type { TemplateKind, TemplateId } from '@linetest/contracts';
 import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 
 /** 发送时读取当前工作台所见的作品投影、锚点展开后的时间和本作品的素材缓存。 */
@@ -23,6 +24,9 @@ export interface ReferenceSource {
   baseDurationTicks?: number;
   timeline: ResolvedTimeline;
   analysis: Pick<AssetAnalysisService, 'understanding'>;
+  templates?: {
+    inspect(kind: TemplateKind, id: TemplateId): { name: string; tagline?: string } | undefined;
+  };
   addAnnotation: (note: WorkAnnotation) => void;
   redactionKey?: TextRedaction | undefined;
 }
@@ -120,6 +124,26 @@ function resolveAssetRef(
   };
 }
 
+function resolveTemplateRef(
+  ref: Extract<PromptReference, { kind: 'template' }>,
+  { templates }: ReferenceSource,
+  key?: TextRedaction,
+): ResolvedRef | undefined {
+  const found = templates?.inspect(ref.templateKind, ref.templateId);
+  if (templates && !found) return;
+  const kindLabel =
+    ref.templateKind === 'style_kit'
+      ? '风格包'
+      : ref.templateKind === 'blueprint'
+        ? '配方'
+        : '画件模板';
+  const name = cleanText(found?.name ?? ref.label ?? ref.templateId, key);
+  return {
+    label: promptReferenceLabel(ref, name),
+    line: `本轮指定${kindLabel}「${name}」（kind: ${ref.templateKind}, id: ${ref.templateId}）`,
+  };
+}
+
 function resolveOne(ref: PromptReference, source: ReferenceSource, key?: TextRedaction) {
   switch (ref.kind) {
     case 'range':
@@ -132,6 +156,8 @@ function resolveOne(ref: PromptReference, source: ReferenceSource, key?: TextRed
     case 'shot':
     case 'transcript':
       return resolveAssetRef(ref, source, key);
+    case 'template':
+      return resolveTemplateRef(ref, source, key);
   }
 }
 

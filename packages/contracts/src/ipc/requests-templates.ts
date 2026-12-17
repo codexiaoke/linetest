@@ -29,7 +29,11 @@ export const TEMPLATE_REQUESTS = [
     type: z.literal('insert_component_template'),
     templateId: TemplateIdSchema,
     trackId: IdSchema.optional(),
+    /** 为 true 时在轨道区顶部新建独立叠加轨，供左栏拖拽到新建轨道使用。 */
+    newTrack: z.boolean().optional(),
     startTick: TickSchema.nonnegative().optional(),
+    /** 投放素材容器时显式绑定的下层媒体片段 ID（按槽位顺序）。 */
+    mediaClipIds: z.array(IdSchema).min(1).max(2).optional(),
     props: z.record(z.string(), z.json()).optional(),
   }),
   z.strictObject({ type: z.literal('refresh_template_catalog') }),

@@ -46,6 +46,7 @@ function buildSceneCommands(input: BuildSceneCommandsInput): ProposedCommand[] {
   const {
     parsed: p,
     resolvedTemplateId,
+    containerMediaClipIds,
     storedProps,
     addTrack,
     containerCommands,
@@ -56,6 +57,7 @@ function buildSceneCommands(input: BuildSceneCommandsInput): ProposedCommand[] {
     path: stagingPath,
     runtime: p.runtime,
     ...(resolvedTemplateId !== undefined ? { templateId: resolvedTemplateId } : {}),
+    ...(containerMediaClipIds?.length ? { containerMediaClipIds: [...containerMediaClipIds] } : {}),
     props: storedProps ?? p.props,
   };
   const commands: ProposedCommand[] = [];
@@ -177,8 +179,19 @@ export async function proposeCustomSceneTool(
   assertSceneSlotIfNeeded(ctx, prepared, track, startTick);
 
   const previewPath = nextStagingPath(editor, p.fileName);
-  // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与试跑，失败直接返回明确错误而不写入垃圾文件。
+  // 先在内存中执行 TS 转译、静态安全门禁，并在 HTML 试跑前固化自动选位，确保试跑与落盘位置一致。
   const transpiled = transpileCustomSceneSource(p.code, previewPath, p.runtime);
+  const placements = await maybePlaceOverlayTemplate(ctx, prepared, {
+    stagingPath: previewPath,
+    transpiled,
+    commands: buildSceneCommands({
+      prepared,
+      stagingPath: previewPath,
+      clipId,
+      track,
+      range,
+    }),
+  });
   const html =
     p.runtime === 'html'
       ? await planHtmlScene(ctx, {
@@ -189,18 +202,6 @@ export async function proposeCustomSceneTool(
           clip: targetClip,
         })
       : undefined;
-  const placements = await maybePlaceOverlayTemplate(ctx, prepared, {
-    stagingPath: previewPath,
-    transpiled,
-    commands: buildSceneCommands({
-      prepared,
-      stagingPath: previewPath,
-      clipId,
-      track,
-      range,
-      htmlCommands: html?.commands,
-    }),
-  });
   // HTML 已在 planHtmlScene 中按真实片段区间试跑并净化，无需再请求画布离屏检查。
   if (!html) {
     await smokeCheckCustomScene(ctx, {

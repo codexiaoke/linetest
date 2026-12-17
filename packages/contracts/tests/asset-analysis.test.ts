@@ -5,6 +5,9 @@ import {
   TalkingHeadPreviewSchema,
   AssetAnalysisStatusSchema,
   AssetUnderstandingSchema,
+  AssetUnderstandingDetailSchema,
+  CleanTranscriptSegmentSchema,
+  VisualNoteSchema,
   AudioAnalysisResultSchema,
   DesktopRequestSchema,
   VideoToolSchemas,
@@ -207,4 +210,91 @@ it('一版音频缓存可省略拍点；拍速和至少四个非负递增整数�
     { bpm: 120, beats: [0, 1.5, 3, 4] },
   ])
     check(invalid, false);
+});
+
+it('图片无镜头和音轨，允许整图尺寸、构图和结构化场记，详情保留相同字段', () => {
+  const visualNote = VisualNoteSchema.parse({
+    summary: '  海报  ',
+    subjects: ['人物'],
+    action: '抬头',
+    visibleText: '标题',
+    suggestedRole: 'evidence',
+  });
+  expect(visualNote.summary).toBe('海报');
+  const fields = {
+    imageSize: { widthPx: 640, heightPx: 480 },
+    composition: { faceCount: 0, faces: [], subjects: [], text: [], emptyArea: null },
+    visualNote,
+    shots: [],
+    transcript: { status: 'no_audio' },
+  };
+  const image = { ...result, kind: 'image', keyframes: [], ...fields };
+  expect(AssetUnderstandingSchema.parse(image)).toEqual(image);
+  expect(AssetUnderstandingDetailSchema.parse(fields)).toEqual(fields);
+  expect(
+    AssetUnderstandingSchema.safeParse({ ...image, transcript: { status: 'not_applicable' } })
+      .success,
+  ).toBe(true);
+  for (const invalid of [
+    { kind: 'video' },
+    { imageSize: { widthPx: 0, heightPx: 480 } },
+    { shots: result.shots, keyframes: result.keyframes },
+    { transcript: { status: 'not_configured' } },
+    {
+      audio: {
+        hasAudio: true,
+        silences: [],
+        integratedLoudnessLufs: -12,
+        loudnessRangeLu: 2,
+        truePeakDbtp: -2,
+      },
+      transcript: { status: 'not_applicable' },
+    },
+  ])
+    expect(AssetUnderstandingSchema.safeParse({ ...image, ...invalid }).success).toBe(false);
+  for (const invalid of [
+    { summary: ' ' },
+    { summary: 'a'.repeat(401) },
+    { subjects: ['a'.repeat(49)] },
+    { subjects: Array(13).fill('猫') },
+    { action: 'a'.repeat(201) },
+    { visibleText: 't'.repeat(401) },
+    { suggestedRole: 'other' },
+    { file: 'private' },
+  ])
+    expect(VisualNoteSchema.safeParse({ ...visualNote, ...invalid }).success).toBe(false);
+});
+
+it('镜头可用区间只能落在所属镜头内，区间和干净句段有序、不重叠且非空', () => {
+  const first = { startTick: 60000, endTick: 90000 };
+  const last = { startTick: 90000, endTick: 120000 };
+  const shots = [
+    result.shots[0],
+    { ...result.shots[1], usableRanges: [first, last], visualNote: { summary: '街景' } },
+  ];
+  const cleanSegments = [first, last].map((range) => ({ ...range, text: '口播' }));
+  const fields = { shots, cleanSegments, transcript: result.transcript };
+  expect(AssetUnderstandingSchema.parse({ ...result, ...fields })).toMatchObject(fields);
+  expect(AssetUnderstandingDetailSchema.parse(fields)).toEqual(fields);
+  for (const ranges of [
+    [last, first],
+    [first, first],
+    [{ ...first, startTick: 59999 }],
+    [{ ...last, endTick: 120001 }],
+    [{ ...first, endTick: 60000 }],
+  ]) {
+    const invalid = { ...fields, shots: [shots[0], { ...shots[1], usableRanges: ranges }] };
+    expect(AssetUnderstandingSchema.safeParse({ ...result, ...invalid }).success).toBe(false);
+    expect(AssetUnderstandingDetailSchema.safeParse(invalid).success).toBe(false);
+  }
+  expect(CleanTranscriptSegmentSchema.safeParse({ ...first, text: ' ' }).success).toBe(false);
+  for (const segments of [
+    [...cleanSegments].reverse(),
+    [cleanSegments[0], cleanSegments[0]],
+    [{ ...first, endTick: 60000, text: '错' }],
+    [{ ...last, endTick: 120001, text: '超时' }],
+  ])
+    expect(AssetUnderstandingSchema.safeParse({ ...result, cleanSegments: segments }).success).toBe(
+      false,
+    );
 });

@@ -3,13 +3,22 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { TICKS_PER_SECOND, type AssetUnderstanding } from '@linetest/contracts';
+import { TICKS_PER_SECOND, type AssetUnderstanding, type TickRange } from '@linetest/contracts';
 import { ANALYSIS_FORMATS } from './asset-analysis-source.js';
 import { findVerifiedFfprobe } from '../../../infra/media/ffmpeg-bin.js';
 import { ANALYSIS_INPUT_ARGS, runFfmpegProcess } from '../engine/ffmpeg-runner.js';
 import type { AssetAnalysisCache } from './asset-analysis-cache.js';
 
 const run = promisify(execFile);
+
+/** 按素材本地时间抽样。长镜头避开两端切点，短镜头沿用中点。 */
+export function sampleShotTimestampsSec(shot: TickRange): number[] {
+  const duration = shot.endTick - shot.startTick;
+  const percentages = duration >= 4 * TICKS_PER_SECOND ? [15, 50, 85] : [50];
+  return percentages.map(
+    (percent) => (shot.startTick + Math.floor((duration * percent) / 100)) / TICKS_PER_SECOND,
+  );
+}
 
 /** 分析完成前优先探测真实视频轨；容器时长可能还含有画面结束后的音频。 */
 async function sourceDuration(ffmpeg: string, path: string, signal: AbortSignal) {
@@ -181,16 +190,17 @@ function drawGlyph(
 ): void {
   for (let k = 0; k < glyph.length; k++) {
     if (glyph[k] !== '1') continue;
-    const x = origin.left + (k % 3) * 2;
-    const y = origin.top + Math.floor(k / 3) * 2;
-    pixels.fill(255, y * width + x, y * width + x + 2);
-    pixels.fill(255, (y + 1) * width + x, (y + 1) * width + x + 2);
+    const x = origin.left + (k % 3) * 4;
+    const y = origin.top + Math.floor(k / 3) * 4;
+    for (let row = y; row < y + 4; row++) {
+      pixels.fill(255, row * width + x, row * width + x + 4);
+    }
   }
 }
 
 function labelMask(result: AssetUnderstanding, indices: readonly number[], columns: number) {
-  const width = columns * 240,
-    height = Math.ceil(indices.length / columns) * 160;
+  const width = columns * 480,
+    height = Math.ceil(indices.length / columns) * 300;
   const pixels = Buffer.alloc(width * height);
   for (const [cell, index] of indices.entries()) {
     const shot = result.shots[index];
@@ -205,11 +215,11 @@ function labelMask(result: AssetUnderstanding, indices: readonly number[], colum
         .toString()
         .padStart(3, '0');
     const label = '#' + index + '  ' + timestamp;
-    const left = (cell % columns) * 240 + 6,
-      top = Math.floor(cell / columns) * 160 + 5;
+    const left = (cell % columns) * 480 + 12,
+      top = Math.floor(cell / columns) * 300 + 5;
     for (const [i, c] of [...label].entries()) {
       const glyph = digits[c];
-      if (glyph) drawGlyph(pixels, width, { left: left + i * 8, top }, glyph);
+      if (glyph) drawGlyph(pixels, width, { left: left + i * 16, top }, glyph);
     }
   }
   return Buffer.concat([Buffer.from('P5\n' + width + ' ' + height + '\n255\n'), pixels]);
@@ -241,7 +251,7 @@ export async function renderAssetContactSheet(
       output = join(temp, 'sheet.jpg');
     await writeFile(mask, labelMask(result, indices, columns), { signal });
     const graph =
-      '[0:v]scale=240:138:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=240:160:(ow-iw)/2:22+(138-ih)/2,tile=' +
+      '[0:v]scale=480:270:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=480:300:(ow-iw)/2:30+(270-ih)/2,tile=' +
       columns +
       'x' +
       rows +

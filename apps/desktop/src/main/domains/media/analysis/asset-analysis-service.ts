@@ -5,9 +5,10 @@ import type {
   AssetUnderstandingDetail,
 } from '@linetest/contracts';
 import { AssetAnalysisCache } from './asset-analysis-cache.js';
-import { readAssetUnderstandingDetail, verifyCachedKeyframes } from './asset-analysis-detail.js';
+import { analysisRetry, readAssetUnderstandingDetail } from './asset-analysis-detail.js';
 import { extractSourceFrames, renderAssetContactSheet } from './asset-analysis-images.js';
 import { executeAnalysisJob, type AnalysisRunnerContext } from './asset-analysis-runner.js';
+import { applyVisualNotes, type VisualNotesPatch } from './visual-notes.js';
 import { analysisFfmpeg, withAnalysisSource } from './asset-analysis-source.js';
 import {
   analysisEligibility,
@@ -31,7 +32,7 @@ export { analysisEligibility, initialAnalysisStatus };
 export class AssetAnalysisService {
   private readonly entries = new Map<string, AnalysisEntry>();
   private readonly pending = new Map<AnalysisEntry, AnalysisJob>();
-  private readonly ready: Promise<void>;
+  private tail: Promise<void>;
   private readonly cache: AssetAnalysisCache;
   private draining: Promise<void> | undefined;
   private notification: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +42,7 @@ export class AssetAnalysisService {
 
   constructor(private readonly options: AssetAnalysisServiceOptions) {
     this.cache = new AssetAnalysisCache(options.directory);
-    this.ready = this.cache.cleanStaging().catch(() => console.warn('未能清理分析暂存目录'));
+    this.tail = this.cache.cleanStaging().catch(() => console.warn('未能清理分析暂存目录'));
     options.signal.addEventListener(
       'abort',
       () => {
@@ -54,7 +55,7 @@ export class AssetAnalysisService {
 
   /** 作品关闭方先中止共享信号，再等待临时目录和在途进程释放。 */
   async settled() {
-    await Promise.allSettled([this.ready, this.draining, ...this.inspections]);
+    await Promise.allSettled([this.tail, this.draining, ...this.inspections]);
   }
 
   private notify() {
@@ -103,6 +104,38 @@ export class AssetAnalysisService {
   understanding(id: string) {
     const entry = this.entries.get(id);
     return entry && entry.result?.sha256 === entry.asset.sha256 ? entry.result : undefined;
+  }
+
+  /** 与分析、补转写串行更新同一份清单。排队期间替换原件或关闭作品会取消此次保存。 */
+  async saveVisualNotes(
+    assetId: string,
+    input: VisualNotesPatch,
+    request?: AbortSignal,
+  ): Promise<AssetUnderstanding | undefined> {
+    const entry = this.entries.get(assetId);
+    if (!entry?.result || entry.asset.kind === 'audio') return undefined;
+    const signals = [entry.lifetime.signal, this.options.signal];
+    const signal = AbortSignal.any(request ? [...signals, request] : signals);
+    const patch = structuredClone(input);
+    const { globalCache } = this.options;
+    const generation = globalCache?.generation ?? 0;
+    return this.serialize(async () => {
+      signal.throwIfAborted();
+      if (!entry.result || entry.status.status !== 'done') return undefined;
+      const result = applyVisualNotes(entry.result, patch);
+      await withAnalysisSource(this.options, entry.asset, signal, async () => {});
+      await this.cache.update(result, signal);
+      entry.result = result;
+      this.syncDuplicateEntries(entry, result);
+      this.notify();
+      const { origins } = entry;
+      const update = { local: this.cache, result, patch, signal, generation, origins };
+      await globalCache?.save(update).catch(() => {
+        signal.throwIfAborted();
+        console.warn('无法保存跨作品视觉场记');
+      });
+      return result;
+    });
   }
 
   /** 工具任务与素材、作品三者任一取消都须终止 FFmpeg；作品关闭方等待资源实际回收。 */
@@ -200,37 +233,6 @@ export class AssetAnalysisService {
       this.enqueue(entry, 'rebuild');
   }
 
-  private retryFailedEntry(entry: AnalysisEntry): void {
-    // 补画面分析时原件短暂离线也不能作废已付费的转写。
-    const needsRebuild =
-      Boolean(entry.result) &&
-      entry.status.stage !== 'quality' &&
-      entry.status.stage !== 'composition';
-    this.enqueue(entry, needsRebuild ? 'rebuild' : 'load');
-  }
-
-  private retryCompletedEntry(
-    entry: AnalysisEntry,
-    result: AssetUnderstanding,
-    source: 'user' | 'director',
-  ): string | undefined {
-    if (result.kind === 'video' && (!result.qualityRevision || !result.compositionRevision)) {
-      // 重新加载既有缓存，仅补缺失的画面分析；不得把这次重试解释成转写授权。
-      if (entry.status.transcriptStatus !== 'transcribing') this.enqueue(entry, 'load');
-      return undefined;
-    }
-    if (entry.status.transcriptStatus === 'failed') {
-      if (source === 'director' && this.options.recognition.summary().driver === 'openai_plugin')
-        return '重新转写需要用户确认发送到云端';
-      this.enqueue(entry, 'transcript');
-      return undefined;
-    }
-    if (source === 'director' && entry.status.transcriptStatus !== 'transcribing') {
-      return '分析正常，无需重试';
-    }
-    return undefined;
-  }
-
   /** 共用原有重试检查。导演可以重建本地缓存，不能代替用户同意发送音频。 */
   retry(id: string): Promise<undefined>;
   retry(id: string, source: 'director', signal?: AbortSignal): Promise<string | undefined>;
@@ -238,19 +240,13 @@ export class AssetAnalysisService {
     signal?.throwIfAborted();
     const entry = this.entries.get(id);
     if (!entry) throw new Error('素材未登记');
-    if (entry.status.status === 'failed' || entry.status.status === 'unsupported') {
-      this.retryFailedEntry(entry);
-      return;
-    }
-    const result = entry.result;
-    if (entry.status.status !== 'done' || !result) return;
-    const intact = await verifyCachedKeyframes(this.cache, result, signal);
-    if (entry.result !== result || entry.lifetime.signal.aborted) return;
-    if (!intact) {
-      this.rebuild(entry);
-      return;
-    }
-    return this.retryCompletedEntry(entry, result, source);
+    const decision = await analysisRetry(this.cache, entry, {
+      source,
+      signal,
+      recognition: this.options.recognition,
+    });
+    if (decision?.job && !entry.lifetime.signal.aborted) this.enqueue(entry, decision.job);
+    return decision?.message;
   }
 
   /** 同意只绑定当前作品、素材登记代与识别配置代，读取原件后再次检查。 */
@@ -352,19 +348,26 @@ export class AssetAnalysisService {
     }
   }
 
+  private serialize<T>(run: () => Promise<T>) {
+    const task = this.tail.then(run);
+    this.tail = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  }
+
   private start() {
     if (this.draining || !this.pending.size || this.options.signal.aborted) return;
-    this.draining = this.ready
-      .then(async () => {
-        for (const [entry, job] of this.pending) {
-          this.pending.delete(entry);
-          await this.processPendingEntry(entry, job);
-        }
-      })
-      .finally(() => {
-        this.draining = undefined;
-        this.start();
-      });
+    this.draining = this.serialize(async () => {
+      for (const [entry, job] of this.pending) {
+        this.pending.delete(entry);
+        await this.processPendingEntry(entry, job);
+      }
+    }).finally(() => {
+      this.draining = undefined;
+      this.start();
+    });
   }
 
   private stage(

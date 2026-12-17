@@ -1,3 +1,6 @@
+export { sampleShotTimestampsSec } from './analysis/asset-analysis-images.js';
+export type { VisualNotesPatch } from './analysis/visual-notes.js';
+export type { AssetAnalysisServiceOptions } from './analysis/asset-analysis-types.js';
 export { GlobalAnalysisCache } from './analysis/asset-analysis-global-cache.js';
 export { AssetAnalysisService, initialAnalysisStatus } from './analysis/asset-analysis-service.js';
 export {

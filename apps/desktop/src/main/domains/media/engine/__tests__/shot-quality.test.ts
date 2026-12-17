@@ -18,6 +18,11 @@ const randomCrop =
 const pan = "testsrc=size=960x360:rate=30:duration=2,crop=640:360:'5*n':0";
 
 async function analyzeSources(sources: string[], shots?: Shot[]) {
+  const analysis = await analyzeRanges(sources, shots);
+  return analysis.map((s) => s.quality);
+}
+
+async function analyzeRanges(sources: string[], shots?: Shot[]) {
   if (!testFfmpeg) throw new Error('缺少测试用 FFmpeg');
   const root = mkdtempSync(join(tmpdir(), 'lt-quality-'));
   try {
@@ -38,7 +43,12 @@ async function analyzeSources(sources: string[], shots?: Shot[]) {
       path,
     ]);
     const ranges = shots ?? (await detectShots(testFfmpeg, path));
-    return await analyzeShotQuality(testFfmpeg, path, ranges, new AbortController().signal);
+    return await analyzeShotQuality(
+      testFfmpeg,
+      path,
+      { shots: ranges },
+      new AbortController().signal,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -180,4 +190,60 @@ it.skipIf(!testFfmpeg)('天空只有一小段清晰轮廓，全局方差低也�
   ]);
   expect(quality[0]?.laplacianVariance).toBeLessThan(64);
   expect(quality).toMatchObject([{ grade: 'good', issues: [] }]);
+});
+
+it.skipIf(!testFfmpeg)(
+  '同镜剔除头尾失焦与中途持续黑场，单帧毛刺不断开，过短片段不推荐',
+  async () => {
+    const blurred = stable + ',gblur=sigma=12';
+    const black = (duration: number) => 'color=black:s=640x360:r=30:d=' + duration;
+    const shot = { index: 0, startTick: 0, endTick: 702000, score: 0 };
+    const analysis = await analyzeRanges(
+      [
+        blurred,
+        stable,
+        black(0.1),
+        stable,
+        black(1),
+        stable,
+        black(0.4),
+        stable.replace('duration=2', 'duration=0.2'),
+        blurred,
+      ],
+      [shot],
+    );
+    expect(analysis.map((s) => s.usableRanges)).toEqual([
+      [
+        { startTick: 120000, endTick: 366000 },
+        { startTick: 426000, endTick: 546000 },
+      ],
+    ]);
+  },
+);
+
+it.skipIf(!testFfmpeg)('优质镜头保留非整采样边界，持续剧烈抖动的废片不给区间', async () => {
+  const analysis = await analyzeRanges(
+    [stable, randomCrop],
+    [
+      { index: 0, startTick: 0, endTick: 23500, score: 0 },
+      { index: 1, startTick: 23500, endTick: 120000, score: 0 },
+      { index: 2, startTick: 120000, endTick: 240000, score: 0 },
+    ],
+  );
+  expect(analysis.map((s) => s.usableRanges)).toEqual([
+    [{ startTick: 0, endTick: 23500 }],
+    [{ startTick: 23500, endTick: 120000 }],
+    [],
+  ]);
+});
+
+it.skipIf(!testFfmpeg)('头尾反复横跳时只推荐中间稳定段，计入停下时的最后一次位移残差', async () => {
+  // 第 2 秒从右跳回左侧并停下，两次速度差分后到 2.2 秒才完全稳定。第 4 秒再次跳向右侧。
+  const source =
+    "testsrc=size=720x440:rate=30:duration=6,crop=640:360:'20+40*if(lt(n,60),mod(floor(n/3),2),if(lt(n,120),0,1-mod(floor(n/3),2)))':40";
+  const [shot] = await analyzeRanges(
+    [source],
+    [{ index: 0, startTick: 0, endTick: 360000, score: 0 }],
+  );
+  expect(shot?.usableRanges).toEqual([{ startTick: 132000, endTick: 240000 }]);
 });

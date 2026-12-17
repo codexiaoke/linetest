@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { AssetUnderstanding } from '@linetest/contracts';
 import { workPath } from '../../../infra/acp-policy.js';
 import { AssetAnalysisCache } from './asset-analysis-cache.js';
+import { applyVisualNotes, type VisualNotesPatch } from './visual-notes.js';
 import { awaitWithAbort } from '../../../infra/abort.js';
 
 type Usage = { bytes: number; lastUsed: number };
@@ -46,23 +47,45 @@ function supplement(
     base.audio.hasAudio &&
     base.transcript.status !== 'done' &&
     other.transcript.status === 'done';
-  if (canSupplementTranscript) result.transcript = other.transcript;
+  if (canSupplementTranscript) {
+    result.transcript = other.transcript;
+    result.cleanSegments = other.cleanSegments;
+  }
+  // 仅从全局向作品补场记，反向只接收调用方这次明确提供的补丁。
+  if (!origins && !base.visualNote && other.visualNote) result.visualNote = other.visualNote;
   if (!hasMatchingShotBoundaries(base, other)) return result;
 
+  return supplementVisuals(result, other, origins);
+}
+
+function supplementVisuals(
+  result: AssetUnderstanding,
+  other: AssetUnderstanding,
+  origins?: AnalysisOrigins,
+) {
   const quality =
-    canSupplementField(origins, 'quality') && !base.qualityRevision
+    canSupplementField(origins, 'quality') && !result.qualityRevision
       ? other.qualityRevision
       : undefined;
   const composition =
-    canSupplementField(origins, 'composition') && !base.compositionRevision
+    canSupplementField(origins, 'composition') && !result.compositionRevision
       ? other.compositionRevision
       : undefined;
   if (quality) result.qualityRevision = quality;
-  if (composition) result.compositionRevision = composition;
-  if (quality || composition) {
-    result.shots = base.shots.map((shot, i) => ({
+  if (composition) {
+    result.compositionRevision = composition;
+    if (other.composition) result.composition = other.composition;
+  }
+  const notes =
+    !origins && other.shots.some((s, i) => s.visualNote && !result.shots[i]?.visualNote);
+  if (quality || composition || notes) {
+    result.shots = result.shots.map((shot, i) => ({
       ...shot,
-      ...(quality && { quality: other.shots[i]?.quality }),
+      ...(quality && {
+        quality: other.shots[i]?.quality,
+        usableRanges: other.shots[i]?.usableRanges,
+      }),
+      ...(notes && !shot.visualNote && { visualNote: other.shots[i]?.visualNote }),
       ...(composition && { composition: other.shots[i]?.composition }),
     }));
   }
@@ -220,7 +243,12 @@ export class GlobalAnalysisCache {
         return stored;
       }
       const next = supplement(base, stored);
-      if (next.shots === base.shots && next.transcript === base.transcript) return base;
+      if (
+        next.shots === base.shots &&
+        next.transcript === base.transcript &&
+        next.visualNote === base.visualNote
+      )
+        return base;
       await local.update(next, signal);
       return next;
     });
@@ -241,6 +269,7 @@ export class GlobalAnalysisCache {
     local: AssetAnalysisCache;
     result: AssetUnderstanding;
     origins: AnalysisOrigins;
+    patch?: VisualNotesPatch | undefined;
     generation: number;
     signal: AbortSignal;
   }) {
@@ -254,7 +283,16 @@ export class GlobalAnalysisCache {
       if (stored && stored.kind !== result.kind) return;
       const next = shareable(result);
       if (stored) {
-        await this.cache.update(supplement(stored, next, origins), signal);
+        let merged = supplement(stored, next, origins);
+        if (input.patch) {
+          const patch = hasMatchingShotBoundaries(stored, next)
+            ? input.patch
+            : input.patch.visualNote
+              ? { visualNote: input.patch.visualNote }
+              : {};
+          merged = applyVisualNotes(merged, patch);
+        }
+        await this.cache.update(merged, signal);
       } else {
         // 作品内清单和 JPEG 可能由其他应用生成。仅有零散补算结果时不能拿它们拼出一份全局基础缓存。
         if (!hasTrustedOrigins(next, origins)) return;

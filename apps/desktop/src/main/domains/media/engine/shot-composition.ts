@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { ShotCompositionSchema, type Shot, type ShotComposition } from '@linetest/contracts';
-import { runWithRasterizer } from '../../../infra/rasterizer-port.js';
+import { runWithRasterizer, type OffscreenPageCaller } from '../../../infra/rasterizer-port.js';
 import { readCompositionAssets } from './composition-assets.js';
 import { extractCompositionFrame } from './keyframe-extractor.js';
 export { COMPOSITION_REVISION } from './types.js';
@@ -19,6 +19,30 @@ export async function analyzeShotComposition(
   options: AnalyzeShotCompositionOptions,
 ) {
   const { signal, onProgress } = options;
+  return withCompositionModels(signal, async (callPage) => {
+    const result: ShotComposition[] = [];
+    for (const shot of shots) {
+      signal.throwIfAborted();
+      const frame = await extractCompositionFrame(ffmpeg, path, shot, signal);
+      const composition = await callPage('detectComposition', frame);
+      result.push(ShotCompositionSchema.parse(composition));
+      onProgress(result.length);
+    }
+    return result;
+  });
+}
+
+/** 整图和视频共用同一套权重校验、检测与资源释放流程。 */
+export function analyzeImageComposition(jpeg: Uint8Array, signal: AbortSignal) {
+  return withCompositionModels(signal, async (callPage) =>
+    ShotCompositionSchema.parse(await callPage('detectComposition', jpeg)),
+  );
+}
+
+async function withCompositionModels<T>(
+  signal: AbortSignal,
+  run: (callPage: OffscreenPageCaller) => Promise<T>,
+) {
   const { app } = await import('electron');
   const dir = app.isPackaged
     ? join(process.resourcesPath, 'composition')
@@ -30,15 +54,7 @@ export async function analyzeShotComposition(
     async ({ callPage }) => {
       if (!callPage) throw new Error('离屏构图检测不可用');
       await callPage('loadCompositionModels', bytes);
-      const result: ShotComposition[] = [];
-      for (const shot of shots) {
-        signal.throwIfAborted();
-        const frame = await extractCompositionFrame(ffmpeg, path, shot, signal);
-        const composition = await callPage('detectComposition', frame);
-        result.push(ShotCompositionSchema.parse(composition));
-        onProgress(result.length);
-      }
-      return result;
+      return run(callPage);
     },
   );
 }

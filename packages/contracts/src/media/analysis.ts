@@ -3,6 +3,26 @@ import { NormalizedRectSchema, Sha256Schema } from '../shared/fields.js';
 import { RecognitionTranscriptSchema } from './recognition.js';
 import { TickRangeSchema, TickSchema, TICKS_PER_SECOND } from '../shared/time.js';
 
+/** 素材或镜头的结构化视觉场记，缺失字段表示尚未观察到相应信息。 */
+export const VisualNoteSchema = z.strictObject({
+  summary: z.string().trim().min(1).max(400),
+  subjects: z.array(z.string().trim().min(1).max(48)).max(12).optional(),
+  action: z.string().trim().min(1).max(200).optional(),
+  visibleText: z.string().trim().min(1).max(400).optional(),
+  suggestedRole: z.enum(['main', 'b_roll', 'evidence']).optional(),
+});
+export type VisualNote = z.infer<typeof VisualNoteSchema>;
+
+/** 仅投影原素材时间与保留的台词，不改写原始识别结果。 */
+export const CleanTranscriptSegmentSchema = TickRangeSchema.safeExtend({
+  text: z.string().trim().min(1),
+});
+export type CleanTranscriptSegment = z.infer<typeof CleanTranscriptSegmentSchema>;
+
+function orderedRanges(ranges: readonly z.infer<typeof TickRangeSchema>[]) {
+  return ranges.every((range, i) => (ranges[i - 1]?.endTick ?? 0) <= range.startTick);
+}
+
 /**
  * 单个镜头区间（素材本地时间轴，单位为整数 ticks，`1 秒 = 60,000 ticks`）。
  *
@@ -17,7 +37,18 @@ import { TickRangeSchema, TickSchema, TICKS_PER_SECOND } from '../shared/time.js
 export const ShotSchema = TickRangeSchema.safeExtend({
   index: z.int().nonnegative(),
   score: z.number().min(0).max(100),
-});
+  // 未评估与已经确认没有可用区间必须区分。
+  usableRanges: z
+    .array(TickRangeSchema)
+    .refine(orderedRanges, '可用区间必须有序且互不重叠')
+    .optional(),
+  visualNote: VisualNoteSchema.optional(),
+}).refine(
+  (shot) =>
+    !shot.usableRanges ||
+    shot.usableRanges.every((r) => r.startTick >= shot.startTick && r.endTick <= shot.endTick),
+  '可用区间必须位于镜头内',
+);
 export type Shot = Readonly<z.infer<typeof ShotSchema>>;
 
 /** 导演与资源抽屉共用质量摘要。投影时仅保留档位与问题，省略逐镜计算数值。 */
@@ -83,13 +114,7 @@ const audible = z.strictObject({
   silences: z
     .array(SilenceRangeSchema.readonly())
     .readonly()
-    .refine(
-      (ranges) =>
-        ranges.every(
-          (range, i) => i === 0 || (ranges[i - 1]?.endTick ?? Infinity) <= range.startTick,
-        ),
-      '静音区间必须有序且互不重叠',
-    ),
+    .refine(orderedRanges, '静音区间必须有序且互不重叠'),
   bpm: z.number().min(60).max(180).optional(),
   beats: z
     .array(TickSchema.nonnegative())
@@ -151,12 +176,26 @@ export const AssetTranscriptSchema = z.discriminatedUnion('status', [
   ...transcriptUnavailable,
 ]);
 
+// 两个入口使用相同的投影与校验，避免缓存可读而详情拒绝。
+const understandingFields = {
+  imageSize: z
+    .strictObject({ widthPx: z.int().positive(), heightPx: z.int().positive() })
+    .optional(),
+  composition: ShotCompositionSchema.optional(),
+  visualNote: VisualNoteSchema.optional(),
+  cleanSegments: z
+    .array(CleanTranscriptSegmentSchema)
+    .refine(orderedRanges, '干净句段必须有序且互不重叠')
+    .optional(),
+};
+
 /** 同一内容与算法版本共用一份理解；每个视频镜头恰好对应一张镜头内的代表帧。 */
 export const AssetUnderstandingSchema = z
   .strictObject({
     analyzerRevision: z.int().positive(),
     sha256: Sha256Schema,
-    kind: z.enum(['video', 'audio']),
+    kind: z.enum(['video', 'audio', 'image']),
+    ...understandingFields,
     durationTicks: z.int().positive().optional(),
     // 画面质量可独立升级，绝不因缺失此版本重做切镜或转写。
     qualityRevision: z.int().positive().optional(),
@@ -180,7 +219,18 @@ export const AssetUnderstandingSchema = z
     transcript: AssetTranscriptSchema,
     analyzedAt: z.iso.datetime(),
   })
-  .refine((v) => v.audio.hasAudio === (v.transcript.status !== 'no_audio'), '音轨与转写状态不一致')
+  .refine(
+    (v) =>
+      v.kind === 'image'
+        ? !v.audio.hasAudio && ['no_audio', 'not_applicable'].includes(v.transcript.status)
+        : v.audio.hasAudio === (v.transcript.status !== 'no_audio'),
+    '音轨与转写状态不一致',
+  )
+  .refine(
+    (v) =>
+      !v.cleanSegments || v.cleanSegments.every((s) => s.endTick <= (v.durationTicks ?? Infinity)),
+    '干净句段超出素材时长',
+  )
   .refine((v) => (v.kind === 'video' ? v.shots.length > 0 : v.shots.length === 0), '镜头只属于视频')
   .refine(
     (v) =>
@@ -246,13 +296,9 @@ export const AssetAnalysisStatusSchema = z
   );
 export type AssetAnalysisStatus = z.infer<typeof AssetAnalysisStatusSchema>;
 
-/** 抽屉只读句段仅包含素材本地的起止刻度与台词。 */
-const AssetTranscriptLineSchema = TickRangeSchema.safeExtend({
-  text: z.string().trim().min(1),
-});
-
 /** 已核验的镜头与句段投影。搜索省略图片，详情中的 null 表示该镜头的关键帧不可用。 */
 export const AssetUnderstandingDetailSchema = z.strictObject({
+  ...understandingFields,
   shots: z.array(
     ShotSchema.safeExtend({
       jpeg: z.instanceof(Uint8Array).nullable().optional(),
@@ -262,7 +308,7 @@ export const AssetUnderstandingDetailSchema = z.strictObject({
   ),
   transcript: z.discriminatedUnion('status', [
     ...transcriptUnavailable,
-    z.strictObject({ status: z.literal('done'), segments: z.array(AssetTranscriptLineSchema) }),
+    z.strictObject({ status: z.literal('done'), segments: z.array(CleanTranscriptSegmentSchema) }),
   ]),
 });
 /** 当前作品已登记素材可公开给工作台的理解结果。 */

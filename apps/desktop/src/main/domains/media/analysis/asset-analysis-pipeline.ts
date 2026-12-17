@@ -9,6 +9,7 @@ import {
   type AnalysisSourceHost,
 } from './asset-analysis-source.js';
 import { analyzeAudio, detectShots, extractShotKeyframes } from '../engine/index.js';
+import { withCleanSegments } from './clean-transcript.js';
 
 /** 对宿主登记的原片顺序运行各阶段，阶段之间让代理优先，计算成功后整体发布缓存。 */
 export async function analyzeRegisteredMedia(input: {
@@ -47,6 +48,7 @@ export async function analyzeRegisteredMedia(input: {
         const frames = shots.length
           ? await extractShotKeyframes(binary, path, shots, {
               outputDir: staging,
+              widthPx: 480,
               concurrency: 1,
               signal,
             })
@@ -75,7 +77,10 @@ export async function analyzeRegisteredMedia(input: {
             : { status: 'no_audio' },
           analyzedAt: new Date().toISOString(),
         };
-        return { fresh, keyframesDir: frames[0] && dirname(frames[0].path) };
+        return {
+          fresh: withCleanSegments(fresh),
+          keyframesDir: frames[0] && dirname(frames[0].path),
+        };
       },
     );
     await cache.publish(staging, fresh, keyframesDir, signal);

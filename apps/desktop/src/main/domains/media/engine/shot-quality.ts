@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND, type Shot, type ShotQuality } from '@linetest/contracts';
+import { TICKS_PER_SECOND, type Shot, type ShotQuality, type TickRange } from '@linetest/contracts';
 import {
   ANALYSIS_INPUT_ARGS,
   createAbortError,
@@ -17,7 +17,7 @@ import {
 import { MediaAnalysisError } from './types.js';
 
 /** 抽样、计算或阈值变化时仅升级此版本，基础理解及转写仍可复用。 */
-export const QUALITY_REVISION = 2;
+export const QUALITY_REVISION = 3;
 
 const FPS = 10;
 // 均值距端点不到约一成、或大部分像素截断为严重。
@@ -109,6 +109,42 @@ function isBadShot(
   return m.reliable && m.shakePx >= SHAKE_BAD_PX;
 }
 
+// 只在连续两帧劣质时截断。首尾按实际镜头边界对齐，避免把非整 0.1 秒的余量丢掉。
+class StableRanges {
+  private readonly ranges: TickRange[] = [];
+  private start: number;
+  private badStart: number | undefined;
+  private readonly minimum: number;
+
+  constructor(private readonly shot: Shot) {
+    this.start = shot.startTick;
+    this.minimum = Math.min(shot.endTick - shot.startTick, TICKS_PER_SECOND / 2);
+  }
+
+  private keep(endTick: number) {
+    if (endTick - this.start >= this.minimum) this.ranges.push({ startTick: this.start, endTick });
+  }
+
+  sample(tick: number, bad: boolean) {
+    if (!bad) {
+      this.badStart = undefined;
+      return;
+    }
+    if (this.badStart === undefined) {
+      this.badStart = tick;
+      return;
+    }
+    this.keep(this.badStart);
+    this.start = tick + TICKS_PER_SECOND / FPS;
+  }
+
+  finish(quality: ShotQuality) {
+    if (quality.issues.includes('unusable')) return [];
+    this.keep(this.shot.endTick);
+    return this.ranges;
+  }
+}
+
 class ShotSamples {
   count = 0;
   luma = 0;
@@ -129,7 +165,14 @@ class ShotSamples {
   netX = 0;
   netY = 0;
 
-  private recordMotion(frame: Uint8Array, previous: Uint8Array, luma: number): void {
+  readonly stable: StableRanges;
+
+  constructor(shot: Shot) {
+    this.stable = new StableRanges(shot);
+  }
+
+  private recordMotion(frame: Uint8Array, previous: Uint8Array, luma: number): boolean {
+    let shaky = false;
     const flash = Math.abs(luma - this.previousLuma) > FLASH_LUMA_DELTA;
     if (flash) this.flashes++;
     const delta = flash ? undefined : estimateFrameDisplacement(previous, frame);
@@ -143,12 +186,14 @@ class ShotSamples {
       const distance = Math.hypot(delta.x - this.motion.x, delta.y - this.motion.y) / 2;
       this.residual += distance;
       this.residuals++;
-      if (distance >= SHAKE_BAD_PX) this.severeShake++;
+      shaky = distance >= SHAKE_BAD_PX;
+      if (shaky) this.severeShake++;
     }
     this.motion = delta;
+    return shaky;
   }
 
-  add(frame: Uint8Array, previous: Uint8Array): void {
+  add(frame: Uint8Array, previous: Uint8Array, tick: number): void {
     const { luma, shadows, highlights, variance, hasDetail, clear } = measureFrameQuality(frame);
     if (hasDetail) this.detailedFrames++;
     if (clear) this.clearFrames++;
@@ -157,8 +202,10 @@ class ShotSamples {
     this.highlights += highlights;
     this.variance += variance;
     if (!clear && variance < BLUR_SEVERE) this.severeBlur++;
-    if (isExtremeExposure(luma, hasDetail, variance)) this.extreme++;
-    if (this.count > 0) this.recordMotion(frame, previous, luma);
+    const extreme = isExtremeExposure(luma, hasDetail, variance);
+    if (extreme) this.extreme++;
+    const shaky = this.count > 0 && this.recordMotion(frame, previous, luma);
+    this.stable.sample(tick, extreme || shaky || (!clear && variance < BLUR_BAD));
     this.previousLuma = luma;
     this.count++;
   }
@@ -213,13 +260,29 @@ class ShotSamples {
   }
 }
 
-/** 已核验原片按镜头半开区间流式统计。只保留两帧，取消或输出不完整时整批不发布。 */
-export async function analyzeShotQuality(
+type ShotAssessment = { quality: ShotQuality; usableRanges: TickRange[] };
+
+/** 仅取评分的调用方仍能直接使用严格的 ShotQuality 契约。分析队列一次取回同源的评分与区间。 */
+export function analyzeShotQuality(
   ffmpegPath: string,
   sourcePath: string,
   shots: readonly Shot[],
   signal: AbortSignal,
-): Promise<ShotQuality[]> {
+): Promise<ShotQuality[]>;
+export function analyzeShotQuality(
+  ffmpegPath: string,
+  sourcePath: string,
+  input: { shots: readonly Shot[] },
+  signal: AbortSignal,
+): Promise<ShotAssessment[]>;
+/** 已核验原片按镜头半开区间流式统计。只保留两帧，取消或输出不完整时整批不发布。 */
+export async function analyzeShotQuality(
+  ffmpegPath: string,
+  sourcePath: string,
+  input: readonly Shot[] | { shots: readonly Shot[] },
+  signal: AbortSignal,
+) {
+  const shots = 'shots' in input ? input.shots : input;
   if (signal.aborted) throw createAbortError(signal);
   validateFfmpegAndSource(ffmpegPath, sourcePath);
   if (!shots.length) return [];
@@ -228,7 +291,7 @@ export async function analyzeShotQuality(
   let filled = 0;
   let frameIndex = 0;
   let shotIndex = 0;
-  const samples = shots.map(() => new ShotSamples());
+  const samples = shots.map((shot) => new ShotSamples(shot));
   // round=up 将源帧放到不早于其 PTS 的首个采样点，防止切点后的画面混入前镜。
   const filters = [
     `fps=${FPS}:start_time=0:round=up:eof_action=pass`,
@@ -264,7 +327,7 @@ export async function analyzeShotQuality(
           if (filled < QUALITY_FRAME_SIZE) continue;
           const tick = Math.round((frameIndex++ * TICKS_PER_SECOND) / FPS);
           while (tick >= (shots[shotIndex]?.endTick ?? Infinity)) shotIndex++;
-          samples[shotIndex]?.add(frame, previous);
+          samples[shotIndex]?.add(frame, previous, tick);
           [previous, frame] = [frame, previous];
           filled = 0;
         }
@@ -277,5 +340,9 @@ export async function analyzeShotQuality(
       new MediaAnalysisError('FFMPEG_FAILED', '无法完整读取画面质量样本')
     );
   }
-  return samples.map((s) => s.finish());
+  if (!('shots' in input)) return samples.map((sample) => sample.finish());
+  return samples.map((sample) => {
+    const quality = sample.finish();
+    return { quality, usableRanges: sample.stable.finish(quality) };
+  });
 }

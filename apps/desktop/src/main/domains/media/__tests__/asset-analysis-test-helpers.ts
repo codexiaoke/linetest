@@ -13,6 +13,7 @@ import {
   testFfmpeg,
 } from '../../../__tests__/fixtures/asset-analysis-fixtures.js';
 import { GlobalAnalysisCache } from '../analysis/asset-analysis-global-cache.js';
+import type { AssetAnalysisServiceOptions } from '../analysis/asset-analysis-types.js';
 import { AssetAnalysisService } from '../analysis/asset-analysis-service.js';
 import * as composition from '../engine/shot-composition.js';
 import { hashFileHandle, openRegisteredAssetForRead } from '../ingest/asset-ingest.js';
@@ -37,7 +38,12 @@ export function createAnalysisTestHarness() {
     };
   }
 
-  function setup(root: string, binary = testFfmpeg, globalCache?: GlobalAnalysisCache) {
+  function setup(
+    root: string,
+    binary = testFfmpeg,
+    globalCache?: GlobalAnalysisCache,
+    describeVisual?: AssetAnalysisServiceOptions['describeVisual'],
+  ) {
     const compose = vi
       .spyOn(composition, 'analyzeShotComposition')
       .mockImplementation(fixtureComposition);
@@ -57,6 +63,7 @@ export function createAnalysisTestHarness() {
     const service = new AssetAnalysisService({
       directory,
       ...(globalCache && { globalCache }),
+      ...(describeVisual && { describeVisual }),
       signal: abort.signal,
       ffmpegPath,
       mediaSession: {

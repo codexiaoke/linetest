@@ -7,6 +7,8 @@ import { analyzeShotComposition, COMPOSITION_REVISION } from '../engine/shot-com
 import { analyzeShotQuality, QUALITY_REVISION } from '../engine/shot-quality.js';
 import type { AssetAnalysisCache } from './asset-analysis-cache.js';
 import type { AnalysisOrigins, GlobalAnalysisCache } from './asset-analysis-global-cache.js';
+import { analyzeRegisteredImage } from './asset-analysis-image.js';
+import { describeAsset } from './visual-notes.js';
 import { analyzeRegisteredMedia } from './asset-analysis-pipeline.js';
 import {
   analysisFfmpeg,
@@ -15,10 +17,12 @@ import {
 } from './asset-analysis-source.js';
 import {
   analysisEligibility,
+  needsVisualAnalysis,
   type AnalysisEntry,
   type AnalysisJob,
   type AssetAnalysisServiceOptions,
 } from './asset-analysis-types.js';
+import { withCleanSegments } from './clean-transcript.js';
 
 export interface AnalysisRunnerContext {
   readonly options: AssetAnalysisServiceOptions;
@@ -62,11 +66,14 @@ async function runSingleVisualStage(
       const binary = verifiedBinary ?? (await analysisFfmpeg(ctx.options.ffmpegPath(), signal));
       await checkAnalysisContainer(binary, path, 'video', signal);
       if (stage === 'quality') {
-        const qualities = await analyzeShotQuality(binary, path, result.shots, signal);
+        const qualities = await analyzeShotQuality(binary, path, { shots: result.shots }, signal);
         return {
           ...result,
           qualityRevision: QUALITY_REVISION,
-          shots: result.shots.map((shot, i) => ({ ...shot, quality: qualities[i] })),
+          shots: result.shots.map((shot, i) => ({
+            ...shot,
+            ...qualities[i],
+          })),
         };
       }
       const compositions = await analyzeShotComposition(binary, path, result.shots, {
@@ -199,7 +206,8 @@ async function restoreAnalysisCache(
   if (!local || local !== entry.result) entry.origins = {};
   const complete =
     local &&
-    (local.kind === 'audio' || (local.qualityRevision && local.compositionRevision)) &&
+    !needsVisualAnalysis(local) &&
+    (local.kind === 'audio' || (local.visualNote && local.shots.every((s) => s.visualNote))) &&
     (!local.audio.hasAudio || local.transcript.status === 'done');
   if (!global || complete) return local;
   return withAnalysisSource(ctx.options, asset, signal, async () => {
@@ -227,7 +235,7 @@ function normalizeCachedTranscriptEligibility(
 ): AssetUnderstanding {
   // 转写适用性属于登记来源；同指纹的导入录音仍可复用统计并独立补转写。
   if (cached.audio.hasAudio && analysisEligibility(asset) === 'audio_only') {
-    return { ...cached, transcript: { status: 'not_applicable' } };
+    return { ...cached, cleanSegments: undefined, transcript: { status: 'not_applicable' } };
   }
   if (cached.transcript.status === 'not_applicable') {
     return { ...cached, transcript: { status: 'not_configured' } };
@@ -251,16 +259,16 @@ async function resolveAnalysisResult(
     const result = await withAnalysisSource(ctx.options, asset, signal, async (path, verify) => {
       // 同指纹的另一登记可能已完成识别；本登记仍独立核验原件。
       if (cached.transcript.status === 'done') return cached;
-      return {
+      return withCleanSegments({
         ...cached,
         transcript: await runTranscript(ctx, {
           entry,
           path,
           signal,
           verifyUnchanged: verify,
-          cachedKind: cached.kind,
+          cachedKind: kind,
         }),
-      };
+      });
     });
     if (result !== cached) await ctx.cache.update(result, signal);
     return result;
@@ -316,16 +324,34 @@ export async function executeAnalysisJob(
 ): Promise<AssetUnderstanding | undefined> {
   const { entry, job, signal, generation, global } = input;
   const { asset } = entry;
-  if (asset.kind !== 'video' && asset.kind !== 'audio') return undefined;
+  if (asset.kind !== 'video' && asset.kind !== 'audio' && asset.kind !== 'image') return undefined;
   await ctx.options.waitForProxies(signal);
   signal.throwIfAborted();
   const cached = await restoreAnalysisCache(ctx, entry, job, { signal, global });
-  const result = await resolveAnalysisResult(ctx, { entry, kind: asset.kind, job, cached, signal });
+  if (asset.kind === 'image') ctx.setStage(entry, 'composition', 0.2);
+  const base =
+    asset.kind === 'image'
+      ? await analyzeRegisteredImage(ctx.options, ctx.cache, entry, { cached, signal })
+      : {
+          result: await resolveAnalysisResult(ctx, {
+            entry,
+            kind: asset.kind,
+            job,
+            cached,
+            signal,
+          }),
+          imageJpeg: undefined,
+        };
+  const { result, patch } = await describeAsset(ctx.cache, ctx.options, base.result, {
+    asset,
+    signal,
+    imageJpeg: base.imageJpeg,
+  });
   const computed = collectComputedOrigins(cached, result);
   Object.assign(entry.origins, computed);
-  if (global && Object.keys(computed).length) {
+  if (global && (patch || Object.keys(computed).length)) {
     await global
-      .save({ local: ctx.cache, result, origins: entry.origins, generation, signal })
+      .save({ local: ctx.cache, result, origins: entry.origins, generation, signal, patch })
       .catch(() => {
         if (!signal.aborted) console.warn('无法保存跨作品分析缓存');
       });

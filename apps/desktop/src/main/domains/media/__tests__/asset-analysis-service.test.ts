@@ -252,7 +252,7 @@ it.skipIf(!testFfmpeg)(
 );
 
 it.skipIf(!testFfmpeg)(
-  '作品素材替换和删除撤销旧任务；图像跳过、替换原件指纹不符失败；恢复后允许重排',
+  '作品素材替换和删除撤销旧任务；伪装图片解码失败、替换原件指纹不符失败；恢复后允许重排',
   async () => {
     const root = rootDir();
     const f = setup(root);
@@ -274,7 +274,7 @@ it.skipIf(!testFfmpeg)(
     await f.service.settled();
     expect(f.service.states()).toMatchObject({
       a: { status: 'done' },
-      image: { status: 'skipped' },
+      image: { status: 'failed', stage: 'composition' },
     });
     expect(f.service.status('drop')).toBeUndefined();
     expect(readdirSync(join(f.directory, '.linetest', 'analysis'))).toEqual([

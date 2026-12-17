@@ -21,11 +21,12 @@ import { parseJpegDimensions } from '../engine/keyframe-extractor.js';
 import { COMPOSITION_REVISION } from '../engine/types.js';
 import { QUALITY_REVISION } from '../engine/shot-quality.js';
 
-export const ANALYZER_REVISION = 1;
+export const ANALYZER_REVISION = 2;
 
 // 只在读取缓存时容忍质量、构图子项损坏。基础字段仍严格校验，写回时也必须满足完整契约。
 const cachedShot = AssetUnderstandingSchema.shape.shots.element;
 const cachedUnderstanding = AssetUnderstandingSchema.safeExtend({
+  composition: AssetUnderstandingSchema.shape.composition.catch(undefined),
   compositionRevision: AssetUnderstandingSchema.shape.compositionRevision.catch(undefined),
   qualityRevision: AssetUnderstandingSchema.shape.qualityRevision.catch(undefined),
   shots: z.array(
@@ -146,15 +147,23 @@ export class AssetAnalysisCache {
 
   private stripOutdatedVisualRevisions(result: AssetUnderstanding): void {
     // 整组失效，不能让旧版本或不完整的档位参与本次选镜。
-    if (result.qualityRevision !== QUALITY_REVISION || result.shots.some((s) => !s.quality)) {
+    if (
+      result.qualityRevision !== QUALITY_REVISION ||
+      result.shots.some((s) => !s.quality || !s.usableRanges)
+    ) {
       delete result.qualityRevision;
-      for (const shot of result.shots) delete shot.quality;
+      for (const shot of result.shots) {
+        delete shot.quality;
+        delete shot.usableRanges;
+      }
     }
     if (
       result.compositionRevision !== COMPOSITION_REVISION ||
+      (result.kind === 'image' && !result.composition) ||
       result.shots.some((s) => !s.composition)
     ) {
       delete result.compositionRevision;
+      delete result.composition;
       for (const shot of result.shots) delete shot.composition;
     }
   }

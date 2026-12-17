@@ -8,6 +8,7 @@ import {
 import type { SpeechRecognizerPort } from '../../../infra/editor-ports.js';
 import { MediaAnalysisError } from '../engine/index.js';
 import type { AnalysisOrigins, GlobalAnalysisCache } from './asset-analysis-global-cache.js';
+import type { DescribeVisual } from './visual-notes.js';
 import type { AnalysisSourceHost } from './asset-analysis-source.js';
 
 export type AnalysisJob = 'load' | 'rebuild' | 'transcript';
@@ -23,8 +24,10 @@ export interface AnalysisEntry {
   compositionError?: string;
 }
 
+/** 视觉描述由宿主按需注入，默认不会向外部传递任何素材。 */
 export interface AssetAnalysisServiceOptions extends AnalysisSourceHost {
   globalCache?: GlobalAnalysisCache;
+  describeVisual?: DescribeVisual;
   signal: AbortSignal;
   recognition: SpeechRecognizerPort;
   dictionary: () => readonly PronunciationRule[] | undefined;
@@ -61,10 +64,12 @@ export function analysisEligibility(asset: AssetRecord) {
   const source = privateAudioSource(asset);
   if (source === 'generated') return 'skip';
   if (source === 'recording') return asset.kind === 'audio' ? 'audio_only' : 'skip';
-  return asset.kind === 'video' || asset.kind === 'audio' ? 'full' : 'skip';
+  return asset.kind === 'video' || asset.kind === 'audio' || asset.kind === 'image'
+    ? 'full'
+    : 'skip';
 }
 
-/** 图片等无需后台分析的素材在分析队列建立前也可直接查询。 */
+/** 无需后台分析的素材在分析队列建立前也可直接查询。 */
 export const initialAnalysisStatus = (asset: AssetRecord): AssetAnalysisStatus => ({
   status: analysisEligibility(asset) === 'skip' ? 'skipped' : 'queued',
   progress: 0,
@@ -98,13 +103,21 @@ export function isSameAssetRegistration(next: AssetRecord, current: AssetRecord)
   );
 }
 
+/** 缺失的视觉阶段允许单独补算，图片没有镜头质量阶段。 */
+export function needsVisualAnalysis(result: AssetUnderstanding) {
+  return (
+    (result.kind === 'video' && !result.qualityRevision) ||
+    (result.kind !== 'audio' && !result.compositionRevision)
+  );
+}
+
 export function buildDoneAnalysisStatus(
   entry: AnalysisEntry,
   result: AssetUnderstanding,
 ): AssetAnalysisStatus {
   const warnings: string[] = [];
-  if (result.kind === 'video') {
-    if (!result.qualityRevision) warnings.push('无法分析画面质量');
+  if (result.kind !== 'audio') {
+    if (result.kind === 'video' && !result.qualityRevision) warnings.push('无法分析画面质量');
     if (!result.compositionRevision) warnings.push(entry.compositionError ?? '无法分析画面构图');
   }
   return {
@@ -112,9 +125,11 @@ export function buildDoneAnalysisStatus(
     progress: 1,
     ...(warnings.length > 0 && { error: warnings.join('，') }),
     stage:
-      result.audio.hasAudio && result.transcript.status !== 'not_applicable'
-        ? 'transcript'
-        : 'audio',
+      result.kind === 'image'
+        ? 'composition'
+        : result.audio.hasAudio && result.transcript.status !== 'not_applicable'
+          ? 'transcript'
+          : 'audio',
     shotCount: result.shots.length,
     transcriptStatus: result.transcript.status,
     segmentCount:

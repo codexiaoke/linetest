@@ -51,7 +51,7 @@ export async function prepareRecognitionWav(
       'wav',
       path,
     ],
-    { env: ffmpeg.env },
+    { env: ffmpeg.env, windowsHide: true },
   );
   const abort = () => {
     if (proc.child.pid) proc.child.kill('SIGKILL');

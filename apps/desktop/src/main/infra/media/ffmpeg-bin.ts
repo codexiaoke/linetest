@@ -75,7 +75,12 @@ async function probeBinary(
 ): Promise<VerifiedFfmpeg | undefined> {
   const { command, env, source, binary } = target;
   signal?.throwIfAborted();
-  const query = run(command, ['-version'], { env, timeout: 10_000, killSignal: 'SIGKILL' });
+  const query = run(command, ['-version'], {
+    env,
+    timeout: 10_000,
+    killSignal: 'SIGKILL',
+    windowsHide: true,
+  });
   // macOS 上 ENOENT 尚未回调时，Node 的 execFile signal 可能尝试终止未取得 PID 的子进程。
   const cancel = () => {
     if (query.child.pid) query.child.kill('SIGKILL');

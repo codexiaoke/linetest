@@ -128,6 +128,9 @@ async function decodeFrameLayerMedia(
       assertExportCustomScene(state, layer.clipId);
     }
     if (layer.media) await decodeVideoLayerFrame(state, layer.media, target);
+    for (const inline of layer.inlineMedia ?? []) {
+      await decodeVideoLayerFrame(state, inline, target);
+    }
   }
 }
 
@@ -140,14 +143,23 @@ function collectMissingMediaIssues(
   const extra: InspectionIssues = [];
   // 质检可展示运行时的素材空态；成片不能把待解码提示当成已采用的镜头交付。
   for (const layer of frame.layers) {
-    if (!layer.media || frameImages[layer.media.assetId]?.[layer.media.sourceFrame]) continue;
-    if (purpose === 'export') throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
-    const clip = state.prepared.clips.find((item) => item.id === layer.clipId);
-    extra.push({
-      kind: 'media_decode_failed',
-      elementIds: [layer.clipId],
-      message: `素材「${clip?.title || layer.clipId}」这一帧没能解码，画面是占位`,
-    });
+    const refs = [
+      ...(layer.media ? [{ ...layer.media, isInline: false }] : []),
+      ...(layer.inlineMedia ?? []).map((item) => ({ ...item, isInline: true })),
+    ];
+    for (const ref of refs) {
+      const hasFrame =
+        Boolean(frameImages[ref.assetId]?.[ref.sourceFrame]) ||
+        (ref.isInline && Boolean(frameImages[ref.assetId]?.[0]));
+      if (hasFrame) continue;
+      if (purpose === 'export') throw new Error('缺少可渲染的素材帧：' + ref.assetId);
+      const clip = state.prepared.clips.find((item) => item.id === layer.clipId);
+      extra.push({
+        kind: 'media_decode_failed',
+        elementIds: [layer.clipId],
+        message: `素材「${clip?.title || ref.assetId}」这一帧没能解码，画面是占位`,
+      });
+    }
   }
   return extra;
 }

@@ -5,8 +5,8 @@ import {
   evalFrame,
   evaluateHtmlCustomScene,
   inspectFrameLayout,
+  normalizeCustomSceneHtml,
   prepareWorkScenes,
-  sanitizeCustomSceneHtml,
   type HtmlSceneContext,
 } from '../src/index.js';
 import { sceneTextSnippets } from '../src/html-replica/html-sanitizer.js';
@@ -48,7 +48,7 @@ it('净化稿按实际文字节点计数，保留空白、SVG 与转义边界，
   const raw = `  <div title='2 > 1'>甲<!-- 忽略 -->乙<span>  <span>&lt;&gt;&amp;&amp;lt;</span>丙</span></div>
   <svg><title>图题</title><path d="M0 0"/><text>名称<tspan>值</tspan>尾</text></svg>
   <pre>\r\n<span>首行</span></pre><textarea>甲<b>乙</b>丙</textarea><br/>脚注`;
-  const clean = sanitizeCustomSceneHtml(raw).html;
+  const clean = normalizeCustomSceneHtml(raw).html;
   expect(sceneTextSnippets(clean)).toEqual([
     '',
     '甲乙',

@@ -120,7 +120,7 @@ async function evaluateSingleHtmlSample(
     stats: SampleLayoutStats;
     diagnostics: Map<string, HtmlSceneDiagnostic>;
   },
-): Promise<boolean> {
+): Promise<void> {
   const { work, inspector, request } = ctx;
   const frameIndex = options.startFrame + localFrame;
   try {
@@ -163,7 +163,6 @@ async function evaluateSingleHtmlSample(
       });
     }
     for (const item of result.diagnostics) shared.diagnostics.set(item.code + item.message, item);
-    return result.diagnostics.some((item) => item.code === 'hidden_opacity');
   } catch (error) {
     throw new Error(
       `界面复刻第 ${frameIndex} 帧试跑失败：${error instanceof Error ? error.message : String(error)}`,
@@ -186,21 +185,15 @@ async function evaluateHtmlSampleFrames(
     diagnostics: new Map<string, HtmlSceneDiagnostic>(),
     stats: createSampleLayoutStats(),
   };
-  let alwaysTransparent = true;
   for (const localFrame of sampleFrames(options.totalFrames, ctx.work.fps, options.clicks)) {
-    // 必须逐帧试跑完整采样集，绝不能因 &&= 短路跳过后续帧（否则漏检后续帧抛错或诊断）。
-    const hasHiddenOpacity = await evaluateSingleHtmlSample(ctx, options, localFrame, shared);
-    // 净化器逐帧运行，只有所有采样均含零透明度声明才在提案里提示，避免把入场淡入当成错误。
-    alwaysTransparent &&= hasHiddenOpacity;
+    await evaluateSingleHtmlSample(ctx, options, localFrame, shared);
   }
   finalizeSampleLayoutDiagnostics(shared.stats, {
     totalFrames: options.totalFrames,
     viewport: shared.viewport,
     diagnostics: shared.diagnostics,
   });
-  return [...shared.diagnostics.values()].filter(
-    (item) => item.code !== 'hidden_opacity' || alwaysTransparent,
-  );
+  return [...shared.diagnostics.values()];
 }
 
 function collectPreviousClickAudioIds(work: WorkDocument, prefix: string): Set<string> {

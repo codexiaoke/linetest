@@ -15,7 +15,7 @@ import {
 } from '../custom-scene/custom-scene.js';
 import { escapeMarkup } from '../core/escape-markup.js';
 import type { HtmlSceneDiagnostic } from './html-css.js';
-import { sanitizeCustomSceneHtml } from './html-sanitizer.js';
+import { normalizeCustomSceneHtml } from './html-sanitizer.js';
 import {
   frameUi,
   interactionStyles,
@@ -104,7 +104,7 @@ function scopedStyles(clipId: string, css: string, interactions: string): string
   // 作者写的 *、div 等通用选择器只触达作者内容，不会重排宿主镜头和光标。
   const author = css ? `@scope ([data-lt-content]){${css}}` : '';
   const force =
-    ':scope,*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;will-change:auto!important}';
+    ':scope,*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}';
   return `<style>@scope ([data-lt-scene="${id}"]){${author}${interactions}${force}}</style>`;
 }
 
@@ -122,7 +122,7 @@ function renderHtmlFrame(mod: CompiledCustomSceneModule, input: HtmlSceneRenderC
     opaqueBackdrop,
   } = result ?? {};
   if (typeof html !== 'string') throw new Error('HTML 画面必须返回字符串或 { html } 对象');
-  const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
+  const clean = normalizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
   const elements = parseCustomSceneElementBoxes(boxes ?? mod.measureElements?.(input));
   const transparent = opaqueBackdrop === false;
   const hidden = transparent && elements?.length === 0;

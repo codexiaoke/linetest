@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   drawVectorIconCanvas,
   evaluateCustomScene,
+  normalizeCustomSceneSvg,
   renderVectorIconSvg,
-  sanitizeCustomSceneSvg,
   VECTOR_ICON_NAMES,
   VECTOR_ICONS,
 } from '../src/index.js';
@@ -34,7 +34,7 @@ describe('内置零依赖 48 枚矢量图标库', () => {
     expect(svg).toContain('translate(76.00 176.00)');
     expect(svg).toContain('scale(2.0000)');
     expect(svg).toContain('stroke="#38bdf8"');
-    expect(sanitizeCustomSceneSvg(svg)).toBe(svg);
+    expect(normalizeCustomSceneSvg(svg)).toBe(svg);
 
     const fallback = renderVectorIconSvg('non_existent_icon_xyz', { size: 24 });
     expect(fallback).toContain(VECTOR_ICONS.spark[0]);

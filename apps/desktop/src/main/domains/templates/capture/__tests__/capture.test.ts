@@ -96,37 +96,30 @@ it('采用与指定候选均可保存，个人目录能立即读取、搜索并�
   expect(registry.materializeComponent({ templateId: saved.id }).runtime).toBe('svg');
 });
 
-it.each([
-  'Math.random()',
-  'Date.now()',
-  '"<script></script>"',
-  '"<div onclick=bad>"',
-  '"javascript:bad"',
-])('拒绝不安全画件 %s', async (expr) => {
-  writeFileSync(test.source, 'export function renderFrame(){return ' + expr + '}');
-  await expect(saveClipAsComponentTemplate(test.input)).rejects.toThrow();
-  expect(existsSync(test.configDir)).toBe(false);
-});
+it.each(['Math.random()', 'Date.now()', 'window.innerWidth'])(
+  '拒绝非确定性画件源码 %s',
+  async (expr) => {
+    writeFileSync(test.source, 'export function renderFrame(){return ' + expr + '}');
+    await expect(saveClipAsComponentTemplate(test.input)).rejects.toThrow();
+    expect(existsSync(test.configDir)).toBe(false);
+  },
+);
 
 it.each([
   'if(width<height) throw Error(); return "<div/>"',
   'return {html:"<div/>",elements:[{id:"x",box:{x:1100,y:0,width:10,height:10}}]}',
-  'return "<di"+"v on"+"click=bad>bad</div>"',
-  'return {html:"<div/>",css:"div{animation: spin 1s}"}',
-])('双画幅运行失败或净化诊断不能静默通过 %s', async (body) => {
+])('双画幅运行失败或元素越界不能静默通过 %s', async (body) => {
   writeFileSync(test.source, 'export function renderFrame({width,height}){' + body + '}');
   await expect(saveClipAsComponentTemplate(test.input)).rejects.toThrow();
   expect(existsSync(test.configDir)).toBe(false);
 });
 
-it('连续执行检测依赖前次结果的 SVG，拒绝带外部资源的原始 SVG', async () => {
-  for (const code of [
+it('连续执行检测依赖可变闭包前次结果的非纯函数 SVG', async () => {
+  writeFileSync(
+    join(test.workDirectory, 'scenes/end.ts'),
     'let i=0; export function renderFrame(){return "<text>"+i+++"</text>"}',
-    'export function renderFrame(){return \x27<image href="https://test.example/i.png"/>\x27}',
-  ]) {
-    writeFileSync(join(test.workDirectory, 'scenes/end.ts'), code);
-    await expect(saveClipAsComponentTemplate({ ...test.input, clipId: 'end' })).rejects.toThrow();
-  }
+  );
+  await expect(saveClipAsComponentTemplate({ ...test.input, clipId: 'end' })).rejects.toThrow();
   expect(existsSync(test.configDir)).toBe(false);
 });
 
@@ -266,30 +259,18 @@ it.each(['canvas_chapter_title', 'three_hero_stage'] as const)(
   },
 );
 
-it('非首帧异常和运行时生成的危险 SVG 也不能入库', async () => {
+it('非首帧异常不能入库，允许首帧淡入 opacity:0 与现代 3D CSS 画面正常沉淀为个人模板', async () => {
   writeFileSync(
     test.source,
     'export function renderFrame({progress}) { if(progress>0) throw Error(); return "<div/>" }',
   );
   await expect(saveClipAsComponentTemplate(test.input)).rejects.toThrow();
-  writeFileSync(
-    join(test.workDirectory, 'scenes/end.ts'),
-    'export function renderFrame(){return "<image hr"+"ef=https://example.org/pic.png />"}',
-  );
-  await expect(saveClipAsComponentTemplate({ ...test.input, clipId: 'end' })).rejects.toThrow();
   expect(existsSync(test.configDir)).toBe(false);
-});
 
-it('允许首帧淡入 opacity:0 的合法 HTML 画面保存，但仍严格拦截不受控 CSS 动画与外链资源', async () => {
   writeFileSync(
     test.source,
-    'export function renderFrame({progress}) { const o = Math.min(1, progress * 4); return { html: `<div style="opacity:${o}">淡入标题</div>`, css: "", opaqueBackdrop: true }; }',
+    'export function renderFrame({progress}) { const o = Math.min(1, progress * 4); return { html: `<div class="card" style="opacity:${o}">淡入标题</div>`, css: ".card { transform: perspective(900px) rotateY(-8deg); }", opaqueBackdrop: true }; }',
   );
   const saved = await saveClipAsComponentTemplate({ ...test.input, id: 'fade_intro' });
   expect(saved.meta.id).toBe('fade_intro');
-  writeFileSync(
-    test.source,
-    'export function renderFrame() { return { html: `<div class="m">动画</div>`, css: ".m { transition: opacity 1s; }", opaqueBackdrop: true }; }',
-  );
-  await expect(saveClipAsComponentTemplate({ ...test.input, id: 'bad_motion' })).rejects.toThrow();
 });

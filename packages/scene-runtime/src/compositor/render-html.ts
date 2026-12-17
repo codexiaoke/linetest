@@ -2,6 +2,7 @@ import { escapeMarkup as escape } from '../core/escape-markup.js';
 import { FORMULA_STYLE } from '../core/formula-style.js';
 import type { Box, EvaluatedFrame, FrameLayer, TransitionOverlay } from '../core/frame-types.js';
 import { center } from '../core/geometry.js';
+import { resolveInlineMediaMarkup } from '../core/inline-media.js';
 import { isDarkBackground } from '../core/theme.js';
 import { hashStableSeed } from '../motion/math-sampling.js';
 import { compositeEffect } from './render-effects.js';
@@ -52,6 +53,9 @@ function renderLayer(input: RenderLayerInput): string {
     .filter((e) => !(e.opaqueBackdrop && e.parts.length === 0))
     .map((e, i) => renderElement(e, frame.theme, id + 'o' + i, prefix + 'arrow'))
     .join('');
+  if (layer.inlineMedia?.length) {
+    content = resolveInlineMediaMarkup(content, layer.inlineMedia, images);
+  }
   if (layer.surface) {
     content = renderSurface(layer.surface, layer.box, frame.theme, surfaceImages) + content;
   }

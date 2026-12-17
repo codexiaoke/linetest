@@ -21,6 +21,7 @@ import type {
 import type { SubtitlePage } from '../subtitles/types.js';
 import type { HtmlLayoutProbe } from '../html-replica/types.js';
 import type { Box, FrameViewport, Point } from './geometry-types.js';
+import type { InlineMediaRequest } from './inline-media.js';
 export type { Box, FrameViewport, Point } from './geometry-types.js';
 
 /** 使用工作台已经校验的作品投影；只读视图同时接受主进程的可变输入。 */
@@ -287,6 +288,8 @@ export interface FrameLayer {
   elements: FrameElement[];
   effects: FrameEffect[];
   media?: FrameMedia;
+  /** 代码画面（HTML / SVG）内嵌 `lt-asset://` 素材的本帧精确源帧请求表。 */
+  inlineMedia?: readonly InlineMediaRequest[];
   /** Canvas 2D 或 Three.js 自定义画面的声明式渲染描述符，由预览与离屏宿主按统一协议光栅化。 */
   surface?: FrameSurface;
 }

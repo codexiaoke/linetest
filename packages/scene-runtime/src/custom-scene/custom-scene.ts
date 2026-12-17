@@ -1,4 +1,5 @@
 import type { CustomSceneRuntime } from '@linetest/contracts';
+import { buildInlineAssetUrl } from '../core/inline-media.js';
 import { renderVectorIconSvg, VECTOR_ICON_NAMES } from '../core/vector-icons.js';
 import { createDeterministicRng, MOTION_TOOLKIT } from '../motion/motion-toolkit.js';
 import type {
@@ -9,18 +10,14 @@ import type {
 } from './types.js';
 import {
   createCustomSceneFactory,
-  lockCustomSceneFunctionConstructors,
   SAFE_MATH,
-  SAFE_OBJECT,
-  SafeFloat32Array,
   setCustomSceneFactory,
-  withLockedFunctionConstructors,
   type CustomSceneFactory,
 } from './sandbox.js';
 import {
   ENVIRONMENT_GLOBALS,
+  normalizeCustomSceneSvg,
   parseCustomSceneElementBoxes,
-  sanitizeCustomSceneSvg,
   validateCustomSceneCode,
 } from './validator.js';
 
@@ -34,9 +31,8 @@ export type {
 } from './types.js';
 export type { CustomSceneFactory };
 export {
-  lockCustomSceneFunctionConstructors,
+  normalizeCustomSceneSvg,
   parseCustomSceneElementBoxes,
-  sanitizeCustomSceneSvg,
   setCustomSceneFactory,
   validateCustomSceneCode,
 };
@@ -79,15 +75,12 @@ function readCustomSceneModule(
         : `自定义 ${runtime} 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数`,
     );
   }
-  const wrapSync = <Args extends readonly unknown[], R>(fn: (...args: Args) => R) => {
-    return (...args: Args): R => withLockedFunctionConstructors(() => fn(...args));
-  };
   return Object.freeze({
-    ...(exported.setup ? { setup: wrapSync(exported.setup) } : {}),
-    renderFrame: wrapSync(exported.renderFrame),
-    ...(exported.pointerPath ? { pointerPath: wrapSync(exported.pointerPath) } : {}),
-    ...(exported.measureElements ? { measureElements: wrapSync(exported.measureElements) } : {}),
-    ...(exported.dispose ? { dispose: wrapSync(exported.dispose) } : {}),
+    ...(exported.setup ? { setup: exported.setup } : {}),
+    renderFrame: exported.renderFrame,
+    ...(exported.pointerPath ? { pointerPath: exported.pointerPath } : {}),
+    ...(exported.measureElements ? { measureElements: exported.measureElements } : {}),
+    ...(exported.dispose ? { dispose: exported.dispose } : {}),
   });
 }
 
@@ -103,52 +96,17 @@ const SHADOWED_UNDEFINED_GLOBALS = [
   'XMLHttpRequest',
   'WebSocket',
   'EventSource',
-  'window',
-  'document',
-  'globalThis',
-  'self',
-  'opener',
-  'location',
   'linetest',
   'electron',
   'process',
-  'global',
-  'Buffer',
   'require',
   'module',
   'exports',
-  'Function',
-  'Reflect',
-  'Proxy',
-  'WebAssembly',
-  'Worker',
-  'SharedWorker',
-  'ServiceWorker',
-  'BroadcastChannel',
-  'MessageChannel',
-  'Atomics',
-  'ArrayBuffer',
-  'SharedArrayBuffer',
-  'DataView',
-  'Int8Array',
-  'Uint8Array',
-  'Uint8ClampedArray',
-  'Int16Array',
-  'Uint16Array',
-  'Int32Array',
-  'Uint32Array',
-  'Float16Array',
-  'Float64Array',
-  'BigInt64Array',
-  'BigUint64Array',
-  'FinalizationRegistry',
-  'WeakRef',
-  'importScripts',
 ] as const;
 
 /**
- * 在受限词法沙箱中编译并缓存已去除 TS 类型的自定义画面模块（支持 svg / html / canvas2d / three）：
- * 屏蔽所有挂钟、网络、DOM、反射、堆外缓冲区与全局对象，并用冻结版 SAFE_MATH / SAFE_OBJECT 阻断逃逸。
+ * 编译并缓存已去除 TS 类型的自定义画面模块（支持 svg / html / canvas2d / three）：
+ * 仅屏蔽破坏纯帧确定性的挂钟时间、网络与宿主窗口变量，完整开放 TypedArray 与原生 JS 计算能力。
  */
 export function compileCustomSceneModule(
   jsSource: string,
@@ -159,17 +117,14 @@ export function compileCustomSceneModule(
   if (cached) return cached();
   validateCustomSceneCode(jsSource);
   const body = rewriteModuleExports(jsSource);
-  const params = ['Math', 'Object', 'Float32Array', ...SHADOWED_UNDEFINED_GLOBALS];
+  const params = ['Math', ...SHADOWED_UNDEFINED_GLOBALS];
   const values: readonly unknown[] = [
     SAFE_MATH,
-    SAFE_OBJECT,
-    SafeFloat32Array,
     ...SHADOWED_UNDEFINED_GLOBALS.map(() => undefined),
   ];
   const factory = createCustomSceneFactory(params, values, body);
   const create = () => readCustomSceneModule(factory(), runtime);
   const mod = create();
-  // HTML 的点击表也在渲染之外单独求值。只缓存编译产物，避免跨次复用模块变量让声音与画面分叉。
   compiledModuleCache.set(cacheKey, runtime === 'html' ? create : () => mod);
   if (compiledModuleCache.size > 48) {
     const oldest = compiledModuleCache.keys().next();
@@ -178,20 +133,18 @@ export function compileCustomSceneModule(
   return mod;
 }
 
-/**
- * 在受限词法沙箱中编译并缓存纯 SVG 自定义画面求值器，保留原有直接调用接口。
- */
+/** 编译并缓存纯 SVG 自定义画面求值器。 */
 export function compileCustomScene(jsSource: string): CompiledEvaluator {
   const cached = compiledCache.get(jsSource);
   if (cached) return cached;
   const mod = compileCustomSceneModule(jsSource, 'svg');
   const evaluator: CompiledEvaluator = (ctx) => {
     const raw = mod.renderFrame(ctx);
-    if (typeof raw === 'string') return { svg: sanitizeCustomSceneSvg(raw) };
+    if (typeof raw === 'string') return { svg: normalizeCustomSceneSvg(raw) };
     if (raw && typeof raw === 'object' && 'svg' in raw && typeof raw.svg === 'string') {
       const elements = 'elements' in raw ? parseCustomSceneElementBoxes(raw.elements) : undefined;
       return {
-        svg: sanitizeCustomSceneSvg(raw.svg),
+        svg: normalizeCustomSceneSvg(raw.svg),
         ...(elements?.length ? { elements } : {}),
       };
     }
@@ -216,6 +169,8 @@ export function freezeCustomSceneContext(ctx: CustomSceneContext) {
     fps: Object.freeze({ ...ctx.fps }),
     theme: Object.freeze({ ...ctx.theme }),
     props: Object.freeze({ ...ctx.props }),
+    mediaSources: Object.freeze({ ...(ctx.mediaSources ?? {}) }),
+    asset: ctx.asset ?? buildInlineAssetUrl,
     motion: ctx.motion ?? MOTION_TOOLKIT,
     rand: ctx.rand ?? createDeterministicRng('linetest-scene'),
     icon: ctx.icon ?? renderVectorIconSvg,
@@ -223,15 +178,12 @@ export function freezeCustomSceneContext(ctx: CustomSceneContext) {
   });
 }
 
-/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、motion、rand 与内置矢量图标助手。 */
+/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、asset、motion、rand 与内置图标助手。 */
 export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): CustomSceneResult {
   return compileCustomScene(jsSource)(freezeCustomSceneContext(ctx));
 }
 
-/**
- * 若自定义画面模块导出了纯函数 `measureElements(ctx)`，则在受限沙箱内同步求值并返回有效子元素包围盒；
- * 用于 Canvas 2D / Three.js 模板上报真实前景内容框，供 `inspectFrameLayout` 消除全幅底板误报并检出真实字幕重叠。
- */
+/** 若自定义画面模块导出了纯函数 `measureElements(ctx)`，则同步求值并返回有效子元素包围盒。 */
 export function evaluateCustomSceneElements(
   jsSource: string,
   ctx: CustomSceneContext,

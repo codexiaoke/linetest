@@ -1,12 +1,14 @@
 import type { RationalFps, WorkVisualTheme } from '@linetest/contracts';
+import type { MediaSource } from '../core/frame-types.js';
 import type { Box } from '../core/geometry-types.js';
+import type { InlineAssetUrlOptions } from '../core/inline-media.js';
 import type { VectorIconName, VectorIconSvgOptions } from '../core/vector-icons.js';
 import type { HtmlScenePointerContext } from '../html-replica/types.js';
 import type { DeterministicRng, MotionToolkit } from '../motion/motion-toolkit.js';
 
 export type { HtmlScenePointerContext } from '../html-replica/types.js';
 
-/** 传入自定义画面纯函数的确定性帧上下文，不含挂钟时间、随机数或 DOM 句柄。 */
+/** 传入自定义画面纯函数的确定性帧上下文，不含挂钟时间、真随机数或宿主窗口句柄。 */
 export interface CustomSceneContext {
   readonly frameIndex: number;
   readonly localFrame: number;
@@ -18,6 +20,10 @@ export interface CustomSceneContext {
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
+  /** 作品已探测视觉素材的宽高、帧率与时长只读映射。 */
+  readonly mediaSources?: Readonly<Record<string, MediaSource>>;
+  /** 生成可在 HTML `<img>`/`<video>`、SVG `<image>` 与 CSS `url()` 中内嵌作品素材的地址。 */
+  readonly asset?: (assetId: string, options?: InlineAssetUrlOptions) => string;
   /** 未传入时由宿主统一注入冻结的动效库，含坐标运镜、弹入、压暗和错峰。 */
   readonly motion?: MotionToolkit;
   readonly rand?: DeterministicRng;

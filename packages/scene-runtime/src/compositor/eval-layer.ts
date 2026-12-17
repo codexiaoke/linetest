@@ -1,4 +1,5 @@
 import { TICKS_PER_SECOND, type FrameIndex } from '@linetest/contracts';
+import { extractInlineMediaRequests, resolveInlineMediaMarkup } from '../core/inline-media.js';
 import type {
   Box,
   FrameElement,
@@ -171,6 +172,30 @@ function subtitleBands(input: EvaluateLayerInput, probing: boolean, opacity: num
   return bands;
 }
 
+function attachLayerInlineMedia(
+  layer: FrameLayer,
+  markup: string,
+  probe: FrameLayer['htmlProbe'],
+  ctx: { readonly input: EvaluateLayerInput },
+): void {
+  const { work, clip, tick } = ctx.input;
+  const inlineMedia = extractInlineMediaRequests(markup, {
+    localTick: Math.max(0, tick - clip.timing.range.startTick),
+    defaultFps: work.fps,
+    mediaSources: work.mediaSources,
+  });
+  if (inlineMedia.length > 0) layer.inlineMedia = inlineMedia;
+  if (!probe) return;
+  layer.htmlProbe = inlineMedia.length
+    ? { ...probe, svg: resolveInlineMediaMarkup(probe.svg, inlineMedia, {}) }
+    : probe;
+}
+
+function resolveClipHtmlLayout(work: PreparedWorkScenes, frameIndex: number, clipId: string) {
+  const layouts = work.htmlLayouts?.frameIndex === frameIndex ? work.htmlLayouts.byClip : undefined;
+  return layouts && Object.hasOwn(layouts, clipId) ? layouts[clipId] : undefined;
+}
+
 function populateMarkupCustomScene(
   layer: FrameLayer,
   payload: Extract<PreparedClip['payload'], { kind: 'custom_scene' }>,
@@ -210,11 +235,9 @@ function populateMarkupCustomScene(
     fps: work.fps,
     theme: work.theme,
     props: payload.props,
+    mediaSources: work.mediaSources,
   };
-  // HTML 的外壳由宿主在净化后生成，和 SVG 一样交给合成器，不生成画布直出的 surface。
-  const layouts = work.htmlLayouts?.frameIndex === frameIndex ? work.htmlLayouts.byClip : undefined;
-  const clipLayoutSnapshot =
-    layouts && Object.hasOwn(layouts, clip.id) ? layouts[clip.id] : undefined;
+  const clipLayoutSnapshot = resolveClipHtmlLayout(work, frameIndex, clip.id);
   const html =
     runtime === 'html'
       ? evaluateHtmlCustomScene(
@@ -230,10 +253,10 @@ function populateMarkupCustomScene(
           clipLayoutSnapshot,
         )
       : undefined;
-  if (html?.probe) layer.htmlProbe = html.probe;
   if (html?.issues.length) layer.htmlIssues = html.issues;
   if (html?.opaqueBackdrop === false) layer.opaqueBackdrop = false;
   const evaluated = html ?? evaluateCustomScene(compiled, context);
+  attachLayerInlineMedia(layer, evaluated.svg, html?.probe, { input });
   layer.elements = customSceneElements(layer, evaluated.elements, evaluated.svg);
 }
 

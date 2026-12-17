@@ -56,12 +56,19 @@ export {
   type SquashStretchState,
 } from './motion/motion-toolkit.js';
 export {
+  buildInlineAssetUrl,
+  extractInlineMediaRequests,
+  resolveInlineMediaMarkup,
+  TRANSPARENT_MEDIA_PLACEHOLDER,
+  type InlineAssetUrlOptions,
+  type InlineMediaRequest,
+} from './core/inline-media.js';
+export {
   compileCustomScene,
   compileCustomSceneModule,
   evaluateCustomScene,
   evaluateCustomSceneElements,
-  lockCustomSceneFunctionConstructors,
-  sanitizeCustomSceneSvg,
+  normalizeCustomSceneSvg,
   setCustomSceneFactory,
   validateCustomSceneCode,
   type CompiledCustomSceneModule,
@@ -72,8 +79,11 @@ export {
   type CustomSceneSources,
   type HtmlScenePointerContext,
 } from './custom-scene/custom-scene.js';
-export { sanitizeCustomSceneHtml, type SanitizedSceneHtml } from './html-replica/html-sanitizer.js';
-export type { HtmlSceneDiagnostic } from './html-replica/html-css.js';
+export {
+  normalizeCustomSceneHtml,
+  type NormalizedSceneHtml,
+} from './html-replica/html-sanitizer.js';
+export { normalizeSceneCss, type HtmlSceneDiagnostic } from './html-replica/html-css.js';
 export {
   evaluateHtmlCustomScene,
   evaluateHtmlScenePointerClicks,

@@ -134,16 +134,16 @@ export function pointerPath() {
 - 复验：导演只用 Linetest 工具，`inspect_asset` 返回原图与 `imageSize`，0 张临时卡，20 次工具调用中 3 次参数错误（均自行恢复），约 222 秒出正式卡；三栏布局、文案与配色与原图一致，2.2 倍推近停稳时文字清楚，两次点击的按下、松开、反应顺序正确，点击音效起音与脚本时刻一致，240 帧净化诊断为空。
 - 当 ACP 通道不支持图片或内置模型没有看图标注时，`inspect_asset` 和 `preview` 返回文本说明和可用的文件名、尺寸、构图框、分析摘要或排版问题。导演应照实转告用户，请在「设置 → AI 导演」换一个支持看图的模型，或用文字描述界面。自定义接口以“支持看图”勾选为准。宿主不做 OCR。
 
-## 4. 净化规则
+## 4. 无限制纯帧渲染与内嵌真实素材（`lt-asset://`）
 
-HTML 会注入工作台窗口，窗口带 `preload` 桥，净化是硬性安全边界，不是可选限制：
+成片预览挂载于无脚本的 `sandbox=""` 隔离 `iframe`，离屏导出挂载于受严格 CSP 约束的独立隐藏光栅化窗口，因此 `html` 运行时**不对 HTML/SVG 标签、属性或现代 CSS 施加白名单剥离**，仅围绕「纯帧画布结果一致」执行以下最小封装（详见 [ADR-0008](../architecture/adr/0008-unrestricted-canvas-and-inline-media.md)）：
 
-- **硬性剥离**：`script`、`iframe`、`object`、`embed`、`link`、`meta`、`base`、`form`、事件属性 `on*`、`javascript:` 等可执行协议、一切外部资源引用（`src` / `href` / CSS `url()` 只允许页内 `#id` 与 `data:image/(png|jpeg|webp|svg+xml)` 内嵌位图）、`@import`、`@font-face`、`@keyframes`、`transition`、`animation`；内联 `<svg>` 子树复用 `sanitizeCustomSceneSvg`。
-- **随机样式**：内联样式、样式表、自定义属性、`var()` 回退值和内联 SVG 几何与呈现属性中的 `random()`、`random-item()` 会连同所在声明移除，返回 `css_random`。为防止属性值被重新当作 CSS 求值，`attr(... type(*))` 按 `unsafe_css` 移除，普通文本 `attr(title)` 仍可用。既有画面重新渲染也执行这些规则，源文件保持原样。
-- **采用白名单**：标签与属性按白名单保留（通用排版、列表、表格、表单控件只读外观、`img`、`svg`），由字符串分词器实现，不依赖 DOM，主进程也能调用。
+- **无损 XHTML 语法规范化**：保留全部 HTML5 与内联 SVG 标签、属性及现代 CSS（含 CSS 嵌套、`@` 规则、3D `perspective` / `rotate3d` 透视变换、滤镜、混合模式与 `opacity: 0` 入场态），仅移除无意义的 `<script>` 块、自动闭合 void 标签与未闭合节点并解码 HTML 命名实体，确保 `<foreignObject>` 在 HTML5 文档与 SVG XML 光栅化下均严格合法。
+- **确定性作用域隔离**：作者样式包入 `@scope ([data-lt-scene="<clipId>"])`，宿主外层强制注入 `transition: none !important; animation: none !important; caret-color: transparent !important`，确保每一帧画面完全由 `frameIndex` / `timeSec` 决定。
+- **直嵌作品图片与视频帧（`lt-asset://`）**：
+  - 在 `<img src="lt-asset://<assetId>">`、`<video src="lt-asset://<assetId>?in=2.5&speed=1">`（`<video>` 自动映射为帧精确图像节点，支持相同的 `object-fit`、圆角与阴影样式）、SVG `<image href="lt-asset://<assetId>"/>` 或 CSS `url("lt-asset://<assetId>")` 中直接引用作品已登记视觉素材；也可调用 `ctx.asset(assetId, { atSec?, inSec?, outSec?, speed?, loop? })` 生成地址，并通过 `ctx.mediaSources[assetId]` 读取素材宽高与时长。
+  - 视频引用默认从 `in`（缺省 `0` 秒）起随片段 `timeSec * speed` 推进，或由 `at` 显式指定源视频秒数；`evalFrame` 换算出精确 `sourceFrame` 后，预览与导出共用 `MediaFrameImages` 注入当前帧位图。
 - **透明叠层（`opaqueBackdrop: false`）**：`renderFrame` 显式返回 `opaqueBackdrop: false` 时，宿主外壳不铺设底色，配合 `elements` 或 `measureElements(ctx)` 上报前景内容盒参与构图避让与字幕净空检测，显式空数组 `elements: []` 声明本帧无前景以隐藏透明叠层，完整支持 ProRes 4444 透明通道导出。
-- **每帧必经净化与四端沙箱不变量**：模板预审线程仅抽检关键帧以尽早拦截显式恶意包，而真正阻断动态拼接隐藏分支的纵深防线是运行期逐帧调用 `evaluateHtmlCustomScene` / `sanitizeCustomSceneHtml`（及 `sanitizeCustomSceneSvg`）；任何预览、测量、缓存或导出路径均**严禁跳过每帧净化**。同时主进程经独立 `node:vm` 上下文（禁字符串代码生成）执行编译，主进程、渲染窗、离屏窗与预审线程四端均永久封锁函数原型 `.constructor` 与高危反射/大缓冲区 API。
-- **清晰度提醒（不剥离，返回诊断）**包括 3D 变换、完全透明和文字下方的画布。逐帧净化保留 `hidden_opacity`，提案只在全部采样帧都有零透明度声明时汇总该提示，允许动画淡入。
 
 ## 5. 点击音效
 

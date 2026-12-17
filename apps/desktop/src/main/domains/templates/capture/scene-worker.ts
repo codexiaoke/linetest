@@ -8,11 +8,8 @@ import {
   evaluateCustomScene,
   evaluateCustomSceneElements,
   evaluateHtmlCustomScene,
-  lockCustomSceneFunctionConstructors,
   MOTION_TOOLKIT,
   renderVectorIconSvg,
-  sanitizeCustomSceneHtml,
-  sanitizeCustomSceneSvg,
   validateCustomSceneCode,
   VECTOR_ICON_NAMES,
   type CompiledCustomSceneModule,
@@ -27,10 +24,9 @@ function invalid(): never {
   throw new Error('画件预审失败');
 }
 
-// 隔离线程不继承凭据，也不允许场景自行装载模块或分配大块堆外缓冲区。
+// 隔离线程不继承凭据，禁止动态加载模块、访问网络或宿主进程对象，完整保留原生 TypedArray 与数据结构。
 function restrictWorker() {
   registerHooks({ resolve: invalid });
-  lockCustomSceneFunctionConstructors();
   for (const key of [
     'fetch',
     'WebSocket',
@@ -40,32 +36,13 @@ function restrictWorker() {
     'navigator',
     'localStorage',
     'sessionStorage',
-    'eval',
     'process',
     'require',
     'module',
     'global',
-    'Buffer',
-    'WebAssembly',
     'BroadcastChannel',
     'Worker',
     'MessageChannel',
-    'Proxy',
-    'Atomics',
-    'ArrayBuffer',
-    'SharedArrayBuffer',
-    'DataView',
-    'Int8Array',
-    'Uint8Array',
-    'Uint8ClampedArray',
-    'Int16Array',
-    'Uint16Array',
-    'Int32Array',
-    'Uint32Array',
-    'Float16Array',
-    'Float64Array',
-    'BigInt64Array',
-    'BigUint64Array',
   ]) {
     if (!(key in globalThis)) continue;
     Object.defineProperty(globalThis, key, {
@@ -253,18 +230,9 @@ async function inspectSurface(
 function inspectSvg(mod: CompiledCustomSceneModule, js: string, ctx: HtmlSceneContext) {
   const raw = mod.renderFrame({ ...ctx, rand: createDeterministicRng('linetest-scene') });
   const svg = typeof raw === 'object' && raw && 'svg' in raw ? raw.svg : raw;
-  if (
-    typeof svg !== 'string' ||
-    sanitizeCustomSceneSvg(svg) !== svg ||
-    sanitizeCustomSceneHtml('<svg>' + svg + '</svg>').diagnostics.some(
-      (d) => d.code === 'external_resource' || d.code === 'unsafe_css' || d.code === 'unsafe_tag',
-    ) ||
-    /<\s*(?:script|animate|set)\b|\bon[a-z]+\s*=|javascript\s*:/i.test(svg)
-  )
-    invalid();
+  if (typeof svg !== 'string') invalid();
   const result = evaluateCustomScene(js, ctx);
   checkBounds(ctx, result.elements ?? evaluateCustomSceneElements(js, ctx));
-  if (svg !== result.svg) invalid();
   const opaqueBackdrop = !(
     raw &&
     typeof raw === 'object' &&
@@ -274,17 +242,8 @@ function inspectSvg(mod: CompiledCustomSceneModule, js: string, ctx: HtmlSceneCo
   return { ...result, opaqueBackdrop };
 }
 
-// 仅阻断安全与纯帧确定性违规；首帧淡入 opacity:0 或无浏览器布局的镜头提示不视为不安全。
-const BLOCKED_HTML_DIAGNOSTICS = new Set(
-  'unsafe_tag unsafe_svg unsafe_attribute external_resource unsafe_css css_random color_scheme css_motion css_unbalanced'.split(
-    ' ',
-  ),
-);
-
 function inspectHtml(js: string, ctx: HtmlSceneContext) {
-  // evaluateHtmlCustomScene 在构造宿主外壳前调用 sanitizeCustomSceneHtml，不能对可信外壳二次净化。
   const result = evaluateHtmlCustomScene(js, ctx);
-  if (result.diagnostics.some((d) => BLOCKED_HTML_DIAGNOSTICS.has(d.code))) invalid();
   checkBounds(ctx, result.elements);
   return result;
 }

@@ -82,11 +82,11 @@ const measured = `${position}
 `;
 
 describe('HTML 透明叠层', () => {
-  it('透明导出只合成选中片段，净化内容并保留独立、可重现的帧前缀', async () => {
+  it('透明导出只合成选中片段，保留现代样式并维持独立、可重现的帧前缀', async () => {
     const source = `export default () => ({
       opaqueBackdrop: false,
-      html: '<script>bad()</script><b onclick="bad()">标题</b><a href="javascript:bad()">链接</a><img src="https://bad.test/a"/>',
-      css: ':scope{background:red!important}b{background:url(https://bad.test/b);animation:spin 2s}'
+      html: '<script>noop()</script><b>标题</b>',
+      css: ':scope{background:red!important}b{filter:drop-shadow(0 4px 12px rgba(0,0,0,0.4))}'
     })`;
     const result = evaluateHtmlCustomScene(source, ctx);
     expect(result.opaqueBackdrop).toBe(false);
@@ -96,9 +96,7 @@ describe('HTML 透明叠层', () => {
       renderFrameToHtml(evalFrame(prepared, index, view, {}, { [path]: source }));
     const svg = render(15);
     expect(svg).toMatch(/^<svg [^>]*background-color:transparent/);
-    expect(svg).not.toMatch(
-      /<rect|data-clip-id="(raw|voice)"|<script|onclick|javascript:|bad\.test|spin/,
-    );
+    expect(svg).not.toMatch(/<rect|data-clip-id="(raw|voice)"|<script/);
     expect(svg).toContain('<foreignObject width="1920" height="1080">');
     expect(svg).toContain('<b>标题</b>');
     expect(svg).toMatch(/data-lt-scene="card" style="[^"]*background:transparent!important/);

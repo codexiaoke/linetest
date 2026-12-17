@@ -290,3 +290,70 @@ it('真实 React 渲染（快照先到）：failed 快照先于代理 error 事�
     store.dispose();
   }
 });
+
+it('HTML 代码图层通过 inlineMedia 内嵌 lt-asset:// 视频时，预览钩子同样走代理解码供帧', async () => {
+  const assetId = 'vid-inline-html';
+  const sha = 'd'.repeat(64);
+  const proxyIndex: VideoProxyIndex = {
+    version: 2,
+    sourceSha256: sha,
+    proxySizeBytes: 2048,
+    sourceWidthPx: 3840,
+    sourceHeightPx: 2160,
+    ticksPerSecond: TICKS_PER_SECOND,
+    sourceFrameTicks: [0, 2000, 4000],
+  };
+
+  const { container, videos } = installReactDomShim({
+    onVideoSrcSet: (video) => {
+      queueMicrotask(() => video.emitLoaded());
+    },
+  });
+
+  const store = attachVideoProxyStore(vi.fn(async () => proxyIndex));
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const report = vi.fn();
+  const base = makeVideoWorkAndFrame(assetId, sha, 2);
+  const inlineEvaluated: EvaluatedFrame = {
+    ...base.evaluated,
+    layers: base.evaluated.layers.map((layer) => {
+      const copy = { ...layer, kind: 'custom_scene' as const };
+      delete copy.media;
+      return {
+        ...copy,
+        inlineMedia: [
+          { token: `lt-asset://${assetId}?in=0`, assetId, sourceTick: 4000, sourceFrame: 2 },
+        ],
+      };
+    }),
+  };
+  const root = createRoot(container);
+
+  try {
+    store.update({
+      [assetId]: {
+        status: 'ready',
+        sourceSha256: sha,
+        sourceWidthPx: 3840,
+        sourceHeightPx: 2160,
+        frameCount: 3,
+      },
+    });
+    await act(async () => {
+      root.render(
+        <AssetReaderContext.Provider value={cache}>
+          <MediaFrameHarness work={base.work} evaluated={inlineEvaluated} report={report} />
+        </AssetReaderContext.Provider>,
+      );
+      await flushMicrotasks();
+    });
+    expect(report).not.toHaveBeenCalled();
+    expect(container.textContent).toBe('3840x2160');
+    expectMediaUrlWithGeneration(videos.at(-1)?.src, 'proxy', assetId);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    store.dispose();
+  }
+});

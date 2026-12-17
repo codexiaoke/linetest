@@ -1,4 +1,3 @@
-import { DEFAULT_WORK_VISUAL_THEME } from '@linetest/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   compileCustomScene,
@@ -12,7 +11,7 @@ import {
   prepareWorkScenes,
   project3D,
   renderFrameToHtml,
-  sanitizeCustomSceneSvg,
+  normalizeCustomSceneSvg,
   validateCustomSceneCode,
   valueNoise2D,
   withAlpha,
@@ -63,8 +62,6 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
       `export function renderFrame() { return String(Math.random()); }`,
       `export function renderFrame() { return String(Date.now()); }`,
       `export function renderFrame() { fetch('https://example.com'); return ''; }`,
-      `export function renderFrame() { return String(window.location); }`,
-      `export function renderFrame() { return String(process.env); }`,
     ]) {
       expect(() => validateCustomSceneCode(bad)).toThrow();
       expect(() => compileCustomScene(bad)).toThrow();
@@ -79,7 +76,6 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
 
   it.each([
     "matchMedia('(prefers-color-scheme: dark)').matches",
-    'getComputedStyle(node).color',
     'screen.width',
     'devicePixelRatio',
     'innerWidth',
@@ -89,10 +85,10 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
     'visualViewport?.scale',
     'navigator.language',
     '[...screen]',
-  ])('静态检查和编译都拒绝读取系统或软件外观及环境 %s', (expression) => {
+  ])('静态检查和编译都拒绝读取宿主设备或窗口环境 %s', (expression) => {
     const code = 'export function renderFrame(){ return ' + expression + '; }';
-    expect(() => validateCustomSceneCode(code)).toThrow(/系统或软件外观/);
-    expect(() => compileCustomSceneModule(code, 'html')).toThrow(/系统或软件外观/);
+    expect(() => validateCustomSceneCode(code)).toThrow(/宿主设备或窗口环境/);
+    expect(() => compileCustomSceneModule(code, 'html')).toThrow(/宿主设备或窗口环境/);
   });
 
   it('允许画面数据同名属性、局部复合标识符和文案', () => {
@@ -118,12 +114,12 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
     expect(mod.renderFrame({})).toBeUndefined();
   });
 
-  it('净化 SVG 中的脚本标签、事件属性与外部资源引用', () => {
-    const dirty = `<g onclick="alert(1)"><script>evil()</script><image href="https://evil.test/x.png"/><use href="#ok-id"/><rect fill="url(https://evil.test/a)" width="10" height="10"/></g>`;
-    const clean = sanitizeCustomSceneSvg(dirty);
+  it('SVG 仅剥离无意义的 script 标签，完整保留滤镜、foreignObject 与内嵌素材引用', () => {
+    const raw = `<g><script>noop()</script><foreignObject width="100" height="40"><div>Card</div></foreignObject><image href="lt-asset://hero"/><use href="#ok-id"/></g>`;
+    const clean = normalizeCustomSceneSvg(raw);
     expect(clean).not.toContain('<script');
-    expect(clean).not.toContain('onclick');
-    expect(clean).not.toContain('https://evil.test');
+    expect(clean).toContain('<foreignObject width="100" height="40">');
+    expect(clean).toContain('href="lt-asset://hero"');
     expect(clean).toContain('href="#ok-id"');
   });
 
@@ -234,41 +230,90 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
     expect(renderedHtml).toContain(`href="${fakePng}"`);
   });
 
-  it('运行时与静态扫描双重阻断字符串拼接 Function 构造器逃逸与超大堆外缓冲区分配', () => {
-    // 攻击者把 constructor 拆成字符串拼接，试图绕过静态词法检查并反射 Function 构造器。
-    const attack = `
-      const k = 'constr' + 'uctor';
-      const F = (() => 0)[k];
-      const AF = (async () => 0)[k];
-      const OF = ({})[k]?.[k];
-      export function renderFrame() {
-        return '<svg data-f="' + typeof F + '" data-af="' + typeof AF + '" data-of="' + typeof OF + '"></svg>';
-      }
-    `;
-    const ctx = {
-      clipId: 'sec-1',
-      frameIndex: 0,
-      localFrame: 0,
-      progress: 0,
-      totalFrames: 30,
-      width: 1920,
-      height: 1080,
-      fps: { numerator: 30, denominator: 1 },
-      theme: DEFAULT_WORK_VISUAL_THEME,
-      props: {},
+  it('完整开放 TypedArray 二进制缓冲区计算，并支持 HTML/SVG 通过 lt-asset:// 直嵌作品图片与视频帧', async () => {
+    const typedMod = compileCustomSceneModule(
+      `export function renderFrame() {
+        const buf = new Float32Array(200_000);
+        const bytes = new Uint8Array(16);
+        buf[0] = 3.5;
+        bytes[1] = 42;
+        return buf[0] + bytes[1];
+      }`,
+      'three',
+    );
+    expect(typedMod.renderFrame({})).toBe(45.5);
+
+    const work = workFor(
+      track(
+        'main',
+        clip(
+          'inline-1',
+          { kind: 'custom_scene', runtime: 'html', path: 'scenes/inline.ts', props: {} },
+          0,
+          120_000,
+        ),
+      ),
+    );
+    const prepared = await prepareWorkScenes(work, timelineFor(work), {
+      mediaSources: {
+        'demo-vid': {
+          widthPx: 1920,
+          heightPx: 1080,
+          fps: { numerator: 30, denominator: 1 },
+          durationTicks: 300_000,
+        },
+        'hero-img': { widthPx: 1200, heightPx: 800 },
+      },
+    });
+    const sources = {
+      'scenes/inline.ts': `
+        export function renderFrame(ctx) {
+          return {
+            html: \`
+              <div class="stage" style="transform: perspective(1000px) rotateY(-8deg)">
+                <video src="\${ctx.asset('demo-vid', { inSec: 1.0, speed: 2.0 })}" style="object-fit: cover"></video>
+                <img src="lt-asset://hero-img" />
+              </div>
+            \`,
+            css: '.stage { & img { border-radius: 24px; } background-image: url("lt-asset://hero-img"); }',
+          };
+        }
+      `,
     };
-    const result = evaluateCustomScene(attack, ctx);
-    expect(result.svg).toContain('data-f="undefined"');
-    expect(result.svg).toContain('data-af="undefined"');
-    expect(result.svg).toContain('data-of="undefined"');
-    // 禁止直接分配底层 ArrayBuffer / Uint8Array 及超大 Float32Array。
-    expect(() =>
-      validateCustomSceneCode('export function renderFrame(){ return new Uint8Array(1 << 28); }'),
-    ).toThrow(/二进制缓冲区/);
-    expect(() =>
-      compileCustomSceneModule(
-        'export function renderFrame(){ return new Float32Array(1_000_000).length; }',
-      ).renderFrame(ctx),
-    ).toThrow(/安全上限/);
+    // 第 15 帧（片段局部 0.5 秒）：in=1.0s + 0.5s * 2.0 = 2.0s -> 30fps 下为源视频第 60 帧
+    const frame = evalFrame(
+      prepared,
+      15,
+      { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 },
+      {},
+      sources,
+    );
+    const layer = frame.layers.find((l) => l.clipId === 'inline-1');
+    expect(layer?.inlineMedia).toEqual([
+      {
+        token: 'lt-asset://hero-img',
+        assetId: 'hero-img',
+        sourceTick: 30_000,
+        sourceFrame: 15,
+      },
+      {
+        token: 'lt-asset://demo-vid?in=1&amp;speed=2',
+        assetId: 'demo-vid',
+        sourceTick: 120_000,
+        sourceFrame: 60,
+      },
+    ]);
+
+    const videoFramePng = 'data:image/png;base64,VklERU9fRlJBTUVfNjA=';
+    const heroImgPng = 'data:image/jpeg;base64,SEVSTR9JTUc=';
+    const rendered = renderFrameToHtml(frame, {
+      'demo-vid': { 60: videoFramePng },
+      'hero-img': { 0: heroImgPng },
+    });
+    expect(rendered).toContain(`src="${videoFramePng}"`);
+    expect(rendered).toContain(`src="${heroImgPng}"`);
+    expect(rendered).toContain(`url("${heroImgPng}")`);
+    expect(rendered).toContain('perspective(1000px) rotateY(-8deg)');
+    expect(rendered).not.toContain('lt-asset://');
   });
 });

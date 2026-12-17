@@ -89,26 +89,47 @@ export async function loadMediaFrameBatch({
   return { pending: false, frames, sizes };
 }
 
+function collectLayerMediaRefs(evaluated: EvaluatedFrame | undefined) {
+  const list: { readonly assetId: string; readonly sourceFrame: number }[] = [];
+  for (const layer of evaluated?.layers ?? []) {
+    if (layer.media) list.push(layer.media);
+    if (layer.inlineMedia) list.push(...layer.inlineMedia);
+  }
+  return list;
+}
+
+function shouldUseReadyProxy(
+  asset: ProjectedWork['assets'][number] | undefined,
+  proxySource: VideoProxySource,
+  assetId: string,
+): boolean {
+  const proxy = proxySource.proxies[assetId];
+  return (
+    asset?.kind === 'video' &&
+    proxy?.status === 'ready' &&
+    proxy.sourceSha256 === asset.sha256 &&
+    Boolean(proxySource.readIndex)
+  );
+}
+
 function buildMediaSignature(
   work: ProjectedWork,
   evaluated: EvaluatedFrame | undefined,
   proxySource: VideoProxySource,
 ): string {
-  return JSON.stringify(
-    evaluated?.layers.flatMap(({ media }) => {
-      if (!media) return [];
-      const asset = work.assets.find((a) => a.id === media.assetId);
-      const proxy = proxySource.proxies[media.assetId];
-      const useProxy =
-        asset?.kind === 'video' &&
-        proxy?.status === 'ready' &&
-        proxy.sourceSha256 === asset.sha256 &&
-        Boolean(proxySource.readIndex);
-      const mode = useProxy ? 'proxy' : 'asset';
-      const readyRev = useProxy ? (proxySource.readyRevisions?.[media.assetId] ?? 0) : 0;
-      return [[media.assetId, media.sourceFrame, mode, readyRev]];
-    }) ?? [],
-  );
+  const seen = new Set<string>();
+  const entries: [string, number, 'asset' | 'proxy', number][] = [];
+  for (const ref of collectLayerMediaRefs(evaluated)) {
+    const asset = work.assets.find((a) => a.id === ref.assetId);
+    const frame = asset?.kind === 'image' ? 0 : ref.sourceFrame;
+    const dedupKey = `${ref.assetId}\0${frame}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
+    const useProxy = shouldUseReadyProxy(asset, proxySource, ref.assetId);
+    const readyRev = useProxy ? (proxySource.readyRevisions?.[ref.assetId] ?? 0) : 0;
+    entries.push([ref.assetId, frame, useProxy ? 'proxy' : 'asset', readyRev]);
+  }
+  return JSON.stringify(entries);
 }
 
 /**

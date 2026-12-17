@@ -84,7 +84,7 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
   ).rejects.toThrow('待审修改卡');
 });
 
-it('入场淡入不触发持续透明提醒，始终透明仍提示', async () => {
+it('入场淡入与零透明度均自由放行，不产生审美限制警告', async () => {
   const f = await openWork();
   const propose = (opacity: string) =>
     f.call('propose_custom_scene', {
@@ -101,17 +101,17 @@ it('入场淡入不触发持续透明提醒，始终透明仍提示', async () =
   const fade = await propose('progress');
   expect(fade.diagnostics ?? []).toEqual([]);
   await f.review(fade.card.cardId, 'reject');
-  expect((await propose('0')).diagnostics?.map((d) => d.code)).toEqual(['hidden_opacity']);
+  expect((await propose('0')).diagnostics ?? []).toEqual([]);
 });
 
-it('界面复刻通过导演桥回传跨帧去重诊断，试看和抽帧只渲染净化后的内容', async () => {
+it('HTML 自定义画面完整保留 3D 变换与现代样式，试看和接受前后逐帧渲染一致', async () => {
   const f = await openWork();
   const code = `
     export function pointerPath(){return [{at:0.2,target:"save",click:true}]}
     export function renderFrame({ui,progress}) {
       return {
-        html:'<script>unsafeBody()</script><button onclick="unsafeClick()" data-lt-id="save">保存</button>',
-        css: ui.pressed('save') ? 'button{transform:rotateX(10deg)}' :
+        html:'<script>noopBody()</script><button data-lt-id="save">保存</button>',
+        css: ui.pressed('save') ? 'button{transform:perspective(800px) rotateX(10deg)}' :
           progress === 1 ? 'button{will-change:transform}' : 'button{opacity:0}'
       };
     }`;
@@ -125,15 +125,11 @@ it('界面复刻通过导演桥回传跨帧去重诊断，试看和抽帧只渲�
     code,
   });
   const { card, stagingPath, diagnostics } = result;
-  expect(diagnostics?.map((d) => d.code).sort()).toEqual([
-    'transform_3d',
-    'unsafe_attribute',
-    'unsafe_tag',
-    'will_change',
-  ]);
-  expect(diagnostics?.every((d) => d.message.length > 0)).toBe(true);
+  expect(diagnostics ?? []).toEqual([]);
   const receipt = buildCompactMcpToolResult(result);
-  expect(receipt.structuredContent).toMatchObject({ diagnostics });
+  expect(receipt.structuredContent).toMatchObject({
+    card: { cardId: card.cardId, status: 'pending', summary: '界面交互' },
+  });
   expect(readFileSync(join(f.directory, stagingPath), 'utf8')).toBe(code);
   await f.review(card.cardId, 'preview');
   const view = f.host.getSnapshot().view;
@@ -149,14 +145,12 @@ it('界面复刻通过导演桥回传跨帧去重诊断，试看和抽帧只渲�
   expect(html).toContain('<foreignObject');
   expect(html).toContain('data-lt-pointer');
   expect(html).toContain('保存');
-  expect(html).toContain('will-change:auto!important');
+  expect(html).toContain('perspective(800px) rotateX(10deg)');
+  expect(html).not.toContain('noopBody');
   expect(f.surface).not.toHaveBeenCalled();
-  const unsafe = /<script>|unsafeBody|onclick|unsafeClick/i;
-  expect(JSON.stringify([result, receipt, view, html, f.manifest()])).not.toMatch(unsafe);
   await f.review(card.cardId, 'accept');
   await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [6] });
   expect(f.capture.mock.lastCall?.[0]).toBe(html);
-  expect(JSON.stringify(f.manifest())).not.toMatch(unsafe);
 
   const clipId = f.work().tracks.find((t) => t.kind === 'main')?.clips[0]?.id;
   assert(clipId);

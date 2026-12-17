@@ -76,13 +76,24 @@ function loadCustomScenes(
 }
 
 function activeMediaAssetIds(work: WorkDocument): Set<string> {
+  const clips = work.tracks.flatMap((track) => track.clips);
+  // 自定义画面（HTML / SVG）可通过 lt-asset:// 按帧动态引用任意已登记视觉素材，因此开放全部图片与视频资产句柄。
+  const hasCustomScene = clips.some((clip) => {
+    const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
+    return payload?.kind === 'custom_scene';
+  });
+  if (hasCustomScene) {
+    return new Set(
+      work.assets
+        .filter((asset) => asset.kind === 'image' || asset.kind === 'video')
+        .map((asset) => asset.id),
+    );
+  }
   return new Set(
-    work.tracks.flatMap((track) =>
-      track.clips.flatMap((clip) => {
-        const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
-        return payload?.kind === 'media' ? [payload.assetId] : [];
-      }),
-    ),
+    clips.flatMap((clip) => {
+      const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
+      return payload?.kind === 'media' ? [payload.assetId] : [];
+    }),
   );
 }
 

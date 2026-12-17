@@ -320,29 +320,28 @@ it('目标子目录软链不能用作暂存或替换位置', async () => {
   expect(readdirSync(templates)).toEqual(['components']);
 });
 
-it('拒绝堆外大缓冲区分配和伪造非 HTML 画件的透明声明，允许从含父目录软链的路径导入', async () => {
-  const oom = example(
-    'oom_card',
-    {},
-    'export function renderFrame(){ const b = new Uint8Array(1 << 24); return { html: String(b.length), css: "", opaqueBackdrop: false }; }',
-  );
-  await refuse(writeLtpackZip(oom.files));
+it('拒绝伪造非 HTML 画件的透明声明，支持 TypedArray 画件并允许从含父目录软链的路径导入', async () => {
   const badSvg = example(
     'bad_svg',
     { runtime: 'svg', opaqueBackdrop: false },
     'export function renderFrame(){ return "<rect width=\\"10\\" height=\\"10\\" />"; }',
   );
   await refuse(writeLtpackZip(badSvg.files));
+  const typedPack = example(
+    'typed_card',
+    {},
+    'export function renderFrame(){ const b = new Uint8Array(64); return { html: String(b.length), css: "", opaqueBackdrop: false }; }',
+  );
   // 合法用户从经软链映射的父目录（如云盘）选中非软链 .ltpack 文件应可正常导入。
   const realDir = join(test.root, 'real-packs');
   mkdirSync(realDir, { recursive: true });
   const realPack = join(realDir, 'ok.ltpack');
-  writeFileSync(realPack, writeLtpackZip(example('from_link_dir').files));
+  writeFileSync(realPack, writeLtpackZip(typedPack.files));
   const linkDir = join(test.root, 'icloud-link');
   symlinkSync(realDir, linkDir, 'dir');
   const summary = await importTemplatePack({
     configDir,
     packFilePath: join(linkDir, 'ok.ltpack'),
   });
-  expect(summary.components).toEqual(['from_link_dir']);
+  expect(summary.components).toEqual(['typed_card']);
 });

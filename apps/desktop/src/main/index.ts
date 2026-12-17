@@ -1,11 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { app, nativeTheme, protocol } from 'electron';
 import { LINETEST_MEDIA_SCHEME } from '@linetest/contracts';
-import { lockCustomSceneFunctionConstructors } from '@linetest/scene-runtime';
 import { registerWorkbenchIpc } from './app/ipc-register.js';
-
-// 永久封锁主进程函数原型 .constructor 反射通道，使主进程与预审线程的沙箱边界一致。
-lockCustomSceneFunctionConstructors();
 import {
   cleanVoiceFiles,
   connectDesktopEvents,

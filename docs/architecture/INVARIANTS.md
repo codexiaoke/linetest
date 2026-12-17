@@ -26,7 +26,7 @@
 
 - **不变量**：同一作品与准备态在任意乱序重复调用 `evalFrame(frame)` 时，预览、试看、抽帧与两条导出路径产出的画面必须逐像素一致。
 - **为什么**：抽帧质检、离线逐帧渲染与静止帧复用都依赖帧求值无副作用、无时钟依赖。
-- **守卫机制**：`eslint.config.mjs` 在 `packages/scene-runtime/src/**` 静态禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.getRandomValues` 与 `crypto.randomUUID`；自定义画面编译器在主进程走禁字符串代码生成的独立 `node:vm` 上下文，并在主进程、渲染窗、离屏窗与模板预审线程四端永久封锁函数原型 `.constructor` 与高危反射/大缓冲区 API；**`evaluateHtmlCustomScene` 与 `sanitizeCustomSceneSvg` 的每帧净化器属于必经纵深防线，任何路径（含内置与已预审的个人/导入模板）均严禁跳过逐帧净化**。
+- **守卫机制**：`eslint.config.mjs` 在 `packages/scene-runtime/src/**` 静态禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.getRandomValues` 与 `crypto.randomUUID`；自定义画面编译器在主进程走带超时保护的独立 `node:vm` 上下文，`validateCustomSceneCode` 拦截挂钟时间、真随机、异步定时器、网络请求与宿主窗口环境全局变量；`html` 运行时通过 `@scope` 隔离样式并强制关闭浏览器自动 `transition` / `animation`，成片渲染运行于无脚本 `sandbox=""` 预览 `iframe` 与受 CSP 隔离的离屏光栅化窗口（详见 [ADR-0008](adr/0008-unrestricted-canvas-and-inline-media.md)）。
 
 ## 5. 工作台双主题与成片画面严格隔离（Theme Isolation）
 

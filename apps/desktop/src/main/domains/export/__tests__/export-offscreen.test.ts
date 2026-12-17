@@ -478,3 +478,59 @@ it('采用的视频没有源帧时，导出拒绝把质检空态写进成片', a
   expect(existsSync(path)).toBe(false);
   expect(readdirSync(root).some((name) => name.endsWith('.tmp.mp4'))).toBe(false);
 });
+
+it('HTML 自定义画面通过 lt-asset:// 直接内嵌作品登记图片时，离屏导出自动注入帧位图', async () => {
+  const root = temporary();
+  mkdirSync(join(root, 'assets'), { recursive: true });
+  mkdirSync(join(root, 'scenes'), { recursive: true });
+  writeFileSync(join(root, 'assets/card.png'), png);
+  writeFileSync(
+    join(root, 'scenes/hero.ts'),
+    `export function renderFrame(ctx) {
+      return {
+        html: '<div class="card"><img src="' + ctx.asset('card-img') + '" /></div>',
+        css: '.card { transform: perspective(900px) rotateY(-6deg); }',
+      };
+    }`,
+  );
+  const work = coreDomain.create('内嵌图片画布', '16:9');
+  work.assets.push({
+    id: 'card-img',
+    sha256: 'c'.repeat(64),
+    kind: 'image',
+    location: { kind: 'archived', path: 'assets/card.png' },
+    licenseStatus: 'owned',
+  });
+  work.tracks = [
+    {
+      id: 'main',
+      title: '主画',
+      kind: 'main',
+      clips: [
+        clip(
+          'hero-clip',
+          { kind: 'custom_scene', runtime: 'html', path: 'scenes/hero.ts', props: {} },
+          0,
+          10010,
+        ),
+      ],
+    },
+  ];
+  const capturedHtmls: string[] = [];
+  await exportWorkToMp4(work, root, preset, {
+    outputPath: join(root, 'inline.mp4'),
+    signal: new AbortController().signal,
+    ffmpegPath: fakeFfmpeg(root, false),
+    rasterizer: () => ({
+      capture: async (html) => {
+        capturedHtmls.push(html);
+        return png;
+      },
+      dispose() {},
+    }),
+  });
+  expect(capturedHtmls.length).toBeGreaterThan(0);
+  expect(capturedHtmls[0]).toContain(`src="data:image/png;base64,${png.toString('base64')}"`);
+  expect(capturedHtmls[0]).toContain('perspective(900px) rotateY(-6deg)');
+  expect(capturedHtmls[0]).not.toContain('lt-asset://');
+});

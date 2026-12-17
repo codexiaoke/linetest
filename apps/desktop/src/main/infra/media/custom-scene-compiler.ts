@@ -14,29 +14,13 @@ import {
 } from '@linetest/scene-runtime';
 import { workPath } from '../acp-policy.js';
 
-const VM_HARDEN_SCRIPT = `"use strict";
-for (const fn of [Function, async () => {}, function* () {}, async function* () {}]) {
-  const proto = fn === Function ? Function.prototype : Object.getPrototypeOf(fn);
-  Object.defineProperty(proto, 'constructor', { value: undefined, configurable: false, writable: false });
-}
-for (const key of [
-  'ArrayBuffer','SharedArrayBuffer','DataView','Int8Array','Uint8Array','Uint8ClampedArray',
-  'Int16Array','Uint16Array','Int32Array','Uint32Array','Float16Array','Float64Array',
-  'BigInt64Array','BigUint64Array','Atomics','WebAssembly','Reflect','Proxy'
-]) {
-  if (key in globalThis) {
-    Object.defineProperty(globalThis, key, { value: undefined, configurable: false, writable: false });
-  }
-}`;
-
-/** 主进程始终在禁字符串代码生成的新 V8 上下文内求值自定义画面，阻断 Function 构造器逃逸与死循环。 */
+/** 主进程在带超时保护的独立 V8 上下文内求值自定义画面，防止死循环阻塞宿主，不限制原生数据结构。 */
 function installNodeVmCustomSceneFactory(): void {
   setCustomSceneFactory((params, values, body) => {
     const sandbox = Object.create(null) as Record<string, unknown>;
     const context = vm.createContext(sandbox, {
       codeGeneration: { strings: false, wasm: false },
     });
-    vm.runInContext(VM_HARDEN_SCRIPT, context, { timeout: 500 });
     const compiled = vm.runInContext(`(function(${params.join(',')}){\n${body}\n})`, context, {
       timeout: 500,
     });

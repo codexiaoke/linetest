@@ -1,93 +1,105 @@
-import { sanitizeCustomSceneSvg } from '../custom-scene/custom-scene.js';
 import { escapeMarkup } from '../core/escape-markup.js';
-import {
-  HtmlDiagnostics,
-  isSceneImage,
-  sanitizeSceneCss,
-  type HtmlSceneDiagnostic,
-} from './html-css.js';
+import { normalizeSceneCss, type HtmlSceneDiagnostic } from './html-css.js';
 
-/** 已重写的界面片段与独立样式表。调用方仍需将样式放入当前片段的作用域。 */
-export interface SanitizedSceneHtml {
+/** 无损规范化后的 HTML 片段与作用域样式表，不做任何标签、属性或现代 CSS 白名单剥离。 */
+export interface NormalizedSceneHtml {
   readonly html: string;
   readonly css: string;
   readonly diagnostics: readonly HtmlSceneDiagnostic[];
 }
 
-const HTML = new Set(
-  (
-    'div span main section article aside header footer nav h1 h2 h3 h4 h5 h6 p br hr b strong i em u s ' +
-    'del ins small sub sup mark time pre code kbd samp blockquote figure figcaption a ul ol li dl dt dd ' +
-    'table thead tbody tfoot tr th td caption colgroup col img button input textarea select option ' +
-    'optgroup label fieldset legend progress meter canvas'
-  ).split(' '),
-);
-const VOID = new Set(['br', 'hr', 'img', 'input', 'col', 'embed', 'link', 'meta', 'base']);
-const BLOCKED = new Set(
-  'script iframe object embed link meta base form style foreignobject template noscript animate animatemotion animatetransform set'.split(
-    ' ',
-  ),
-);
-const ATTRIBUTES = new Set(
-  'id class style title role aria-label aria-hidden data-lt-id data-lt-press width height dir lang hidden'.split(
-    ' ',
-  ),
-);
-const HTML_ATTRIBUTES = new Set(
-  'alt type value placeholder checked disabled readonly selected multiple min max step rows cols size colspan rowspan span start'.split(
-    ' ',
-  ),
-);
-const SVG = canonicalNames(
-  'svg g defs symbol use image path rect circle ellipse line polyline polygon text tspan linearGradient radialGradient stop clipPath mask pattern marker',
-);
-const SVG_ATTRIBUTES = canonicalNames(
-  'viewBox preserveAspectRatio d x y x1 y1 x2 y2 cx cy r rx ry dx dy points pathLength offset gradientUnits gradientTransform patternUnits markerWidth markerHeight refX refY orient',
-);
-const SVG_STYLES = new Set(
-  (
-    'x y x1 y1 x2 y2 dx dy width height r rx ry cx cy offset markerwidth markerheight refx refy ' +
-    'fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity ' +
-    'stroke-dasharray stroke-dashoffset opacity transform clip-path clip-rule mask filter stop-color ' +
-    'stop-opacity font-size font-family font-weight text-anchor dominant-baseline color marker-start marker-end'
-  ).split(' '),
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+const SVG_TAG_CASE = canonicalNames(
+  'svg g defs symbol use image path rect circle ellipse line polyline polygon text tspan ' +
+    'linearGradient radialGradient stop clipPath mask pattern marker foreignObject filter ' +
+    'feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting ' +
+    'feDisplacementMap feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur ' +
+    'feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting ' +
+    'feSpotLight feTile feTurbulence',
 );
 
-function canonicalNames(names: string) {
+const SVG_ATTR_CASE = canonicalNames(
+  'viewBox preserveAspectRatio pathLength gradientUnits gradientTransform patternUnits ' +
+    'patternContentUnits patternTransform clipPathUnits maskUnits maskContentUnits ' +
+    'filterUnits primitiveUnits markerUnits markerWidth markerHeight refX refY stdDeviation ' +
+    'baseFrequency numOctaves stitchTiles surfaceScale diffuseConstant specularConstant ' +
+    'specularExponent limitingConeAngle kernelMatrix targetX targetY edgeMode tableValues ' +
+    'xChannelSelector yChannelSelector spreadMethod textLength lengthAdjust startOffset',
+);
+
+function canonicalNames(names: string): Map<string, string> {
   return new Map(names.split(' ').map((name) => [name.toLowerCase(), name]));
 }
 
-// 先解实体再做资源和样式检查，输出时重新转义，浏览器不会再将未知实体解出第二层语法。
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  ensp: '\u2002',
+  emsp: '\u2003',
+  thinsp: '\u2009',
+  ndash: '\u2013',
+  mdash: '\u2014',
+  bull: '\u2022',
+  hellip: '\u2026',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+  times: '\u00d7',
+  divide: '\u00f7',
+  middot: '\u00b7',
+  rarr: '\u2192',
+  larr: '\u2190',
+  uarr: '\u2191',
+  darr: '\u2193',
+  colon: ':',
+};
+
+/** 解码 HTML 命名与数值实体，输出时统一用 XML 五大基础实体转义，确保 SVG XML 光栅化绝不因 &nbsp; 等报错。 */
 function decodeEntities(value: string): string {
-  const named: Record<string, string> = {
-    amp: '&',
-    lt: '<',
-    gt: '>',
-    quot: '"',
-    apos: "'",
-    nbsp: '\u00a0',
-    colon: ':',
-  };
   return value.replace(
-    /&(?:#(x[\da-f]+|\d+);?|([a-z]+);)/gi,
+    /&(?:#(x[\da-f]+|\d+);?|([a-z\d]+);)/gi,
     (entity, digits?: string, name?: string) => {
-      if (name) return Object.hasOwn(named, name) ? (named[name] ?? entity) : entity;
+      if (name) {
+        const lower = name.toLowerCase();
+        return Object.hasOwn(NAMED_ENTITIES, lower) ? (NAMED_ENTITIES[lower] ?? '') : entity;
+      }
       const code = Number(digits?.toLowerCase().startsWith('x') ? '0' + digits : digits);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
     },
   );
 }
 
-interface Tag {
-  name: string;
-  closing: boolean;
-  empty: boolean;
-  attrs: string;
-  end: number;
+interface ParsedTag {
+  readonly rawName: string;
+  readonly lowerName: string;
+  readonly closing: boolean;
+  readonly empty: boolean;
+  readonly attrs: string;
+  readonly end: number;
 }
 
-/** 引号内的尖括号属于属性值。不完整的标签只作为文字处理，绝不复制原始标签。 */
-function readTag(source: string, start: number): Tag | undefined {
+/** 读取单个 HTML/SVG 标签，引号内的尖括号视为属性值。 */
+function readTag(source: string, start: number): ParsedTag | undefined {
   const head = /<(\/?)([a-z][\w:-]*)(?=[\s/>])/iy;
   head.lastIndex = start;
   const match = head.exec(source);
@@ -100,76 +112,46 @@ function readTag(source: string, start: number): Tag | undefined {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
     } else if (ch === '>') {
-      const empty = source[i - 1] === '/';
+      const empty = source.charAt(i - 1) === '/';
       return {
-        name: match[2].toLowerCase(),
+        rawName: match[2],
+        lowerName: match[2].toLowerCase(),
         closing: match[1] === '/',
         empty,
         attrs: source.slice(head.lastIndex, empty ? i - 1 : i),
         end: i + 1,
       };
-    } else if (ch === '<') return;
+    } else if (ch === '<') {
+      return;
+    }
   }
   return;
 }
 
-function isAllowedResourceAttribute(tagName: string, key: string, value: string): boolean {
-  const image = (tagName === 'img' && key === 'src') || (tagName === 'image' && key === 'href');
-  const fragment =
-    (tagName === 'a' || tagName === 'use') && key === 'href' && value.startsWith('#');
-  return (image || fragment) && isSceneImage(value);
-}
-
-function sanitizeAttributeValue(
-  tagName: string,
-  key: string,
-  rawValue: string,
-  ctx: { readonly svg: boolean; readonly diagnostics: HtmlDiagnostics },
-): string | undefined {
-  if (key === 'style') {
-    const safe = sanitizeSceneCss(rawValue, ctx.diagnostics);
-    return safe || undefined;
-  }
-  if (key === 'src' || key === 'href') {
-    const trimmed = rawValue.trim();
-    if (isAllowedResourceAttribute(tagName, key, trimmed)) return trimmed;
-    ctx.diagnostics.add('external_resource');
-    return undefined;
-  }
-  if (ctx.svg && SVG_STYLES.has(key)) {
-    // SVG 的几何与呈现属性也能求值 CSS 函数、加载资源。
-    const safe = sanitizeSceneCss(key + ':' + rawValue, ctx.diagnostics);
-    if (!safe.startsWith(key + ':') || safe.includes(';')) return undefined;
-    return safe.slice(key.length + 1);
-  }
-  if (!ATTRIBUTES.has(key) && !(ctx.svg ? SVG_ATTRIBUTES : HTML_ATTRIBUTES).has(key)) {
-    ctx.diagnostics.add('unsafe_attribute');
-    return undefined;
-  }
-  return rawValue;
-}
-
-function cleanAttributes(tag: Tag, svg: boolean, diagnostics: HtmlDiagnostics): string {
+function parseAttrMap(attrText: string, inSvg: boolean): Map<string, string> {
   const attrs = new Map<string, string>();
   const tokens = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
-  for (const [, raw, dq, sq, bare] of tag.attrs.matchAll(tokens)) {
+  for (const [, raw, dq, sq, bare] of attrText.matchAll(tokens)) {
     if (!raw) continue;
-    const attribute = raw.toLowerCase();
-    // 统一使用 SVG 2 的 href，使独立 SVG 图片不依赖额外的 xlink 命名空间。
-    const key = svg && attribute === 'xlink:href' ? 'href' : attribute;
-    const decoded = decodeEntities(dq ?? sq ?? bare ?? '');
-    const value = sanitizeAttributeValue(tag.name, key, decoded, { svg, diagnostics });
-    if (value === undefined) continue;
-    attrs.set(svg ? (SVG_ATTRIBUTES.get(key) ?? key) : key, value);
+    const lower = raw.toLowerCase();
+    // 禁止伪造宿主内部锚点容器属性，避免干扰离屏几何探针定位。
+    if (lower === 'data-lt-content' || lower === 'data-lt-scene' || lower === 'data-lt-camera') {
+      continue;
+    }
+    const key =
+      inSvg && lower === 'xlink:href' ? 'href' : inSvg ? (SVG_ATTR_CASE.get(lower) ?? raw) : lower;
+    attrs.set(key, decodeEntities(dq ?? sq ?? bare ?? ''));
   }
-  if (tag.name === 'button') attrs.set('type', 'button');
-  return Array.from(attrs, ([key, value]) => ' ' + key + '="' + escapeMarkup(value) + '"').join('');
+  return attrs;
 }
 
-/** 跳过同名嵌套子树。缺少闭合标签时丢弃剩余内容，避免危险节点的内容重新进入正文。 */
-function subtreeEnd(source: string, tag: Tag): number {
-  if (tag.empty || VOID.has(tag.name)) return tag.end;
-  const boundary = new RegExp('<(/?)' + tag.name + '(?=[\\s/>])', 'gi');
+function formatAttributes(attrs: ReadonlyMap<string, string>): string {
+  return Array.from(attrs, ([k, v]) => ' ' + k + '="' + escapeMarkup(v) + '"').join('');
+}
+
+function findTagSubtreeEnd(source: string, tag: ParsedTag): number {
+  if (tag.empty || VOID_TAGS.has(tag.lowerName)) return tag.end;
+  const boundary = new RegExp('<(/?)' + tag.lowerName + '(?=[\\s/>])', 'gi');
   boundary.lastIndex = tag.end;
   let depth = 1;
   for (let match = boundary.exec(source); match; match = boundary.exec(source)) {
@@ -182,38 +164,95 @@ function subtreeEnd(source: string, tag: Tag): number {
   return source.length;
 }
 
+/** 将 HTML `<video>` 无损映射为帧精确 `<img/>` 节点，支持从子 `<source src="...">` 提取素材地址。 */
+function emitVideoAsFrameImage(
+  source: string,
+  tag: ParsedTag,
+): { markup: string; nextPos: number } {
+  const attrs = parseAttrMap(tag.attrs, false);
+  const end = findTagSubtreeEnd(source, tag);
+  if (!attrs.get('src')) {
+    const inner = source.slice(tag.end, end);
+    const srcMatch = /<source\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/i.exec(inner);
+    const candidate = srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3];
+    if (candidate) attrs.set('src', decodeEntities(candidate));
+  }
+  if (!attrs.get('src') && attrs.get('poster')) {
+    attrs.set('src', attrs.get('poster') ?? '');
+  }
+  for (const mediaAttr of ['autoplay', 'controls', 'loop', 'muted', 'playsinline', 'poster']) {
+    attrs.delete(mediaAttr);
+  }
+  return { markup: '<img' + formatAttributes(attrs) + '/>', nextPos: end };
+}
+
 function closeStackTo(stack: string[], name: string, output: string[]): void {
-  // 只闭合当前片段自己打开的元素，不能越过镜头或 foreignObject 边界。
   const index = stack.lastIndexOf(name);
   if (index < 0) return;
   while (stack.length > index) output.push('</' + stack.pop() + '>');
 }
 
-function emitAllowedTag(
-  tag: Tag,
-  svg: boolean,
-  state: {
-    readonly diagnostics: HtmlDiagnostics;
-    readonly stack: string[];
-    readonly output: string[];
-  },
-): void {
-  const name = svg ? SVG.get(tag.name) : tag.name;
-  if (!name || (!svg && !HTML.has(name))) return;
-  if (tag.closing) {
-    closeStackTo(state.stack, name, state.output);
-    return;
+function isInsideSvgContext(stack: readonly string[], lowerName: string): boolean {
+  if (lowerName === 'svg') return true;
+  let svgDepth = 0;
+  let foreignDepth = 0;
+  for (const item of stack) {
+    if (item === 'svg') svgDepth++;
+    else if (item === 'foreignObject') foreignDepth++;
   }
-  if (name === 'canvas') state.diagnostics.add('canvas');
-  const attrs = cleanAttributes(tag, svg, state.diagnostics);
-  const ns = name === 'svg' ? ' xmlns="http://www.w3.org/2000/svg"' : '';
-  state.output.push('<' + name + ns + attrs + (VOID.has(name) ? '/>' : '>'));
-  if (VOID.has(name)) return;
-  if (tag.empty) state.output.push('</' + name + '>');
-  else state.stack.push(name);
+  return svgDepth > foreignDepth;
 }
 
-function cleanMarkup(source: string, diagnostics: HtmlDiagnostics, svg: boolean): string {
+function emitStyleBlock(source: string, tag: ParsedTag, inSvg: boolean, output: string[]): number {
+  const closeIdx = source.toLowerCase().indexOf('</style>', tag.end);
+  const rawCss = source.slice(tag.end, closeIdx >= 0 ? closeIdx : source.length);
+  const attrs = parseAttrMap(tag.attrs, inSvg);
+  output.push('<style' + formatAttributes(attrs) + '>' + normalizeSceneCss(rawCss) + '</style>');
+  return closeIdx >= 0 ? closeIdx + '</style>'.length : source.length;
+}
+
+function emitStandardOpenTag(
+  tag: ParsedTag,
+  name: string,
+  inSvg: boolean,
+  state: { readonly stack: string[]; readonly output: string[] },
+): number {
+  const attrs = parseAttrMap(tag.attrs, inSvg);
+  if (name === 'svg' && !attrs.has('xmlns')) attrs.set('xmlns', 'http://www.w3.org/2000/svg');
+  if (name === 'button' && !attrs.has('type')) attrs.set('type', 'button');
+  const selfClosing = (!inSvg && VOID_TAGS.has(tag.lowerName)) || tag.empty;
+  state.output.push('<' + name + formatAttributes(attrs) + (selfClosing ? '/>' : '>'));
+  if (!selfClosing) state.stack.push(name);
+  return tag.end;
+}
+
+function emitNormalizedTag(
+  source: string,
+  tag: ParsedTag,
+  state: { readonly stack: string[]; readonly output: string[] },
+): number {
+  if (tag.lowerName === 'script') {
+    return tag.closing ? tag.end : findTagSubtreeEnd(source, tag);
+  }
+  if (tag.lowerName === 'video') {
+    if (tag.closing) return tag.end;
+    const mapped = emitVideoAsFrameImage(source, tag);
+    state.output.push(mapped.markup);
+    return mapped.nextPos;
+  }
+  const inSvg = isInsideSvgContext(state.stack, tag.lowerName);
+  const name = inSvg ? (SVG_TAG_CASE.get(tag.lowerName) ?? tag.rawName) : tag.lowerName;
+  if (tag.closing) {
+    closeStackTo(state.stack, name, state.output);
+    return tag.end;
+  }
+  if (tag.lowerName === 'style' && !tag.empty) {
+    return emitStyleBlock(source, tag, inSvg, state.output);
+  }
+  return emitStandardOpenTag(tag, name, inSvg, state);
+}
+
+function normalizeMarkup(source: string): string {
   const output: string[] = [];
   const stack: string[] = [];
   let pos = 0;
@@ -233,22 +272,7 @@ function cleanMarkup(source: string, diagnostics: HtmlDiagnostics, svg: boolean)
       pos = start + 1;
       continue;
     }
-    pos = tag.end;
-    if (BLOCKED.has(tag.name)) {
-      diagnostics.add('unsafe_tag');
-      if (!tag.closing) pos = subtreeEnd(source, tag);
-      continue;
-    }
-    if (!svg && tag.name === 'svg' && !tag.closing) {
-      pos = subtreeEnd(source, tag);
-      const raw = source.slice(start, pos);
-      const safe = sanitizeCustomSceneSvg(raw);
-      if (safe !== raw) diagnostics.add('unsafe_svg');
-      // 旧 SVG 净化器之后仍对白名单属性统一重写，补足无引号、实体和样式等输入。
-      output.push(cleanMarkup(safe, diagnostics, true));
-      continue;
-    }
-    emitAllowedTag(tag, svg, { diagnostics, stack, output });
+    pos = emitNormalizedTag(source, tag, { stack, output });
   }
   while (stack.length) output.push('</' + stack.pop() + '>');
   return output.join('');
@@ -261,10 +285,9 @@ export function sceneTextSnippets(cleanHtml: string): string[] {
   );
 }
 
-/** 与 TreeWalker 一样按节点计数，空白、隐藏节点和 SVG 文字也占序号。净化已合并注释两侧的正文。 */
+/** 与 TreeWalker 一样按节点计数，空白、隐藏节点和 SVG 文字也占序号。 */
 export function sceneTextNodes(cleanHtml: string): string[] {
   const texts: string[] = [];
-  // Chromium 在建树前归一化换行，并吞掉 pre / textarea 开头的一个换行。
   const source = cleanHtml.replace(/\r\n?/gu, '\n').replaceAll('\0', '');
   let pos = 0;
   const append = (end: number) => {
@@ -279,13 +302,18 @@ export function sceneTextNodes(cleanHtml: string): string[] {
     }
     append(start);
     const tag = readTag(source, start);
-    // 复用净化器的引号规则，属性值里的 > 不能切出额外的文字节点。
     pos = tag?.end ?? start + 1;
     if (!tag || tag.closing) continue;
-    if ((tag.name === 'pre' || tag.name === 'textarea') && source[pos] === '\n') pos++;
-    if (tag.name === 'textarea') {
-      // textarea 内部是单个可解实体的文本节点，嵌套标签也按字面显示。
-      const end = source.indexOf('</textarea>', pos);
+    if (tag.lowerName === 'style') {
+      const end = source.toLowerCase().indexOf('</style>', pos);
+      pos = end >= 0 ? end + '</style>'.length : source.length;
+      continue;
+    }
+    if ((tag.lowerName === 'pre' || tag.lowerName === 'textarea') && source.charAt(pos) === '\n') {
+      pos++;
+    }
+    if (tag.lowerName === 'textarea') {
+      const end = source.toLowerCase().indexOf('</textarea>', pos);
       if (end >= 0) {
         append(end);
         pos = end + '</textarea>'.length;
@@ -295,12 +323,11 @@ export function sceneTextNodes(cleanHtml: string): string[] {
   return texts;
 }
 
-/** 不依赖 DOM 的界面净化入口，返回安全标记、普通 CSS 规则与本帧去重诊断。 */
-export function sanitizeCustomSceneHtml(html: string, css = ''): SanitizedSceneHtml {
-  const diagnostics = new HtmlDiagnostics();
+/** 无损规范化 HTML 与样式表入口：不拦截任何视觉元素或现代 CSS，仅保证 XHTML 闭合合法。 */
+export function normalizeCustomSceneHtml(html: string, css = ''): NormalizedSceneHtml {
   return {
-    html: cleanMarkup(html, diagnostics, false),
-    css: sanitizeSceneCss(css, diagnostics, true),
-    diagnostics: diagnostics.toList(),
+    html: normalizeMarkup(html),
+    css: normalizeSceneCss(css),
+    diagnostics: [],
   };
 }

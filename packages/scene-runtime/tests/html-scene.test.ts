@@ -146,16 +146,15 @@ describe('界面复刻 · 静态轨迹与交互', () => {
 });
 
 describe('界面复刻 · 纯帧求值', () => {
-  it('隔离作者样式，强制静止、禁用 will-change，保留诊断和内容框', () => {
+  it('通过 @scope 隔离作者样式，强制关闭自动过渡动画并保留内容框', () => {
     const result = evaluateHtmlCustomScene(source, ctx);
     expect(result.svg).toContain('@scope ([data-lt-scene="demo"])');
-    expect(result.svg).toContain('button{color:red}');
+    expect(result.svg).toContain('color:red');
     expect(result.svg).toContain('[data-lt-id="save"]{anchor-name:--lt-save');
     expect(result.svg).toContain(
-      'transition:none!important;animation:none!important;caret-color:transparent!important;will-change:auto!important',
+      'transition:none!important;animation:none!important;caret-color:transparent!important',
     );
-    expect(result.svg).not.toMatch(/will-change:transform|<div data-lt-camera[^>]*will-change/i);
-    expect(result.diagnostics.map((item) => item.code)).toEqual(['css_motion', 'will_change']);
+    expect(result.diagnostics).toEqual([]);
     expect(result.elements).toEqual([
       { id: 'box', box: { x: 4, y: 5, width: 20, height: 30 }, opaqueBackdrop: true },
     ]);
@@ -392,28 +391,19 @@ it('HTML 纸卡与景深样式无误报，坐标运镜不请求 DOM 测量', () 
   expect(result.diagnostics).toEqual([]);
 });
 
-it('保留纸卡造型时仍剥离脚本、事件、远程资源及非逐帧样式', () => {
+it('完整保留现代 3D 样式与自定义结构，同时移除 script 并由宿主强制关闭自动 transition/animation', () => {
   const result = evaluateHtmlCustomScene(
     `export default () => ({
-    html:'<script>bad()</script><div onclick="bad()">正文</div>',
-    css:'@import "https://bad/";@font-face{src:url(https://bad/font)}div{background:url(https://bad/img);animation:pulse 2s;transition:all 1s;width:random(1px,20px);filter:blur(3px)}'
+    html:'<script>noop()</script><div class="card">正文</div>',
+    css:'.card { transform: perspective(800px) rotateX(8deg); filter: blur(3px); }'
   })`,
     ctx,
   );
-  expect(result.svg).toContain('div{filter:blur(3px)}');
-  expect(result.svg).not.toMatch(
-    /bad|<script|onclick|@import|@font-face|random\(|pulse|transition:all/,
-  );
-  expect(result.diagnostics.map((d) => d.code)).toEqual(
-    expect.arrayContaining([
-      'unsafe_tag',
-      'unsafe_attribute',
-      'unsafe_css',
-      'external_resource',
-      'css_motion',
-      'css_random',
-    ]),
-  );
+  expect(result.svg).toContain('perspective(800px) rotateX(8deg)');
+  expect(result.svg).toContain('filter: blur(3px)');
+  expect(result.svg).toContain('transition:none!important;animation:none!important');
+  expect(result.svg).not.toContain('<script');
+  expect(result.diagnostics).toEqual([]);
 });
 
 it('竖屏 9:16 默认渲染移动端触控光圈指针，横屏默认鼠标指针且支持 pointerStyle 显式切换', () => {

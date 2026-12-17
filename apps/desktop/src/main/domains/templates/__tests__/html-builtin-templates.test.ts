@@ -36,8 +36,8 @@ import {
   evaluateHtmlScenePointerClicks,
   inspectFrameLayout,
   MOTION_TOOLKIT,
+  normalizeCustomSceneHtml,
   prepareWorkScenes,
-  sanitizeCustomSceneHtml,
   type HtmlSceneContext,
   type HtmlSceneFrame,
 } from '@linetest/scene-runtime';
@@ -133,7 +133,7 @@ function auditSource(meta: ComponentTemplateMeta, source: string, ctx: HtmlScene
   const mod = compileCustomSceneModule(source, 'html');
   const raw = mod.renderFrame(ctx) as HtmlSceneFrame;
   expect(raw.opaqueBackdrop).toBe(meta.opaqueBackdrop);
-  expect(sanitizeCustomSceneHtml(raw.html, raw.css).diagnostics).toEqual([]);
+  expect(normalizeCustomSceneHtml(raw.html, raw.css).diagnostics).toEqual([]);
   const frame = evaluateHtmlCustomScene(source, ctx);
   expect(frame.diagnostics).toEqual([]);
   expect(frame.issues).toEqual([]);

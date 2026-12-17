@@ -293,7 +293,10 @@ async function cardOverlapDiagnostics(host: WorkbenchHostController) {
 async function random(host: WorkbenchHostController, dir: string) {
   const diagnostics = await add(
     host,
-    button('random(100px,550px)', '<b style="position:absolute;top:320px;left:180px">固定位置</b>'),
+    button(
+      '240px',
+      '<b style="position:absolute;top:320px;left:180px;transform:perspective(800px) rotateY(-8deg)">固定位置</b>',
+    ),
   );
   const frames = await prepareOffscreenFrames(currentWork(host), view, signal, { directory: dir });
   const pixels: Buffer[] = [];
@@ -310,7 +313,7 @@ async function random(host: WorkbenchHostController, dir: string) {
     pixels.every((bytes) => pixels[0]?.equals(bytes)),
     '冷缓存位图不一致',
   );
-  assert(diagnostics.some((d) => d.code === 'css_random'));
+  assert(diagnostics.length === 0);
 }
 
 async function reuse(work: WorkDocument, dir: string) {

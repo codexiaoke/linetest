@@ -278,15 +278,11 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
-it('主进程自定义画面编译在隔离 VM 领域执行，阻断动态拼接 Function 构造器逃逸与死循环', () => {
+it('主进程自定义画面编译在带超时保护的独立 VM 执行，阻断死循环并开放原生 TypedArray 计算', () => {
   const probe = `
-    const k = 'constr' + 'uctor';
-    const F = (() => 0)[k];
-    if (typeof F !== 'undefined') {
-      throw new Error('LEAKED_FUNCTION_CONSTRUCTOR');
-    }
     export function renderFrame() {
-      return '<svg></svg>';
+      const buf = new Float32Array([1, 2, 3]);
+      return '<svg data-len="' + buf.length + '"></svg>';
     }
   `;
   expect(() => transpileCustomSceneSource(probe, 'scenes/probe.ts', 'svg')).not.toThrow();

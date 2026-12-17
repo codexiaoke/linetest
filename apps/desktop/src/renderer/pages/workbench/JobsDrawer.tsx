@@ -46,7 +46,7 @@ export function JobsDrawer({
   send,
   close,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: Pick<WorkbenchSnapshot, 'view' | 'jobs'>;
   send: Send;
   close: () => void;
 }) {

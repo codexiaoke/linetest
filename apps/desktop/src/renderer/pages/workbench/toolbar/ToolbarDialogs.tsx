@@ -1,4 +1,4 @@
-import type { WorkbenchSnapshot } from '@linetest/contracts';
+import type { ToolbarSnapshot } from './useToolbarSnapshot';
 import { RecordingBar } from '../../../features/capture';
 import type { Send, WorkView } from '../../../shared/model';
 import type { EditorSession } from '../../../shared/state';
@@ -21,7 +21,7 @@ export function ToolbarDialogs({
   panel,
   close,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: ToolbarSnapshot;
   view: WorkView;
   send: Send;
   session: EditorSession;

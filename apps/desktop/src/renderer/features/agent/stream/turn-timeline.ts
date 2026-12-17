@@ -8,11 +8,9 @@ import {
   type ChatMessageView,
   type InteractiveCardView,
   type TimelineBlock,
-  type ToolCallView,
-  type ToolWorkEntry,
   type WorkLogEntry,
 } from './timeline-types';
-import { formatToolCallDisplay } from './tool-call-format';
+import { messageBlock, toToolWorkEntry } from './turn/entries';
 import { buildWorkSections, summarizeWorkEntries } from './tool-group-summary';
 
 export * from './timeline-types';
@@ -37,18 +35,17 @@ interface FlatItem {
   readonly msgTime?: string;
 }
 
-function collectPendingPermissionCall(item: ChatItemViewData, pendingCalls: Set<string>): void {
-  if (item.kind === 'permission' && item.response.status === 'pending' && item.toolCallId) {
-    pendingCalls.add(item.toolCallId);
-  }
-}
-
 function flattenAgentMessages(group: readonly ChatMessageView[]) {
   const flatItems: FlatItem[] = [];
   const pendingCalls = new Set<string>();
   for (const msg of group) {
     msg.items.forEach((rawItem, index) => {
-      collectPendingPermissionCall(rawItem, pendingCalls);
+      if (
+        rawItem.kind === 'permission' &&
+        rawItem.response.status === 'pending' &&
+        rawItem.toolCallId
+      )
+        pendingCalls.add(rawItem.toolCallId);
       // 先过滤再定位最终回复，避免末尾的自审或指令把正文挤入工作日志。
       if (rawItem.kind === 'tool_call' && isInternalNoiseTool(rawItem)) return;
       let item = rawItem;
@@ -69,36 +66,11 @@ function flattenAgentMessages(group: readonly ChatMessageView[]) {
 }
 
 function resolveTerminalTextIndex(flatItems: readonly FlatItem[], active: boolean): number {
-  const lastTool = flatItems.reduce(
-    (acc, e, i) => (e.item.kind === 'tool_call' || e.item.kind === 'plan' ? i : acc),
-    -1,
+  const lastTool = flatItems.findLastIndex(
+    ({ item }) => item.kind === 'tool_call' || item.kind === 'plan',
   );
-  const lastText = flatItems.reduce(
-    (acc, e, i) => (e.item.kind === 'text' && e.item.text.trim() ? i : acc),
-    -1,
-  );
+  const lastText = flatItems.findLastIndex(({ item }) => item.kind === 'text');
   return active && lastTool > lastText ? -1 : lastText;
-}
-
-function toToolWorkEntry(
-  entry: FlatItem,
-  item: ToolCallView,
-  pendingCalls: ReadonlySet<string>,
-  view: ReviewView,
-): ToolWorkEntry {
-  const display = formatToolCallDisplay(item, view);
-  const awaitingPermission = pendingCalls.has(item.toolCallId);
-  return {
-    id: `${entry.msgId}:${item.toolCallId}`,
-    kind: 'tool_call',
-    tool: item,
-    ...display,
-    awaitingPermission,
-    label: awaitingPermission ? '等你确认' : display.label,
-    failed: item.status === 'failed',
-    active: item.status === 'pending' || item.status === 'in_progress',
-    createdAt: item.completedAt ?? item.startedAt ?? entry.msgTime,
-  };
 }
 
 function collectTurnContent(
@@ -209,6 +181,38 @@ function buildAgentTurnBlock(input: {
   };
 }
 
+// 每个首消息至多保留一版非活跃回合。跨消息合并时须核对全部成员及计时起点。
+const history = new WeakMap<
+  ChatMessageView,
+  {
+    group: readonly ChatMessageView[];
+    lastUserCreatedAt: string | undefined;
+    view: ReviewView;
+    block: TimelineBlock;
+  }
+>();
+
+function agentTurn(
+  group: ChatMessageView[],
+  active: boolean,
+  lastUserCreatedAt: string | undefined,
+  view: ReviewView,
+) {
+  const first = group[0];
+  const cached = first && !active ? history.get(first) : undefined;
+  if (
+    cached &&
+    cached.view === view &&
+    cached.lastUserCreatedAt === lastUserCreatedAt &&
+    cached.group.length === group.length &&
+    group.every((m, i) => m === cached.group[i])
+  )
+    return cached.block;
+  const block = buildAgentTurnBlock({ group, active, lastUserCreatedAt, view });
+  if (first && !active) history.set(first, { group, lastUserCreatedAt, view, block });
+  return block;
+}
+
 /**
  * 将平铺的会话消息按回合归组（兼容无 turnId/时间戳的历史消息）：
  * - 已完成回合里，最终回复之前的思考、工具调用与中间过渡句统一收进可折叠工作日志；
@@ -228,9 +232,7 @@ export function groupTimelineBlocks(
     if (pendingAgent.length === 0) return;
     const group = pendingAgent;
     pendingAgent = [];
-    blocks.push(
-      buildAgentTurnBlock({ group, active: isTailTurn && prompting, lastUserCreatedAt, view }),
-    );
+    blocks.push(agentTurn(group, isTailTurn && prompting, lastUserCreatedAt, view));
   };
 
   for (const msg of messages) {
@@ -239,24 +241,9 @@ export function groupTimelineBlocks(
       continue;
     }
     flushAgentTurn(false);
-    const text = msg.items
-      .flatMap((it) => (it.kind === 'text' ? [it.text] : []))
-      .join('\n')
-      .trim();
-    if (msg.role === 'user') {
-      lastUserCreatedAt = msg.createdAt;
-      blocks.push({
-        id: msg.id,
-        kind: 'user',
-        text,
-        createdAt: msg.createdAt,
-        ...(msg.references && { references: msg.references }),
-        ...(msg.skills && { skills: msg.skills }),
-        ...(msg.attachments && { attachments: msg.attachments }),
-      });
-    } else if (text) {
-      blocks.push({ id: msg.id, kind: 'system', text, createdAt: msg.createdAt });
-    }
+    if (msg.role === 'user') lastUserCreatedAt = msg.createdAt;
+    const block = messageBlock(msg);
+    if (block) blocks.push(block);
   }
   flushAgentTurn(true);
   return blocks;

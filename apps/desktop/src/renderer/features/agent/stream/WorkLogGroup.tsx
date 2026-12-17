@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { AiBrain01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../../shared/ui';
 import { DirectorStageStrip } from './DirectorStageStrip';
@@ -36,7 +36,7 @@ function resolveHeaderLabel(turn: AgentTurnBlock): string {
  * - 连续步骤默认聚合为一行摘要，展开后用简洁对齐呈现人话进度，绝不暴露原始 JSON 与技术详情；
  * - 时间戳与可展开箭头仅在悬停或展开时柔和显现，保持 C 端阅读区清爽。
  */
-export function WorkLogGroup({
+export const WorkLogGroup = memo(function WorkLogGroup({
   turn,
   showDirectorStages = false,
   onOpenLink,
@@ -116,4 +116,4 @@ export function WorkLogGroup({
       </AnimatedCollapse>
     </div>
   );
-}
+});

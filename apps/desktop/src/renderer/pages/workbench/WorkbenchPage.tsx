@@ -1,4 +1,4 @@
-import { Activity, useCallback, useRef, useState, type CSSProperties } from 'react';
+import { Activity, useCallback, useRef, useState } from 'react';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import { AgentPanel, useDirectorComposer } from '../../features/agent';
 import type { PreviewMonitorHandle } from '../../features/preview';
@@ -6,7 +6,7 @@ import { ResourcePanel } from '../../features/resources';
 import {
   DirectorComposerContext,
   frameTick,
-  isWindowsPlatform,
+  type DraftReference,
   type Send,
   type WorkView,
 } from '../../shared/model';
@@ -15,6 +15,8 @@ import { previewStartFrame } from './layout/preview-start-frame';
 import { useAgentPanelWidth } from './layout/useAgentPanelWidth';
 import { useWorkbenchCanvasState } from './layout/useWorkbenchCanvasState';
 import { useWorkbenchSync } from './layout/useWorkbenchSync';
+import { computeWorkbenchLayout } from './layout/workbench-layout';
+import { useToolbarSnapshot } from './toolbar/useToolbarSnapshot';
 import { WorkbenchStage } from './layout/WorkbenchStage';
 import { TopToolbar, ToolbarUtilityActions, useToolbarPanel } from './TopToolbar';
 import s from './WorkbenchPage.module.css';
@@ -24,44 +26,6 @@ export { previewStartFrame };
 function findClipById(view: WorkView, id: string | null | undefined) {
   if (!id) return undefined;
   return view.work.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
-}
-
-function computeWorkbenchLayout({
-  snapshot,
-  view,
-  position,
-  frameCount,
-  agentWidth,
-}: {
-  snapshot: WorkbenchSnapshot;
-  view: WorkView;
-  position: EditorSession['position'];
-  frameCount: number;
-  agentWidth: number | undefined;
-}) {
-  const resourcesCollapsed = position.resourcesCollapsed ?? true;
-  const timelineExpanded = position.timelineExpanded ?? true;
-  const isEmptyStudio =
-    frameCount === 0 &&
-    snapshot.session.messages.length === 0 &&
-    view.status === 'base' &&
-    resourcesCollapsed &&
-    !position.agentCollapsed;
-  const fusedHeader = !position.agentCollapsed && !isEmptyStudio;
-  // Windows 右上角被原生最小化/最大化/关闭按钮占用，融合顶栏时将全局操作保留在左中顶栏，避免右侧 AI 导演顶栏拥挤或被遮挡。
-  const fuseUtilityIntoAgent = fusedHeader && !isWindowsPlatform();
-  const editorStyle: CSSProperties | undefined =
-    agentWidth !== undefined && fusedHeader
-      ? ({ '--agent-width': `${agentWidth}px` } as CSSProperties)
-      : undefined;
-  return {
-    resourcesCollapsed,
-    timelineExpanded,
-    isEmptyStudio,
-    fusedHeader,
-    fuseUtilityIntoAgent,
-    editorStyle,
-  };
 }
 
 interface WorkbenchPageProps {
@@ -74,6 +38,43 @@ interface WorkbenchPageProps {
   openRecognitionSettings?: () => void;
   captureOpen: boolean;
   onCaptureOpenChange: (open: boolean) => void;
+}
+
+function useWorkbenchControls(
+  session: EditorSession,
+  monitor: React.RefObject<PreviewMonitorHandle | null>,
+  onCaptureOpenChange: (open: boolean) => void,
+) {
+  const { position, update } = session;
+  const revealDirector = useCallback(() => {
+    if (position.agentCollapsed) update({ agentCollapsed: false });
+  }, [position.agentCollapsed, update]);
+  const composer = useDirectorComposer(revealDirector);
+  const setFrame = useCallback((frame: number) => update({ frame }), [update]);
+
+  const seek = useCallback((value: number) => monitor.current?.seek(value), [monitor]);
+  const select = useCallback(
+    (id: string, targetFrame?: number) => {
+      update({ selectedClipId: id });
+      if (targetFrame !== undefined) seek(targetFrame);
+    },
+    [update, seek],
+  );
+
+  const { api } = composer;
+  const suggestTemplate = useCallback(
+    (prompt: string, reference?: DraftReference) => {
+      if (reference) api.addReference(reference);
+      api.suggest(prompt);
+    },
+    [api],
+  );
+  const openCapture = useCallback(() => onCaptureOpenChange(true), [onCaptureOpenChange]);
+  const toggleResources = useCallback(
+    () => update({ resourcesCollapsed: !(position.resourcesCollapsed ?? true) }),
+    [update, position.resourcesCollapsed],
+  );
+  return { composer, seek, select, setFrame, suggestTemplate, openCapture, toggleResources };
 }
 
 /** 三栏共享同一编辑位置；临时画布选区及截图仅属于当前挂载的作品。 */
@@ -96,30 +97,27 @@ export function WorkbenchPage({
   const canvas = useWorkbenchCanvasState();
   const width = useAgentPanelWidth();
   const { agentWidth } = width;
-  const { position, update } = session;
-  const revealDirector = useCallback(() => {
-    if (position.agentCollapsed) update({ agentCollapsed: false });
-  }, [position.agentCollapsed, update]);
-  const composer = useDirectorComposer(revealDirector);
-  const setFrame = useCallback((frame: number) => update({ frame }), [update]);
-
+  const { position } = session;
+  const { composer, seek, select, setFrame, suggestTemplate, openCapture, toggleResources } =
+    useWorkbenchControls(session, monitor, onCaptureOpenChange);
   const frameCount = view.timeline.clips.reduce((end, c) => Math.max(end, c.endFrame), 0);
   const frame = Math.min(position.frame, Math.max(0, frameCount - 1));
   const clip = findClipById(view, position.selectedClipId);
   const sourceClip = findClipById(view, sourceClipId);
   const tick = frameTick(frame, view.work.fps);
 
-  function select(id: string, targetFrame?: number) {
-    update({ selectedClipId: id });
-    if (targetFrame !== undefined) monitor.current?.seek(targetFrame);
-  }
-
   useWorkbenchSync({ snapshot, view, session, monitor, onSelectClip: select });
 
   const layout = computeWorkbenchLayout({ snapshot, view, position, frameCount, agentWidth });
+  const toolbar = useToolbarSnapshot(snapshot, view);
+  const { attach } = canvas;
+  const attachSelection = useCallback(
+    (...args: Parameters<typeof attach>) => void attach(...args).catch(report),
+    [attach, report],
+  );
   const utilityActions = layout.fuseUtilityIntoAgent ? (
     <ToolbarUtilityActions
-      snapshot={snapshot}
+      snapshot={toolbar}
       view={view}
       send={send}
       session={session}
@@ -149,7 +147,7 @@ export function WorkbenchPage({
           frameCount={frameCount}
           tick={tick}
           openSettings={openSettings}
-          snapshot={snapshot}
+          snapshot={toolbar}
           view={view}
           send={send}
           session={session}
@@ -163,10 +161,7 @@ export function WorkbenchPage({
         <ResourcePanel
           templates={snapshot.templates}
           templateNotice={snapshot.templateNotice}
-          onUseTemplateWithDirector={(prompt, reference) => {
-            if (reference) composer.api.addReference(reference);
-            composer.api.suggest(prompt);
-          }}
+          onUseTemplateWithDirector={suggestTemplate}
           importNotice={snapshot.importNotice}
           assetAnalysis={snapshot.assetAnalysis}
           openRecognitionSettings={openRecognitionSettings}
@@ -174,14 +169,14 @@ export function WorkbenchPage({
           clip={clip}
           tick={tick}
           select={select}
-          seek={(value) => monitor.current?.seek(value)}
+          seek={seek}
           send={send}
           plugins={snapshot.plugins}
           speechProfiles={snapshot.speechProfiles}
           activeSpeechProfileId={snapshot.activeSpeechProfileId}
-          onOpenCapture={() => onCaptureOpenChange(true)}
+          onOpenCapture={openCapture}
           collapsed={layout.resourcesCollapsed}
-          onToggleCollapse={() => update({ resourcesCollapsed: !layout.resourcesCollapsed })}
+          onToggleCollapse={toggleResources}
         />
         <WorkbenchStage
           snapshot={snapshot}
@@ -204,7 +199,8 @@ export function WorkbenchPage({
           report={report}
           setFrame={setFrame}
           select={select}
-          attach={(ctx, svg) => void canvas.attach(ctx, svg).catch(report)}
+          seek={seek}
+          attach={attachSelection}
           toggleAudition={canvas.toggleAudition}
           onOpenClipSource={setSourceClipId}
           onCloseClipSource={() => setSourceClipId(null)}

@@ -1,0 +1,137 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, expect, it, vi } from 'vitest';
+import { shareSnapshot } from '../../../shared/state/snapshot-sharing';
+import { fixture } from '../../../shared/testing';
+import { ToolCallRow } from '../stream/WorkLogRows';
+import {
+  formatToolCallDisplay,
+  groupTimelineBlocks,
+  type ChatMessageView,
+  type ToolCallView,
+} from '../stream/turn-timeline';
+
+afterEach(() => vi.restoreAllMocks());
+
+const args = { code: 'x'.repeat(40000) };
+const output = { scene: 'y'.repeat(10000) };
+const tool: ToolCallView = {
+  kind: 'tool_call',
+  toolCallId: 'scene',
+  title: 'write_scene',
+  status: 'completed',
+  inputText: JSON.stringify({ tool: 'write_scene', arguments: args }),
+  outputText: JSON.stringify({
+    result: { content: [{ type: 'text', text: JSON.stringify(output) }] },
+  }),
+};
+
+function reply(text: string, call = tool): ChatMessageView {
+  return { id: 'reply', role: 'agent', items: [call, { kind: 'text', text }] };
+}
+
+it('折叠成功工具不美化 JSON，详情的两个属性分别在首次读取时计算一次', () => {
+  const inputText = JSON.stringify(args, null, 2);
+  const outputText = JSON.stringify(output, null, 2);
+  const stringify = vi.spyOn(JSON, 'stringify');
+  const display = formatToolCallDisplay(tool);
+  const block = groupTimelineBlocks([reply('完成')], false)[0];
+  if (block?.kind !== 'agent_turn') throw Error();
+  const entry = block.workEntries[0];
+  if (entry?.kind !== 'tool_call') throw Error();
+  expect(stringify).not.toHaveBeenCalled();
+  expect(display.displayInput).toBe(inputText);
+  expect(display.displayInput).toBe(inputText);
+  expect(stringify).toHaveBeenCalledTimes(1);
+  expect(display.displayOutput).toBe(outputText);
+  expect(display.displayOutput).toBe(outputText);
+  expect(stringify).toHaveBeenCalledTimes(2);
+  expect(entry.displayOutput).toBe(outputText);
+  expect(entry.displayOutput).toBe(outputText);
+  expect(stringify).toHaveBeenCalledTimes(3);
+});
+
+it('失败工具行仍能解包 MCP 错误', () => {
+  const failed: ToolCallView = {
+    ...tool,
+    status: 'failed',
+    outputText: JSON.stringify({ content: [{ type: 'text', text: '{"error":"片段找不到"}' }] }),
+  };
+  const block = groupTimelineBlocks([reply('', failed)], false)[0];
+  const entry = block?.kind === 'agent_turn' && block.workEntries[0];
+  if (!entry || entry.kind !== 'tool_call') throw Error();
+  expect(renderToStaticMarkup(<ToolCallRow entry={entry} timeText={undefined} />)).toContain(
+    '片段找不到',
+  );
+});
+
+it('尾条变化复用多消息历史回合和活跃回合内的已完成工具，成员、时间、状态或投影变化时失效', () => {
+  const { view } = fixture('base');
+  const user: ChatMessageView = {
+    id: 'u1',
+    role: 'user',
+    items: [],
+    createdAt: '2026-12-01T00:00:00Z',
+  };
+  const agent: ChatMessageView = {
+    id: 'a1',
+    role: 'agent',
+    items: [{ kind: 'text', text: '历史' }],
+  };
+  const second = { ...agent, id: 'a2' };
+  const history = [user, agent, second, { ...user, id: 'u2' }];
+  const first = groupTimelineBlocks([...history, reply('正')], true, view);
+  const parse = vi.spyOn(JSON, 'parse');
+  const next = groupTimelineBlocks([...history, reply('正在')], true, view);
+  expect(parse).not.toHaveBeenCalled();
+  for (const i of [0, 1, 2]) expect(next[i]).toBe(first[i]);
+  const tail = next[3];
+  const old = first[3];
+  if (tail?.kind !== 'agent_turn' || old?.kind !== 'agent_turn') throw Error();
+  expect(tail.finalText).toBe('正在');
+  expect(tail.workEntries[0]).toBe(old.workEntries[0]);
+  expect(groupTimelineBlocks([user, agent, second], true, view)[1]).toMatchObject({
+    status: 'running',
+  });
+  expect(groupTimelineBlocks([user, agent, second], false, view)[1]).toBe(first[1]);
+  expect(groupTimelineBlocks([user, agent, { ...second }], false, view)[1]).not.toBe(first[1]);
+  const changed = groupTimelineBlocks(
+    [{ ...user, createdAt: 'later' }, agent, second],
+    false,
+    view,
+  );
+  expect(changed[1]).toMatchObject({ startedAt: 'later' });
+  const another = groupTimelineBlocks([reply('新')], true, fixture('preview').view)[0];
+  if (another?.kind !== 'agent_turn') throw Error();
+  expect(another.workEntries[0]).not.toBe(old.workEntries[0]);
+});
+
+it('50 条历史消息、100 个大工具随整包快照复制，20 次续写不再解析或美化旧载荷', () => {
+  const base = fixture('base');
+  const history: ChatMessageView[] = [];
+  for (let i = 0; i < 25; i++) {
+    const items = Array.from({ length: 4 }, (_, j) => ({
+      ...tool,
+      toolCallId: `scene-${i}-${j}`,
+      inputText: JSON.stringify({ title: `场景 ${i}-${j}`, code: 'x'.repeat(20000) }),
+    }));
+    history.push({ id: 'u' + i, role: 'user', items: [] }, { id: 'a' + i, role: 'agent', items });
+  }
+  history.push({ id: 'current', role: 'user', items: [] });
+  const stream = (text: string) =>
+    structuredClone({
+      ...base,
+      session: { ...base.session, messages: [...history, reply(text)] },
+    });
+  let current: typeof base = stream('');
+  const first = groupTimelineBlocks(current.session.messages, true, current.view);
+  const parse = vi.spyOn(JSON, 'parse');
+  const stringify = vi.spyOn(JSON, 'stringify');
+  for (let i = 1; i <= 20; i++) {
+    current = shareSnapshot(current, stream('写'.repeat(i)));
+    const blocks = groupTimelineBlocks(current.session.messages, true, current.view);
+    expect(blocks.slice(0, 50).every((block, j) => block === first[j])).toBe(true);
+    expect(blocks.at(-1)).toMatchObject({ finalText: '写'.repeat(i) });
+  }
+  expect(parse).not.toHaveBeenCalled();
+  expect(stringify).not.toHaveBeenCalled();
+});

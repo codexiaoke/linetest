@@ -70,6 +70,18 @@ function deriveAgentStatus(snapshot: WorkbenchSnapshot, busy: boolean) {
   };
 }
 
+// 仅当修改卡成员或顺序改变才重建跨回合索引，避免正文追加让所有历史行失效。
+function createCardSelector() {
+  let previous: ReturnType<typeof modificationCards> = [];
+  return (messages: WorkbenchSnapshot['session']['messages']) => {
+    const next = modificationCards(messages);
+    if (next.length !== previous.length || next.some((card, i) => card !== previous[i])) {
+      previous = next;
+    }
+    return previous;
+  };
+}
+
 function useSessionCardsAndTimeline(
   messages: WorkbenchSnapshot['session']['messages'],
   busy: boolean,
@@ -79,7 +91,8 @@ function useSessionCardsAndTimeline(
   const latestTurn = blocks.findLast((block) => block.kind !== 'system');
   const tailHasLiveWork =
     busy && latestTurn?.kind === 'agent_turn' && latestTurn.workEntries.length > 0;
-  const allCards = useMemo(() => modificationCards(messages), [messages]);
+  const selectCards = useMemo(createCardSelector, []);
+  const allCards = useMemo(() => selectCards(messages), [messages, selectCards]);
   const plans = useMemo(() => groupPlans(allCards), [allCards]);
   const chains = useMemo(() => supersededChains(allCards), [allCards]);
   const pendingCards = useMemo(

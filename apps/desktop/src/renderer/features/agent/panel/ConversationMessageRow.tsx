@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Copy01Icon, Edit02Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
@@ -55,7 +55,7 @@ export interface ConversationBlockRowProps {
 }
 
 /** 渲染单条时间线块（用户气泡、系统提示或导演回合与修改卡）。 */
-export function ConversationBlockRow({
+export const ConversationBlockRow = memo(function ConversationBlockRow({
   block,
   chains,
   plans,
@@ -159,4 +159,4 @@ export function ConversationBlockRow({
       )}
     </section>
   );
-}
+});

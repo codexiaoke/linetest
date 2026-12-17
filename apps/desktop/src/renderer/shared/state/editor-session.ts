@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 
 /** 跨设置页保存的编辑位置和面板收起状态。作品数据与修改卡始终以宿主快照为准。 */
@@ -40,6 +40,6 @@ export function useEditorSession(key: string) {
     },
     [key],
   );
-  return { position: saved.position, update };
+  return useMemo(() => ({ position: saved.position, update }), [saved.position, update]);
 }
 export type EditorSession = ReturnType<typeof useEditorSession>;

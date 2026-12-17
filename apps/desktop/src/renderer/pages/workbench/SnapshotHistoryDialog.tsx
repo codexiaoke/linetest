@@ -8,7 +8,7 @@ export function SnapshotHistoryDialog({
   send,
   close,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: Pick<WorkbenchSnapshot, 'view' | 'snapshots'>;
   send: Send;
   close: () => void;
 }) {

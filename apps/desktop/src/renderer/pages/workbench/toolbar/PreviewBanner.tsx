@@ -1,15 +1,7 @@
-import type { WorkbenchSnapshot } from '@linetest/contracts';
+import type { ToolbarSnapshot } from './useToolbarSnapshot';
 import type { Send, WorkView } from '../../../shared/model';
 import { Button } from '../../../shared/ui';
 import s from '../TopToolbar.module.css';
-
-function findPreviewCard(snapshot: WorkbenchSnapshot, view: WorkView) {
-  if (view.status !== 'preview' || !view.cardId) return undefined;
-  const item = snapshot.session.messages
-    .flatMap((m) => m.items)
-    .find((i) => i.kind === 'modification' && i.card.cardId === view.cardId);
-  return item?.kind === 'modification' ? item.card : undefined;
-}
 
 /** 试看状态横幅：方案或成员试看仅提供退出按钮，散卡试看保留接受/拒绝快捷操作。 */
 export function PreviewBanner({
@@ -17,12 +9,12 @@ export function PreviewBanner({
   view,
   send,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: ToolbarSnapshot;
   view: WorkView;
   send: Send;
 }) {
   if (view.status !== 'preview') return null;
-  const card = findPreviewCard(snapshot, view);
+  const card = snapshot.previewCard;
   const isPlanPreview = Boolean(view.planId || card?.plan);
 
   return (

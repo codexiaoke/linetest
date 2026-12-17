@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from 'react';
+import { useCallback, useEffect, useEffectEvent } from 'react';
 import {
   MemoryRouter,
   Navigate,
@@ -65,8 +65,16 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
   const { pathname, search } = useLocation();
   const view = snapshot.view;
   const home = defaultPath(view);
-  const openSettings = () => void navigate(ROUTES.settings);
+  const openSettings = useCallback(() => void navigate(ROUTES.settings), [navigate]);
   const capturePath = ROUTES.workbench + '?capture=1';
+  const openRecognitionSettings = useCallback(
+    () => void navigate(ROUTES.settings + '/recognition'),
+    [navigate],
+  );
+  const changeCapture = useCallback(
+    (open: boolean) => void navigate(open ? capturePath : ROUTES.workbench, { replace: true }),
+    [navigate, capturePath],
+  );
   const onDesktopAction = useEffectEvent((action: 'open_settings' | 'start_capture') => {
     if (action === 'open_settings') void navigate(ROUTES.settings + '/general');
     else if (view.status === 'base' && snapshot.capture.status === 'idle')
@@ -100,11 +108,9 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
               report={report}
               session={session}
               openSettings={openSettings}
-              openRecognitionSettings={() => void navigate(ROUTES.settings + '/recognition')}
+              openRecognitionSettings={openRecognitionSettings}
               captureOpen={search === '?capture=1'}
-              onCaptureOpenChange={(open) =>
-                void navigate(open ? capturePath : ROUTES.workbench, { replace: true })
-              }
+              onCaptureOpenChange={changeCapture}
             />
           ) : (
             <Navigate to={home} replace />

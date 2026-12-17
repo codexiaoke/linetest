@@ -1,4 +1,4 @@
-import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
+import { memo, useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   auditionTracks,
@@ -74,7 +74,7 @@ function formatClock(ticks: number): string {
 }
 
 /** 单帧、同帧双候选与播放传输栏共用同一播放头，视觉检查只绘制在工作台叠层。 */
-export function PreviewMonitor({
+export const PreviewMonitor = memo(function PreviewMonitor({
   view,
   audition,
   clip,
@@ -207,4 +207,4 @@ export function PreviewMonitor({
       {prompter && <TeleprompterBar view={view} tick={tick} close={closePrompter} />}
     </section>
   );
-}
+});

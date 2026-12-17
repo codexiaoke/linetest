@@ -184,6 +184,15 @@ function resolveLabel(
   };
 }
 
+// undefined 也是有效结果。缓存只持有原文，避免折叠行长期保留解析后的大对象。
+function lazyText(read: () => string | undefined) {
+  let cached: string | undefined | null = null;
+  return () => {
+    if (cached === null) cached = read();
+    return cached;
+  };
+}
+
 /** 将 ACP 和内置导演的调用统一转为中文活动行。外部工具的标题、命令和路径不进入摘要。 */
 export function formatToolCallDisplay(item: ToolCallView, view?: ReviewView) {
   const { wrappedToolName, args } = unwrapToolArgs(tryParseJson(item.inputText));
@@ -192,10 +201,19 @@ export function formatToolCallDisplay(item: ToolCallView, view?: ReviewView) {
     normalizeToolName(item.name) ||
     normalizeToolName(item.title);
   const name = directorOperation(toolName, args);
-  const displayInput = unwrapDisplayInput(item.inputText, args);
-  const displayOutput = unwrapDisplayOutput(item.outputText);
+  const readInput = lazyText(() =>
+    unwrapDisplayInput(item.inputText, unwrapToolArgs(tryParseJson(item.inputText)).args),
+  );
+  const readOutput = lazyText(() => unwrapDisplayOutput(item.outputText));
   const { toolKey, spec } = resolveLabel(
-    { name, args: args ?? {}, view, displayOutput },
+    {
+      name,
+      args: args ?? {},
+      view,
+      get displayOutput() {
+        return readOutput();
+      },
+    },
     item.toolKind,
   );
   return {
@@ -205,7 +223,11 @@ export function formatToolCallDisplay(item: ToolCallView, view?: ReviewView) {
     ...(spec.targetName ? { targetName: spec.targetName } : {}),
     ...(spec.clipCount ? { clipCount: spec.clipCount } : {}),
     ...(spec.coverCandidates ? { coverCandidates: true } : {}),
-    displayInput,
-    displayOutput,
+    get displayInput() {
+      return readInput();
+    },
+    get displayOutput() {
+      return readOutput();
+    },
   };
 }

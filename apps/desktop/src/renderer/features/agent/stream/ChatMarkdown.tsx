@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Copy01Icon, TextWrapIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../../shared/ui';
 import { parseMarkdown, type BlockNode, type InlineNode } from './markdown-parser';
@@ -225,7 +225,7 @@ function renderBlock(block: BlockNode, key: string, onOpenLink?: (url: string) =
 }
 
 /** 参考 T3 Code 的 ChatMarkdown 排版：支持标题、嵌套列表、行内代码、可复制路径芯片、可点击外链、围栏代码块与表格。 */
-export function ChatMarkdown({
+export const ChatMarkdown = memo(function ChatMarkdown({
   text,
   variant = 'prose',
   onOpenLink,
@@ -240,4 +240,4 @@ export function ChatMarkdown({
       {blocks.map((block, index) => renderBlock(block, 'b-' + index, onOpenLink))}
     </div>
   );
-}
+});

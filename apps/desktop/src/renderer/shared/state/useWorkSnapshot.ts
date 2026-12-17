@@ -1,6 +1,7 @@
 import { userError } from '../model';
 import { useCallback, useEffect, useState } from 'react';
 import type { DesktopBridgeApi, DesktopRequest, WorkbenchSnapshot } from '@linetest/contracts';
+import { shareSnapshot } from './snapshot-sharing';
 import { attachVideoProxyStore } from './video-proxies';
 
 declare global {
@@ -18,17 +19,11 @@ export function subscribeWorkbench(
   let active = true,
     received = false,
     unsubscribe: (() => void) | undefined;
-  let previous: WorkbenchSnapshot['view'] | undefined, viewKey: string | undefined;
+  let previous: WorkbenchSnapshot | undefined;
   function accept(next: WorkbenchSnapshot) {
     if (!active) return;
-    const key = JSON.stringify(next.view);
-    if (previous && key === viewKey) {
-      receive({ ...next, view: previous });
-      return;
-    }
-    previous = next.view;
-    viewKey = key;
-    receive(next);
+    previous = previous ? shareSnapshot(previous, next) : next;
+    receive(previous);
   }
   try {
     unsubscribe = bridge.subscribeSnapshot((next) => {
@@ -49,6 +44,7 @@ export function subscribeWorkbench(
   // 每次挂载只注销自己的监听，并使已经在途的初始读取失效。
   return () => {
     active = false;
+    previous = undefined;
     unsubscribe?.();
   };
 }

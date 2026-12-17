@@ -169,12 +169,24 @@ const bridge: DesktopBridgeApi = {
     await ipcRenderer.invoke('workbench:dispatch', DesktopRequestSchema.parse(request));
   },
   subscribeSnapshot(listener) {
-    // 包装函数仅交付校验后的快照，不泄露 Electron 事件；调用方可精确注销本次订阅。
-    const receive = (_event: unknown, value: unknown) =>
+    // IPC 可能分属不同任务，用一个帧间隔合并；窗口隐藏时也要继续交付录制状态。
+    let latest: unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      timer = undefined;
+      const value = latest;
+      latest = undefined;
       listener(WorkbenchSnapshotSchema.parse(value));
+    };
+    const receive = (_event: unknown, value: unknown) => {
+      latest = value;
+      timer ??= setTimeout(flush, 16);
+    };
     ipcRenderer.on('workbench:changed', receive);
     return () => {
       ipcRenderer.off('workbench:changed', receive);
+      clearTimeout(timer);
+      latest = undefined;
     };
   },
 };

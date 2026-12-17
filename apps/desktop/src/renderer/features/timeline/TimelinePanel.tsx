@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { TimelinePanelProps } from './model/timeline-types';
 import { useTimelineController } from './model/useTimelineController';
 import { TimelineContextMenu } from './TimelineContextMenu';
@@ -8,7 +9,7 @@ import { TrackSidebar } from './ui/TrackSidebar';
 import s from './TimelinePanel.module.css';
 
 /** 融合对话引用与高频微调的多轨时间轴：支持拖动/裁切/切分/复制粘贴/删除/吸附/轨道增益，同时保留定稿锁与导演引用。 */
-export function TimelinePanel(props: TimelinePanelProps) {
+export const TimelinePanel = memo(function TimelinePanel(props: TimelinePanelProps) {
   const {
     hasMessages = false,
     expanded = true,
@@ -147,4 +148,4 @@ export function TimelinePanel(props: TimelinePanelProps) {
       )}
     </section>
   );
-}
+});

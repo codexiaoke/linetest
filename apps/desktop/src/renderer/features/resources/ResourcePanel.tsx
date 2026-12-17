@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   AudioWave01Icon,
   BlendIcon,
@@ -65,7 +65,7 @@ const REVIEW_GROUP = { name: '审校', icon: StickyNote01Icon, Panel: NotesTab }
 type ResourceGroup = (typeof CREATIVE_GROUPS)[number] | typeof REVIEW_GROUP;
 
 /** 抽屉默认收起且不占画布宽度，左侧 54px 轻轨直达六大创作分组（上）与审校批注（底）。 */
-export function ResourcePanel({
+export const ResourcePanel = memo(function ResourcePanel({
   collapsed,
   onToggleCollapse,
   ...props
@@ -175,4 +175,4 @@ export function ResourcePanel({
       </div>
     </section>
   );
-}
+});

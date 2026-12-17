@@ -59,6 +59,20 @@ export function ConversationPanel({
     (url: string) => void send({ type: 'open_external_url', url }),
     [send],
   );
+  const { permissionButtonRef, composerInputRef, hasVoiceDraftRef, setDraft, setVoiceNote } = st;
+  const focusPermission = useCallback(
+    () => permissionButtonRef.current?.focus(),
+    [permissionButtonRef],
+  );
+  const editResend = useCallback(
+    (text: string) => {
+      hasVoiceDraftRef.current = false;
+      setDraft(text);
+      setVoiceNote(undefined);
+      composerInputRef.current?.focus();
+    },
+    [hasVoiceDraftRef, setDraft, setVoiceNote, composerInputRef],
+  );
   const reconnectAgent = useCallback(
     () => void send({ type: 'reset_session', clearHistory: false }),
     [send],
@@ -110,13 +124,8 @@ export function ConversationPanel({
         batchAccepting={st.batchAccepting}
         send={send}
         onOpenLink={openExternalLink}
-        onFocusPermission={() => st.permissionButtonRef.current?.focus()}
-        onEditResend={(text) => {
-          st.hasVoiceDraftRef.current = false;
-          st.setDraft(text);
-          st.setVoiceNote(undefined);
-          st.composerInputRef.current?.focus();
-        }}
+        onFocusPermission={focusPermission}
+        onEditResend={editResend}
         onSubmitShortcut={(prompt, references) =>
           void st.submitPrompt(prompt, 'shortcut', references)
         }

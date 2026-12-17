@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   ArrowUpRight01Icon,
   Film01Icon,
@@ -12,7 +13,7 @@ import {
   TextAlignLeftIcon,
   Time03Icon,
 } from '@hugeicons/core-free-icons';
-import type { WorkbenchSnapshot } from '@linetest/contracts';
+import type { ToolbarSnapshot } from './useToolbarSnapshot';
 import type { Send, WorkView } from '../../../shared/model';
 import type { EditorSession } from '../../../shared/state';
 import { Button, DropdownMenu, Icon } from '../../../shared/ui';
@@ -70,7 +71,7 @@ function buildMoreMenuItems({
   frame,
   onOpenPanel,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: ToolbarSnapshot;
   view: WorkView;
   send: Send;
   session: EditorSession;
@@ -146,7 +147,7 @@ function buildMoreMenuItems({
   ];
 }
 
-function exportButtonMeta(snapshot: WorkbenchSnapshot, base: boolean, frameCount: number) {
+function exportButtonMeta(snapshot: ToolbarSnapshot, base: boolean, frameCount: number) {
   const runningExport = snapshot.jobs.find(
     (job) => job.kind === 'export' && job.state.status === 'running',
   );
@@ -170,7 +171,7 @@ function exportButtonMeta(snapshot: WorkbenchSnapshot, base: boolean, frameCount
 }
 
 /** 顶栏右侧全局工具组（更多 / 设置 / 智能体侧栏开关 / 导出）；可在独立顶栏或融合后的 AI 导演顶栏复用。 */
-export function ToolbarUtilityActions({
+export const ToolbarUtilityActions = memo(function ToolbarUtilityActions({
   snapshot,
   view,
   send,
@@ -180,7 +181,7 @@ export function ToolbarUtilityActions({
   frameCount = 0,
   onOpenPanel,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: ToolbarSnapshot;
   view: WorkView;
   send: Send;
   session: EditorSession;
@@ -237,4 +238,4 @@ export function ToolbarUtilityActions({
       </Button>
     </div>
   );
-}
+});

@@ -167,6 +167,8 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     [bridge, dispatch, key, report],
   );
   const session = useEditorSession(key);
+  const dismiss = useCallback(() => setError(''), [setError]);
+  const errorContext = useMemo(() => ({ message: error, dismiss }), [error, dismiss]);
   const assets = snapshot?.view.status !== 'empty' ? snapshot?.view.work.assets : undefined;
   const cache = useMemo(
     () => (key && bridge.readAsset ? new AssetCache(bridge.readAsset) : undefined),
@@ -190,7 +192,7 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
   useEffect(() => () => coverBridge.dispose(), [coverBridge]);
   useLayoutEffect(() => cache?.retain(assets ?? []), [cache, assets]);
   return (
-    <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
+    <ErrorContext.Provider value={errorContext}>
       <CoverBridgeContext.Provider value={coverBridge}>
         <AudioPreviewBridgeContext.Provider value={audioPreview}>
           <CaptureBridgeContext.Provider value={capture}>

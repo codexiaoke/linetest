@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useCallback, type RefObject } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import { PreviewMonitor, type PreviewMonitorHandle } from '../../../features/preview';
 import { TimelinePanel } from '../../../features/timeline';
@@ -34,6 +34,7 @@ export function WorkbenchStage({
   send,
   report,
   setFrame,
+  seek,
   select,
   attach,
   toggleAudition,
@@ -62,6 +63,7 @@ export function WorkbenchStage({
   send: Send;
   report: (e: unknown) => void;
   setFrame: (frame: number) => void;
+  seek: (frame: number) => void;
   select: (id: string, targetFrame?: number) => void;
   attach: (ctx: CanvasSelectionContext, svg: string) => void;
   toggleAudition: (id: string, field: 'muted' | 'solo') => void;
@@ -72,6 +74,19 @@ export function WorkbenchStage({
   onResizingChange: (resizing: boolean) => void;
 }) {
   const { position, update } = session;
+  const closePrompter = useCallback(() => update({ prompterOpen: false }), [update]);
+  const toggleExpand = useCallback(
+    () => update({ timelineExpanded: !timelineExpanded }),
+    [update, timelineExpanded],
+  );
+  const playLoop = useCallback(
+    (start: number, end: number) => monitor.current?.playLoop(start, end),
+    [monitor],
+  );
+  const openSource = useCallback(
+    (target: ClipView) => onOpenClipSource(target.id),
+    [onOpenClipSource],
+  );
   return (
     <>
       {!isEmptyStudio && (
@@ -89,23 +104,23 @@ export function WorkbenchStage({
           pick={select}
           attach={attach}
           prompter={position.prompterOpen}
-          closePrompter={() => update({ prompterOpen: false })}
+          closePrompter={closePrompter}
         />
       )}
       {!isEmptyStudio && (
         <TimelinePanel
           hasMessages={snapshot.session.messages.length > 0}
           expanded={timelineExpanded}
-          onToggleExpand={() => update({ timelineExpanded: !timelineExpanded })}
+          onToggleExpand={toggleExpand}
           audition={audition}
           toggleAudition={toggleAudition}
           view={view}
           tick={tick}
           clip={clip}
-          seek={(value) => monitor.current?.seek(value)}
-          playLoop={(start, end) => monitor.current?.playLoop(start, end)}
+          seek={seek}
+          playLoop={playLoop}
           select={select}
-          onOpenClipSource={(target) => onOpenClipSource(target.id)}
+          onOpenClipSource={openSource}
           send={send}
         />
       )}

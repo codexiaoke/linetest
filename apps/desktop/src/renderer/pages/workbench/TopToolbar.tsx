@@ -1,6 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { Home01Icon, PanelLeftIcon, Redo02Icon, Undo02Icon } from '@hugeicons/core-free-icons';
-import type { WorkbenchSnapshot } from '@linetest/contracts';
+import type { ToolbarSnapshot } from './toolbar/useToolbarSnapshot';
 import { CourseSwitcherTrigger } from '../../features/course';
 import { frameTick, timecode, type Send, type WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
@@ -21,10 +29,10 @@ export function useToolbarPanel(captureOpen: boolean, editorRef: RefObject<HTMLD
 
   const panelTrigger = useRef<Element | null>(null);
   const wasCapturing = useRef(captureOpen);
-  function changePanel(next: ToolbarPanel) {
+  const changePanel = useCallback((next: ToolbarPanel) => {
     if (next) panelTrigger.current = document.activeElement;
     setToolbarPanel(next);
-  }
+  }, []);
   useLayoutEffect(() => {
     // 新建表单自动聚焦、课程入口重挂都会让 Dialog 记住的节点失效，仅在焦点丢失时补回。
     if (wasCapturing.current && !captureOpen && document.activeElement === document.body) {
@@ -68,7 +76,7 @@ function ToolbarTitleCluster({
   base,
   frameCount,
 }: {
-  snapshot: WorkbenchSnapshot;
+  snapshot: ToolbarSnapshot;
   view: WorkView;
   send: Send;
   base: boolean;
@@ -102,7 +110,7 @@ function ToolbarTitleCluster({
 }
 
 /** 全局操作只提交宿主请求；历史与任务列表始终取自当前快照。 */
-export function TopToolbar({
+export const TopToolbar = memo(function TopToolbar({
   snapshot,
   view,
   send,
@@ -121,7 +129,7 @@ export function TopToolbar({
   frame?: number;
   frameCount?: number;
   tick: number;
-  snapshot: WorkbenchSnapshot;
+  snapshot: ToolbarSnapshot;
   view: WorkView;
   send: Send;
   session: EditorSession;
@@ -236,4 +244,4 @@ export function TopToolbar({
       />
     </header>
   );
-}
+});

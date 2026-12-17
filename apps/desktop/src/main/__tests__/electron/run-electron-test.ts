@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +38,12 @@ export async function runElectronTest(
         resolve: { conditions, mainFields: ['main'] },
       },
     });
+    // 离屏测试启动即隐藏 macOS 程序坞图标，避免并发测试在用户桌面弹出一排跳动图标或抢焦点。
+    const bootEntry = join(root, 'main', 'boot.mjs');
+    writeFileSync(
+      bootEntry,
+      "import { app } from 'electron';\napp.dock?.hide();\nawait import('./run.mjs');\n",
+    );
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...extraEnv,
@@ -46,7 +52,7 @@ export async function runElectronTest(
     };
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.ELECTRON_RENDERER_URL;
-    return await promisify(execFile)(electron, [join(root, 'main', 'run.mjs')], {
+    return await promisify(execFile)(electron, [bootEntry], {
       cwd: root,
       env,
       timeout: 50_000,

@@ -63,17 +63,22 @@ function rewriteModuleExports(source: string): string {
   );
 }
 
+const missingEntryMessages: Record<CustomSceneRuntime, string> = {
+  html: '自定义 html 画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数，并返回 { html, css }',
+  svg: '自定义 svg 画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数，并返回 SVG 字符串或 { svg }',
+  canvas2d:
+    '自定义 canvas2d 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数（可选 setup(env)），通过 ctx.ctx2d 绘图',
+  three:
+    '自定义 three 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数（配合 setup(env) 构建三维场景）',
+};
+
 function readCustomSceneModule(
   raw: unknown,
   runtime: CustomSceneRuntime,
 ): CompiledCustomSceneModule {
   const exported = raw as Partial<CompiledCustomSceneModule> | undefined;
   if (!exported || typeof exported.renderFrame !== 'function') {
-    throw new Error(
-      runtime === 'svg' || runtime === 'html'
-        ? '自定义画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数'
-        : `自定义 ${runtime} 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数`,
-    );
+    throw new Error(missingEntryMessages[runtime]);
   }
   return Object.freeze({
     ...(exported.setup ? { setup: exported.setup } : {}),

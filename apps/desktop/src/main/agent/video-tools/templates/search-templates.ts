@@ -14,13 +14,19 @@ function searchBuiltinStyles({ kind, source, genre, query }: SearchInput): Searc
     .toLowerCase()
     .split(/[\s,，、/]+/u)
     .filter(Boolean);
-  const items = BUILTIN_STYLE_KITS.filter((kit) => {
-    if (genre && !kit.genres.includes(genre)) return false;
+  const candidates = BUILTIN_STYLE_KITS.flatMap((kit) => {
+    if (genre && !kit.genres.includes(genre)) return [];
     const fields = [kit.id, kit.name, kit.tagline, kit.description, ...kit.tags, ...kit.genres].map(
       (field) => field.toLowerCase(),
     );
-    return tokens.every((token) => fields.some((field) => field.includes(token)));
-  }).map(({ id, name, tagline, source, genres, tags }) => ({
+    const count = tokens.filter((token) => fields.some((field) => field.includes(token))).length;
+    return [{ kit, count }];
+  });
+  let matches = candidates.filter(({ count }) => count === tokens.length);
+  if (matches.length === 0 && tokens.length > 1) {
+    matches = candidates.filter(({ count }) => count > 0).sort((a, b) => b.count - a.count);
+  }
+  const items = matches.map(({ kit: { id, name, tagline, source, genres, tags } }) => ({
     kind: 'style_kit' as const,
     id,
     name,

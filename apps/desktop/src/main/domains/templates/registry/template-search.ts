@@ -86,19 +86,24 @@ function runtimeTieBreak(entry: Entry): number {
 
 function matchAndScore(
   entry: Entry,
-  kind: TemplateKind,
-  input: ParsedSearch,
   tokens: readonly string[],
+  mode: 'all' | 'partial',
 ): number | undefined {
-  if (!passesFilters(entry, kind, input)) return undefined;
   const fields = searchFields(entry);
-  let score = runtimeTieBreak(entry);
+  let matchedCount = 0;
+  let tokenScoreSum = 0;
   for (const token of tokens) {
     const tokenScore = scoreSingleToken(entry, fields, token);
-    if (tokenScore === undefined) return undefined;
-    score += tokenScore;
+    if (tokenScore === undefined) {
+      if (mode === 'all') return undefined;
+      continue;
+    }
+    matchedCount++;
+    tokenScoreSum += tokenScore;
   }
-  return score;
+  if (mode === 'all') return runtimeTieBreak(entry) + tokenScoreSum;
+  if (!matchedCount) return undefined;
+  return runtimeTieBreak(entry) + matchedCount * 30 + tokenScoreSum;
 }
 
 function summarize(entry: Entry, kind: TemplateKind) {
@@ -175,9 +180,10 @@ export function searchTemplateCatalog(
   const tokens = tokenizeQuery(filters.query);
   const ranked: RankedItem[] = [];
   let order = 0;
-  const collect = (list: readonly Entry[], kind: TemplateKind) => {
+  const collect = (list: readonly Entry[], kind: TemplateKind, mode: 'all' | 'partial') => {
     for (const entry of list) {
-      const score = matchAndScore(entry, kind, filters, tokens);
+      if (!passesFilters(entry, kind, filters)) continue;
+      const score = matchAndScore(entry, tokens, mode);
       if (score === undefined) continue;
       ranked.push({
         kind,
@@ -188,9 +194,14 @@ export function searchTemplateCatalog(
       });
     }
   };
-  collect(snapshot.components, 'component');
-  collect(snapshot.styleKits, 'style_kit');
-  collect(snapshot.blueprints, 'blueprint');
+  const collectAllKinds = (mode: 'all' | 'partial') => {
+    collect(snapshot.components, 'component', mode);
+    collect(snapshot.styleKits, 'style_kit', mode);
+    collect(snapshot.blueprints, 'blueprint', mode);
+  };
+  // 只在整个目录没有全词匹配时放宽，避免其他类别的部分匹配挤掉精确结果。
+  collectAllKinds('all');
+  if (ranked.length === 0 && tokens.length > 1) collectAllKinds('partial');
   ranked.sort(compareRanked);
   const chosen = selectBalanced(ranked, filters.limit, Boolean(filters.kind));
   return searchTool.output.parse({

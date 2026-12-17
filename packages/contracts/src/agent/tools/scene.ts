@@ -77,7 +77,7 @@ function validateSceneProps(
 /** 片段可在写入新候选时同时调整时间。缺省位置与时长由宿主按新建或更新分别解释。 */
 export const writeSceneTool = {
   description:
-    '传 code 写纯帧 HTML/Canvas2D/Three/SVG，HTML/SVG 可嵌 lt-asset://素材ID，或传 templateId 套画件。clipId 更新已有片段，新建默认顺接 main 轨 4 秒。',
+    '传 code（导出 renderFrame(ctx) 的 JS/TS 模块：html 返回 {html,css}，svg 返回 SVG 串，canvas2d 用 ctx.ctx2d 绘帧，three 配 setup(env)）或传 templateId 套画件。clipId 更新片段，新建默认顺接 main 轨 4 秒。',
   input: sceneInput
     .refine(
       (v) => (v.code === undefined) !== (v.templateId === undefined),

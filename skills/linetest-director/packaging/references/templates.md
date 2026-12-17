@@ -1,14 +1,10 @@
-# 模板速查：三层体系（画件 / 风格包 / 配方）
+# 可选画件目录
 
-字段、长度、画幅与可用性一律以 `inspect_template` 和工具 Schema 校验为准，本文只帮助筛选。全仓已统一为 **33 套活跃画件 + 6 套风格包 + 12 套成片配方**（历史旧模板仅作只读兼容，不再用于新建）。
+用户点名、选中画廊或风格芯片、作品指定 `templateContext` 时，用 `inspect_work` 的 `templateId` 核对详情并遵循所选内容。其他情况可直接写代码或剪实拍。需要现成组件时用 `templateQuery` 查找，包括个人模板。
 
-## 选用与投放
-
-- 优先级：本轮明确指令 → 本轮模板芯片 → 当前作品 `templateContext` → `search_templates` 自动推荐（默认前 5 项，优先 `userPriority: true` 的个人模板）。
-- 配方（`blueprint`）定叙事节拍，读其 `beats`、`directorNotes` 与 `recommendedComponentIds`；用户已选风格优先于 `defaultStyleKitId`。
-- 整片换肤用 `apply_style_kit`（传 `styleKitId`），默认更新主题（含 `surface` 表面色）与人声闪避；保留原混音传 `applyAudioMix: false`，按风格调色板轮换已有转场才传 `applyTransitions: true`。
-- 一键多层粗剪用 `propose_auto_edit`（`kind: storyboard_draft`），传 `styleKitId` / `blueprintId` 和 `scenes: [{ title, durationSec?, narration?, visual, overlays? }]`，主画支持全部活跃画件（含 `html_*` 与 `principle_*`），`overlays` 支持透明叠层与素材容器。
-- 单幕投放画件用 `propose_scene`（`kind: template`，`templateId`，`props`）；原位替换传 `clipId`（可加 `takeId`），新建传 `startTick`（可选 `trackId`、`durationTicks`）。支持 `{"$var":"id"}` 作品变量绑定。
+- 画件用 `write_scene` 传 `templateId` 和 `props`，返修指定 `clipId`。参数、画幅和可用性以查询结果为准。
+- 风格包用 `edit_timeline` 的 `set_style` 传 `styleKitId`。下表列的是预设搭配，可结合实际镜头调整。
+- 成片配方提供叙事节拍与导演说明。沿用用户选择的内容，按实际素材与配音时长安排镜头。
 
 ## L2 风格包速查（6 套）
 
@@ -59,28 +55,16 @@
 
 ## L1-C 素材容器（4 套）
 
-将时间轴已有视频/图片装进钛金属样机、分屏或画中画洞口，宿主同卡设置横竖双画幅位置并记录绑定关系。
+这些是现成样机与多画面布局。按查询结果核对所需素材。自由布局可在 `write_scene` 的 HTML/SVG 中用 `lt-asset://<assetId>` 直接嵌入视频帧或图片。
 
-```json
-{
-  "kind": "template",
-  "summary": "圆形画中画讲解",
-  "templateId": "overlay_picture_in_picture",
-  "media": [{ "clipId": "slide" }, { "clipId": "speaker" }],
-  "props": { "placement": "bottom_right", "shape": "circle" }
-}
-```
-
-| 模板                         | 用途                                           | `media` 与关键 props                                                                                        |
-| ---------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `overlay_phone_mockup`       | 钛金属灵动岛手机样机                           | 1 个素材；`{ rounded?, notch? }`                                                                            |
-| `overlay_laptop_mockup`      | 钛金属笔记本样机                               | 1 个素材；`{}`                                                                                              |
-| `overlay_split_screen`       | 对称或非对称双画面对比                         | 2 个素材；`{ direction?, splitRatio?: 0.3..0.7, divider?, firstLabel?, secondLabel? }`                      |
-| `overlay_picture_in_picture` | 讲解人圆形/竖卡/圆角画中画（自动避开双行字幕） | 2 个素材（主画 + 小窗，小窗轨须在主画上方）；`{ placement?, shape?: 'rounded'\|'circle'\|'portrait_card' }` |
+| 模板                         | 用途                                           | 素材数量与关键 props                                                                    |
+| ---------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `overlay_phone_mockup`       | 钛金属灵动岛手机样机                           | 1 个素材；`{ rounded?, notch? }`                                                        |
+| `overlay_laptop_mockup`      | 钛金属笔记本样机                               | 1 个素材；`{}`                                                                          |
+| `overlay_split_screen`       | 对称或非对称双画面对比                         | 2 个素材；`{ direction?, splitRatio?: 0.3..0.7, divider?, firstLabel?, secondLabel? }`  |
+| `overlay_picture_in_picture` | 讲解人圆形/竖卡/圆角画中画（自动避开双行字幕） | 2 个素材（主画 + 小窗）；`{ placement?, shape?: 'rounded'\|'circle'\|'portrait_card' }` |
 
 ## L1-D 原理动画模板（6 套）与 3D 舞台（1 套）
-
-算法、公式、分布、曲线与耗时对比优先用原理模板，自动具备大字号层级、明暗主题、横竖屏自适应与 18% 字幕净空。
 
 | 模板                             | 用途                                               | 最小 props 骨架                                                                    |
 | -------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
@@ -92,5 +76,4 @@
 | `principle_timeline_bars`        | 多泳道时间线与加速比对比                           | `{ title, lanes, compare?, summaryText? }`                                         |
 | `three_hero_stage`               | 3D 几何体与星尘开场主视觉                          | `{ geometry?: 'rounded_box'\|'torus'\|'icosahedron'\|'octahedron', accentColor? }` |
 
-- **节拍 `beats: number[]`**：相对片段起点的秒数，单调不减；有词级时间时按 `(词 startTick − 片段 startTick) / 60000` 换算。
-- **多阶段 `stages`**：`props: { stages: [{ at, props }] }`（≤8 段，`at` 严格递增），相邻阶段自动 0.3 秒平滑过渡。
+如所选画件支持 `beats`，按词戳填写片段内秒数。支持 `stages` 时，用递增的 `at` 组织阶段变化。

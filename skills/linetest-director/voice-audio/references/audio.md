@@ -1,55 +1,8 @@
-# 配乐、闪避与微音效（数值唯一来源）
+# 配乐、闪避与微音效
 
-旁白与画面切点稳定后，用 `propose_auto_edit`（`kind: audio_package`）一次铺好；宿主自动写入音频轨并按人声轨闪避。
+旁白和镜头定下来后，用 `edit_timeline` 的 `set_audio` 在同一项里安排 `bgm`、`sfx: [{ sfxId, atSec }]` 与 `ducking: true`。从下表选气质相合的声音，`atSec` 按作品秒数落在揭晓、点击或动作完成点。转场自带音效时无需再放同一声。
 
-## 统一口径
-
-| 项目                     | 取值                                     |
-| ------------------------ | ---------------------------------------- |
-| 常规底乐增益             | `-12 dB`（范围 -11 ~ -13 dB）            |
-| 人声闪避 `duckingGainDb` | `-8 ~ -10 dB`，示例统一用 `-9`           |
-| 段尾淡出                 | 0.4–0.6 秒，不硬切成死寂                 |
-| 句间 / 幕间气口          | 0.18–0.30 秒                             |
-| 微音效密度               | 每分钟 8–14 处，服务于关键转折与重点揭示 |
-| 转场垫音提前量           | 见 `packaging/references/effects.md`     |
-
-句间音乐冒头突兀时，先略降底乐 `gainDb` 或缩短停顿，不要加深闪避。
-
-## 写法
-
-- 单段铺底用 `bgm: { presetId | assetId, loopToEnd, gainDb, fadeInTicks, fadeOutTicks }`；分段用 `bgmSegments`（与 `bgm` 互斥，后段 `startTick` 等于前段 `endTick`）。多数片子一条气质的底乐贯穿即可，章节分明的强戏剧片再分 2–3 段；换段靠人声与淡变衔接。
-- 可传作品里的音频素材 `assetId`（与 `presetId` 互斥）；单卡 `sfx` 最多 64 条。
-
-```json
-{
-  "kind": "audio_package",
-  "summary": "分段铺底乐并在关键转折挂微音效",
-  "bgmSegments": [
-    {
-      "presetId": "editorial_groove",
-      "startTick": 0,
-      "endTick": 1800000,
-      "gainDb": -12,
-      "fadeOutTicks": 30000
-    },
-    {
-      "presetId": "tech_pulse",
-      "startTick": 1800000,
-      "endTick": 3600000,
-      "gainDb": -12,
-      "fadeInTicks": 24000,
-      "fadeOutTicks": 36000
-    }
-  ],
-  "sfx": [
-    { "sfxId": "impact", "startTick": 12000, "gainDb": -10 },
-    { "sfxId": "marker", "startTick": 1200000, "gainDb": -10 },
-    { "sfxId": "whoosh", "startTick": 1791000, "gainDb": -10 },
-    { "sfxId": "check", "startTick": 3000000, "gainDb": -10 }
-  ],
-  "audioMix": { "duckingEnabled": true, "duckingGainDb": -9 }
-}
-```
+用现场声音交代环境。下一幕声音先进入是 J-cut，上句跨到新画面收尾是 L-cut，写法见 `packaging` 的 `effects.md`。听人声起落时底乐是否抢字或突然冒头，必要时减少叠音，保留自然停顿。
 
 ## 内置底乐（9 款）
 
@@ -86,7 +39,3 @@
 | `swoosh`     | 下划线、花括号绘入                |
 | `stamp`      | 印章落印、最终定锤                |
 | `chime`      | 章节收束、片尾总结                |
-
-## J-cut / L-cut
-
-下一幕声音先交代动作用 J-cut，上一句要跨镜讲完用 L-cut。转场的 `fromClipId`、`toClipId` 指向同一 `voice` 或 `audio` 轨上首尾相接的两段，`audioOffsetTicks: -12000` 让后镜声音提前 0.2 秒，`18000` 让前镜声音延后 0.3 秒；零或省略沿用原切点。先核对素材入点与尾部余量。画面轨内嵌声流不参与此混音。

@@ -1,6 +1,6 @@
 # 色板、版式与动效速查
 
-整条片子先定一套视觉世界观：1 个底色系统、1 个主强调色、最多 1 个辅色，全片共享字体与间距。色板与 `packaging/references/themes.md` 同源。
+可以从实拍里取色，让图解与现场光线相呼应。下表是可调整的起点。
 
 ## 色板与版式搭配
 
@@ -12,12 +12,12 @@
 | 数据对比，评测         | `review_light`   | #f4f6f9 / #0f172a / #10b981 | 同尺度柱图、对照表、指标卡         |
 | 课程、论文精读         | `editorial_warm` | #fafaf7 / #18181b / #6366f1 | 干净留白、要点列表、公式           |
 
-选择原则：底色选定后整片不换，对比靠强调色与明暗层次；强调色只用于重点，状态色只在状态变化时出现；暗底少放字，亮底可多放信息；有生图插件或插画、实拍素材时优先把统一风格的无字主图放进画面；App 界面演示的手机壳规格见 `ui-replica`。
+用明暗、留白和动势建立层次。连续镜头里同一对象的颜色和形态保持好认，转折处可有意改变。
 
 ## 运行时 API 速查
 
 - `ctx.motion.cameraSequence(t, [{ at, x, y, zoom, ease? }])`：关键帧镜头，返回 `{ x, y, zoom }`；`springPop(t, startSec, opts?)`：0→1 弹性出场进度。
-- `ctx.motion.spotlightDim(t, startSec, endSec, { dimOpacity, rampSec })`：其余元素的透明度（建议 0.16–0.28）；`stagger(index, t, startSec, stepSec, durationSec, ease?)`：错峰入场，步长约 0.12–0.22 秒。
+- `ctx.motion.spotlightDim(t, startSec, endSec, { dimOpacity, rampSec })`：其余元素的透明度；`stagger(index, t, startSec, stepSec, durationSec, ease?)`：错峰入场。
 
 ## 示例：咖啡订单确认幕（html，约 8 秒）
 
@@ -45,7 +45,7 @@ const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-export function renderFrame(ctx) {
+function renderFrame(ctx) {
   const L = ctx.props.labels;
   const t = ctx.timeSec;
   const m = ctx.motion;
@@ -61,8 +61,8 @@ export function renderFrame(ctx) {
   ]);
   return {
     camera,
-    css: `.stage{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding-bottom:12%;box-sizing:border-box;background:#f7f3ea;font-family:-apple-system,"PingFang SC",sans-serif;color:#1c1917}
-      .card{position:relative;width:720px;padding:44px 48px;border-radius:26px;background:#fffdf8;box-shadow:0 30px 70px rgba(45,35,20,.14)}
+    css: `.stage{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding-block-end:8%;box-sizing:border-box;background:#f7f3ea;font-family:-apple-system,"PingFang SC",sans-serif;color:#1c1917}
+      .card{position:relative;width:min(72%, 40em);padding:44px 48px;border-radius:26px;background:#fffdf8;box-shadow:0 30px 70px rgba(45,35,20,.14)}
       .eyebrow{font-size:20px;letter-spacing:.12em;color:#78716c;font-weight:700}
       .row{display:flex;justify-content:space-between;align-items:baseline;padding:18px 0;border-bottom:1px dashed rgba(28,25,23,.16);font-size:30px;font-weight:600}
       .total{font-size:72px;font-weight:900}

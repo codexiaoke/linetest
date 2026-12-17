@@ -1,6 +1,6 @@
 # 界面复刻示例
 
-三套可直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案；改时长时同步调整 `pointerPath` 与镜头关键帧秒数，节奏按技能第 4 节。
+三套可直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案；改时长时同步调整 `pointerPath` 与镜头关键帧秒数。尺寸与节奏是本例的取值，可按目标画幅和文案调整。
 
 ## 1. 设置页：打开开关，出现保存提示
 
@@ -29,7 +29,7 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const TARGET_ROW = 1; // 开关所在行的下标；光标与镜头都对准它
-export function pointerPath() {
+function pointerPath() {
   return [
     { at: 0.15, x: 0.3, y: 0.8 },
     { at: 0.62, target: 'toggle', ease: 'easeInOutCubic' },
@@ -38,7 +38,7 @@ export function pointerPath() {
     { at: 3.1, x: 0.86, y: 0.86 },
   ];
 }
-export function renderFrame(ctx) {
+function renderFrame(ctx) {
   const L = ctx.props.labels;
   const k = ctx.width / 1920;
   const px = (v) => Math.round(v * k * 10) / 10 + 'px';
@@ -104,7 +104,7 @@ export function renderFrame(ctx) {
 }
 ```
 
-要点：状态切换一律用 `ctx.ui.since(...)` 推出，不在别处另记时间。
+要点：这里的状态切换用 `ctx.ui.since(...)` 推出，不在别处另记时间。
 
 ## 2. 搜索框：输入关键词，出现结果并强调一行
 
@@ -136,7 +136,7 @@ const esc = (s) =>
   );
 const TYPE_START = 0.65; // 点中输入框后开始打字
 const CHARS_PER_SEC = 16;
-export function pointerPath(ctx) {
+function pointerPath(ctx) {
   const typed = Array.from(ctx.props.labels.query).length / CHARS_PER_SEC;
   const submitAt = TYPE_START + typed + 0.45;
   return [
@@ -149,7 +149,7 @@ export function pointerPath(ctx) {
     { at: submitAt + 0.45, x: 0.9, y: 0.9 },
   ];
 }
-export function renderFrame(ctx) {
+function renderFrame(ctx) {
   const L = ctx.props.labels;
   const k = ctx.width / 1920;
   const px = (v) => Math.round(v * k * 10) / 10 + 'px';
@@ -172,7 +172,7 @@ export function renderFrame(ctx) {
     ? L.results
         .map((r, i) => {
           const enter = ctx.motion.beat(submitted, 0.5 + i * 0.08, 0.25);
-          if (enter <= 0) return ''; // 还没出场的行不输出，不用透明度 0 藏着
+          if (enter <= 0) return ''; // 还没出场的行不输出
           return `<div class="item" ${i === L.best ? 'data-lt-id="best"' : ''} style="opacity:${enter};transform:translateY(${px((1 - enter) * 12)})"><div class="t">${esc(r.title)}</div><div class="p">${esc(r.path)}</div></div>`;
         })
         .join('')
@@ -202,17 +202,16 @@ export function renderFrame(ctx) {
 }
 ```
 
-要点：点击前重复一次同一 `target` 就会先停稳再点；`sweep` 刷过之后保持高亮到 `to`，同一时刻只强调一处。
+要点：点击前重复一次同一 `target` 就会先停稳再点；`sweep` 刷过之后保持高亮到 `to`。
 
 ## 3. 参数化仿真手机壳（9:16 与 16:9 共用）
 
-`props.orientation` 取 `'9:16'` 或 `'16:9'`，`props.phoneSide` 取 `'left'` 或 `'right'`（仅 16:9 生效，相邻幕互换）。手机内部按 420px 基准排版，竖屏整体放大；规格见技能第 2 节。文案全部走 `props.labels`；复刻具体 App 时先核对其真实色板与导航，再替换 `accentColor` 与文案。
+`props.phoneSide` 取 `'left'` 或 `'right'`（仅横屏生效）。文案全部走 `props.labels`；复刻具体 App 时先核对其真实色板与导航，再替换 `accentColor` 与文案。
 
 `props`：
 
 ```json
 {
-  "orientation": "16:9",
   "phoneSide": "left",
   "accentColor": "#34C759",
   "labels": {
@@ -239,16 +238,16 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const STATUS_SVG = `<svg viewBox="0 0 118 24" width="100%" height="100%" fill="#111827"><rect x="0" y="14" width="4.5" height="8" rx="1.5"/><rect x="7" y="10" width="4.5" height="12" rx="1.5"/><rect x="14" y="6" width="4.5" height="16" rx="1.5"/><rect x="21" y="2" width="4.5" height="20" rx="1.5"/><path d="M40 18.5a2.6 2.6 0 1 1 5.2 0a2.6 2.6 0 0 1-5.2 0zm-5-4.5c4.2-4 11-4 15.2 0l-2 2.1c-3-2.8-8.2-2.8-11.2 0zm-4.5-4.5c6.7-6.2 17.5-6.2 24.2 0l-2 2.1c-5.5-5-14.7-5-20.2 0z"/><rect x="68" y="4" width="42" height="18" rx="5" fill="none" stroke="#111827" stroke-width="2.2" opacity=".45"/><rect x="71" y="7" width="33" height="12" rx="2.5"/></svg>`;
-export function pointerPath() {
+function pointerPath() {
   return [
     { at: 0.3, x: 0.5, y: 0.7 },
     { at: 1.65, target: 'demo-sw' },
     { at: 1.82, target: 'demo-sw', click: true },
   ];
 }
-export function renderFrame(ctx) {
+function renderFrame(ctx) {
   const L = ctx.props.labels;
-  const portrait = ctx.props.orientation === '9:16';
+  const portrait = ctx.height > ctx.width;
   const flip = ctx.props.phoneSide === 'right';
   const accent = String(ctx.props.accentColor ?? '#34C759');
   const s = ctx.width / (portrait ? 1080 : 1920);
@@ -280,7 +279,7 @@ export function renderFrame(ctx) {
       .btn-l{left:${u(-5)};top:${u(155)};width:${u(5)};height:${u(68)}}.btn-r{right:${u(-5)};top:${u(185)};width:${u(5)};height:${u(96)}}
       .phone{width:${u(420)};height:${u(portrait ? 640 : 832)};padding:${u(12)};border-radius:${u(54)};box-sizing:border-box;background:linear-gradient(145deg,#575c64,#1b1d22 34%,#32363e 72%,#131518);
         box-shadow:0 ${u(28)} ${u(72)} rgba(0,0,0,.68),0 0 ${u(64)} ${safe ? 'rgba(16,185,129,.34)' : 'rgba(239,68,68,.32)'}}
-      .screen{position:relative;width:100%;height:100%;border-radius:${u(42)};background:#F2F2F7;overflow:hidden;color:#111827}
+      .displayPanel{position:relative;width:100%;height:100%;border-radius:${u(42)};background:#F2F2F7;overflow:hidden;color:#111827}
       .st{height:${u(50)};padding:${u(12)} ${u(26)} 0;display:flex;align-items:center;justify-content:space-between;font-size:${u(16)};font-weight:700;position:relative}
       .isl{position:absolute;left:50%;top:${u(11)};transform:translateX(-50%);width:${u(116)};height:${u(30)};border-radius:999px;background:#0a0a0c}.ico{width:${u(78)};height:${u(15)}}
       .nav{height:${u(54)};display:flex;align-items:center;justify-content:center;position:relative;font-size:${u(20)};font-weight:600;border-bottom:1px solid #e2e2e7;padding:0 ${u(84)}}
@@ -298,7 +297,7 @@ export function renderFrame(ctx) {
     html: `<div class="stage">
       ${portrait ? `<div class="board"><div class="crumb">${esc(L.crumb)}</div><div class="h1">${esc(safe ? L.afterTitle : L.beforeTitle)}</div></div>` : ''}
       <div class="phone-wrap"><div class="btn-l"></div><div class="btn-r"></div>
-        <div class="phone"><div class="screen">
+        <div class="phone"><div class="displayPanel">
           <div class="st"><span>9:41</span><div class="isl"></div><div class="ico">${STATUS_SVG}</div></div>
           <div class="nav"><span class="back">‹ ${esc(L.navBack)}</span><span>${esc(L.navTitle)}</span></div>
           <div class="grp"><div class="row"><span>${esc(L.rowA)}</span></div><div class="row"><span>${esc(L.rowB)}</span></div></div>
@@ -315,4 +314,4 @@ export function renderFrame(ctx) {
 }
 ```
 
-要点：手机内尺寸走 `u()`，横竖屏只改 `k` 与容器排布；顶栏标题两侧留 84 基准像素，返回与标题不会相撞。状态翻转由 `ctx.ui.since('demo-sw')` 推出，右侧面板与机身氛围光同帧联动；相邻幕把 `phoneSide` 左右互换。
+状态翻转由 `ctx.ui.since('demo-sw')` 推出，面板与机身氛围光同帧联动。替换文案后，检查导航栏、触点与屏幕底部是否仍然清楚。

@@ -1,6 +1,6 @@
 # Preload IPC、媒体协议与导演 MCP 工具总览
 
-本文档汇总 Linetest 的三套核心进程边界协议：渲染进程 ↔ 主进程 Preload IPC、只读媒体协议 `linetest-media://`，以及主进程经内置 `stdio` 桥暴露给 AI 导演的 18 个核心 MCP 工具。
+本文档汇总 Linetest 的三套核心进程边界协议：渲染进程 ↔ 主进程 Preload IPC、只读媒体协议 `linetest-media://`，以及主进程经内置 `stdio` 桥暴露给 AI 导演的 8 个秒级核心 MCP 工具。
 
 > 权威类型与 Zod Schema 唯一定义在 `packages/contracts/src/`；本文档用于快速查表与边界理解。
 
@@ -12,33 +12,33 @@
 
 ### 1. 状态订阅与命令派发
 
-| 方法 | IPC 通道 | 说明 |
-|---|---|---|
-| `getSnapshot()` | `workbench:snapshot` | 获取当前完整只读 `WorkbenchSnapshot` |
-| `subscribeSnapshot(listener)` | `workbench:changed` | 订阅主进程推送的不可变快照更新，返回注销函数 |
-| `dispatch(request)` | `workbench:dispatch` | 派发结构化 `DesktopRequest`（作品生命周期、审阅/定稿/批注、开机自检、本地模型下载/导入/迁移、模板目录刷新/换肤/插入/个人沉淀/`.ltpack` 导入导出、设置保存、对话消息、录音控制等；文件路径一律仅由主进程原生对话框产生） |
-| `subscribeLinetestDesktopAction` | `workbench:desktop-action` | 订阅原生菜单/托盘触发的 `open_settings` / `start_capture` |
+| 方法                             | IPC 通道                   | 说明                                                                                                                                                                                                                    |
+| -------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getSnapshot()`                  | `workbench:snapshot`       | 获取当前完整只读 `WorkbenchSnapshot`                                                                                                                                                                                    |
+| `subscribeSnapshot(listener)`    | `workbench:changed`        | 订阅主进程推送的不可变快照更新，返回注销函数                                                                                                                                                                            |
+| `dispatch(request)`              | `workbench:dispatch`       | 派发结构化 `DesktopRequest`（作品生命周期、审阅/定稿/批注、开机自检、本地模型下载/导入/迁移、模板目录刷新/换肤/插入/个人沉淀/`.ltpack` 导入导出、设置保存、对话消息、录音控制等；文件路径一律仅由主进程原生对话框产生） |
+| `subscribeLinetestDesktopAction` | `workbench:desktop-action` | 订阅原生菜单/托盘触发的 `open_settings` / `start_capture`                                                                                                                                                               |
 
 ### 2. 只读媒体、分析与试听查询
 
-| 方法 | IPC 通道 | 说明 |
-|---|---|---|
-| `readAsset(assetId)` | `workbench:asset` | 读取小体量音频/图片资产二进制 |
-| `readAssetUnderstanding(assetId, includeKeyframes?)` | `workbench:asset-understanding` | 读取素材理解详情（镜头、画质、构图、转写、关键帧，不含敏感系统路径） |
-| `readVideoProxyIndex(assetId)` | `workbench:video-proxy-index` | 读取 720p 短 GOP 代理的源帧映射索引 |
-| `reportProxyDecodeFailure(report)` | `workbench:report-proxy-decode-failure` | 上报渲染层代理视频解码失败，触发主进程哈希校验与自愈或回退原件 |
-| `readProjectCover(kind, directory)` | `workbench:project-cover` | 读取首页最近作品/课程封面缩略图 |
-| `listCaptureWindows()` / `readCaptureEvents(assetId)` | `workbench:capture-windows` / `workbench:capture-events` | 枚举可录制单窗口及读取归档录屏的点击事件旁车 |
-| `readCustomScene(scenePath)` / `readCustomSceneSource(scenePath)` | `workbench:custom-scene` / `workbench:custom-scene-source` | 读取编译后或源码态自定义画面 |
-| `readHtmlLayout(request)` | `workbench:custom-scene` | 按布局摘要读取 `html` 运行时离屏元素坐标测量结果 |
-| `previewSpeechProfile(profileId, sampleText?)` | `workbench:preview-speech-profile` | 试听已配置配音档（返回 44 字节头标准 WAV 或宿主归类失败原因） |
-| `previewAudioPreset(kind, presetId)` | `workbench:preview-audio-preset` | 试听内置底乐（`bgm`）或微音效（`sfx`）预设 |
-| `recognizeVoice(input)` | `workbench:recognize-voice` | 执行“对导演说话”录音识别（优先本地 MCP，云端须经显式授权） |
-| `intakeComposerFiles(input)` / `savePastedImageAsset(input)` | `workbench:intake-composer-files` / `workbench:save-pasted-image-asset` | 接入对话拖入文件或剪贴板参考图 |
-| `preflightExport(aspectRatios?)` | `workbench:preflight-export` | 执行导出前检查（排版、遮挡、模板版本、素材授权与构图告警） |
-| `readBuiltinProviderCatalog()` | `workbench:builtin-provider-catalog` | 读取随包离线内置导演厂商与模型目录快照 |
-| `fetchBuiltinProviderModels(input)` | `workbench:fetch-builtin-provider-models` | 通过隔离 Worker 拉取指定内置导演账号的可用模型列表（入参/出参经 Zod 校验且密钥脱敏） |
-| `getPathForFile(file)` | （同步 `webUtils.getPathForFile`） | 仅从系统拖放的真实 `File` 提取本地路径 |
+| 方法                                                              | IPC 通道                                                                | 说明                                                                                               |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `readAsset(assetId)`                                              | `workbench:asset`                                                       | 读取小体量音频/图片资产二进制                                                                      |
+| `readAssetUnderstanding(assetId, includeKeyframes?)`              | `workbench:asset-understanding`                                         | 读取素材理解详情（图片与逐镜构图、可用区间、画质、转写、干净句段、场记与关键帧，不含敏感系统路径） |
+| `readVideoProxyIndex(assetId)`                                    | `workbench:video-proxy-index`                                           | 读取 720p 短 GOP 代理的源帧映射索引                                                                |
+| `reportProxyDecodeFailure(report)`                                | `workbench:report-proxy-decode-failure`                                 | 上报渲染层代理视频解码失败，触发主进程哈希校验与自愈或回退原件                                     |
+| `readProjectCover(kind, directory)`                               | `workbench:project-cover`                                               | 读取首页最近作品/课程封面缩略图                                                                    |
+| `listCaptureWindows()` / `readCaptureEvents(assetId)`             | `workbench:capture-windows` / `workbench:capture-events`                | 枚举可录制单窗口及读取归档录屏的点击事件旁车                                                       |
+| `readCustomScene(scenePath)` / `readCustomSceneSource(scenePath)` | `workbench:custom-scene` / `workbench:custom-scene-source`              | 读取编译后或源码态自定义画面                                                                       |
+| `readHtmlLayout(request)`                                         | `workbench:custom-scene`                                                | 按布局摘要读取 `html` 运行时离屏元素坐标测量结果                                                   |
+| `previewSpeechProfile(profileId, sampleText?)`                    | `workbench:preview-speech-profile`                                      | 试听已配置配音档（返回 44 字节头标准 WAV 或宿主归类失败原因）                                      |
+| `previewAudioPreset(kind, presetId)`                              | `workbench:preview-audio-preset`                                        | 试听内置底乐（`bgm`）或微音效（`sfx`）预设                                                         |
+| `recognizeVoice(input)`                                           | `workbench:recognize-voice`                                             | 执行“对导演说话”录音识别（优先本地 MCP，云端须经显式授权）                                         |
+| `intakeComposerFiles(input)` / `savePastedImageAsset(input)`      | `workbench:intake-composer-files` / `workbench:save-pasted-image-asset` | 接入对话拖入文件或剪贴板参考图                                                                     |
+| `preflightExport(aspectRatios?)`                                  | `workbench:preflight-export`                                            | 执行导出前检查（排版、遮挡、模板版本、素材授权与构图告警）                                         |
+| `readBuiltinProviderCatalog()`                                    | `workbench:builtin-provider-catalog`                                    | 读取随包离线内置导演厂商与模型目录快照                                                             |
+| `fetchBuiltinProviderModels(input)`                               | `workbench:fetch-builtin-provider-models`                               | 通过隔离 Worker 拉取指定内置导演账号的可用模型列表（入参/出参经 Zod 校验且密钥脱敏）               |
+| `getPathForFile(file)`                                            | （同步 `webUtils.getPathForFile`）                                      | 仅从系统拖放的真实 `File` 提取本地路径                                                             |
 
 ---
 
@@ -52,59 +52,66 @@
 
 ---
 
-## 三、导演核心 MCP 工具集（18 个）
+## 三、导演核心 MCP 工具集（8 个）
 
-主进程经 `apps/desktop/src/acp-bridge/` 在 ACP 会话建立时自动注入 18 个核心视频工具与当前启用的插件扩展工具。所有工具清单总字符数受单测预算约束（`≤ 15,000` 字符），契约唯一定义在 `packages/contracts/src/agent/tools/index.ts`。
+内置导演与外部 ACP 会话共用这套剪辑协议。主进程经 `apps/desktop/src/acp-bridge/` 对接外部会话，插件扩展和联网查证能力单独计数。字段类型与可选项以 `packages/contracts/src/agent/tools/` 和会话实际公布的 Schema 为准。
 
-### 1. 读取、检索与技能（7 个）
+导演用秒（`sec`）表达时间，允许小数。宿主转换为工程的整数时间基，按有理数帧率定位源帧。`inSec`、`outSec` 和 `framesAtSec` 属于原素材，入轨的 `atSec`、画布抽帧和章节位置属于作品，`durationSec` 表示时长。画面函数的 `timeSec` 从本片段开头算。
 
-| 工具名 | 核心能力 |
-|---|---|
-| `get_work_outline` | 返回当前作品结构概况（含当前 `templateContext` 配方/风格标识）、轨道/片段摘要、未处理批注、可选素材/配音/插件清单 |
-| `inspect_clip` | 三选一只读查询：按 `clipId/clipIds` 查候选与定稿锁；按 `path` 读 `scenes/` 源码；按 `source` 查出处 |
-| `inspect_asset` | 读取素材理解结果（镜头/画质/构图/转写）、对视频按秒抽原片帧或返回静态图；支持 `retryAnalysis` |
-| `search_assets` | 跨视听素材归一化台词全文检索 |
-| `search_templates` | 渐进检索三层模板目录（画件 `component` / 风格包 `style_kit` / 配方 `blueprint`），个人模板标记 `userPriority: true` 并优先排序 |
-| `inspect_template` | 按 `kind + id` 读取单个画件的参数 Schema/默认参数、风格包配色与混音配置，或成片配方的节拍与导演说明 |
-| `read_skill` | 空参列目录，`name` 读正文，附 `file` 读参考文件。也可单独传 `items: [{name, file?}]` 一次读取 1–12 项。按请求顺序去重，沿用单项文件白名单。 |
+### 1. 看作品与素材
 
-### 2. 画面预览与检查（1 个）
+**`inspect_work`** 空参返回画幅、各轨秒级片段、已登记素材（时长、尺寸、可用时附一句 `visualNote`）、授权目录、音色与批注。
 
-| 工具名 | 核心能力 |
-|---|---|
-| `preview` | `mode: frames`（按帧抽检与排版/遮挡/构图告警）、`storyboard`（胶片总览与静止/PPT 体检）、`video`（≤ 30 秒小样）；支持 `cardId` 或 `planId` 内存投影试看 |
+- `clipIds` 查片段详情、当前候选、定稿锁与词戳。`path` 读指定作品画面源码。
+- `skill: "explainer"` 读技能正文，`skill: { name: "packaging", file: "templates.md" }` 读该技能下的参考文件。
+- `templateQuery` 检索可选画件、风格包与成片配方，`templateId` 核对详情。只有用户明确指定、选中画廊或风格芯片、或作品指定 `templateContext` 时才遵循相应选项。其他创作无需先查模板。
 
-### 3. 提案与审阅（8 个，均输出修改卡并受定稿锁保护）
+**`inspect_media`** 以 `assetId` 查素材详情。分析缓存与导演视图的对应关系如下。
 
-| 工具名 | 核心能力 |
-|---|---|
-| `propose_timeline_edit` | 执行结构化时间轴命令（片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、主题、混音、词典、变量与精华版） |
-| `propose_scene` | `kind: primitive`（内置原语）、`template`（套用内置 43 套及个人/导入画件模板，支持 `anchor` 挂词、`media` 容器槽与透明叠层自动建轨）、`refresh_templates`（一键刷新旧版模板） |
-| `propose_custom_scene` | 提交确定性自定义画面代码（`html` / `canvas2d` / `three` / `svg`）至 `scenes/.staging/`，试跑并生成修改卡 |
-| `apply_style_kit` | 按指定风格包 ID 一键为整片切换配色、字体、字幕样式、可选转场与人声闪避混音，输出受定稿锁保护的换肤修改卡 |
-| `propose_narration` | `mode: text`（改文案/双语/词表）、`align`（本地识别词对齐与去静音）、`synthesize`（单句或批量配音及声画双向伸缩） |
-| `propose_auto_edit` | 确定性自动剪辑：`talking_head_cut` / `vlog_montage` / `portrait_reflow` / `silent_pacing` / `trim_capture_idles` / `audio_package` / `storyboard_draft` |
-| `add_media` | `source: local`（授权本地库）、`plugin`（外部素材源插件）、`generate`（生成式插件，强制用户确认）；可选同步入轨 |
-| `withdraw_change_card` | 主动撤回待审卡（立即置为 `withdrawn`），或对已接受卡生成需用户确认的待审撤销卡 |
+| 分析结果                   | 导演如何使用                                                                                           |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 逐镜画质与 `usableRanges`  | `usableRangesSec` 给出稳定候选区间，可将入出点用于 `place_media`。未评估与已评估但没有可用区间要区分。 |
+| 转写与 `cleanSegments`     | 返回 `[{ inSec, outSec, text }]`，过滤口癖、重复及长气口。保留原始转写，剪辑前核对上下文。             |
+| 图片和镜头的 `composition` | 结合人脸、主体、文字和留白选焦点与叠字位置。没有构图数据时不能推断没有人脸。                           |
+| 接触表与原片               | 视频接触表每格 480×300。`framesAtSec: [1.5, 4.0]` 抽高清原片帧，图片可直接查看。                       |
+| `visualNote`、`shotNotes`  | 看图后可随请求缓存整份素材与逐镜场记。`query` 跨素材搜索台词和场记。                                   |
 
-> 提案工具均支持 `plan`（归入整片方案卡）与 `supersedesCardId`（原子取代旧待审卡）。
+`folderId` 与 `relativePath` 配合读取授权文稿。`importFrom` 导入授权本地或插件素材，也可经生成插件生图入库。入库与放上时间轴是两步，授权和生成确认仍由宿主执行。
 
-内置导演对当前会话已自动接受的卡有两种纠错。预览误传这类卡号时改看当前正式时间轴，返修同一自定义画面误传这类卡号时按原片段新增候选。两者均在回执说明，待审投影、制卡与定稿锁规则不变。同一片段连续第 3、5 版出现同类硬伤或可见文字溢出时，仅在回执给出建议。
+### 2. 画面、剪辑与声音
 
-内置导演收到作品总刻度时附全片秒数，批量配音返回区间时附本批区间合计与最晚结束时间，部分重配的终点只代表该批次。时间轴仍使用整数刻度。批量合成不得传单句的 `text` 和 `takeLabel`。底乐区间按刻度左闭右开，内置导演可将相邻且互不包含的至多 0.2 秒重叠对齐到后段起点，回执列出变更。宿主契约仍拒绝重叠。
+**`write_scene`** 用 `{ runtime, code, props?, track?, atSec?, durationSec?, clipId?, transitionIn? }` 提交原创画面。也可传 `templateId` 和 `props` 复用画件。返修指定 `clipId`，文件名与候选 ID 由宿主分配。`main` 省略 `atSec` 顺接末尾，`overlay` 避碰分轨。
 
-### 4. 交付与协作请求（2 个）
+- `html`、`svg`、`canvas2d`、`three` 支持现代 HTML5/CSS3、SVG、Canvas 2D 与 Three.js。没有视觉标签与样式白名单。宿主隔离画布，规范化标记、隔离样式并禁用 CSS 自动动画和过渡。`evalFrame` 由帧和固化数据决定，禁止挂钟、真随机、异步定时器、网络、外部模块和宿主环境依赖。
+- `lt-asset://<assetId>` 是作品素材引用。HTML 的 `<img>`、`<video>`、SVG 的 `<image>` 和 CSS `url()` 可直接嵌入图片与同步视频帧。`ctx.asset(assetId, { inSec, outSec, speed, loop })` 生成使用 `in`、`out`、`speed`、`loop` 的地址。`{ atSec }` 生成 `?at=…` 定格，优先于区间播放。这里的 `atSec` 指源片时间。
+- 宿主按片段进度计算 `sourceFrame`，预览取代理帧，导出取原片对应帧。内嵌只提供画面，原声另行编排。Canvas 2D / Three.js 在准备阶段通过 `env.assets.loadImage(assetId)` 或 `env.assets.loadTexture(assetId)` 取图片与纹理，与视频混排可用 HTML/SVG 或叠层。详见 [ADR-0008](../architecture/adr/0008-unrestricted-canvas-and-inline-media.md)。
 
-| 工具名 | 核心能力 |
-|---|---|
-| `export` | `kind: preflight`（导出前预检）、`subtitles`（SRT/VTT）、`video`（MP4 或 `layer: "overlay"` 透明 ProRes 4444 MOV，支持 `cutId` 精华版）、`cover`（候选时刻或横竖 PNG 封面）、`publish_text`（发布文案与章节） |
-| `request_from_user` | 非阻塞向创作者发起需要人工完成的动作卡片（选素材入库、云端识别逐素材同意、录口播入库），完成后自动回执给导演 |
+**`edit_timeline`** 用 `{ summary?, ops: [...] }` 编排，按 `op` 区分操作。撤回使用独立形式 `{ withdrawCardId, reason }`，待审卡撤回与已接受卡的撤销以回执为准。
 
-### 5. 内置导演专属联网查证工具（2 个，默认开启且可在设置关闭）
+| 操作                                       | 参数与行为                                                                                                                                                                                                                                      |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `place_media`                              | `assetId` 指定素材。按需带 `inSec`、`outSec`、`durationSec`、`atSec`、`track`、`keepAudio`、`zoom`、`colorGrade`、`transitionIn`。静态图片默认 `ken_burns` 焦点缓推，`zoom: { scale: 1.12, target: "face" }` 可对焦人脸，`"subject"` 对焦主体。 |
+| `update_clip`、`split_clip`、`remove_clip` | 修改、拆分、删除片段。删除时可用 `ripple: true` 让后续片段前移闭合空档。                                                                                                                                                                        |
+| `set_audio`                                | 一项可包含 `bgm`、`sfx: [{ sfxId, atSec }]` 与 `ducking: true` 人声闪避。                                                                                                                                                                       |
+| `set_style`                                | 设置画幅、`styleKitId`、整片 `colorGrade` 或 `defaultTransition`。整片调整自动跳过定稿片段。                                                                                                                                                    |
+
+`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），在切点前 0.15 秒对齐所选音效峰值。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
+
+**`speak_narration`** 接收 `{ items: [{ text, secondaryText?, atSec?, clipId?, emotion?, speed? }], voice?, syncVisualTrack? }`。一步新建或修改旁白、合成语音并对齐词戳。`clipId` 指向原句，`syncVisualTrack` 可使主画随实长调整。以回执核对实际区间与失败句。
+
+剪辑仍经修改卡或整片方案审阅。按权限档位等待或自动接受，以宿主回执判断是否生效。`blocked_by_lock` 禁止继续改动被定稿的内容。自动接受不扩大目录、凭据或素材授权范围。
+
+### 3. 试看、协作与交付
+
+- **`preview_canvas`** 传 `atSec: [1, 5.5]`、`clipId` 或 `rangeSec: [0, 12]` 看高清画布帧或分镜胶片，检查排版、遮挡和切点。`video: true` 生成不超过 30 秒的带混音 MP4 小样。
+- **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice` 或关键方向选择 `form`。请求卡完成后回执给导演。
+- **`export_work`** 用 `kind: "preflight"` 预检。`video` 输出成片 MP4 或 `layer: "overlay"` 的透明 ProRes 4444 MOV，`subtitles` 输出 SRT/VTT，`cover` 按 `atSec` 生成 PNG 封面，`publish_text` 输出文案与按 `atSec` 标记的章节。只按用户要求生成文件。
+
+### 4. 内置导演专属联网查证（独立于剪辑工具）
 
 仅在内置导演通道启用联网查证时注入，不暴露给外部本机智能体（外部智能体使用其自带联网能力）：
 
-| 工具名 | 核心能力 |
-|---|---|
-| `web_search` | 经已启用的 DeepSeek 账号调用官方搜索接口检索公开资料，受全局限流保护并以不可信来源围栏返回 |
-| `web_fetch` | 抓取指定公开网页并转为纯文本/Markdown（DeepSeek 官方抓取优先，未配 DeepSeek 时降级至经 DNS 预解析、IP 固定与逐跳重定向校验的 SSRF 硬化本机直抓） |
+| 工具名       | 核心能力                                                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `web_search` | 经已启用的 DeepSeek 账号调用官方搜索接口检索公开资料，受全局限流保护并以不可信来源围栏返回                                                       |
+| `web_fetch`  | 抓取指定公开网页并转为纯文本/Markdown（DeepSeek 官方抓取优先，未配 DeepSeek 时降级至经 DNS 预解析、IP 固定与逐跳重定向校验的 SSRF 硬化本机直抓） |

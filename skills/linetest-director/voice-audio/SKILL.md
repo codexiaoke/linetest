@@ -1,35 +1,25 @@
 ---
 name: voice-audio
-description: 当用户要写旁白、配音合成、处理读音、配乐或音效时读。
+description: 当用户要写旁白、合成或修改配音、配乐、混音或处理现场声时读。
 ---
 
 # 配音与声音
 
-话是主时钟：先定旁白与配音，再按真实时间铺画面和声音。
+先判断什么声音带着观众走。采访看 `inspect_media` 的原话和 `cleanSegments`，用 `place_media` 的 `keepAudio: true` 保留说话人的节奏。需要真人补录才用 `ask_user` 的 `record_voice`。无旁白的段落可让动作、读字或音乐决定镜头长度。
 
-## 写旁白
+## 旁白与配音
 
-- 写口语表演稿：先抛与观众相关的问题或反差，再把过程揉成顺口短句。主句 10–22 字，穿插 4–8 字短转折或反问；一气呵成的句子不拆成三四个逗号。
-- 重点词写成 `**关键词**` 自动高亮；反转句前留约 0.3 秒气口。
-- 有时长范围时，中文旁白按 **4.8–5.2 字/秒**（合成语速倍率 1.15–1.20）估算字数；纪录片或舒缓叙事可放慢。写完先核对总字数。
-- 双语译文写在同一候选的 `secondaryText`。
-- 空人声轨先用一次 `propose_timeline_edit` 批量 `add_clip`，每段旁白一个片段，`payload` 为 `{kind:"narration", text, words:[]}`；已有片段只改文案用 `propose_narration`（`mode: text`）。
+把稿子读顺，给转折和难懂的词留出停顿。先从 `inspect_work` 确认可用音色。`speak_narration` 一次完成建句或改句、语音合成和词级对齐。可指定 `voice`，每句可带 `emotion`、`speed`，双语用 `secondaryText`。例如让现有主画跟随解说伸缩：
 
-## 读音
+```json
+{
+  "items": [{ "text": "先听脚步。", "atSec": 0 }, { "text": "再看，门已经开了。" }],
+  "syncVisualTrack": true
+}
+```
 
-先看 `get_work_outline` 的读音词典。易读错的术语、缩写、多音字用 `set_pronunciation_dict` 补上，提交完整列表并保留已有条目。字幕仍显示原文。
+改句时在对应项带原 `clipId`，保留未改的录音。核对实长、读音、词戳与主画结束点，必要时缩稿重配。只把本批结束时间当作本批结果。音色不可用、合成失败或缺词戳时说明影响。
 
-## 合成配音
+## 混音
 
-用 `propose_narration`（`mode: synthesize`）：
-
-- 改一句传 `clipIds`；整片或多句传多个 ID 或省略列表自动补配，并传 `syncVisualTrack: true` 让画面跟着配音伸缩。
-- 语气：全局 `speed`、`emotion`、`pitch`，按幕用 `emotionsByClip`、`speedsByClip`（0.5–2.0）；钩子偏紧张、解决段偏轻快、收尾平稳。不支持情感参数的驱动自动忽略。
-- `retimeStrategy` 默认 `ripple`，用户要求总时长不变时用 `compress_gaps`；直接复用返回的 `rangesByClip` 与 `wordsByClip` 编排行与卡点。
-- 以回执秒数核对实长：超上限按目标与实长之比压稿（`textsByClip` 可一次改多句）再重配，达标后铺画；不裁剪或重叠录音凑时长。
-- 配音后向用户说明 `clampedMainClips`、`beatsNeedRealign` 和失败的句子；沿用用户设置里启用的配音配置，没有可用配音时如实说明。
-
-## 其他
-
-- 纯字幕、纯音乐的片子用 `propose_auto_edit`（`kind: silent_pacing`）按阅读速度排时；视频入轨默认保留原声，口播、采访、现场声直接复用，变速、倒放、定格、循环的镜头没有原声。
-- 配乐、闪避、微音效的数值与写法见 `audio.md`（`read_skill`，`name: voice-audio`，`file: audio.md`）。
+用 `edit_timeline` 的 `set_audio` 配乐与闪避，参考 `audio.md`。用 `preview_canvas` 生成带混音小样，检查字头字尾、原声重复、音乐抢话和段尾突断。只能看帧时说明未试听。

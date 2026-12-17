@@ -1,6 +1,6 @@
 # 成片主题与字幕
 
-用 `propose_timeline_edit` 提交 `set_visual_theme`，传完整色板、字体、`presetId` 和 `surfacePattern`。成片主题由作品决定，与工作台外观隔离。一条片子只用一套主题：1 个底色系统、1 个主强调色、最多 1 个辅色。
+成片由作品主题和镜头内容决定，与工作台外观隔离。需要套用已选风格包时用 `edit_timeline` 的 `set_style` 指定 `styleKitId`。下表是配色灵感，主题名与风格包 ID 分开使用。
 
 | `presetId`       | 场景                       | `surfacePattern` | 背景 / 前景 / 强调          |
 | ---------------- | -------------------------- | ---------------- | --------------------------- |
@@ -10,13 +10,10 @@
 | `review_light`   | 同尺度数据对比             | `grid`           | #f4f6f9 / #0f172a / #10b981 |
 | `editorial_warm` | 论文精读、课程、竖屏短视频 | `clean`          | #fafaf7 / #18181b / #6366f1 |
 
-自定义画面的色板对照见 `custom-scene/references/styles.md`，两处口径一致：暖纸白用 `draft_paper` 系，暗调用 `cyber_dark` 系。
-
 ## 字幕
 
-- 默认 `subtitleStyle: "cinema"`；旁白里用 `**关键词**` 标出强调词，`subtitleHighlightColor` 可调对比度。
-- 双语译文填同一候选的 `secondaryText`，导出时传 `bilingual: true`。
-- 复杂背景先压暗字幕下方，仍读不清再选 `bar` 底条或 `pill` 胶囊。缩句后检查实帧。
+- 背景变化大时检查最亮、最暗两帧，按需在字幕后加局部衬底。关键词用颜色、字重或停顿强调。
+- 双语译文填在 `speak_narration` 同一句的 `secondaryText`。检查换行、读完所需时间和与画内文字的距离。
 
 ## 搭配参考
 

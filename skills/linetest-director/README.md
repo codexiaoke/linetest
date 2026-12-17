@@ -5,17 +5,17 @@
 - `prompts/system.md`：内置导演系统提示，`{{SKILLS}}` 由宿主替换为技能目录（每行「名称：描述」），必须保留。
 - `prompts/first-turn.md`：外部智能体新会话首轮说明，规则与 `system.md` 对齐。
 - `prompts/permission-approval.md` / `permission-auto.md`：权限档位提示，各 1 行。
-- `<技能名>/SKILL.md`：Agent Skills 格式；正文与同目录 `references/*.md` 经 `read_skill` 按需返回。
+- `<技能名>/SKILL.md`：Agent Skills 格式；正文与同目录 `references/*.md` 经 `inspect_work` 的 `skill` 参数按需返回，例如 `{ "skill": { "name": "packaging", "file": "templates.md" } }`。
 
 ## 维护约定
 
 1. **目录固定**：14 个技能目录名由宿主固定映射，不增删改名；补充材料放进已有技能的 `references/`，不新建顶层目录。
 2. **frontmatter**：文件以 `---` 开头，含 `name`（与目录名逐字一致）和 `description`（客观触发句「当用户……时读」）。`description` 含 ASCII 冒号加空格或以 `[{}[]&*!` 开头时用双引号包裹；中文全角冒号无需引号。
 3. **单一事实来源**：每条规则只在一个文件定义，其他处一句话引用。
-   - 配音语速、配乐、闪避、微音效：`voice-audio/references/audio.md`
+   - 配乐、闪避、微音效：`voice-audio/references/audio.md`
    - 转场语义与时长：`packaging/references/effects.md`
    - 仿真手机与 App 界面：`ui-replica`
-   - 变量绑定 `{"$var":"..."}`、修改卡、失败恢复：`timeline-basics`
+   - 秒级编排、修改卡、失败恢复：`timeline-basics`
    - 字幕净空：`packaging/SKILL.md`
 4. **不写具体案例**：通用技能里不放某个行业、事件或剧情的案例；示例用中性内容，文案走 `props`。
 5. **篇幅克制**：写正向、可执行的方法，不堆「严禁/绝不」；字段枚举以工具 Schema 为准，不在文档里复述。

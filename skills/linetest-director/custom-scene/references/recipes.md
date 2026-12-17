@@ -7,14 +7,14 @@
 适合把「进入 → 命中 → 返回」讲成一个有方向的过程。背景光给空间感，脉冲经过节点时才亮起。
 
 ```js
-export function setup(env) {
+function setup(env) {
   const rng = env.motion.createRng('request-pipe');
   return {
     labels: ['入口', '缓存', '返回'],
     dots: Array.from({ length: 36 }, () => [rng.range(0.08, 0.92), rng.range(0.15, 0.75)]),
   };
 }
-export function renderFrame(ctx, state) {
+function renderFrame(ctx, state) {
   const { ctx2d: g, clear, width: w, height: h, progress, theme, motion } = ctx;
   const size = Math.min(w, h);
   const portrait = w < h;
@@ -77,13 +77,13 @@ export function renderFrame(ctx, state) {
 画一条随进度揭示的曲线。用 `props.values` 传入已经归一化到 0–1 的真实样本；未传时默认样本只用于试镜。发布前给真实指标加单位、来源与时间范围。
 
 ```js
-export function setup({ props }) {
+function setup({ props }) {
   const values = (Array.isArray(props.values) ? props.values : []).filter(
     (v) => typeof v === 'number' && Number.isFinite(v),
   );
   return { values: values.length > 1 ? values : [0.16, 0.32, 0.28, 0.61, 0.68, 0.87] };
 }
-export function renderFrame(ctx, state) {
+function renderFrame(ctx, state) {
   const { ctx2d: g, clear, width: w, height: h, progress, theme, motion } = ctx;
   const size = Math.min(w, h);
   const portrait = w < h;
@@ -141,7 +141,7 @@ export function renderFrame(ctx, state) {
 三节点在横屏沿水平轴排列，竖屏改纵列。光沿连线推进，转场可用低强度 Bloom 点亮目标节点。解释标签来自单独字幕或叠加轨。
 
 ```js
-export function setup(env) {
+function setup(env) {
   const { THREE, addons, scene, camera, theme, createComposer, width, height } = env;
   const portrait = width < height;
   const step = portrait ? 1.24 : 1.42;
@@ -178,7 +178,7 @@ export function setup(env) {
   });
   return { nodes, signal, composer };
 }
-export function renderFrame(ctx, state) {
+function renderFrame(ctx, state) {
   const { camera, width, height, progress, motion } = ctx;
   const portrait = width < height;
   const p = motion.ease('easeInOutCubic', motion.segment(progress, 0.12, 0.86));

@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  BatchNarration,
+  VideoToolSchemas,
   ClipSchema,
   SpeechProfileSchema,
   type ExportPreset,
+  type VideoToolOutput,
 } from '@linetest/contracts';
 import type { OffscreenControls } from '../../../offscreen/protocol.js';
 import { buildCompactMcpToolResult } from '../../../acp-bridge/compact-tools.js';
@@ -167,7 +168,9 @@ describe('导出看门狗与收尾心跳保活', () => {
       outputPath: outPath,
     });
   });
+});
 
+describe('导出停滞', () => {
   it('连续 120 秒既无进度也无心跳时中止导出并报告「导出 120 秒无进展」', async () => {
     vi.useFakeTimers();
     const root = tempDir();
@@ -206,7 +209,9 @@ describe('导出看门狗与收尾心跳保活', () => {
       message: '导出 120 秒无进展',
     });
   });
+});
 
+describe('离屏编码心跳', () => {
   it('exportWorkToMp4 离屏 WebCodecs 收尾耗时超过 120 秒时自动发送心跳避免误杀', async () => {
     vi.useFakeTimers();
     const root = tempDir();
@@ -257,6 +262,66 @@ describe('导出看门狗与收尾心跳保活', () => {
   });
 });
 
+function expectPartialReceipt(result: VideoToolOutput<'speak_narration'>) {
+  // 返回值含失败句子、原因与剩余片段，且导演文本包含「已完成 N 句，失败 M 句：原因…」
+  expect(result.failedClips).toEqual([{ clipId: 'c3', reason: expect.stringContaining('120 秒') }]);
+  expect(result.message).toContain('已停止后续 1 句（c4）');
+  expect(result.message).toMatch(/^已完成 2 句，失败 1 句：c3（.*120 秒.*）/);
+
+  const mcpResult = buildCompactMcpToolResult(result);
+  const directorText = mcpResult.content[0]?.type === 'text' ? mcpResult.content[0].text : '';
+  expect(directorText).toContain('已完成 2 句，失败 1 句：c3');
+}
+
+function startHangingMcp(root: string) {
+  const logFile = join(root, 'mcp-events.jsonl');
+  const wavB64 = syntheticWav(77).toString('base64');
+  const fakeMcp = join(root, 'fake-cancel-mcp.mjs');
+  writeFileSync(
+    fakeMcp,
+    `import { appendFileSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const wav = Buffer.from(${JSON.stringify(wavB64)}, 'base64');
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(msg) + '\\n');
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-mcp', version: '1.0.0' } },
+    }) + '\\n');
+    return;
+  }
+  if (msg.method === 'tools/call') {
+    const args = msg.params.arguments;
+    if (args.text.includes('第一句')) {
+      writeFileSync(args.output_path, wav);
+      process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: { structuredContent: { audio_path: args.output_path } },
+      }) + '\\n');
+    }
+    // 第二句故意挂起不回复，等待宿主发送 notifications/cancelled。
+  }
+});
+`,
+    'utf8',
+  );
+
+  const client = new McpSpeechClient({
+    command: process.execPath,
+    args: [fakeMcp],
+    toolName: 'generate_voiceover',
+  });
+  cleanups.push(() => client.dispose());
+
+  return { client, logFile };
+}
+
 describe('批量配音看门狗、取消传播与部分完成', () => {
   it('第 3 句挂起超时：保留前 2 句并生成修改卡、返回失败原因、停止第 4 句、传播取消且不再写新缓存', async () => {
     vi.useFakeTimers();
@@ -294,34 +359,24 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       editor,
       queue,
       frames: unavailableFrames,
-      name: 'propose_narration',
-      input: { mode: 'synthesize', syncVisualTrack: false },
+      name: 'speak_narration',
+      input: { synthesize: true, syncVisualTrack: false },
       request: request.signal,
       services: { speechSynthesizer: () => driver },
-    }) as Promise<ReturnType<typeof BatchNarration.output.parse>>;
+    });
 
     // 推进前两句（30s）+ 第 3 句 120s 单句超时。
     await vi.advanceTimersByTimeAsync(150_000);
-    const result = await pendingCall;
+    const result = VideoToolSchemas.speak_narration.output.parse(await pendingCall);
 
-    // 1. 前 2 句保留并生成待审修改卡
+    // 前 2 句保留并生成待审修改卡
     expect(result.synthesizedClipIds).toEqual(['c1', 'c2']);
     expect(result.card.status).toBe('pending');
-    expect(Object.keys(result.durationByClip)).toEqual(['c1', 'c2']);
+    expect(result.durationSecByClip).toEqual({ c1: 0.25, c2: 0.25 });
     expect(editor.repo.index.pendingCards()).toHaveLength(1);
 
-    // 2. 返回值含失败句子、原因与剩余片段，且导演文本包含「已完成 N 句，失败 M 句：原因…」
-    expect(result.failedClips).toEqual([
-      { clipId: 'c3', reason: expect.stringContaining('120 秒') },
-    ]);
-    expect(result.remainingClipIds).toEqual(['c4']);
-    expect(result.message).toMatch(/^已完成 2 句，失败 1 句：c3（.*120 秒.*）/);
-
-    const mcpResult = buildCompactMcpToolResult(result as unknown as Record<string, unknown>);
-    const directorText = mcpResult.content[0]?.type === 'text' ? mcpResult.content[0].text : '';
-    expect(directorText).toContain('已完成 2 句，失败 1 句：c3');
-
-    // 3. 第 4 句及之后不再调用驱动
+    expectPartialReceipt(result);
+    // 第 4 句及之后不再调用驱动
     expect(driver).toHaveBeenCalledTimes(3);
     expect(driver.mock.calls.map(([text]) => text)).toEqual([
       '第一句内容。',
@@ -329,10 +384,10 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       '第三句挂起。',
     ]);
 
-    // 4. 取消信号传到了第 3 句的驱动
+    // 取消信号传到了第 3 句的驱动
     expect(receivedSignals[2]?.aborted).toBe(true);
 
-    // 5. 超时后即使驱动迟到返回 WAV，也绝不写入新的 .linetest/tts-cache/ 缓存文件
+    // 超时后即使驱动迟到返回 WAV，也绝不写入新的 .linetest/tts-cache/ 缓存文件
     const cacheDir = join(workDir, '.linetest/tts-cache');
     const wavsBeforeLate = readdirSync(cacheDir).filter((name) => name.endsWith('.wav'));
     expect(wavsBeforeLate).toHaveLength(2);
@@ -342,11 +397,13 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
     const wavsAfterLate = readdirSync(cacheDir).filter((name) => name.endsWith('.wav'));
     expect(wavsAfterLate).toEqual(wavsBeforeLate);
 
-    // 6. 接受部分完成的修改卡可正常落盘归档前 2 句
+    // 接受部分完成的修改卡可正常落盘归档前 2 句
     editor.review(result.card.cardId, 'accept');
     expect(editor.repo.work.assets).toHaveLength(2);
   });
+});
 
+describe('批量配音持续推进', () => {
   it('批量配音持续推进超过 120 秒总时长仍可全部成功', async () => {
     vi.useFakeTimers();
     const clips = Array.from({ length: 8 }, (_, i) =>
@@ -366,19 +423,21 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       editor,
       queue,
       frames: unavailableFrames,
-      name: 'propose_narration',
-      input: { mode: 'synthesize', syncVisualTrack: false },
+      name: 'speak_narration',
+      input: { synthesize: true, syncVisualTrack: false },
       request: new AbortController().signal,
       services: { speechSynthesizer: () => driver },
-    }) as Promise<ReturnType<typeof BatchNarration.output.parse>>;
+    });
 
     await vi.advanceTimersByTimeAsync(200_000);
-    const result = await pendingCall;
+    const result = VideoToolSchemas.speak_narration.output.parse(await pendingCall);
     expect(result.synthesizedClipIds).toEqual(clips.map((c) => c.id));
     expect(result.failedClips).toBeUndefined();
     expect(driver).toHaveBeenCalledTimes(8);
   });
+});
 
+describe('HTTP 语音超时', () => {
   it('HTTP 语音驱动透传 AbortSignal，单句超时后中止在途 fetch、停止后续句子且不写新缓存', async () => {
     vi.useFakeTimers();
     const { workDir, editor } = createEditorWithClips([
@@ -418,8 +477,8 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       editor,
       queue,
       frames: unavailableFrames,
-      name: 'propose_narration',
-      input: { mode: 'synthesize', syncVisualTrack: false },
+      name: 'speak_narration',
+      input: { synthesize: true, syncVisualTrack: false },
       request: new AbortController().signal,
       services: {
         narrationOptions: (_input, signal) => ({
@@ -431,21 +490,23 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
           },
         }),
       },
-    }) as Promise<ReturnType<typeof BatchNarration.output.parse>>;
+    });
 
     await vi.advanceTimersByTimeAsync(120_000);
-    const result = await pendingCall;
+    const result = VideoToolSchemas.speak_narration.output.parse(await pendingCall);
     expect(result.synthesizedClipIds).toEqual(['h1']);
     expect(result.failedClips).toEqual([
       { clipId: 'h2', reason: expect.stringContaining('120 秒') },
     ]);
-    expect(result.remainingClipIds).toEqual(['h3']);
+    expect(result.message).toContain('已停止后续 1 句（h3）');
     expect(fetchSignals).toHaveLength(2);
     expect(fetchSignals[1]?.aborted).toBe(true);
     const cacheDir = join(workDir, '.linetest/tts-cache');
     expect(readdirSync(cacheDir).filter((name) => name.endsWith('.wav'))).toHaveLength(1);
   });
+});
 
+describe('本机语音超时', () => {
   it('本地 stdio MCP 语音驱动超时时发送 notifications/cancelled、停止后续句子且不写新缓存', async () => {
     const { root, workDir, editor } = createEditorWithClips([
       makeNarrationClip('m1', '本机第一句。', 0),
@@ -455,70 +516,28 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
     const queue = new JobQueue(1);
     cleanups.push(() => queue.close());
 
-    const logFile = join(root, 'mcp-events.jsonl');
-    const wavB64 = syntheticWav(77).toString('base64');
-    const fakeMcp = join(root, 'fake-cancel-mcp.mjs');
-    writeFileSync(
-      fakeMcp,
-      `import { appendFileSync, writeFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
-const wav = Buffer.from(${JSON.stringify(wavB64)}, 'base64');
-const rl = createInterface({ input: process.stdin });
-rl.on('line', (line) => {
-  if (!line.trim()) return;
-  const msg = JSON.parse(line);
-  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(msg) + '\\n');
-  if (msg.method === 'initialize') {
-    process.stdout.write(JSON.stringify({
-      jsonrpc: '2.0',
-      id: msg.id,
-      result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-mcp', version: '1.0.0' } },
-    }) + '\\n');
-    return;
-  }
-  if (msg.method === 'tools/call') {
-    const args = msg.params.arguments;
-    if (args.text.includes('第一句')) {
-      writeFileSync(args.output_path, wav);
-      process.stdout.write(JSON.stringify({
-        jsonrpc: '2.0',
-        id: msg.id,
-        result: { structuredContent: { audio_path: args.output_path } },
-      }) + '\\n');
-    }
-    // 第二句故意挂起不回复，等待宿主发送 notifications/cancelled。
-  }
-});
-`,
-      'utf8',
-    );
-
-    const client = new McpSpeechClient({
-      command: process.execPath,
-      args: [fakeMcp],
-      toolName: 'generate_voiceover',
-    });
-    cleanups.push(() => client.dispose());
-
-    const result = (await videoTool({
-      editor,
-      queue,
-      frames: unavailableFrames,
-      name: 'propose_narration',
-      input: { mode: 'synthesize', syncVisualTrack: false },
-      request: new AbortController().signal,
-      services: {
-        narrationSentenceTimeoutMs: 250,
-        speechSynthesizer: (jobSignal) => async (text, _voice, callSignal) => {
-          const active = callSignal ? AbortSignal.any([jobSignal, callSignal]) : jobSignal;
-          return (await client.synthesize(text, active)).wav;
+    const { client, logFile } = startHangingMcp(root);
+    const result = VideoToolSchemas.speak_narration.output.parse(
+      await videoTool({
+        editor,
+        queue,
+        frames: unavailableFrames,
+        name: 'speak_narration',
+        input: { synthesize: true, syncVisualTrack: false },
+        request: new AbortController().signal,
+        services: {
+          narrationSentenceTimeoutMs: 250,
+          speechSynthesizer: (jobSignal) => async (text, _voice, callSignal) => {
+            const active = callSignal ? AbortSignal.any([jobSignal, callSignal]) : jobSignal;
+            return (await client.synthesize(text, active)).wav;
+          },
         },
-      },
-    })) as ReturnType<typeof BatchNarration.output.parse>;
+      }),
+    );
 
     expect(result.synthesizedClipIds).toEqual(['m1']);
     expect(result.failedClips).toEqual([{ clipId: 'm2', reason: expect.stringContaining('超时') }]);
-    expect(result.remainingClipIds).toEqual(['m3']);
+    expect(result.message).toContain('已停止后续 1 句（m3）');
     expect(result.message).toContain('已完成 1 句，失败 1 句：m2');
 
     // 等待子进程将 notifications/cancelled 落盘到日志文件。

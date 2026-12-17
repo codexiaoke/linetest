@@ -54,8 +54,8 @@ function updateStates(controller: WorkbenchHostController) {
   return states;
 }
 
-it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源，并广播状态', async () => {
-  const updateFetch = vi
+function releaseFeeds() {
+  return vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(
       Response.json([
@@ -69,6 +69,10 @@ it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源�
       ]),
     )
     .mockResolvedValueOnce(new Response('version: 0.3.0-beta.1\npath: Linetest-beta.zip\n'));
+}
+
+it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源，并广播状态', async () => {
+  const updateFetch = releaseFeeds();
   const openExternalUrl = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
   host = new WorkbenchHostController({ config, appVersion: '0.1.9', updateFetch, openExternalUrl });
   const states = updateStates(host);
@@ -256,9 +260,7 @@ it('退出时取消在途的启动检查', async () => {
 const bridgeEnv = z.object({ LINETEST_SOCKET: z.string(), LINETEST_TOKEN: z.string() });
 const guideReply = z.object({ ready: z.boolean().optional(), output: z.unknown().optional() });
 
-it('外部 ACP 会话仅首轮附带引导，失败或取消的回合不触发完成通知', async () => {
-  const directory = join(root, 'work');
-  const skillsDir = join(config.configDir, 'skills', 'linetest-director');
+function configureSkillsAgent() {
   const script = join(root, 'agent.mjs');
   const endpoint = join(root, 'bridge.json');
   const prompts = join(root, 'prompts.jsonl');
@@ -290,6 +292,90 @@ it('外部 ACP 会话仅首轮附带引导，失败或取消的回合不触发�
     ...config.read(),
     preferredAgent: { id: 'skills-test', command: process.execPath, args: [script] },
   });
+  return { endpoint, prompts };
+}
+
+async function checkGuideReload(
+  controller: WorkbenchHostController,
+  endpoint: string,
+  skillsDir: string,
+  header: string,
+) {
+  const guidePath = join(skillsDir, 'explainer', 'SKILL.md');
+  const { LINETEST_SOCKET, LINETEST_TOKEN } = bridgeEnv.parse(
+    JSON.parse(readFileSync(endpoint, 'utf8')),
+  );
+  const socket = createConnection(LINETEST_SOCKET);
+  const lines = createInterface({ input: socket });
+  try {
+    await once(socket, 'connect');
+    const responses = lines[Symbol.asyncIterator]();
+    const next = async () => guideReply.parse(JSON.parse(String((await responses.next()).value)));
+    socket.write(JSON.stringify({ token: LINETEST_TOKEN }) + '\n');
+    expect((await next()).ready).toBe(true);
+    const readGuide = async () => {
+      socket.write(
+        JSON.stringify({ id: 'guide', name: 'inspect_work', input: { skill: 'explainer' } }) + '\n',
+      );
+      return VideoToolSchemas.inspect_work.output.parse((await next()).output);
+    };
+    expect((await readGuide()).markdown).toBe('# 启动加载的工作流');
+
+    writeFileSync(guidePath, header + '# 热重载的新工作流');
+    mkdirSync(join(skillsDir, 'example'));
+    writeFileSync(
+      join(skillsDir, 'example', 'SKILL.md'),
+      '---\nname: example\ndescription: 例子\n---\n# 合成自定义技能\n\n用蓝色标注轮询状态。',
+    );
+    writeFileSync(join(skillsDir, 'extra-bootstrap.md'), '合成首轮提示');
+    const skillsStates = vi.fn();
+    controller.subscribe(({ skillsState }) => skillsStates(skillsState));
+    await controller.dispatch({ type: 'reload_director_skills' });
+    expect(skillsStates).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ overriddenTopics: ['explainer'], customSkills: ['example'] }),
+    );
+    expect((await readGuide()).markdown).toBe('# 热重载的新工作流');
+    rmSync(guidePath);
+    await controller.dispatch({ type: 'reload_director_skills' });
+    expect(await readGuide()).toEqual({ markdown: builtInDirectorSkills().readSkill('explainer') });
+  } finally {
+    lines.close();
+    socket.destroy();
+  }
+}
+
+async function checkTurnNotifications(controller: WorkbenchHostController) {
+  const showNotification = vi.fn();
+  const notifications = new NotificationManager({
+    isWindowFocused: () => false,
+    showNotification,
+    showWindow: () => {},
+    onOpenUpdate: () => {},
+  });
+  notifications.update(controller.getSnapshot());
+  const unsubscribe = controller.subscribe((snapshot) => notifications.update(snapshot));
+  try {
+    await expect(controller.dispatch({ type: 'send_prompt', text: '立即失败' })).rejects.toThrow();
+    expect(controller.getSnapshot().session.messages.at(-1)).toMatchObject({ status: 'failed' });
+    await controller.dispatch({ type: 'send_prompt', text: '代理取消' });
+    expect(controller.getSnapshot().session.messages.at(-1)).toMatchObject({
+      status: 'interrupted',
+    });
+    expect(showNotification).not.toHaveBeenCalled();
+    await controller.dispatch({ type: 'send_prompt', text: '正常完成' });
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: 'AI 导演已完成本轮制作' }),
+    );
+  } finally {
+    unsubscribe();
+    notifications.dispose();
+  }
+}
+
+it('外部 ACP 会话仅首轮附带引导，失败或取消的回合不触发完成通知', async () => {
+  const directory = join(root, 'work');
+  const skillsDir = join(config.configDir, 'skills', 'linetest-director');
+  const { endpoint, prompts } = configureSkillsAgent();
   const openPathInExplorer = vi.fn<(path: string) => Promise<void>>().mockResolvedValue(undefined);
   // 先经宿主创建目录，再预置覆盖以验证下次启动会读取本地技能。
   const initial = new WorkbenchHostController({ config, openPathInExplorer });
@@ -316,47 +402,7 @@ it('外部 ACP 会话仅首轮附带引导，失败或取消的回合不触发�
   expect(controller.getSnapshot().skillsState.overriddenTopics).toEqual(['explainer']);
   await controller.dispatch({ type: 'create_work', directory, title: '合成技能工作区' });
   await controller.dispatch({ type: 'send_prompt', text: '第一轮' });
-  const { LINETEST_SOCKET, LINETEST_TOKEN } = bridgeEnv.parse(
-    JSON.parse(readFileSync(endpoint, 'utf8')),
-  );
-  const socket = createConnection(LINETEST_SOCKET);
-  const lines = createInterface({ input: socket });
-  try {
-    await once(socket, 'connect');
-    const responses = lines[Symbol.asyncIterator]();
-    const next = async () => guideReply.parse(JSON.parse(String((await responses.next()).value)));
-    socket.write(JSON.stringify({ token: LINETEST_TOKEN }) + '\n');
-    expect((await next()).ready).toBe(true);
-    const readGuide = async () => {
-      socket.write(
-        JSON.stringify({ id: 'guide', name: 'read_skill', input: { name: 'explainer' } }) + '\n',
-      );
-      return VideoToolSchemas.read_skill.output.parse((await next()).output);
-    };
-    expect((await readGuide()).markdown).toBe('# 启动加载的工作流');
-
-    writeFileSync(guidePath, header + '# 热重载的新工作流');
-    mkdirSync(join(skillsDir, 'example'));
-    writeFileSync(
-      join(skillsDir, 'example', 'SKILL.md'),
-      '---\nname: example\ndescription: 例子\n---\n# 合成自定义技能\n\n用蓝色标注轮询状态。',
-    );
-    writeFileSync(join(skillsDir, 'extra-bootstrap.md'), '合成首轮提示');
-    const skillsStates = vi.fn();
-    controller.subscribe(({ skillsState }) => skillsStates(skillsState));
-    await controller.dispatch({ type: 'reload_director_skills' });
-    expect(skillsStates).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ overriddenTopics: ['explainer'], customSkills: ['example'] }),
-    );
-    expect((await readGuide()).markdown).toBe('# 热重载的新工作流');
-    rmSync(guidePath);
-    await controller.dispatch({ type: 'reload_director_skills' });
-    expect(await readGuide()).toEqual({ markdown: builtInDirectorSkills().readSkill('explainer') });
-  } finally {
-    lines.close();
-    socket.destroy();
-  }
-
+  await checkGuideReload(controller, endpoint, skillsDir, header);
   await controller.dispatch({ type: 'send_prompt', text: '原会话第二轮' });
   await controller.dispatch({ type: 'create_conversation' });
   await controller.dispatch({ type: 'send_prompt', text: '新会话第一轮' });
@@ -370,29 +416,5 @@ it('外部 ACP 会话仅首轮附带引导，失败或取消的回合不触发�
   expect(second).toBe('原会话第二轮');
   expect(fresh).toBe('新会话第一轮\n' + guidance);
 
-  const showNotification = vi.fn();
-  const notifications = new NotificationManager({
-    isWindowFocused: () => false,
-    showNotification,
-    showWindow: () => {},
-    onOpenUpdate: () => {},
-  });
-  notifications.update(controller.getSnapshot());
-  const unsubscribe = controller.subscribe((snapshot) => notifications.update(snapshot));
-  try {
-    await expect(controller.dispatch({ type: 'send_prompt', text: '立即失败' })).rejects.toThrow();
-    expect(controller.getSnapshot().session.messages.at(-1)).toMatchObject({ status: 'failed' });
-    await controller.dispatch({ type: 'send_prompt', text: '代理取消' });
-    expect(controller.getSnapshot().session.messages.at(-1)).toMatchObject({
-      status: 'interrupted',
-    });
-    expect(showNotification).not.toHaveBeenCalled();
-    await controller.dispatch({ type: 'send_prompt', text: '正常完成' });
-    expect(showNotification).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ title: 'AI 导演已完成本轮制作' }),
-    );
-  } finally {
-    unsubscribe();
-    notifications.dispose();
-  }
-});
+  await checkTurnNotifications(controller);
+}, 15_000);

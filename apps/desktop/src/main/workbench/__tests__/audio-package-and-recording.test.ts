@@ -18,17 +18,16 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
     await addVoice(host, '片尾', 1_700_000, 1_800_000);
     applyFixture(host, { type: 'remove_track', trackId: 'audio' });
     const before = opened(host.getSnapshot()).work;
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '铺底乐',
-      bgm: { presetId: 'minimal_focus' },
+      ops: [{ op: 'set_audio', bgm: { presetId: 'minimal_focus' } }],
     });
     const work = opened(host.getSnapshot()).work;
     const track = work.tracks.find(({ kind }) => kind === 'audio');
     const asset = work.assets[0];
     if (!track || !asset) throw new Error('未登记底乐');
     expect(asset).toMatchObject({
-      location: { path: /^assets\/bgm-minimal_focus-[a-f0-9]{12}\.wav$/u },
+      location: { path: 'assets/generated/audio-package-' + asset.sha256 + '.wav' },
       licenseStatus: 'owned',
     });
     expect(narrationPcm(readFileSync(join(directory, asset.location.path)))).toMatchObject({
@@ -46,23 +45,21 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
         },
       ],
     });
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '铺底乐',
-      bgm: {
-        presetId: 'minimal_focus',
-        trackId: track.id,
-        loopToEnd: false,
-      },
+      ops: [
+        {
+          op: 'set_audio',
+          bgm: { presetId: 'minimal_focus', trackId: track.id, loopToEnd: false },
+        },
+      ],
     });
     const again = opened(host.getSnapshot()).work;
     expect(again.assets).toEqual([asset]);
     const second = again.tracks.find(({ kind, id }) => kind === 'audio' && id !== track.id)
       ?.clips[0];
     expect(second?.takes[0]?.payload).not.toHaveProperty('playback.loop', true);
-    expect(
-      again.tracks.find(({ kind, id }) => kind === 'audio' && id !== track.id)?.clips[0],
-    ).toMatchObject({
+    expect(second).toMatchObject({
       range: { startTick: 0, endTick: 960_000 },
       takes: [{ payload: { assetId: asset.id } }],
     });
@@ -84,16 +81,39 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
     const state = readFileSync(manifest, 'utf8');
     writeFileSync(filePath, 'synthetic conflicting bytes');
     await expect(
-      acceptEdit(host, 'propose_auto_edit', {
-        kind: 'audio_package',
+      acceptEdit(host, 'edit_timeline', {
         summary: '铺底乐',
-        bgm: { presetId: 'minimal_focus' },
+        ops: [{ op: 'set_audio', bgm: { presetId: 'minimal_focus' } }],
       }),
     ).rejects.toThrow('正式音频归档已被其他内容占用');
     expect(readFileSync(filePath, 'utf8')).toBe('synthetic conflicting bytes');
     expect(readFileSync(manifest, 'utf8')).toBe(state);
   });
 });
+
+function segmentedAudio() {
+  const pulse = { presetId: 'pulse_investigation', trackId: 'audio' };
+  return {
+    summary: '揭秘前留半秒，高潮提升 4 dB',
+    ops: [
+      { op: 'set_audio', bgm: { ...pulse, startSec: 0, endSec: 5, gainDb: 0, fadeOutSec: 0.3 } },
+      {
+        op: 'set_audio',
+        bgm: { ...pulse, startSec: 5.5, endSec: 10, gainDb: 4, fadeInSec: 0.1 },
+      },
+      {
+        op: 'set_audio',
+        bgm: { assetId: 'own', startSec: 10, endSec: 12, loopToEnd: false, fadeOutSec: 0.05 },
+      },
+      { op: 'set_audio', bgm: { presetId: 'editorial_groove', startSec: 12, endSec: 30 } },
+      {
+        op: 'set_audio',
+        sfx: Array.from({ length: 64 }, (_, i) => ({ sfxId: 'bubble', atSec: 5.5 + i / 3 })),
+        ducking: { enabled: true, gainDb: -7 },
+      },
+    ],
+  };
+}
 
 it('导演分段换乐、留半秒空白、高潮提增益，混用自带音频与 64 个音效可整卡撤销', async () => {
   await withHost(async (host, directory, _config, root) => {
@@ -114,22 +134,7 @@ it('导演分段换乐、留半秒空白、高潮提增益，混用自带音频�
       },
     });
     const before = opened(host.getSnapshot()).work;
-    const pulse = { presetId: 'pulse_investigation', trackId: 'audio' };
-    const result = await callDirector(host, 'propose_auto_edit', {
-      kind: 'audio_package',
-      summary: '揭秘前留半秒，高潮提升 4 dB',
-      bgmSegments: [
-        { ...pulse, startTick: 0, endTick: 300_000, gainDb: 0, fadeOutTicks: 18_000 },
-        { ...pulse, startTick: 330_000, endTick: 600_000, gainDb: 4, fadeInTicks: 6_000 },
-        { assetId: 'own', startTick: 600_000, endTick: 720_000, loop: false, fadeOutTicks: 3_000 },
-        { presetId: 'editorial_groove', startTick: 720_000, endTick: 1_800_000 },
-      ],
-      sfx: Array.from({ length: 64 }, (_, i) => ({
-        sfxId: 'bubble',
-        startTick: 330_000 + i * 20_000,
-      })),
-      audioMix: { duckingEnabled: true, duckingGainDb: -7 },
-    });
+    const result = await callDirector(host, 'edit_timeline', segmentedAudio());
     if (!('card' in result) || !result.card) throw new Error('缺少配乐卡');
     expect(result.card.status).toBe('pending');
     expect(opened(host.getSnapshot()).work).toEqual(before);
@@ -203,27 +208,23 @@ it('整片底乐只引用已登记音频，不生成 WAV，拒绝跨作品 ID、
       });
     }
     const before = opened(host.getSnapshot()).work;
-    const request = { kind: 'audio_package', summary: '自带配乐' };
+    const music = (bgm: object) => ({ summary: '自带配乐', ops: [{ op: 'set_audio', bgm }] });
     const bgm = { assetId: 'audio' };
-    const segment = { ...bgm, startTick: 0, endTick: 120_000 };
     for (const assetId of ['unknown', 'image']) {
-      for (const fields of [{ bgm: { assetId } }, { bgmSegments: [{ ...segment, assetId }] }])
-        await expect(
-          callDirector(host, 'propose_auto_edit', { ...request, ...fields }),
-        ).rejects.toThrow('已登记的音频素材');
+      for (const source of [{ assetId }, { assetId, startSec: 0, endSec: 2 }])
+        await expect(callDirector(host, 'edit_timeline', music(source))).rejects.toThrow(
+          '已登记的音频素材',
+        );
     }
     await expect(
-      callDirector(host, 'propose_auto_edit', { ...request, bgm, bgmSegments: [segment] }),
-    ).rejects.toThrow('互斥');
+      callDirector(host, 'edit_timeline', music({ ...bgm, presetId: 'minimal_focus' })),
+    ).rejects.toThrow('指定一种素材或预设');
     await expect(
-      callDirector(host, 'propose_auto_edit', { ...request, bgmSegments: [segment, segment] }),
-    ).rejects.toThrow('重叠');
+      callDirector(host, 'edit_timeline', music({ ...bgm, startSec: 2, endSec: 1 })),
+    ).rejects.toThrow('结束刻度必须晚于开始刻度');
     expect(cards(host)).toEqual([]);
-    await acceptEdit(host, 'propose_auto_edit', {
-      ...request,
-      bgm: { ...bgm, fadeInTicks: 6_000, fadeOutTicks: 12_000 },
-    });
-    await acceptEdit(host, 'propose_auto_edit', { ...request, bgm: { ...bgm, loopToEnd: false } });
+    await acceptEdit(host, 'edit_timeline', music({ ...bgm, fadeInSec: 0.1, fadeOutSec: 0.2 }));
+    await acceptEdit(host, 'edit_timeline', music({ ...bgm, loopToEnd: false }));
     const work = opened(host.getSnapshot()).work;
     expect(work.assets).toEqual(before.assets);
     expect(work.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips)).toMatchObject([
@@ -354,10 +355,9 @@ it('底乐和录音复用受限的外部登记，短片与已占用音轨保持�
   await withHost(async (host, directory, _config, root) => {
     await host.dispatch({ type: 'create_work', directory, title: '五秒短片' });
     await addVoice(host, '五秒', 0, 300_000);
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '音效',
-      sfx: [{ sfxId: 'pop', startTick: 0, trackId: 'audio' }],
+      ops: [{ op: 'set_audio', sfx: [{ sfxId: 'pop', atSec: 0, trackId: 'audio' }] }],
     });
     const music = host.previewAudioPreset('bgm', 'minimal_focus').bytes;
     const audio = wav(1);
@@ -379,10 +379,9 @@ it('底乐和录音复用受限的外部登记，短片与已占用音轨保持�
       });
     }
     const before = opened(host.getSnapshot()).work;
-    await acceptEdit(host, 'propose_auto_edit', {
-      kind: 'audio_package',
+    await acceptEdit(host, 'edit_timeline', {
       summary: '铺底乐',
-      bgm: { presetId: 'minimal_focus', trackId: 'audio' },
+      ops: [{ op: 'set_audio', bgm: { presetId: 'minimal_focus', trackId: 'audio' } }],
     });
     await host.dispatch({
       type: 'save_recorded_voice',
@@ -472,8 +471,8 @@ it('切换作品取消正在等待 HTTP 响应的配音，旧作品不会写入�
       await addVoice(host, '首句', 0, 60_000);
       const manifest = join(directory, 'linetest.json');
       const before = readFileSync(manifest, 'utf8');
-      const generation = acceptEdit(host, 'propose_narration', {
-        mode: 'synthesize',
+      const generation = acceptEdit(host, 'speak_narration', {
+        synthesize: true,
         clipIds: ['首句'],
       });
       const cancelled = expect(generation).rejects.toThrow('已取消');

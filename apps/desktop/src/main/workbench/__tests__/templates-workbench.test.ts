@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  findBuiltinStyleKit,
-  SceneBranches,
-  VideoToolSchemas,
-  WorkDocumentSchema,
-} from '@linetest/contracts';
+import { findBuiltinStyleKit, VideoToolSchemas, WorkDocumentSchema } from '@linetest/contracts';
 import { expect, it, vi } from 'vitest';
 import {
   acceptCardRequest,
@@ -68,16 +63,22 @@ it('启动扫描尚未完成时，导演首轮检索和配方建项等待同一�
     async (host, _, root) => {
       await vi.waitFor(() => expect(listTemplates).toHaveBeenCalledOnce());
       expect(host.getSnapshot().templates.components).toHaveLength(0);
-      const search = callDirector(host, 'search_templates', { kind: 'component' });
+      const lookup = vi.spyOn(host['ctx'].templates, 'search');
+      const search = callDirector(host, 'inspect_work', { templateKind: 'component' });
       const create = host.dispatch({
         type: 'create_work',
         directory: join(root, 'second'),
         title: '配方',
         blueprintId,
       });
-      await Promise.resolve();
-      gate.resume();
-      await expect(search).resolves.toMatchObject({ total: 33 });
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(lookup).not.toHaveBeenCalled();
+      } finally {
+        gate.resume();
+      }
+      await expect(search).resolves.toMatchObject({ templates: { total: 33 } });
+      expect(lookup).toHaveBeenCalledOnce();
       await create;
       expect(currentWork(host).templateContext).toEqual({ blueprintId, styleKitId: neon });
       expect(listTemplates).toHaveBeenCalledTimes(1);
@@ -105,8 +106,8 @@ it('创建时首份清单和导演首轮大纲都带配方，显式画幅和风�
       aspectRatio: '9:16',
     });
     expect(host.getSnapshot().undoCount).toBe(0);
-    await expect(callDirector(host, 'get_work_outline', {})).resolves.toMatchObject({
-      templateContext,
+    await expect(callDirector(host, 'inspect_work', {})).resolves.toMatchObject({
+      outline: { templateContext },
     });
     await host.dispatch({
       ...create,
@@ -263,18 +264,23 @@ it('插入时清单提交失败，回收新源码并保留原画件', async () =
 
 it('导演检索、查看、制卡、试看、接受 HTML 源码并换肤，试看期间拒绝创作者写入', async () => {
   await withMediaWork(async (host, directory) => {
-    const search = await callDirector(host, 'search_templates', {
-      kind: 'component',
-      query: headline,
+    const search = await callDirector(host, 'inspect_work', {
+      templateKind: 'component',
+      templateQuery: headline,
     });
-    expect(search).toMatchObject({ items: [{ id: headline }], total: 1 });
-    const info = await callDirector(host, 'inspect_template', { kind: 'component', id: headline });
-    expect(info).toMatchObject({ runtime: 'html', opaqueBackdrop: true });
-    const { card, stagingPath } = SceneBranches.template.output.parse(
-      await callDirector(host, 'propose_scene', {
-        kind: 'template',
+    expect(search).toMatchObject({ templates: { items: [{ id: headline }], total: 1 } });
+    const info = await callDirector(host, 'inspect_work', {
+      templateKind: 'component',
+      templateId: headline,
+    });
+    expect(info).toMatchObject({ template: { runtime: 'html', opaqueBackdrop: true } });
+    const { card, stagingPath } = VideoToolSchemas.write_scene.output.parse(
+      await callDirector(host, 'write_scene', {
         templateId: headline,
-        startTick: 0,
+        track: 'main',
+        title: '开场',
+        atSec: 0,
+        durationSec: 3,
         summary: '大字开场',
       }),
     );
@@ -290,9 +296,10 @@ it('导演检索、查看、制卡、试看、接受 HTML 源码并换肤，试�
     expect(payload.templateId).toBe(headline);
     expect(await host.readCustomSceneSource(payload.path)).toBe(source);
     expect(existsSync(join(directory, stagingPath))).toBe(false);
-    const style = VideoToolSchemas.apply_style_kit.output.parse(
-      await callDirector(host, 'apply_style_kit', { styleKitId: swiss }),
-    );
+    const style = await callDirector(host, 'edit_timeline', {
+      ops: [{ op: 'set_style', styleKitId: swiss }],
+    });
+    assert('card' in style);
     expect(style.card.status).toBe('pending');
     expect(currentWork(host).templateContext).toBeUndefined();
     await host.dispatch(acceptCardRequest(host, style.card.cardId));

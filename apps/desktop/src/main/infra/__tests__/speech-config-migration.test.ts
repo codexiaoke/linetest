@@ -125,7 +125,9 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
     expect(second.config.speechProfiles).toHaveLength(1);
     expect(writeSpy).not.toHaveBeenCalled();
   });
+});
 
+describe('迁移时保留已有默认档', () => {
   it('旧配置停用或已有已启用默认档时，不覆盖 activeSpeechProfileId', () => {
     const disabledOld = AppConfigSchema.parse({
       plugins: {
@@ -164,7 +166,9 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
     expect(keepDefaultRes.config.speechProfiles).toHaveLength(2);
     expect(keepDefaultRes.config.activeSpeechProfileId).toBe(activeCloud.id);
   });
+});
 
+describe('迁移时复用等价配置档', () => {
   it('两者都有：已存在等价 mcp_speech 配置档时不重复生成，并在旧配置原为生效源时设为默认档', () => {
     const existing: SpeechProfile = {
       id: 'my-local-mcp',
@@ -227,7 +231,9 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
     expect(diffRes.config.speechProfiles).toHaveLength(2);
     expect(diffRes.config.activeSpeechProfileId).toBe('migrated-mcp-speech');
   });
+});
 
+describe('旧配置清理与异常恢复', () => {
   it('已停用的空占位 plugins.mcp_speech 静默清理，不创建空配置档且不触发告警', () => {
     const root = tempDir();
     const cfgDir = join(root, 'cfg');
@@ -299,7 +305,9 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
     expect(res.config.speechProfiles).toEqual([]);
     expect(readFileSync(cfgPath, 'utf8')).toBe(beforeText);
   });
+});
 
+describe('迁移后的凭据隔离', () => {
   it('凭据隔离与命令变更绑定不回退：MCP 参数凭据全链路脱敏且更换命令禁止沿用旧凭据', async () => {
     const root = tempDir();
     const cfgDir = join(root, 'cfg');
@@ -360,7 +368,9 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
       await host.close();
     }
   });
+});
 
+describe('迁移后的配音接线', () => {
   it('自动迁移后的 mcp_speech 配置档直接驱动配音与试听只读桥，重复启动不产生重复档', async () => {
     const root = tempDir();
     const cfgDir = join(root, 'cfg');
@@ -420,7 +430,7 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
         trackId: 'voice',
         clip: voiceClip('v1', '迁移测试。'),
       });
-      await acceptEdit(host1, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
+      await acceptEdit(host1, 'speak_narration', { synthesize: true, clipIds: ['v1'] });
       expect(mcpSynthesizer).toHaveBeenCalledTimes(2);
     } finally {
       await host1.close();

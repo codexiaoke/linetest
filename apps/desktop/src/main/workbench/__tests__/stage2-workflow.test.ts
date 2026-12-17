@@ -30,6 +30,44 @@ function clip(id: string, startTick: number, payload: unknown) {
   });
 }
 
+function sceneEffects() {
+  const region = { x: 0.2, y: 0.1, width: 0.5, height: 0.3 };
+  const range = { startTick: 0, endTick: 30_000 };
+  return [
+    {
+      id: 'zoom',
+      kind: 'zoom',
+      range,
+      region,
+      scale: 1.5,
+      enterFraction: 0.2,
+      exitFraction: 0.3,
+      easing: 'snappy',
+    },
+    ...['highlighter', 'brace', 'stamp'].map((shape) => ({
+      id: shape,
+      kind: 'annotation',
+      shape,
+      range,
+      region,
+      label: '重点',
+      color: '#d97706',
+    })),
+  ];
+}
+
+function sceneTransitions(ids: string[]) {
+  return ['zoom_dissolve', 'dip_black', 'dip_white'].map((kind, i) => ({
+    kind,
+    id: kind,
+    fromClipId: ids[i],
+    toClipId: ids[i + 1],
+    direction: 'up',
+    durationTicks: 18_000,
+    audioOffsetTicks: i === 0 ? -12_000 : 6000,
+  }));
+}
+
 it.each([
   ['生产', coreDomain],
   ['桩', basicDomain],
@@ -38,10 +76,6 @@ it.each([
   const work = domain.create('演示', '16:9');
   const main = work.tracks.find((t) => t.kind === 'main');
   if (!main) throw new Error('缺少主画轨');
-  for (let i = 0; i < 4; i++)
-    main.clips.push(
-      clip('c' + i, i * 60_000, { kind: 'primitive_scene', objects: [], actions: [] }),
-    );
   const repo = WorkRepository.create(root, work);
   const editor = new WorkEditor({
     repo,
@@ -61,63 +95,49 @@ it.each([
     });
   const disk = () =>
     WorkDocumentSchema.parse(JSON.parse(readFileSync(join(root, 'linetest.json'), 'utf8')));
-  const propose = async (name: 'propose_timeline_edit', input: unknown) => {
-    const { card } = VideoToolSchemas[name].output.parse(await call(name, input));
+  const propose = async (input: unknown) => {
+    const result = VideoToolSchemas.edit_timeline.output.parse(await call('edit_timeline', input));
+    if (!('card' in result)) throw new Error('未生成时间轴修改卡');
+    const { card } = result;
     expect(card.status).toBe('pending');
     return card.cardId;
   };
   try {
+    const ids: string[] = [];
+    for (let atSec = 0; atSec < 4; atSec++) {
+      const { card, clipId } = VideoToolSchemas.write_scene.output.parse(
+        await call('write_scene', {
+          track: main.id,
+          atSec,
+          durationSec: 1,
+          title: '镜头' + atSec,
+          code: 'export function renderFrame() { return { html: "<div>片头</div>" } }',
+        }),
+      );
+      editor.review(card.cardId, 'accept');
+      ids.push(clipId);
+    }
     const theme = WORK_VISUAL_THEME_PRESETS[2].theme;
-    const card = await propose('propose_timeline_edit', {
+    const card = await propose({
       summary: '切换工程蓝图',
-      commands: [{ type: 'set_visual_theme', visualTheme: theme }],
+      ops: [{ op: 'set_style', visualTheme: theme }],
     });
     expect(disk().visualTheme).toEqual(work.visualTheme);
     editor.review(card, 'accept');
     expect(disk().visualTheme).toEqual(theme);
-    const region = { x: 0.2, y: 0.1, width: 0.5, height: 0.3 };
-    const range = { startTick: 0, endTick: 30_000 };
-    const effects = [
-      {
-        id: 'zoom',
-        kind: 'zoom',
-        range,
-        region,
-        scale: 1.5,
-        enterFraction: 0.2,
-        exitFraction: 0.3,
-        easing: 'snappy',
-      },
-      ...['highlighter', 'brace', 'stamp'].map((shape) => ({
-        id: shape,
-        kind: 'annotation',
-        shape,
-        range,
-        region,
-        label: '重点',
-        color: '#d97706',
-      })),
-    ];
+    const effects = sceneEffects();
     for (const effect of effects)
       editor.review(
-        await propose('propose_timeline_edit', {
+        await propose({
           summary: '强化细节',
-          commands: [{ type: 'add_effect', clipId: 'c0', effect }],
+          commands: [{ type: 'add_effect', clipId: ids[0], effect }],
         }),
         'accept',
       );
-    const transitions = ['zoom_dissolve', 'dip_black', 'dip_white'].map((kind, i) => ({
-      kind,
-      id: kind,
-      fromClipId: 'c' + i,
-      toClipId: 'c' + (i + 1),
-      direction: 'up',
-      durationTicks: 18_000,
-      audioOffsetTicks: i === 0 ? -12_000 : 6000,
-    }));
+    const transitions = sceneTransitions(ids);
     for (const transition of transitions)
       editor.review(
-        await propose('propose_timeline_edit', {
+        await propose({
           summary: '镜间转场',
           commands: [{ type: 'add_transition', transition }],
         }),

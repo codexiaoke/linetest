@@ -324,48 +324,53 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       );
 }
 
+async function startOfflineSpeech() {
+  const events = runtime();
+  const prepareWav = vi.fn(async (_audio: object, path: string) => {
+    writeFileSync(path, make16kMonoWav());
+    return { durationTicks: 60_000 };
+  });
+  vi.stubGlobal('fetch', network);
+  const kokoroDir = fixture('kokoro', ['model.onnx', 'tokens.txt', 'voices.bin']);
+  const paraformerDir = fixture('paraformer', ['model.int8.onnx', 'tokens.txt']);
+  const chooseLocalModelDirectory = vi
+    .fn()
+    .mockResolvedValueOnce(kokoroDir)
+    .mockResolvedValueOnce(paraformerDir);
+  start({ speechRuntimeDir: root, chooseLocalModelDirectory, speechRecognition: { prepareWav } });
+  const type = 'import_local_model_directory';
+  await host.dispatch({ type });
+  await host.dispatch({ type });
+  const { runtimeAvailable, runtimeVersion, installed } = host.getSnapshot().localModels;
+  expect(runtimeAvailable).toBe(true);
+  expect(runtimeVersion).toBe('2.0.4');
+  const [tts, asr] = installed;
+  if (!tts || !asr) throw Error('模型未登记');
+  await host.dispatch({
+    type: 'save_speech_profile',
+    profile: {
+      id: 'offline',
+      driver: 'local_model',
+      enabled: true,
+      name: '离线测试',
+      voice: 'zf_001',
+      speed: 1.25,
+      localModelId: tts.id,
+      apiKey: 'secret-local-api',
+      extra: { token: 'secret-token' },
+    },
+  });
+  expect(host.getSnapshot().speechProfiles[0]).toMatchObject({
+    configured: true,
+    supportsTimestamps: true,
+  });
+  return { events, prepareWav, tts, asr };
+}
+
 it.skipIf(process.platform === 'win32')(
   '试听、导演合成、识别测试、语音指令和口播转写共用工作器，自动对齐且无网络调用',
   async () => {
-    const events = runtime();
-    const prepareWav = vi.fn(async (_audio: object, path: string) => {
-      writeFileSync(path, make16kMonoWav());
-      return { durationTicks: 60_000 };
-    });
-    vi.stubGlobal('fetch', network);
-    const kokoroDir = fixture('kokoro', ['model.onnx', 'tokens.txt', 'voices.bin']);
-    const paraformerDir = fixture('paraformer', ['model.int8.onnx', 'tokens.txt']);
-    const chooseLocalModelDirectory = vi
-      .fn()
-      .mockResolvedValueOnce(kokoroDir)
-      .mockResolvedValueOnce(paraformerDir);
-    start({ speechRuntimeDir: root, chooseLocalModelDirectory, speechRecognition: { prepareWav } });
-    const type = 'import_local_model_directory';
-    await host.dispatch({ type });
-    await host.dispatch({ type });
-    const { runtimeAvailable, runtimeVersion, installed } = host.getSnapshot().localModels;
-    expect(runtimeAvailable).toBe(true);
-    expect(runtimeVersion).toBe('2.0.4');
-    const [tts, asr] = installed;
-    if (!tts || !asr) throw Error('模型未登记');
-    await host.dispatch({
-      type: 'save_speech_profile',
-      profile: {
-        id: 'offline',
-        driver: 'local_model',
-        enabled: true,
-        name: '离线测试',
-        voice: 'zf_001',
-        speed: 1.25,
-        localModelId: tts.id,
-        apiKey: 'secret-local-api',
-        extra: { token: 'secret-token' },
-      },
-    });
-    expect(host.getSnapshot().speechProfiles[0]).toMatchObject({
-      configured: true,
-      supportsTimestamps: true,
-    });
+    const { events, prepareWav, tts, asr } = await startOfflineSpeech();
     expect(await host.previewSpeechProfile('offline', '试听')).toMatchObject({
       mimeType: 'audio/wav',
     });
@@ -376,8 +381,8 @@ it.skipIf(process.platform === 'win32')(
     expect(events()[1]?.wavPath).toBe(events()[0]?.outputWavPath);
     await host.dispatch({ type: 'create_work', directory: join(root, 'work'), title: '离线验证' });
     await addVoice(host, '你好', 0, 60000);
-    await acceptEdit(host, 'propose_narration', {
-      mode: 'synthesize',
+    await acceptEdit(host, 'speak_narration', {
+      synthesize: true,
       clipIds: ['你好'],
       speed: 1.5,
     });

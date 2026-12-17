@@ -377,7 +377,7 @@ it('配音等待中切换作品，取消旧任务且两部作品都不登记迟�
     async (host, directory, root) => {
       applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') });
       const generation = expect(
-        acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v'] }),
+        acceptEdit(host, 'speak_narration', { synthesize: true, clipIds: ['v'] }),
       ).rejects.toThrow('任务已取消');
       await vi.waitFor(() => expect(ttsSynthesizer).toHaveBeenCalledOnce());
       await host.dispatch({

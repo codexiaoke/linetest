@@ -2,7 +2,7 @@ import { createConnection } from 'node:net';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { SingleNarration, type SpeechProfile, type WorkbenchSnapshot } from '@linetest/contracts';
+import { VideoToolSchemas, type SpeechProfile, type WorkbenchSnapshot } from '@linetest/contracts';
 import { expect, it, vi } from 'vitest';
 import { acceptCardRequest, acceptEdit } from '../../__tests__/fixtures/media-fixtures.js';
 import { narrationPcm } from '../../infra/media/wav.js';
@@ -18,18 +18,22 @@ import {
   withHost,
 } from './audio-wiring-helpers.js';
 
+function secretProfile() {
+  return {
+    ...profile(),
+    accessToken: 'test-access-token',
+    headers: { Authorization: 'Bearer header-secret', 'X-Secret': 'other-header-secret' },
+    baseUrl: 'https://speech.example.test/private-path/v1?token=url-secret',
+    bodyTemplate: '{"input":"{{text}}","apiKey":"body-secret"}',
+    extra: { auth: { token: 'extra-secret', endpoint: 'kept' } },
+  };
+}
+
 it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与脱敏广播', async () => {
   await withHost(async (host, _directory, config) => {
     const snapshots: WorkbenchSnapshot[] = [];
     host.subscribe((snapshot) => snapshots.push(snapshot));
-    const first = {
-      ...profile(),
-      accessToken: 'test-access-token',
-      headers: { Authorization: 'Bearer header-secret', 'X-Secret': 'other-header-secret' },
-      baseUrl: 'https://speech.example.test/private-path/v1?token=url-secret',
-      bodyTemplate: '{"input":"{{text}}","apiKey":"body-secret"}',
-      extra: { auth: { token: 'extra-secret', endpoint: 'kept' } },
-    };
+    const first = secretProfile();
     await host.dispatch({ type: 'save_speech_profile', profile: first });
     expect(host.getSnapshot().activeSpeechProfileId).toBe(first.id);
     expect(config.read().speechProfiles).toEqual([first]);
@@ -221,8 +225,8 @@ it.each([
         await addVoice(host, '下一句', 90_000, 150_000);
         const before = opened(host.getSnapshot()).work;
         const undoCount = host.getSnapshot().undoCount;
-        await acceptEdit(host, 'propose_narration', {
-          mode: 'synthesize',
+        await acceptEdit(host, 'speak_narration', {
+          synthesize: true,
           clipIds: ['首句旁白'],
           profileId: 'speech-b',
           speed: 1.5,
@@ -244,8 +248,8 @@ it.each([
         const manifest = join(directory, 'linetest.json');
         const locked = readFileSync(manifest, 'utf8');
         await expect(
-          acceptEdit(host, 'propose_narration', {
-            mode: 'synthesize',
+          acceptEdit(host, 'speak_narration', {
+            synthesize: true,
             clipIds: ['首句旁白'],
             retimeStrategy,
           }),
@@ -256,8 +260,8 @@ it.each([
           speed: 1,
         });
         await expect(
-          acceptEdit(host, 'propose_narration', {
-            mode: 'synthesize',
+          acceptEdit(host, 'speak_narration', {
+            synthesize: true,
             clipIds: ['首句旁白'],
             profileId: 'missing',
           }),
@@ -267,8 +271,8 @@ it.each([
           profile: { ...profile('speech-b'), enabled: false },
         });
         await expect(
-          acceptEdit(host, 'propose_narration', {
-            mode: 'synthesize',
+          acceptEdit(host, 'speak_narration', {
+            synthesize: true,
             clipIds: ['首句旁白'],
             profileId: 'speech-b',
           }),
@@ -280,15 +284,12 @@ it.each([
   },
 );
 
-it('ACP 配音通过已鉴权的工具桥生成可试听待审卡，保留原清单直到接受', async () => {
-  const fetch = fakeSpeech();
-  await withHost(
-    async (host, directory, _config, root) => {
-      const script = join(root, 'audio-agent.mjs');
-      const connection = join(root, 'connection.json');
-      writeFileSync(
-        script,
-        `
+async function openAudioSession(host: WorkbenchHostController, directory: string, root: string) {
+  const script = join(root, 'audio-agent.mjs');
+  const connection = join(root, 'connection.json');
+  writeFileSync(
+    script,
+    `
 import { writeFileSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { agent, ndJsonStream, PROTOCOL_VERSION } from ${JSON.stringify(import.meta.resolve('@agentclientprotocol/sdk'))};
@@ -300,20 +301,70 @@ const app = agent()
   });
 await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin))).closed;
 `,
-      );
-      await host.dispatch({
-        type: 'set_preferred_agent',
-        preferredAgent: { id: 'audio-test', command: process.execPath, args: [script, connection] },
-      });
-      await host.dispatch({ type: 'set_agent_permission_mode', mode: 'approval_required' });
-      await host.dispatch({ type: 'create_work', directory, title: '待审配音' });
-      await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
-        timeout: 8_000,
-      });
-      await host.dispatch({ type: 'save_speech_profile', profile: profile() });
-      await host.dispatch({ type: 'save_speech_profile', profile: profile('speech-b') });
-      await addVoice(host, '第一句', 0, 60_000);
-      await addVoice(host, '第二句', 90_000, 150_000);
+  );
+  await host.dispatch({
+    type: 'set_preferred_agent',
+    preferredAgent: { id: 'audio-test', command: process.execPath, args: [script, connection] },
+  });
+  await host.dispatch({ type: 'set_agent_permission_mode', mode: 'approval_required' });
+  await host.dispatch({ type: 'create_work', directory, title: '待审配音' });
+  await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
+    timeout: 8_000,
+  });
+  await host.dispatch({ type: 'save_speech_profile', profile: profile() });
+  await host.dispatch({ type: 'save_speech_profile', profile: profile('speech-b') });
+  await addVoice(host, '第一句', 0, 60_000);
+  await addVoice(host, '第二句', 90_000, 150_000);
+  return connection;
+}
+
+function reuseDraftRequest(audioAssetId: string) {
+  return {
+    id: 'reuse',
+    name: 'edit_timeline',
+    input: {
+      summary: '复用待审音频',
+      commands: [
+        {
+          type: 'add_take',
+          clipId: '第一句',
+          take: {
+            id: 'reuse',
+            label: '复用',
+            payload: { kind: 'narration', text: '复用', words: [], assetId: audioAssetId },
+          },
+        },
+      ],
+    },
+  };
+}
+
+function pendingNarration(output: unknown) {
+  const { card, synthesizedClipIds, durationSecByClip } =
+    VideoToolSchemas.speak_narration.output.parse(output);
+  expect(synthesizedClipIds).toEqual(['第一句']);
+  expect(durationSecByClip).toEqual({ 第一句: 2 });
+  const take = card.commands.find((c) => c.type === 'add_take' && c.clipId === '第一句');
+  const audioAssetId =
+    take?.type === 'add_take' &&
+    take.take.payload.kind === 'narration' &&
+    take.take.payload.assetId;
+  if (!audioAssetId) throw new Error('待审配音缺少素材标识');
+  expect(card.status).toBe('pending');
+  expect(card.commands).toContainEqual({
+    type: 'move_clip',
+    clipId: '第二句',
+    trackId: 'voice',
+    startTick: 150_000,
+  });
+  return { card, audioAssetId };
+}
+
+it('ACP 配音通过已鉴权的工具桥生成可试听待审卡，保留原清单直到接受', async () => {
+  const fetch = fakeSpeech();
+  await withHost(
+    async (host, directory, _config, root) => {
+      const connection = await openAudioSession(host, directory, root);
       const manifest = join(directory, 'linetest.json');
       const before = readFileSync(manifest, 'utf8');
       const env = JSON.parse(readFileSync(connection, 'utf8')) as Record<string, string>;
@@ -332,9 +383,9 @@ await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(pr
         expect((await read()).ready).toBe(true);
         send({
           id: 'narrate',
-          name: 'propose_narration',
+          name: 'speak_narration',
           input: {
-            mode: 'synthesize',
+            synthesize: true,
             clipIds: ['第一句'],
             profileId: 'speech-b',
             speed: 1.6,
@@ -343,33 +394,14 @@ await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(pr
         });
         const result = await read();
         expect(result.error).toBeUndefined();
-        const { card, audioAssetId } = SingleNarration.output.parse(result.output);
-        if (!audioAssetId) throw new Error('待审配音缺少素材标识');
-        expect(card.status).toBe('pending');
-        expect(card.commands).toContainEqual({
-          type: 'move_clip',
-          clipId: '第二句',
-          trackId: 'voice',
-          startTick: 150_000,
-        });
+        const { card, audioAssetId } = pendingNarration(result.output);
         expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
           voice: 'speech-b',
           speed: 1.6,
         });
         expect(readFileSync(manifest, 'utf8')).toBe(before);
         await expect(host.readAsset(audioAssetId)).rejects.toThrow('素材未登记');
-        send({
-          id: 'reuse',
-          name: 'propose_narration',
-          input: {
-            mode: 'text',
-            clipId: '第一句',
-            summary: '复用待审音频',
-            takeId: 'reuse',
-            label: '复用',
-            narration: { kind: 'narration', text: '复用', words: [], assetId: audioAssetId },
-          },
-        });
+        send(reuseDraftRequest(audioAssetId));
         expect((await read()).error).toContain('请先审阅');
         expect(readFileSync(manifest, 'utf8')).toBe(before);
 
@@ -536,8 +568,8 @@ it('旧 MiniMax 档留空仍走海外，试听只给原因码，导演单句和�
       await host.dispatch({ type: 'create_work', directory, title: '测试' });
       await addVoice(host, '旁白', 0, 60_000);
       for (const clipIds of [['旁白'], undefined]) {
-        const failure: unknown = await acceptEdit(host, 'propose_narration', {
-          mode: 'synthesize',
+        const failure: unknown = await acceptEdit(host, 'speak_narration', {
+          synthesize: true,
           profileId: base.id,
           clipIds,
         }).catch((error: unknown) => error);

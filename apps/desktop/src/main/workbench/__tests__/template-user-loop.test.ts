@@ -55,15 +55,17 @@ function mainClip(host: WorkbenchHostController) {
 }
 
 async function captureScene(host: WorkbenchHostController) {
-  const { card } = VideoToolSchemas.propose_custom_scene.output.parse(
-    await callDirector(host, 'propose_custom_scene', {
+  const { card } = VideoToolSchemas.write_scene.output.parse(
+    await callDirector(host, 'write_scene', {
       summary: '制作片名卡',
       label: '片名',
       runtime: 'html',
       fileName: 'opening.ts',
       takeId: 'opening',
-      startTick: 0,
-      durationTicks: 60_000,
+      track: 'main',
+      title: '片名',
+      atSec: 0,
+      durationSec: 1,
       code,
       props: { title: '第一集' },
     }),
@@ -80,9 +82,10 @@ async function captureScene(host: WorkbenchHostController) {
     runtime: 'html',
     defaultProps: { title: '第一集' },
   });
-  await expect(callDirector(host, 'search_templates', { source: 'user' })).resolves.toMatchObject({
-    items: [{ id: templateId, userPriority: true }],
-    total: 1,
+  await expect(
+    callDirector(host, 'inspect_work', { templateKind: 'component', templateQuery: templateId }),
+  ).resolves.toMatchObject({
+    templates: { items: [{ id: templateId, source: 'user', userPriority: true }], total: 1 },
   });
 }
 

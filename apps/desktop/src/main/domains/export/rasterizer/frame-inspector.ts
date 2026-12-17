@@ -1,9 +1,13 @@
-import type { PreviewBranches, WorkDocument } from '@linetest/contracts';
+import type { WorkDocument } from '@linetest/contracts';
 import type { FrameViewport, HtmlLayoutProbe } from '@linetest/scene-runtime';
 import { awaitWithAbort } from '../../../infra/abort.js';
 import { AppConfigStore } from '../../../infra/config/config-store.js';
 import { findVerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
-import type { FrameInspectorPort } from '../../../infra/ports.js';
+import type {
+  FrameInspectionInput,
+  FrameInspectionResult,
+  FrameInspectorPort,
+} from '../../../infra/ports.js';
 import {
   compositionAudit,
   compositionSnapshot,
@@ -22,8 +26,8 @@ import { prepareOffscreenFrames } from './frame-loader.js';
 import { runSurfaceSmokeRender } from './smoke-render.js';
 import type { FrameRasterizer, InspectionIssues, RasterizerFactory } from './types.js';
 
-type InspectInput = ReturnType<typeof PreviewBranches.frames.input.parse>;
-type InspectOutput = ReturnType<typeof PreviewBranches.frames.output.parse>;
+type InspectInput = FrameInspectionInput;
+type InspectOutput = FrameInspectionResult;
 
 interface CapturedFrame {
   readonly frameIndex: number;

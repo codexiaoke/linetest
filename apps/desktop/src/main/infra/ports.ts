@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import {
-  PreviewBranches,
   DEFAULT_WORK_VISUAL_THEME,
   EditProposalSchema,
+  IMAGE_INPUT_NOTICE,
+  LayoutIssueSchema,
   ModificationCardSchema,
   ProjectedWorkSchema,
   TICKS_PER_SECOND,
   WorkDocumentSchema,
   type AspectRatio,
-  type HtmlLayout,
   type EditProposal,
+  type FrameImage,
+  type FrameIndex,
+  type HtmlLayout,
   type ModificationCard,
   type ResolvedTimeline,
   type WorkCommand,
@@ -51,14 +54,39 @@ export interface SmokeRenderSurfaceRequest {
   readonly signal: AbortSignal;
 }
 
+/** 单帧排版及素材解码诊断项。 */
+export type FrameInspectionIssue = Omit<ReturnType<typeof LayoutIssueSchema.parse>, 'kind'> & {
+  kind: ReturnType<typeof LayoutIssueSchema.parse>['kind'] | 'media_decode_failed';
+};
+
+/** 离屏按帧号抽检入参。 */
+export interface FrameInspectionInput {
+  frameIndices: FrameIndex[];
+  aspectRatio?: AspectRatio | undefined;
+  cardId?: string | undefined;
+  planId?: string | undefined;
+}
+
+/** 离屏按帧号抽检结果。 */
+export interface FrameInspectionResult {
+  frames: {
+    frameIndex: FrameIndex;
+    image?: FrameImage | undefined;
+    issues: FrameInspectionIssue[];
+  }[];
+  imageNotice?: typeof IMAGE_INPUT_NOTICE | undefined;
+  contactSheet?: FrameImage | undefined;
+  templateNotice?: string | undefined;
+}
+
 /** 离屏抽帧只使用作品画幅与显式帧号。宿主超时或取消时实现须停止并释放窗口。 */
 export interface FrameInspectorPort {
   inspect(
     work: WorkDocument,
-    input: ReturnType<typeof PreviewBranches.frames.input.parse>,
+    input: FrameInspectionInput,
     signal: AbortSignal,
     workDirectory?: string,
-  ): Promise<ReturnType<typeof PreviewBranches.frames.output.parse>>;
+  ): Promise<FrameInspectionResult>;
   /** 仅测量宿主净化过的界面，试跑和预览复用同一份离屏布局。 */
   measureHtml?(
     source: string,

@@ -13,7 +13,6 @@ import {
   type EditProposal,
   type SceneTemplateId,
   type TemplateId,
-  type VideoToolInput,
   type WorkDocument,
   type WorkVariable,
 } from '@linetest/contracts';
@@ -32,7 +31,7 @@ import { buildOverlayTemplate } from '../overlay/overlay-templates.js';
 import { buildPrincipleTemplate } from '../principle/principle-templates.js';
 import { STAGE_TEMPLATE_DEFINITIONS } from './stage-catalog.js';
 
-type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
+type SceneProps = CustomScene['props'];
 
 /**
  * 从公共目录取运行时和时长，每次插入独立源码与可持久化的默认参数（支持外部覆盖 props）。

@@ -3,7 +3,6 @@ import {
   isNewsProductOverlayId,
   isOverlayTemplateId,
   overlayPlacements,
-  type SceneBranches,
   type WorkCommand,
 } from '@linetest/contracts';
 import { chooseOverlayPlacement, resolveTimeline, type OverlaySample } from '@linetest/core';
@@ -22,9 +21,12 @@ import {
 import { loadCompiledCustomScene } from '../../../infra/media/custom-scene-compiler.js';
 import type { WorkEditorReadPort } from '../../../infra/editor-ports.js';
 
-type Receipt = NonNullable<
-  ReturnType<typeof SceneBranches.template.output.parse>['placements']
->[number];
+type Receipt = {
+  clipId: string;
+  placement: string;
+  mode: 'auto' | 'explicit' | 'default';
+  warnings: string[];
+};
 /** 显式位置以校验前的参数为准，Zod 补齐后的默认值不能视为导演指定。 */
 export type PlacementRequests = Map<
   string,

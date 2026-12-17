@@ -8,10 +8,10 @@
 import {
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
+  type CustomScene,
   type PrincipleParamSweepProps,
   type PrincipleTemplateId,
   type PrincipleTimelineBarsProps,
-  type VideoToolInput,
 } from '@linetest/contracts';
 import {
   computePrincipleLayout,
@@ -93,7 +93,7 @@ export {
   type TokenStreamLayout,
 };
 
-type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
+type SceneProps = CustomScene['props'];
 
 /** 原理模板默认演示参数（均严格符合对应 Zod Schema，用于左侧元素库一键插入）。 */
 export const PRINCIPLE_TEMPLATE_DEFAULTS = {

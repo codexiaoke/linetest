@@ -3,7 +3,7 @@ import {
   formatSceneTemplateHeader,
   TICKS_PER_SECOND,
   type ContainerTemplateId,
-  type VideoToolInput,
+  type CustomScene,
 } from '@linetest/contracts';
 import { containerLayout } from '@linetest/scene-runtime';
 import { z } from 'zod';
@@ -139,13 +139,13 @@ const inset = `
 /** 制卡时固化两套洞口，任意顺序抽帧都只按当前像素尺寸缩放，不再测量素材。 */
 export function buildContainerTemplate(
   id: ContainerTemplateId,
-  props?: Readonly<VideoToolInput<'propose_custom_scene'>['props']>,
+  props?: Readonly<CustomScene['props']>,
 ) {
   const checked = ContainerTemplateSchemas[id].safeParse(props ?? {}, {
     error: z.locales.zhCN().localeError,
   });
   if (!checked.success) throw new Error('素材容器参数无效：' + z.prettifyError(checked.error));
-  const defaultProps = checked.data as VideoToolInput<'propose_custom_scene'>['props'];
+  const defaultProps = checked.data as CustomScene['props'];
   const layout = containerLayout(id, defaultProps);
   const pip = id === 'overlay_picture_in_picture';
   const body = {

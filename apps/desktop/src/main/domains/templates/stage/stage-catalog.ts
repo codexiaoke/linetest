@@ -1,9 +1,9 @@
 import type {
   ContainerTemplateId,
+  CustomScene,
   OverlayTemplateId,
   PrincipleTemplateId,
   SceneTemplateId,
-  VideoToolInput,
 } from '@linetest/contracts';
 import blueprintOrbitSource from './sources/canvas-blueprint-orbit.tpl.js?raw';
 import chapterTitleSource from './sources/canvas-chapter-title.tpl.js?raw';
@@ -13,7 +13,7 @@ import metricHeroSource from './sources/canvas-metric-hero.tpl.js?raw';
 import wishPondStageSource from './sources/canvas-wish-pond-stage.tpl.js?raw';
 import heroStageSource from './sources/three-hero-stage.tpl.js?raw';
 
-type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
+type SceneProps = CustomScene['props'];
 
 /** 独立舞台模板 ID（排除容器、原理与透明包装模板）。 */
 export type StageTemplateId = Exclude<

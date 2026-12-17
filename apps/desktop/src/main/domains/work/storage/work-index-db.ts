@@ -3,11 +3,11 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   ChatMessageSchema,
   JobRecordSchema,
-  ProvenanceQuery,
   ProvenanceSpecSchema,
   type ChatMessage,
   type JobRecord,
   type ModificationCard,
+  type ProvenanceSpec,
   type SessionSummary,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -120,9 +120,10 @@ export class WorkIndexDb {
   queryProvenance({
     clipId,
     source,
-  }: ReturnType<typeof ProvenanceQuery.input.parse>): ReturnType<
-    typeof ProvenanceQuery.output.parse
-  > {
+  }: {
+    clipId?: string | undefined;
+    source?: string | undefined;
+  }): { matches: { clipId: string; provenance: ProvenanceSpec }[] } {
     const clauses: string[] = [];
     const args: string[] = [];
     if (clipId !== undefined) {

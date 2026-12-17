@@ -1,14 +1,12 @@
-import type { PreviewBranches } from '@linetest/contracts';
 import type { FrameViewport } from '@linetest/scene-runtime';
+import type { FrameInspectionIssue } from '../../../infra/ports.js';
 import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
 import type { CutExport } from '../cut-export.js';
 import type { OffscreenControls, SurfaceSlotDescriptor } from '../export-bridge.js';
 import type { ExportTimingRecorder } from '../export-timing.js';
 import type { OverlayExport } from '../overlay-export.js';
 
-export type InspectionIssues = ReturnType<
-  typeof PreviewBranches.frames.output.parse
->['frames'][number]['issues'];
+export type InspectionIssues = FrameInspectionIssue[];
 
 export type CallPage = <K extends keyof OffscreenControls>(
   method: K,

@@ -4,9 +4,9 @@ import {
   OVERLAY_TEMPLATE_DEFAULTS,
   SCENE_TEMPLATE_CATALOG,
   validateOverlayTemplateProps,
+  type CustomScene,
   type NewsProductOverlayId,
   type OverlayTemplateId,
-  type VideoToolInput,
 } from '@linetest/contracts';
 import { computeSubtitleOccupiedBounds } from '@linetest/scene-runtime';
 import { buildNewsProductSource } from './news-product-templates.js';
@@ -96,14 +96,14 @@ function overlaySource(templateId: Exclude<OverlayTemplateId, NewsProductOverlay
 /** 构造可独立转译的版本化源码，拒绝带未知字段或非法节拍的参数。 */
 export function buildOverlayTemplate(
   templateId: OverlayTemplateId,
-  props?: Readonly<VideoToolInput<'propose_custom_scene'>['props']>,
+  props?: Readonly<CustomScene['props']>,
 ) {
   const checked = validateOverlayTemplateProps(
     templateId,
     props === undefined ? OVERLAY_TEMPLATE_DEFAULTS[templateId] : props,
   );
   if (!checked.ok) throw new Error(checked.message);
-  const defaultProps = checked.data as VideoToolInput<'propose_custom_scene'>['props'];
+  const defaultProps = checked.data as CustomScene['props'];
   if (isNewsProductOverlayId(templateId)) {
     return { ...buildNewsProductSource(templateId, defaultProps), defaultProps };
   }

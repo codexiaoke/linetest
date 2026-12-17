@@ -10,4 +10,5 @@ description: 当用户要剪旅行、日常或活动记录，需要挑镜头、�
 - 用 `inspect_work` 看素材和 `visualNote`，用 `inspect_media` 搜场记、看逐镜接触表和 `usableRangesSec`。用 `framesAtSec` 确认动作起落、地平线和焦点。夜景和有意摇镜可能被判为低质，按实际画面取舍。把看见的动作和地点线索写回 `shotNotes`，不猜地点或身份。
 - 交替用全景交代位置、近景抓动作、细节留下触感。用 `edit_timeline` 的 `place_media` 按原片入出点顺接，照片用构图焦点缓推。用 `set_style` 统一色调，保留昼夜差别。
 - 用 J-cut 让下一场的环境声先到，或让人物的话跨过切点。音乐重拍可以对动作落点，安静处留给现场声。想留旅行笔记时用 `write_scene` 将视频放进纸页，在旁边标上核实过的时间和地点。
+- 补配旁白用 `speak_narration`，按段落心情逐句设 `emotion`，用明快的 `speed` 说短句，把落点让给动作和现场声。
 - 用 `preview_canvas` 看连续镜头是否重复、方向是否连贯、肤色是否自然，再听音乐切入与环境声衔接。

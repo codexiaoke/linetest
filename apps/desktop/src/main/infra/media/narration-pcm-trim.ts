@@ -6,10 +6,10 @@ const MIN_SPEECH_PEAK = 600;
 const SILENCE_RMS_THRESHOLD = 320;
 const MAX_LEADING_SILENCE_MS = 40;
 const TARGET_LEADING_SILENCE_MS = 25;
-const MAX_TRAILING_SILENCE_MS = 100;
-const TARGET_TRAILING_SILENCE_MS = 70;
-const MAX_INTERNAL_PAUSE_MS = 280;
-const TARGET_INTERNAL_PAUSE_MS = 190;
+const MAX_TRAILING_SILENCE_MS = 80;
+const TARGET_TRAILING_SILENCE_MS = 50;
+const MAX_INTERNAL_PAUSE_MS = 220;
+const TARGET_INTERNAL_PAUSE_MS = 140;
 const CROSSFADE_MS = 10;
 
 interface FrameSpan {
@@ -181,8 +181,9 @@ function remapWords(
 }
 
 /**
- * 纯确定性 PCM16 静音收紧器：修剪段首/段尾冗余空白，并将句内超过 0.28s 的死停顿自然收紧至 ~0.19s。
- * 无语音能量的合成占位 WAV 原样返回；有原生词时间戳时同步映射到新采样位置。
+ * 为避免合成语音在逗号处停顿过久，仅将超过 0.22s 的句内静音收紧至约 0.14s，
+ * 接缝做 10ms 线性交叉微淡变以防爆音。句尾静音超过 80ms 时保留 50ms。
+ * 无语音能量的合成占位 WAV 原样返回，有原生词时间戳时同步映射到新采样位置。
  */
 export function tightenNarrationWav(
   bytes: Buffer,

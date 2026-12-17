@@ -21,6 +21,7 @@ import { captureEventsForPath } from '../../../domains/capture/index.js';
 import { sessionCards } from '../../../domains/work/index.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 import { readSceneSource } from './scene-source-reader.js';
+import { buildSpeechEngineHint } from './speech-hints.js';
 
 /** 生成片段当前采用候选的极简内容摘要（不超过 48 字），供大纲一次看全片。 */
 function clipOutlinePreview(payload: ClipPayload | undefined): string | undefined {
@@ -199,14 +200,18 @@ function summarizeAuthorizedFolders(ctx: ToolContext) {
 /** 返回已登记素材与跨档脱敏后的配音、插件公开状态。 */
 function assetInventory(ctx: ToolContext) {
   const { services, work } = ctx;
-  const speech = services.speechProfiles?.();
+  const { profiles = [], activeProfileId = null } = services.speechProfiles?.() ?? {};
+  const baseEngine = services.speechEngine?.() ?? UNCONFIGURED_SPEECH_ENGINE;
+  const available = profiles.filter((p) => p.enabled && p.configured);
+  const activeProfile = available.find((p) => p.id === activeProfileId) ?? available[0];
+  const hint = buildSpeechEngineHint(baseEngine, activeProfile);
   const plugins = services.mediaPlugins?.();
   return {
     assets: work.assets.map((asset) => summarizeInventoryAsset(ctx, asset)),
     ...summarizeAuthorizedFolders(ctx),
-    speechEngine: services.speechEngine?.() ?? UNCONFIGURED_SPEECH_ENGINE,
-    speechProfiles: speech?.profiles ?? [],
-    activeSpeechProfileId: speech?.activeProfileId ?? null,
+    speechEngine: hint ? { ...baseEngine, hint } : baseEngine,
+    speechProfiles: profiles,
+    activeSpeechProfileId: activeProfileId,
     mediaSources: plugins?.mediaSources ?? [],
     generativePlugins: plugins?.generativePlugins ?? [],
   };

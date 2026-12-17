@@ -9,11 +9,21 @@ description: 当用户要写旁白、合成或修改配音、配乐、混音或�
 
 ## 旁白与配音
 
-把稿子读顺，给转折和难懂的词留出停顿。先从 `inspect_work` 确认可用音色。`speak_narration` 一次完成建句或改句、语音合成和词级对齐。可指定 `voice`，每句可带 `emotion`、`speed`，双语用 `secondaryText`。例如让现有主画跟随解说伸缩：
+先用 `inspect_work` 看 `outline.inventory` 里的 `speechEngine.hint` 和 `speechProfiles`。用户指定了音色 ID 就沿用。若只说“用配好的配音”，而默认档仍用 `male-qn-qingse` 等早期基础音色，沿用配置档，按题材从提示中选更有表现力的 `voice`。同一批用同一音色。
+
+- 写能一口气说完的短句，严禁在二十字内连打三四个逗号切碎语流。相邻句紧接或只留 0.08 ~ 0.15 秒气口，重转折也不超过 0.25 秒。中文短视频按全片实长核对，目标约 5.5 ~ 6.5 字/秒。
+- 在驱动支持的范围内逐句设 `emotion`。以 MiniMax 为例，开场抛悬念用 `curious` 或 `surprised`，揭示冲突或风险用 `urgent` 或 `warning`，共情用 `sad`，揭晓办法用 `excited` 或 `happy`，克制收束用 `calm`。
+- 科普、解读和短视频默认传 `speed` 1.12 ~ 1.22，仅严肃纪实的沉静段用 1.0 ~ 1.06。以当前驱动提示为准，避免全程 1.0 无情绪平读。
+
+用 `speak_narration` 一次完成建句或改句、语音合成和词级对齐。双语用 `secondaryText`。例如让现有主画跟随解说伸缩：
 
 ```json
 {
-  "items": [{ "text": "先听脚步。", "atSec": 0 }, { "text": "再看，门已经开了。" }],
+  "voice": "Chinese_casual_instructor_nv1",
+  "items": [
+    { "text": "为什么冰能浮在水上？", "atSec": 0, "emotion": "curious", "speed": 1.15 },
+    { "text": "水结成冰后密度变小了。", "emotion": "excited", "speed": 1.15 }
+  ],
   "syncVisualTrack": true
 }
 ```

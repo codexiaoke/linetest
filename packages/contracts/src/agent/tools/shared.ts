@@ -102,7 +102,14 @@ export const safeSceneFileName = z
   );
 
 // 源码工具只接受作品内的正式或暂存画面路径，宿主读取前仍须校验真实路径。
-export const customSceneSourcePath = z.union([PublishedScenePathSchema, StagingScenePathSchema]);
+export const customSceneSourcePath = z
+  .string()
+  .refine(
+    (path) =>
+      PublishedScenePathSchema.safeParse(path).success ||
+      StagingScenePathSchema.safeParse(path).success,
+    'path 仅用于读取 scenes/ 或 scenes/.staging/ 下的画面源码（.ts/.tsx）；查看预览视频或抽帧请使用 preview_canvas',
+  );
 
 export const originalAudio = z.enum(['on', 'off', 'none']).optional();
 export const clickZoomReceipt = {

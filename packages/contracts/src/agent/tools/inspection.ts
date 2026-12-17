@@ -107,6 +107,8 @@ export const assetInventory = z.strictObject({
     provider: z.string(),
     label: z.string(),
     configured: z.boolean(),
+    /** 仅按可用配置档的公开摘要给导演提供配音建议。 */
+    hint: z.string().optional(),
   }),
   /** ACP 仅能获取严格脱敏的语音配置摘要，凭据与自定义请求参数一律拒绝。 */
   speechProfiles: z.array(SpeechProfileSummarySchema).default([]),

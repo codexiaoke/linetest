@@ -522,16 +522,29 @@ it('tightenNarrationWav 修剪段首尾冗余静音并收紧句内长停顿，�
     { id: 'w1', text: '开头', startTick: 12_000, endTick: 24_000 },
     { id: 'w2', text: '结尾', startTick: 60_000, endTick: 72_000 },
   ]);
-  const nextMs = (tightened.pcm.frames / sr) * 1000;
-  expect(nextMs).toBeLessThan(820);
-  expect(nextMs).toBeGreaterThan(600);
-  const [firstWord, secondWord] = tightened.words;
-  expect(firstWord).toBeDefined();
-  expect(secondWord).toBeDefined();
-  if (!firstWord || !secondWord) return;
-  expect(firstWord.startTick).toBeLessThan(6_000);
-  expect(secondWord.startTick).toBeGreaterThan(firstWord.endTick);
-  expect(secondWord.endTick).toBeLessThanOrEqual(tightened.pcm.durationTicks);
+  // 保留 25ms 句首、140ms 句内和 50ms 句尾，两个词各 200ms。
+  expect((tightened.pcm.frames / sr) * 1000).toBe(615);
+  expect(tightened.words).toMatchObject([
+    { startTick: 1_500, endTick: 13_500 },
+    { startTick: 21_900, endTick: 33_900 },
+  ]);
+
+  // 恰好到阈值的自然气口不动，比阈值多一个检测窗就收紧。
+  const pauseWav = (pauseMs: number, tailMs: number) =>
+    Buffer.from(
+      pcm16ToWav(
+        Buffer.concat([
+          makeTone(200, 6000),
+          makeTone(pauseMs, 0),
+          makeTone(200, 6000),
+          makeTone(tailMs, 0),
+        ]),
+        sr,
+      ),
+    );
+  const natural = pauseWav(220, 80);
+  expect(tightenNarrationWav(natural).bytes).toBe(natural);
+  expect(tightenNarrationWav(pauseWav(230, 90)).pcm.frames).toBe(sr * 0.59);
 
   // 全静音合成占位夹具必须原样返回
   const silentWav = Buffer.from(pcm16ToWav(Buffer.alloc(sr * 2), sr));

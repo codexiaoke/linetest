@@ -22,89 +22,135 @@ function videoTool(
   };
 }
 
-it('兼容工具名称映射、MCP 参数解包与失败高亮状态', () => {
+it('从 MCP 信封识别真实工具和抽帧秒数，失败时保留参数详情', () => {
   const display = formatToolCallDisplay({
-    kind: 'tool_call',
-    toolCallId: 'f1',
-    title: 'linetest: preview',
-    toolKind: 'execute',
-    status: 'failed',
+    ...videoTool('execute', 'failed'),
     inputText: JSON.stringify({
       server: 'linetest',
-      tool: 'preview',
-      arguments: { mode: 'frames', frameIndices: [0, 30] },
+      tool: 'preview_canvas',
+      arguments: { atSec: [0, 1, 2] },
     }),
   });
   expect(display).toMatchObject({
-    label: '抽取 2 帧画面失败',
+    label: '抽检 3 帧画布画面失败',
     icon: 'frame',
-    toolKey: 'preview.frames',
+    toolKey: 'preview_canvas.frames',
   });
-  expect(display.displayInput).toContain('"frameIndices"');
+  expect(JSON.parse(display.displayInput ?? '')).toEqual({ atSec: [0, 1, 2] });
 });
 
-it.each([
-  ['request_from_user', { kind: 'pick_files' }, '请你选素材', '请你选素材'],
-  ['request_from_user', { kind: 'record_voice' }, '请你录口播', '请你录口播'],
-  ['request_from_user', { kind: 'transcribe_consent' }, '请你确认云端识别', '请你确认云端识别'],
-  ['inspect_clip', { path: 'scenes/test.ts' }, '查看自定义画面', '查看自定义画面'],
-  ['propose_narration', { mode: 'synthesize' }, '为旁白配音', '为旁白配音'],
-  ['propose_auto_edit', { kind: 'audio_package' }, '配置背景音乐与音效', '配好背景音乐与音效'],
-  ['propose_scene', { kind: 'template' }, '套用画面模板', '套用画面模板'],
-  ['propose_auto_edit', { kind: 'portrait_reflow' }, '进行 9:16 竖屏重排', '完成 9:16 竖屏重排'],
-  ['propose_auto_edit', { kind: 'silent_pacing' }, '安排字幕显示节奏', '排好字幕显示节奏'],
-  ['propose_auto_edit', { kind: 'trim_capture_idles' }, '裁剪录屏停顿', '裁剪录屏停顿'],
-] as const)('为 %s 区分运行、完成与失败的中文文案', (name, args, action, done) => {
-  expect(formatToolCallDisplay(videoTool(name, 'pending', args)).label).toBe('正在' + action);
-  expect(formatToolCallDisplay(videoTool(name, 'in_progress', args)).label).toBe('正在' + action);
-  expect(formatToolCallDisplay(videoTool(name, 'completed', args)).label).toBe('已' + done);
-  expect(formatToolCallDisplay(videoTool(name, 'failed', args)).label).toBe(action + '失败');
-});
+const assetId = 'private-asset';
+const clipId = 'private-clip';
+const folderId = 'private-folder';
+const relativePath = 'private-path/file.txt';
+const templateId = 'html_kinetic_headline';
+const audio = { op: 'set_audio', ducking: true };
+const style = { op: 'set_style', aspectRatio: '9:16' };
+const note = { summary: 'private-note' };
 
-it.each([
-  ['get_work_outline', { includeAssets: true }],
-  ['inspect_clip', { clipId: 'private-clip' }],
-  ['inspect_clip', { clipId: 'private-clip', includeProvenance: true }],
-  ['inspect_clip', { path: 'scenes/.staging/private-file.ts' }],
-  ['inspect_asset', { assetId: 'private-asset' }],
-  ['inspect_asset', { assetId: 'private-asset', frameAtSec: [1] }],
-  ['search_assets', { query: 'private-query' }],
-  ['read_skill', { name: 'private-skill' }],
-  ['preview', { mode: 'frames', frameIndices: [5] }],
-  ['preview', { mode: 'storyboard', clipId: 'private-clip' }],
-  ['preview', { mode: 'video' }],
-  ['propose_timeline_edit', { commands: [{ type: 'remove_clip', clipId: 'private-clip' }] }],
-  ['propose_scene', { kind: 'primitive', clipId: 'private-clip' }],
-  ['propose_scene', { kind: 'refresh_templates', clipIds: ['private-clip'] }],
-  ['propose_custom_scene', { fileName: 'private-file.ts' }],
-  ['propose_narration', { mode: 'text', clipId: 'private-clip' }],
-  ['propose_narration', { mode: 'align', clipId: 'private-clip' }],
-  ['propose_narration', { mode: 'synthesize', clipIds: ['private-clip', 'private-other'] }],
-  ['propose_auto_edit', { kind: 'vlog_montage', assetIds: ['private-asset'] }],
-  ['propose_auto_edit', { kind: 'talking_head_cut', assetId: 'private-asset' }],
-  ['propose_auto_edit', { kind: 'storyboard_draft' }],
-  ['add_media', { source: 'plugin', assetId: 'private-asset' }],
-  ['add_media', { source: 'generate' }],
-  ['withdraw_change_card', { cardId: 'ab12cd34-private-card' }],
-  ['export', { kind: 'preflight' }],
-  ['export', { kind: 'subtitles', format: 'vtt' }],
-  ['export', { kind: 'video' }],
-  ['search_media_library', { query: 'private-asset' }],
-  ['search_stock_media', { query: 'private-asset' }],
-] as const)('%s 的各状态只显示中文摘要', (name, args) => {
-  for (const status of ['pending', 'in_progress', 'completed', 'failed'] as const) {
-    const { label } = formatToolCallDisplay(videoTool(name, status, args));
-    expect(label).toMatch(/[一-龥]/);
-    expect(label).not.toMatch(/private-|\.staging|take|\w+_\w+/i);
-    if (name === 'withdraw_change_card') expect(label).toContain('#ab12cd34');
+const labelCases: [string, Record<string, unknown>, string, string?][] = [
+  ['inspect_work', {}, '读取作品与素材概况'],
+  ['inspect_work', { includeAssets: false }, '查看作品大纲'],
+  ['inspect_work.skill', { skill: 'private-skill' }, '查阅制作指南'],
+  ['inspect_work.skill', { skills: [{ name: 'private-skill' }] }, '查阅制作指南'],
+  ['inspect_work.skill', { listSkills: true, templateId }, '查阅制作指南'],
+  ['inspect_work.templates', { templateId }, '查看画面模板'],
+  ['inspect_work.templates', { templateQuery: '' }, '查看画面模板'],
+  ['inspect_work.source', { path: 'scenes/.staging/private-file.ts' }, '查看画面代码'],
+  ['inspect_work.source', { clipId, includeSource: true }, '查看画面代码'],
+  ['inspect_work.provenance', { source: 'private-source' }, '核对素材出处'],
+  ['inspect_work.provenance', { clipId, includeProvenance: true }, '核对素材出处'],
+  ['inspect_work.clips', { clipId, includeSource: false }, '查看这段内容'],
+  ['inspect_work.clips', { clipIds: ['a', 'b', 'c'] }, '查看 3 个片段'],
+  [
+    'inspect_media.import.local',
+    { importFrom: { source: 'local', folderId, relativePath } },
+    '引入本地素材',
+  ],
+  [
+    'inspect_media.import.plugin',
+    { importFrom: { source: 'plugin', pluginId: 'p', itemId: 'a' } },
+    '引入素材入库',
+  ],
+  [
+    'inspect_media.import.generate',
+    { importFrom: { source: 'generate', prompt: 'private-prompt' } },
+    '生成配图并入库',
+  ],
+  ['inspect_media.search', { query: 'private-query' }, '搜索素材台词与场记'],
+  ['inspect_media.notes', { assetId, visualNote: note }, '记录素材的视觉场记'],
+  ['inspect_media.notes', { assetId, shotNotes: { '0': note } }, '记录素材的视觉场记'],
+  ['inspect_media.doc', { folderId, relativePath }, '读取参考文稿'],
+  ['inspect_media.frames', { assetId, framesAtSec: [0, 1] }, '查看素材的原片画面'],
+  ['inspect_media.frames', { assetId, frameAtSec: 0 }, '查看素材的原片画面'],
+  ['inspect_media', { assetId }, '查看素材'],
+  ['inspect_media', { assetId, retryAnalysis: true }, '分析素材'],
+  ['write_scene', { code: 'private-code', title: '开场' }, '编写画面「开场」'],
+  ['write_scene.template', { templateId, title: '结尾' }, '套用画面模板「结尾」'],
+  [
+    'edit_timeline.withdraw',
+    { withdrawCardId: '#ab12cd34-private', reason: '改稿' },
+    '撤回修改卡 #ab12cd34',
+  ],
+  ['edit_timeline.audio', { ops: [audio, audio] }, '配置背景音乐与音效', '配好背景音乐与音效'],
+  ['edit_timeline.style', { ops: [style, style] }, '调整成片风格与调色'],
+  ['edit_timeline', { ops: [audio, style] }, '编排时间轴（2 项操作）'],
+  ['edit_timeline', { ops: [{ op: 'place_media', assetId }] }, '放入素材'],
+  [
+    'speak_narration.align',
+    { alignOnly: true, synthesize: false, clipIds: [clipId] },
+    '对齐口播与字幕',
+  ],
+  [
+    'speak_narration.text',
+    { synthesize: false, items: [{ text: 'private-text' }] },
+    '整理旁白文案',
+  ],
+  ['speak_narration', { items: [{ text: '一' }, { text: '二' }] }, '合成 2 句旁白配音'],
+  ['speak_narration', { clipIds: [clipId, 'private-other'] }, '为 2 段旁白合成配音'],
+  ['preview_canvas.video', { video: true, rangeSec: [0, 28] }, '渲染 0:00–0:28 预览小样'],
+  ['preview_canvas.frames', { atSec: [0, 1, 2] }, '抽检 3 帧画布画面'],
+  ['preview_canvas.storyboard', {}, '预览全片分镜'],
+  ['preview_canvas.storyboard', { rangeSec: [13, 20] }, '预览 0:13–0:20 的分镜'],
+  ['ask_user.pick_files', { kind: 'pick_files' }, '请你选素材'],
+  ['ask_user.record_voice', { kind: 'record_voice' }, '请你录口播'],
+  ['ask_user.transcribe_consent', { kind: 'transcribe_consent' }, '请你确认云端识别'],
+  ['ask_user.form', { kind: 'form' }, '请你确认几项偏好'],
+  ['export_work.preflight', { kind: 'preflight' }, '执行导出预检', '完成导出预检'],
+  ['export_work.video', {}, '渲染并导出 MP4 成片', '导出 MP4 成片'],
+  ['export_work.video', { kind: 'video', layer: 'overlay' }, '导出透明包装 MOV'],
+  ['export_work.subtitles', { kind: 'subtitles' }, '导出 SRT 字幕'],
+  ['export_work.subtitles', { kind: 'subtitles', format: 'vtt' }, '导出 VTT 字幕'],
+  ['export_work.cover', { kind: 'cover' }, '挑选封面画面'],
+  ['export_work.cover', { kind: 'cover', atSec: 0, title: '开场' }, '导出封面'],
+  ['export_work.publish_text', { kind: 'publish_text' }, '导出发布文案'],
+  ['search_media_library', { query: 'private-query' }, '搜索本地素材'],
+  ['search_stock_media', { query: 'private-query' }, '检索在线素材库'],
+  ['web_search', { query: 'private-query' }, '搜索网页'],
+  ['web_fetch', { url: 'https://private-url' }, '阅读网页'],
+  ['update_plan', { entries: [] }, '更新制作计划'],
+];
+
+it.each(labelCases)('%s 按入参区分操作和运行、完成、失败状态', (toolKey, args, action, done) => {
+  const name = toolKey.split('.')[0] ?? '';
+  for (const [status, label] of [
+    ['pending', '正在' + action],
+    ['in_progress', '正在' + action],
+    ['completed', '已' + (done ?? action)],
+    ['failed', action + '失败'],
+  ] as const) {
+    const display = formatToolCallDisplay(videoTool(name, status, args));
+    expect(display).toMatchObject({ toolKey, label });
+    if (toolKey === 'inspect_media.search') expect(display.icon).toBe('search');
   }
 });
 
 it('撤销申请待审时日志不误报已经撤回', () => {
-  const call = videoTool('withdraw_change_card', 'completed', { cardId: 'ab12cd34-original' });
-  expect(formatToolCallDisplay({ ...call, outputText: '{"status":"pending"}' }).label).toBe(
-    '已提交撤销申请 #ab12cd34',
-  );
+  const call = videoTool('edit_timeline', 'completed', { withdrawCardId: 'ab12cd34-original' });
+  const outputText = JSON.stringify({
+    result: { content: [{ type: 'text', text: '{"status":"pending"}' }] },
+  });
+  expect(formatToolCallDisplay({ ...call, outputText }).label).toBe('已提交撤销申请 #ab12cd34');
 });
 
 it('日志用解析后的位置、片名、素材文件名和配音段数说明工作', () => {
@@ -124,20 +170,54 @@ it('日志用解析后的位置、片名、素材文件名和配音段数说明�
       ...view,
       work: { ...view.work, assets },
     }).label;
-  expect(display('inspect_asset', { assetId: 'private-asset' })).toBe('正在看素材「采访.mp4」');
-  expect(display('inspect_clip', { clipId: 'intro' })).toBe('正在查看「说明卡」 0:00–0:04');
-  expect(display('preview', { mode: 'storyboard', clipId: 'intro' })).toBe(
-    '正在预览「说明卡」 0:00–0:04',
+  expect(display('inspect_media', { assetId })).toBe('正在查看素材「采访.mp4」');
+  expect(display('inspect_media', { assetId, framesAtSec: [0] })).toBe(
+    '正在查看素材「采访.mp4」的原片画面',
   );
-  expect(display('preview', { mode: 'storyboard', startSec: 13, endSec: 20 })).toBe(
-    '正在预览0:13–0:20 的画面',
+  expect(display('inspect_media', { assetId, visualNote: note })).toBe(
+    '正在记录素材「采访.mp4」的视觉场记',
   );
-  expect(display('propose_narration', { mode: 'synthesize', clipIds: ['intro'] })).toBe(
-    '正在为「说明卡」配音 · 0:00–0:04',
+  expect(display('inspect_work', { clipIds: ['intro'] })).toBe('正在查看「说明卡」 0:00–0:04');
+  expect(display('write_scene', { clipId: 'intro', templateId })).toBe(
+    '正在套用画面模板「说明卡」',
   );
-  expect(
-    display('propose_narration', { mode: 'synthesize', clipIds: ['intro', 'private-clip'] }),
-  ).toBe('正在为 2 段旁白配音');
+  expect(display('write_scene', { clipId: 'intro', code: 'test', title: '新标题' })).toBe(
+    '正在编写画面「新标题」',
+  );
+  expect(display('preview_canvas', { clipId: 'intro' })).toBe(
+    '正在预览「说明卡」 0:00–0:04 的分镜',
+  );
+  expect(display('preview_canvas', { video: true, clipId: 'intro' })).toBe(
+    '正在渲染「说明卡」预览小样',
+  );
+  expect(display('speak_narration', { clipIds: ['intro'] })).toBe(
+    '正在为「说明卡」合成配音 · 0:00–0:04',
+  );
+  expect(display('edit_timeline', { ops: [{ op: 'place_media', assetId }] })).toBe(
+    '正在放入素材「采访.mp4」',
+  );
+  for (const [op, action] of [
+    ['update_clip', '调整'],
+    ['split_clip', '拆分'],
+    ['remove_clip', '移除'],
+  ] as const) {
+    expect(display('edit_timeline', { ops: [{ op, clipId: 'intro', atSec: 1 }] })).toBe(
+      '正在' + action + '「说明卡」 0:00–0:04',
+    );
+  }
+  expect(display('edit_timeline', { commands: [{ type: 'remove_clip', clipId: 'intro' }] })).toBe(
+    '正在调整 · 删除「说明卡」',
+  );
+});
+
+it('无可读标题时不泄露内部编号、路径或画面代码，也不把占位名计作幕名', () => {
+  for (const title of [clipId, 'scenes/.staging/private-file.ts', 'write_scene', undefined]) {
+    const display = formatToolCallDisplay(
+      videoTool('write_scene', 'completed', { title, clipId, code: 'private-code' }),
+    );
+    expect(display.label).toBe('已编写画面');
+    expect(display.targetName).toBeUndefined();
+  }
 });
 
 it.each(['read', 'edit', 'move', 'delete', 'execute', 'search', 'other'])(
@@ -176,47 +256,6 @@ it('自动接受模式下连续相邻的同标题已结案方案合并为一条�
   }
 });
 
-it('工作日志区分新画面标题、动态预览时间段与批量片段查看', () => {
-  const custom = formatToolCallDisplay({
-    kind: 'tool_call',
-    toolCallId: 'c1',
-    title: 'linetest: propose_custom_scene',
-    status: 'completed',
-    inputText: JSON.stringify({
-      server: 'linetest',
-      tool: 'propose_custom_scene',
-      arguments: { clipTitle: '第三幕 · 资金流向' },
-    }),
-  });
-  expect(custom.label).toBe('已制作画面「第三幕 · 资金流向」');
-
-  const preview = formatToolCallDisplay({
-    kind: 'tool_call',
-    toolCallId: 'p1',
-    title: 'linetest: preview',
-    status: 'completed',
-    inputText: JSON.stringify({
-      server: 'linetest',
-      tool: 'preview',
-      arguments: { mode: 'video', startSec: 0, endSec: 28 },
-    }),
-  });
-  expect(preview.label).toBe('已预览 0:00–0:28 动态效果');
-
-  const batch = formatToolCallDisplay({
-    kind: 'tool_call',
-    toolCallId: 'i1',
-    title: 'linetest: inspect_clip',
-    status: 'completed',
-    inputText: JSON.stringify({
-      server: 'linetest',
-      tool: 'inspect_clip',
-      arguments: { clipIds: ['v1', 'v2', 'v3'] },
-    }),
-  });
-  expect(batch.label).toBe('已查看 3 个片段');
-});
-
 it('分组摘要按成果优先并按幕名去重，吞掉顺带的查阅与抽帧噪音', () => {
   const [turn] = groupTimelineBlocks(
     [
@@ -224,24 +263,63 @@ it('分组摘要按成果优先并按幕名去重，吞掉顺带的查阅与抽�
         id: 'a-smart',
         role: 'agent',
         items: [
-          videoTool('get_work_outline', 'completed'),
-          videoTool('preview', 'completed', { mode: 'frames', frameIndices: [0, 30] }),
-          videoTool('propose_custom_scene', 'completed', { clipTitle: '挂断、核实、止付' }),
-          videoTool('inspect_clip', 'completed', { path: 'scenes/act5.ts' }),
-          videoTool('propose_custom_scene', 'completed', { clipTitle: '挂断、核实、止付' }),
-          videoTool('propose_timeline_edit', 'completed', {
-            commands: [{ type: 'add_transition', clipId: 'c1', transition: { type: 'whip_pan' } }],
-          }),
-          videoTool('propose_auto_edit', 'completed', { kind: 'audio_package' }),
-          videoTool('preview', 'completed', { mode: 'video', startSec: 0, endSec: 28 }),
+          videoTool('inspect_work', 'completed'),
+          videoTool('preview_canvas', 'completed', { atSec: [0, 1] }),
+          videoTool('write_scene', 'completed', { title: '挂断、核实、止付', code: 'test' }),
+          videoTool('inspect_work', 'completed', { path: 'scenes/act5.ts' }),
+          videoTool('write_scene', 'completed', { title: '挂断、核实、止付', templateId }),
+          videoTool('edit_timeline', 'completed', { ops: [audio] }),
+          videoTool('preview_canvas', 'completed', { video: true, rangeSec: [0, 28] }),
         ],
       },
     ],
     false,
   );
   if (turn?.kind !== 'agent_turn') throw Error();
-  expect(turn.summaryText).toBe('制作并打磨了「挂断、核实、止付」、配好了转场与音乐');
+  expect(turn.summaryText).toBe('制作并打磨了「挂断、核实、止付」、配好了音乐与音效');
   expect(turn.workSections[0]?.kind === 'tool_group' && turn.workSections[0].icon).toBe('propose');
+});
+
+it('分组按片段数汇总，区分素材入库、配音对齐、封面选帧与正式导出', () => {
+  const summarize = (...items: ToolCallItem[]) => {
+    const [turn] = groupTimelineBlocks([{ id: 'summary', role: 'agent', items }], false);
+    if (turn?.kind !== 'agent_turn') throw Error();
+    return turn.summaryText;
+  };
+  expect(
+    summarize(
+      videoTool('inspect_work', 'completed', { clipIds: ['a', 'b', 'c'] }),
+      videoTool('inspect_work', 'completed', { clipId: 'd' }),
+    ),
+  ).toBe('查看了 4 个片段');
+  expect(
+    summarize(
+      videoTool('inspect_media', 'completed', {
+        importFrom: { source: 'local', folderId, relativePath },
+      }),
+      videoTool('inspect_media', 'completed', { assetId, visualNote: note }),
+    ),
+  ).toBe('引入了素材、记录了视觉场记');
+  expect(
+    summarize(
+      videoTool('speak_narration', 'completed', { clipIds: [clipId] }),
+      videoTool('speak_narration', 'completed', { alignOnly: true, clipIds: [clipId] }),
+      videoTool('write_scene', 'failed', { title: '失败幕', code: 'test' }),
+    ),
+  ).toBe('配好了旁白并对齐字幕（1 项未成功）');
+  expect(
+    summarize(
+      videoTool('export_work', 'completed', { kind: 'cover' }),
+      videoTool('export_work', 'completed', { kind: 'preflight' }),
+    ),
+  ).toBe('挑选了封面画面、完成了导出预检');
+  expect(
+    summarize(
+      videoTool('preview_canvas', 'completed', { video: true }),
+      videoTool('export_work', 'completed', { kind: 'cover', atSec: 0, title: '海边' }),
+      videoTool('export_work', 'completed', { kind: 'publish_text' }),
+    ),
+  ).toBe('导出了封面与发布文案');
 });
 
 it('自动接受的修改卡默认不展示，需用户确认的待审卡、定稿锁拦截卡与请求卡仍展示', () => {

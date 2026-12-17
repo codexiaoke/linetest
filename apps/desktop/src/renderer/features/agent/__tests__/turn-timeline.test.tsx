@@ -1,10 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { ToolCallItem } from '@linetest/contracts';
+import { VideoToolSchemas, type ToolCallItem } from '@linetest/contracts';
 import { fixture } from '../../../shared/testing';
-import { deriveDirectorStages } from '../stream/DirectorStageStrip';
+import { deriveDirectorStages, deriveTurnResourceStats } from '../stream/DirectorStageStrip';
 import {
-  formatToolCallDisplay,
   formatWorkDuration,
   groupTimelineBlocks,
   isInternalNoiseTool,
@@ -12,6 +11,7 @@ import {
   type ChatMessageView,
 } from '../stream/turn-timeline';
 import { WorkLogGroup } from '../stream/WorkLogGroup';
+import { renderDirector } from './agent-panel-harness';
 
 function videoTool(
   name: string,
@@ -54,12 +54,12 @@ describe('turn-timeline & WorkLogGroup', () => {
           {
             kind: 'tool_call',
             toolCallId: 'exec-1',
-            title: 'linetest: get_work_outline',
+            title: 'linetest: inspect_work',
             toolKind: 'execute',
             status: 'completed',
             inputText: JSON.stringify({
               server: 'linetest',
-              tool: 'get_work_outline',
+              tool: 'inspect_work',
               arguments: {},
             }),
             outputText: JSON.stringify({
@@ -79,12 +79,12 @@ describe('turn-timeline & WorkLogGroup', () => {
           {
             kind: 'tool_call',
             toolCallId: 'exec-2',
-            title: 'linetest: inspect_clip',
+            title: 'linetest: inspect_work',
             toolKind: 'execute',
             status: 'completed',
             inputText: JSON.stringify({
               server: 'linetest',
-              tool: 'inspect_clip',
+              tool: 'inspect_work',
               arguments: { clipId: 'scene-3-queue' },
             }),
             outputText: JSON.stringify({
@@ -104,12 +104,12 @@ describe('turn-timeline & WorkLogGroup', () => {
           {
             kind: 'tool_call',
             toolCallId: 'exec-3',
-            title: 'linetest: inspect_clip',
+            title: 'linetest: inspect_work',
             toolKind: 'execute',
             status: 'completed',
             inputText: JSON.stringify({
               server: 'linetest',
-              tool: 'inspect_clip',
+              tool: 'inspect_work',
               arguments: { clipId: 'scene-5-bench' },
             }),
             startedAt: '2026-12-07T03:24:08.000Z',
@@ -145,7 +145,7 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(collapsedHtml).not.toContain('data-variant="subtle"');
     expect(collapsedHtml).not.toContain('Guardian Review');
 
-    // 展开态下渲染“过程说明 + 分组工具头（已查看作品大纲、已检查 2 个片段）+ 缩进子项”。
+    // 展开态下渲染“过程说明 + 分组工具头（已读取作品与素材概况、已检查 2 个片段）+ 缩进子项”。
     const { view } = fixture('base');
     if (view.status === 'empty') throw Error();
     const first = view.work.tracks[0]?.clips[0];
@@ -188,7 +188,7 @@ describe('turn-timeline & WorkLogGroup', () => {
       ),
     };
     const failedGroupHtml = renderToStaticMarkup(<WorkLogGroup turn={withFailureTurn} />);
-    expect(failedGroupHtml).toContain('已查看作品大纲');
+    expect(failedGroupHtml).toContain('已读取作品与素材概况');
     expect(failedGroupHtml).toContain('已查看「限流缓冲队列」 0:00–0:04');
     expect(failedGroupHtml).toContain('已查看「测试结果」 0:00–0:04');
     expect(failedGroupHtml).not.toContain('技术详情');
@@ -229,13 +229,35 @@ describe('turn-timeline & WorkLogGroup', () => {
   });
 });
 
+it('导演面板按内置工具名和真实入参展示当前操作，不显示代码或原始工具名', () => {
+  const base = fixture('base');
+  const args = VideoToolSchemas.write_scene.input.parse({
+    clipId: 'intro',
+    code: '<p>private-code</p>',
+  });
+  const items = [
+    videoTool('inspect_work', 'completed'),
+    { ...videoTool('write_scene', 'in_progress', args), name: 'write_scene', title: '执行中' },
+  ];
+  const html = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      prompting: true,
+      messages: [{ id: 'builtin', role: 'agent', items }],
+    },
+  });
+  expect(html).toContain('正在编写画面「说明卡」');
+  expect(html).not.toMatch(/private-code|write_scene|inspect_work/);
+});
+
 it('导演进度允许跳步，并从真实调用推导活跃、成功、失败和中止', () => {
   const calls = [
-    videoTool('inspect_clip', 'completed', { path: 'scenes/test.ts' }),
-    videoTool('propose_timeline_edit', 'completed'),
-    videoTool('propose_scene', 'failed', { kind: 'template' }),
-    videoTool('propose_narration', 'in_progress', { mode: 'synthesize' }),
-    videoTool('preview', 'completed', { mode: 'frames' }),
+    videoTool('inspect_work', 'completed', { path: 'scenes/test.ts' }),
+    videoTool('edit_timeline', 'completed', { ops: [{ op: 'remove_clip', clipId: 'intro' }] }),
+    videoTool('write_scene', 'failed', { templateId: 'html_kinetic_headline' }),
+    videoTool('speak_narration', 'in_progress', { items: [{ text: '开场' }] }),
+    videoTool('preview_canvas', 'completed', { atSec: [0] }),
   ];
   const messages: ChatMessageView[] = [{ id: 'turn', role: 'agent', items: calls }];
   const [running] = groupTimelineBlocks(messages, true);
@@ -249,7 +271,7 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
     { label: '检查', status: 'completed' },
   ]);
   const liveHtml = renderToStaticMarkup(<WorkLogGroup turn={running} showDirectorStages />);
-  expect(liveHtml).toContain('正在为旁白配音（1 项未成功）');
+  expect(liveHtml).toContain('正在合成 1 句旁白配音（1 项未成功）');
   expect(liveHtml).toContain('4 配音 · 进行中');
 
   const [interrupted] = groupTimelineBlocks(messages, false);
@@ -262,8 +284,8 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
         id: 'done',
         role: 'agent',
         items: [
-          videoTool('propose_narration', 'completed', { mode: 'synthesize' }),
-          videoTool('propose_auto_edit', 'completed', { kind: 'audio_package' }),
+          videoTool('speak_narration', 'completed', { clipIds: ['intro'] }),
+          videoTool('edit_timeline', 'completed', { ops: [{ op: 'set_audio', ducking: true }] }),
         ],
       },
     ],
@@ -281,34 +303,73 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
       {
         id: 'one',
         role: 'agent',
-        items: [calls[0] ?? videoTool('preview', 'completed', { mode: 'frames' })],
+        items: [calls[0] ?? videoTool('preview_canvas', 'completed', { atSec: [0] })],
       },
     ],
     false,
   );
   if (single?.kind !== 'agent_turn') throw new Error('缺少单工具回合');
   expect(deriveDirectorStages(single)).toEqual([]);
+});
 
-  const refreshDisplay = formatToolCallDisplay(
-    videoTool('propose_scene', 'completed', { kind: 'refresh_templates' }),
+it('按真实调用 ID 统计制作次数，文案、对齐、预检和封面选帧不计入产出', () => {
+  const scene = videoTool('write_scene', 'completed', { code: 'scene' });
+  const items = [
+    videoTool('ask_user', 'completed', { kind: 'pick_files' }),
+    videoTool('inspect_media', 'completed', { importFrom: { source: 'generate', prompt: '海边' } }),
+    videoTool('speak_narration', 'completed', { synthesize: false }),
+    videoTool('edit_timeline', 'completed', { ops: [{ op: 'set_style' }] }),
+    scene,
+    scene,
+    videoTool('write_scene', 'completed', { templateId: 'html_kinetic_headline' }),
+    videoTool('speak_narration', 'completed', { alignOnly: true }),
+    videoTool('speak_narration', 'completed', { items: [{ text: '一' }, { text: '二' }] }),
+    videoTool('edit_timeline', 'completed', { ops: [{ op: 'set_audio' }] }),
+    videoTool('preview_canvas', 'completed'),
+    videoTool('preview_canvas', 'completed', { atSec: [0, 1] }),
+    videoTool('preview_canvas', 'completed', { video: true }),
+    { ...videoTool('export_work', 'pending'), toolCallId: 'preflight' },
+    { ...videoTool('export_work', 'completed', { kind: 'preflight' }), toolCallId: 'preflight' },
+    videoTool('export_work', 'completed', { kind: 'cover' }),
+    videoTool('export_work', 'completed', { kind: 'cover', atSec: 0, title: '海边' }),
+    videoTool('export_work', 'completed', { kind: 'subtitles' }),
+    videoTool('export_work', 'completed', { kind: 'publish_text' }),
+    videoTool('export_work', 'completed'),
+  ];
+  const [turn] = groupTimelineBlocks([{ id: 'stats', role: 'agent', items }], false);
+  if (turn?.kind !== 'agent_turn') throw Error();
+  expect(deriveDirectorStages(turn).map((s) => s.status)).toEqual(Array(6).fill('completed'));
+  const stats = ['画面 2', '配音 1', '审片 3', '导出 4'];
+  expect(deriveTurnResourceStats(turn)).toEqual(stats);
+  expect(renderToStaticMarkup(<WorkLogGroup turn={turn} showDirectorStages />)).toContain(
+    stats.join(' · '),
   );
-  expect(refreshDisplay.toolKey).toBe('propose_scene.refresh_templates');
-  expect(refreshDisplay.label).toBe('已刷新画面模板');
-  const [refreshTurn] = groupTimelineBlocks(
-    [
-      {
-        id: 'refresh-turn',
-        role: 'agent',
-        items: [
-          videoTool('export', 'completed', { kind: 'preflight' }),
-          videoTool('propose_scene', 'completed', { kind: 'refresh_templates' }),
-        ],
-      },
-    ],
-    false,
+});
+
+it.each([
+  ['inspect_work', { templateId: 'html_kinetic_headline' }, '准备'],
+  ['inspect_media', { query: '日落' }, '准备'],
+  ['ask_user', { kind: 'form' }, '准备'],
+  ['web_fetch', { url: 'https://example.com' }, '准备'],
+  ['update_plan', { entries: [] }, '准备'],
+  ['search_stock_media', { query: '日落' }, '准备'],
+  ['edit_timeline', { withdrawCardId: 'abc12345' }, '剪辑'],
+  ['speak_narration', { synthesize: false }, '剪辑'],
+  ['edit_timeline', { ops: [{ op: 'set_style' }] }, '画面'],
+  ['write_scene', { code: 'scene' }, '画面'],
+  ['speak_narration', { alignOnly: true }, '配音'],
+  ['edit_timeline', { ops: [{ op: 'set_audio' }] }, '调音'],
+  ['preview_canvas', { rangeSec: [0, 4] }, '检查'],
+  ['export_work', { kind: 'publish_text' }, '检查'],
+] as const)('%s 的子操作只点亮对应阶段', (name, args, label) => {
+  const [turn] = groupTimelineBlocks(
+    [{ id: 'live', role: 'agent', items: [videoTool(name, 'in_progress', args)] }],
+    true,
   );
-  if (refreshTurn?.kind !== 'agent_turn') throw new Error('缺少刷新回合');
-  expect(deriveDirectorStages(refreshTurn)[2]).toEqual({ label: '画面', status: 'completed' });
+  if (turn?.kind !== 'agent_turn') throw Error();
+  expect(deriveDirectorStages(turn).filter((stage) => stage.status !== 'unseen')).toEqual([
+    { label, status: 'active' },
+  ]);
 });
 
 it('过滤独占整行的导演指令，保留冒号、行内示例和用户原文', () => {
@@ -343,7 +404,7 @@ it('自审按完整标题或 guardian_assessment 前缀过滤，失败和进行�
     toolCallId: 'check',
     title: 'Guardian Review',
     status: 'failed',
-    inputText: JSON.stringify({ tool: 'get_work_outline', arguments: {} }),
+    inputText: JSON.stringify({ tool: 'inspect_work', arguments: {} }),
   };
   expect(isInternalNoiseTool(review)).toBe(true);
   expect(isInternalNoiseTool({ ...review, title: 'guardian review' })).toBe(false);
@@ -376,7 +437,7 @@ it('自审按完整标题或 guardian_assessment 前缀过滤，失败和进行�
   expect(turn.finalText).toBe('完成');
   expect(turn.workEntries).toHaveLength(1);
   expect(turn.hasFailure).toBe(false);
-  expect(turn.summaryText).toBe('已查看作品大纲');
+  expect(turn.summaryText).toBe('已读取作品与素材概况');
   expect(deriveDirectorStages(turn)[0]?.status).toBe('completed');
 });
 

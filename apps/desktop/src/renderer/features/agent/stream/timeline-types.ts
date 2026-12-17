@@ -36,6 +36,9 @@ export type WorkLogEntry =
       readonly toolKey: string;
       readonly label: string;
       readonly targetName?: string | undefined;
+      /** 批读按片段数汇总，封面只列候选时不算导出。 */
+      readonly clipCount?: number;
+      readonly coverCandidates?: boolean;
       readonly icon: ToolIconCategory;
       readonly displayInput?: string | undefined;
       readonly displayOutput?: string | undefined;

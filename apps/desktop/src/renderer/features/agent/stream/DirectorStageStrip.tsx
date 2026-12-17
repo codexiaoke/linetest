@@ -1,3 +1,4 @@
+import { classifyToolStat, type StatBucket } from './tool-group-metrics';
 import type { TimelineBlock, ToolWorkEntry } from './turn-timeline';
 import s from './DirectorStageStrip.module.css';
 
@@ -5,87 +6,64 @@ const STAGES = [
   {
     label: '准备',
     tools: [
-      'read_skill',
-      'get_work_outline',
-      'get_work_outline.assets',
-      'inspect_asset',
-      'inspect_asset.frames',
-      'search_assets',
-      'inspect_clip',
-      'inspect_clip.provenance',
-      'inspect_clip.source',
+      'inspect_work',
+      'inspect_work.skill',
+      'inspect_work.templates',
+      'inspect_work.source',
+      'inspect_work.provenance',
+      'inspect_work.clips',
+      'inspect_media',
+      'inspect_media.search',
+      'inspect_media.frames',
+      'inspect_media.notes',
+      'inspect_media.doc',
+      'inspect_media.import.local',
+      'inspect_media.import.plugin',
+      'inspect_media.import.generate',
+      'ask_user.pick_files',
+      'ask_user.transcribe_consent',
+      'ask_user.record_voice',
+      'ask_user.form',
       'search_media_library',
       'search_stock_media',
+      'web_search',
+      'web_fetch',
+      'update_plan',
     ],
   },
-  {
-    label: '剪辑',
-    tools: [
-      'propose_auto_edit.storyboard_draft',
-      'propose_timeline_edit',
-      'propose_narration.text',
-      'propose_auto_edit.silent_pacing',
-      'propose_auto_edit.trim_capture_idles',
-      'propose_auto_edit.vlog_montage',
-      'propose_auto_edit.talking_head_cut',
-    ],
-  },
-  {
-    label: '画面',
-    tools: [
-      'propose_scene.primitive',
-      'propose_custom_scene',
-      'propose_scene.template',
-      'propose_scene.refresh_templates',
-      'add_media.local',
-      'add_media.plugin',
-      'add_media.generate',
-      'propose_timeline_edit.effect',
-      'propose_auto_edit.portrait_reflow',
-    ],
-  },
-  { label: '配音', tools: ['propose_narration.synthesize', 'propose_narration.align'] },
-  { label: '调音', tools: ['propose_auto_edit.audio_package'] },
+  { label: '剪辑', tools: ['edit_timeline', 'edit_timeline.withdraw', 'speak_narration.text'] },
+  { label: '画面', tools: ['write_scene', 'write_scene.template', 'edit_timeline.style'] },
+  { label: '配音', tools: ['speak_narration', 'speak_narration.align'] },
+  { label: '调音', tools: ['edit_timeline.audio'] },
   {
     label: '检查',
     tools: [
-      'preview.frames',
-      'preview.storyboard',
-      'preview.video',
-      'export.preflight',
-      'export.video',
-      'export.subtitles',
-      'export.cover',
+      'preview_canvas.frames',
+      'preview_canvas.storyboard',
+      'preview_canvas.video',
+      'export_work.preflight',
+      'export_work.video',
+      'export_work.subtitles',
+      'export_work.cover',
+      'export_work.publish_text',
     ],
   },
 ];
 
-const SCENE_STAT_KEYS = new Set([
-  'propose_custom_scene',
-  'propose_scene.primitive',
-  'propose_scene.template',
-]);
-const NARRATION_STAT_KEYS = new Set(['propose_narration.synthesize', 'propose_narration.align']);
-const EXPORT_STAT_KEYS = new Set(['export.video', 'export.cover', 'export.subtitles']);
-
-type StatBucket = 'scenes' | 'narrations' | 'previews' | 'exports';
-
-function classifyToolStat(key: string): StatBucket | undefined {
-  if (SCENE_STAT_KEYS.has(key)) return 'scenes';
-  if (NARRATION_STAT_KEYS.has(key)) return 'narrations';
-  if (key.startsWith('preview.')) return 'previews';
-  if (EXPORT_STAT_KEYS.has(key)) return 'exports';
-  return undefined;
+/** 同一调用可能先到达工具名，再补入参和结果，阶段与计数均取最后一次更新。 */
+function turnTools(turn: AgentTurn) {
+  const calls = new Map<string, ToolWorkEntry>();
+  for (const entry of turn.workEntries) {
+    if (entry.kind === 'tool_call') calls.set(entry.tool.toolCallId, entry);
+  }
+  return Array.from(calls.values());
 }
 
 /** 从本轮真实工具调用汇总轻量制作统计（仅统计实际发生的配音、画面、审片与导出次数）。 */
 export function deriveTurnResourceStats(turn: AgentTurn): string[] {
   const counts: Record<StatBucket, number> = { scenes: 0, narrations: 0, previews: 0, exports: 0 };
-  const seen = new Set<string>();
-  for (const entry of turn.workEntries) {
-    if (entry.kind !== 'tool_call' || seen.has(entry.tool.toolCallId)) continue;
-    seen.add(entry.tool.toolCallId);
-    const bucket = classifyToolStat(entry.toolKey);
+  for (const entry of turnTools(turn)) {
+    const bucket = classifyToolStat(entry);
     if (bucket) counts[bucket] += 1;
   }
   const labels: readonly [StatBucket, string][] = [
@@ -119,15 +97,11 @@ function stageStatus(tools: readonly ToolWorkEntry[], isRunning: boolean): Stage
 
 /** 每个阶段只反映已记录的工具状态，后续阶段出现时不会补齐被跳过的步骤。 */
 export function deriveDirectorStages(turn: AgentTurn) {
-  const tools = new Map<string, ToolWorkEntry>();
-  for (const entry of turn.workEntries) {
-    if (entry.kind === 'tool_call') tools.set(entry.tool.toolCallId, entry);
-  }
-
+  const tools = turnTools(turn);
   const isRunning = turn.status === 'running';
   let matched = 0;
   const stages = STAGES.map(({ label, tools: toolKeys }) => {
-    const calls = Array.from(tools.values()).filter((entry) => toolKeys.includes(entry.toolKey));
+    const calls = tools.filter((entry) => toolKeys.includes(entry.toolKey));
     matched += calls.length;
     return { label, status: stageStatus(calls, isRunning) };
   });

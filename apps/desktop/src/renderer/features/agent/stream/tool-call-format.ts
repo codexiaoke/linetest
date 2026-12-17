@@ -1,7 +1,13 @@
-import { ProposedCommandSchema, TICKS_PER_SECOND } from '@linetest/contracts';
+import { ProposedCommandSchema, TICKS_PER_SECOND, formatShortCardId } from '@linetest/contracts';
 import { describeCommand } from '../review/describe-command';
-import { assetName, clipTarget, reviewTime, type ReviewView } from '../review/review-labels';
-import type { ToolCallView, ToolIconCategory } from './timeline-types';
+import {
+  assetName,
+  clipTarget,
+  displayName,
+  reviewTime,
+  type ReviewView,
+} from '../review/review-labels';
+import type { ToolCallView, ToolIconCategory, ToolWorkEntry } from './timeline-types';
 import {
   GENERIC_TOOL_KINDS,
   STATIC_TOOL_LABELS,
@@ -11,215 +17,175 @@ import {
   unwrapDisplayInput,
   unwrapDisplayOutput,
   unwrapToolArgs,
-  type ToolArgs,
 } from './tool-call-labels';
 
-type VerbFn = (ing: string, done: string, err: string) => string;
-
-interface ToolDisplayCore {
-  readonly label: string;
-  readonly targetName?: string | undefined;
+interface ToolLabel extends Pick<ToolWorkEntry, 'targetName' | 'clipCount' | 'coverCandidates'> {
   readonly icon: ToolIconCategory;
-  readonly toolKey: string;
+  readonly action: string;
+  readonly done?: string;
+  readonly suffix?: string;
 }
 
 interface DynamicContext {
   readonly name: string;
-  readonly args: ToolArgs;
+  readonly args: Record<string, unknown>;
   readonly view: ReviewView;
-  readonly verb: VerbFn;
   readonly displayOutput: string | undefined;
 }
 
-function formatRangeSec(args: ToolArgs): string | undefined {
-  if (typeof args?.startSec !== 'number' || typeof args?.endSec !== 'number') return undefined;
-  return `${reviewTime(args.startSec * TICKS_PER_SECOND)}–${reviewTime(args.endSec * TICKS_PER_SECOND)}`;
+function formatPreview({ name, args, view }: DynamicContext): ToolLabel {
+  if (Array.isArray(args.atSec) && name === 'preview_canvas.frames') {
+    return { icon: 'frame', action: `抽检 ${args.atSec.length} 帧画布画面` };
+  }
+  const video = name === 'preview_canvas.video';
+  const range = args.rangeSec;
+  let scope = '';
+  if (typeof args.clipId === 'string') {
+    const clip = clipTarget(args.clipId, view);
+    scope = video ? clip.name : clip.timed;
+  } else if (Array.isArray(range) && range.length === 2 && range.every(Number.isFinite)) {
+    scope = ` ${reviewTime(range[0] * TICKS_PER_SECOND)}–${reviewTime(range[1] * TICKS_PER_SECOND)} `;
+  }
+  if (video) return { icon: 'frame', action: `渲染${scope}预览小样` };
+  return { icon: 'frame', action: scope ? `预览${scope.trimEnd()} 的分镜` : '预览全片分镜' };
 }
 
-function formatPreviewFrames({ args, verb }: DynamicContext): ToolDisplayCore {
-  const frames = Array.isArray(args?.frameIndices)
-    ? args.frameIndices.length
-    : Array.isArray(args?.frames)
-      ? args.frames.length
-      : 0;
-  const target = frames > 0 ? ` ${frames} 帧画面` : '画面帧';
-  return {
-    label: verb(`正在抽取${target}`, `已抽取${target}`, `抽取${target}失败`),
-    icon: 'frame',
-    toolKey: 'preview.frames',
-  };
+function formatInspectMedia({ name, args, view }: DynamicContext): ToolLabel {
+  const asset = assetName(args.assetId, view);
+  if (name === 'inspect_media.notes') return { icon: 'propose', action: `记录${asset}的视觉场记` };
+  if (name === 'inspect_media.frames') return { icon: 'read', action: `查看${asset}的原片画面` };
+  return { icon: 'read', action: (args.retryAnalysis === true ? '分析' : '查看') + asset };
 }
 
-function formatPreviewStoryboard({ args, view, verb }: DynamicContext): ToolDisplayCore {
-  const range = formatRangeSec(args);
+function formatInspectClips({ args, view }: DynamicContext): ToolLabel {
+  const ids = Array.isArray(args.clipIds) ? args.clipIds : [args.clipId];
+  const clipCount = ids.length;
   const target =
-    typeof args?.clipId === 'string'
-      ? clipTarget(args.clipId, view).timed
-      : range
-        ? `${range} 的画面`
-        : args?.startSec !== undefined || args?.endSec !== undefined
-          ? '指定时段的画面'
-          : '全片分镜';
-  return {
-    label: verb(`正在预览${target}`, `已预览${target}`, `预览${target}失败`),
-    icon: 'frame',
-    toolKey: 'preview.storyboard',
-  };
-}
-
-function formatPreviewVideo({ args, view, verb }: DynamicContext): ToolDisplayCore {
-  const range = formatRangeSec(args);
-  const scope =
-    typeof args?.clipId === 'string'
-      ? clipTarget(args.clipId, view).name + ' '
-      : range
-        ? ` ${range} `
-        : '';
-  return {
-    label: verb(`正在预览${scope}动态效果`, `已预览${scope}动态效果`, `预览${scope}动态效果失败`),
-    icon: 'frame',
-    toolKey: 'preview.video',
-  };
-}
-
-function formatInspectAsset({ name, args, view, verb }: DynamicContext): ToolDisplayCore {
-  const asset = assetName(args?.assetId, view);
-  const target = name === 'inspect_asset.frames' ? asset + '的画面' : asset;
-  return {
-    label: verb(`正在看${target}`, `已查看${target}`, `查看${target}失败`),
-    icon: 'read',
-    toolKey: name,
-  };
-}
-
-function formatInspectClip({ args, view, verb }: DynamicContext): ToolDisplayCore {
-  const batchIds = Array.isArray(args?.clipIds)
-    ? args.clipIds.filter((id): id is string => typeof id === 'string')
-    : [];
-  const firstId = batchIds[0] ?? (typeof args?.clipId === 'string' ? args.clipId : undefined);
-  const target =
-    batchIds.length > 1
-      ? ` ${batchIds.length} 个片段`
-      : firstId
-        ? clipTarget(firstId, view).timed
+    clipCount > 1
+      ? ` ${clipCount} 个片段`
+      : typeof ids[0] === 'string'
+        ? clipTarget(ids[0], view).timed
         : '片段详情';
-  return {
-    label: verb(`正在查看${target}`, `已查看${target}`, `查看${target}失败`),
-    icon: 'read',
-    toolKey: 'inspect_clip',
-  };
+  return { icon: 'read', action: '查看' + target, clipCount };
 }
 
-function formatTimelineEdit({ name, args, view, verb }: DynamicContext): ToolDisplayCore {
-  if (Array.isArray(args?.commands) && args.commands.length === 1) {
-    const parsed = ProposedCommandSchema.safeParse(args.commands[0]);
+function formatTimelineEdit({ args, view }: DynamicContext): ToolLabel {
+  const { commands, ops } = args;
+  const icon = 'propose';
+  if (Array.isArray(commands) && commands.length === 1) {
+    const parsed = ProposedCommandSchema.safeParse(commands[0]);
     if (parsed.success) {
       const { text } = describeCommand(parsed.data, view);
-      return {
-        label: verb(`正在调整 · ${text}`, `已调整 · ${text}`, `调整失败 · ${text}`),
-        icon: 'propose',
-        toolKey: name,
-      };
+      return { icon, action: '调整', suffix: ' · ' + text };
     }
   }
-  return name === 'propose_timeline_edit.effect'
-    ? {
-        label: verb('正在添加转场与效果', '已添加转场与效果', '添加转场与效果失败'),
-        icon: 'propose',
-        toolKey: name,
-      }
-    : {
-        label: verb('正在调整时间轴', '已调整时间轴', '调整时间轴失败'),
-        icon: 'propose',
-        toolKey: name,
-      };
-}
-
-function formatCustomScene({ args, view, verb }: DynamicContext): ToolDisplayCore {
-  const rawTarget =
-    typeof args?.clipTitle === 'string' && args.clipTitle.trim()
-      ? args.clipTitle.trim()
-      : typeof args?.clipId === 'string'
-        ? clipTarget(args.clipId, view).name.replace(/^「|」$/g, '')
-        : typeof args?.label === 'string' && args.label.trim()
-          ? args.label.trim()
-          : undefined;
-  const cleanTarget =
-    rawTarget && !/^片段\b/.test(rawTarget) && !/\w+_\w+/.test(rawTarget) ? rawTarget : undefined;
-  const sceneTitle = cleanTarget ? `「${cleanTarget}」` : '';
-  return {
-    label: verb(
-      `正在制作画面${sceneTitle}`,
-      `已制作画面${sceneTitle}`,
-      `制作画面${sceneTitle}失败`,
-    ),
-    ...(cleanTarget ? { targetName: cleanTarget } : {}),
-    icon: 'propose',
-    toolKey: 'propose_custom_scene',
-  };
-}
-
-function formatSynthesize({ args, view, verb }: DynamicContext): ToolDisplayCore {
-  const ids = Array.isArray(args?.clipIds) ? args.clipIds : [];
-  let target = '旁白';
-  let time = '';
-  if (ids.length === 1 && typeof ids[0] === 'string') {
-    const clip = clipTarget(ids[0], view);
-    target = clip.name;
-    if (clip.time) time = ' · ' + clip.time;
-  } else if (ids.length > 1) {
-    target = ` ${ids.length} 段旁白`;
+  if (!Array.isArray(ops) || !ops.length) return { icon, action: '调整时间轴' };
+  if (ops.length > 1) return { icon, action: `编排时间轴（${ops.length} 项操作）` };
+  const op = ops[0];
+  if (op?.op === 'place_media') return { icon, action: '放入' + assetName(op.assetId, view) };
+  if (typeof op?.clipId === 'string') {
+    const target = clipTarget(op.clipId, view).timed;
+    if (op.op === 'update_clip') return { icon, action: '调整' + target };
+    if (op.op === 'split_clip') return { icon, action: '拆分' + target };
+    if (op.op === 'remove_clip') return { icon, action: '移除' + target };
   }
+  return { icon, action: '调整时间轴' };
+}
+
+function formatScene({ name, args, view }: DynamicContext): ToolLabel {
+  const id = typeof args.clipId === 'string' ? args.clipId : undefined;
+  const title = typeof args.title === 'string' ? displayName(args.title, id) : '';
+  const clip = id ? clipTarget(id, view).clip : undefined;
+  const target = title || displayName(clip?.title, id);
+  const targetName = target && !/\w+_\w+/.test(target) ? target : undefined;
+  const action = name === 'write_scene.template' ? '套用画面模板' : '编写画面';
   return {
-    label: verb(`正在为${target}配音`, `已为${target}配音`, `为${target}配音失败`) + time,
     icon: 'propose',
-    toolKey: 'propose_narration.synthesize',
+    action: targetName ? `${action}「${targetName}」` : action,
+    targetName,
   };
 }
 
-function formatWithdrawCard({ args, displayOutput, verb }: DynamicContext): ToolDisplayCore {
-  const rawId = typeof args?.cardId === 'string' ? args.cardId.trim().replace(/^#/, '') : '';
-  const target = rawId ? ` #${rawId.slice(0, 8)}` : '';
-  const done =
-    tryParseJson(displayOutput)?.status === 'pending'
-      ? `已提交撤销申请${target}`
-      : `已撤回修改卡${target}`;
+function formatSynthesize({ args, view }: DynamicContext): ToolLabel {
+  const icon = 'propose';
+  if (Array.isArray(args.items) && args.items.length) {
+    return { icon, action: `合成 ${args.items.length} 句旁白配音` };
+  }
+  const ids = Array.isArray(args.clipIds) ? args.clipIds : [];
+  if (ids.length === 1 && typeof ids[0] === 'string') {
+    const { name, time } = clipTarget(ids[0], view);
+    return { icon, action: `为${name}合成配音`, suffix: time ? ' · ' + time : '' };
+  }
+  return { icon, action: ids.length ? `为 ${ids.length} 段旁白合成配音` : '合成旁白配音' };
+}
+
+function formatWithdrawCard({ args, displayOutput }: DynamicContext): ToolLabel {
+  const id =
+    typeof args.withdrawCardId === 'string' ? args.withdrawCardId.trim().replace(/^#/, '') : '';
+  const suffix = id ? ' ' + formatShortCardId(id) : '';
+  const status = tryParseJson(displayOutput)?.status;
   return {
-    label: verb(`正在处理修改卡${target}`, done, `处理修改卡${target}失败`),
     icon: 'propose',
-    toolKey: 'withdraw_change_card',
+    action: '撤回修改卡' + suffix,
+    done: (status === 'pending' ? '提交撤销申请' : '撤回修改卡') + suffix,
   };
 }
 
-function formatExportSubtitles({ args, verb }: DynamicContext): ToolDisplayCore {
-  const fmt = args?.format === 'vtt' ? 'VTT' : 'SRT';
-  return {
-    label: verb(`正在导出 ${fmt} 字幕`, `已导出 ${fmt} 字幕`, `导出 ${fmt} 字幕失败`),
+const DYNAMIC_FORMATTERS: Record<string, (ctx: DynamicContext) => ToolLabel> = {
+  inspect_work: ({ args }) => ({
+    icon: 'read',
+    action: args.includeAssets === false ? '查看作品大纲' : '读取作品与素材概况',
+  }),
+  'inspect_work.clips': formatInspectClips,
+  inspect_media: formatInspectMedia,
+  'inspect_media.frames': formatInspectMedia,
+  'inspect_media.notes': formatInspectMedia,
+  write_scene: formatScene,
+  'write_scene.template': formatScene,
+  edit_timeline: formatTimelineEdit,
+  'edit_timeline.withdraw': formatWithdrawCard,
+  speak_narration: formatSynthesize,
+  'preview_canvas.frames': formatPreview,
+  'preview_canvas.storyboard': formatPreview,
+  'preview_canvas.video': formatPreview,
+  'export_work.video': ({ args }) =>
+    args.layer === 'overlay'
+      ? { icon: 'tool', action: '导出透明包装 MOV' }
+      : { icon: 'tool', action: '渲染并导出 MP4 成片', done: '导出 MP4 成片' },
+  'export_work.subtitles': ({ args }) => ({
     icon: 'tool',
-    toolKey: 'export.subtitles',
-  };
-}
-
-const DYNAMIC_FORMATTERS: Record<string, (ctx: DynamicContext) => ToolDisplayCore> = {
-  inspect_asset: formatInspectAsset,
-  'inspect_asset.frames': formatInspectAsset,
-  inspect_clip: formatInspectClip,
-  'preview.frames': formatPreviewFrames,
-  'preview.storyboard': formatPreviewStoryboard,
-  'preview.video': formatPreviewVideo,
-  propose_timeline_edit: formatTimelineEdit,
-  'propose_timeline_edit.effect': formatTimelineEdit,
-  propose_custom_scene: formatCustomScene,
-  'propose_narration.synthesize': formatSynthesize,
-  withdraw_change_card: formatWithdrawCard,
-  'export.subtitles': formatExportSubtitles,
+    action: `导出 ${args.format === 'vtt' ? 'VTT' : 'SRT'} 字幕`,
+  }),
+  'export_work.cover': ({ args }) =>
+    typeof args.atSec === 'number'
+      ? { icon: 'tool', action: '导出封面' }
+      : { icon: 'read', action: '挑选封面画面', coverCandidates: true },
 };
 
-/** 将 ACP 工具调用格式化为可读中文活动行、归类键与语义图标类别。 */
+function statusLabel(status: ToolCallView['status'], label: ToolLabel): string {
+  if (status === 'failed') return label.action + '失败';
+  if (status === 'completed') return '已' + (label.done ?? label.action);
+  return '正在' + label.action;
+}
+
+function resolveLabel(
+  ctx: DynamicContext,
+  toolKind?: string,
+): { toolKey: string; spec: ToolLabel } {
+  const { name } = ctx;
+  const formatter = Object.hasOwn(DYNAMIC_FORMATTERS, name) ? DYNAMIC_FORMATTERS[name] : undefined;
+  const entry = STATIC_TOOL_LABELS.get(name) ?? formatter?.(ctx);
+  if (entry) return { toolKey: name, spec: entry };
+  const kind = toolKind?.toLowerCase() ?? '';
+  const generic = Object.hasOwn(GENERIC_TOOL_KINDS, kind) ? GENERIC_TOOL_KINDS[kind] : undefined;
+  return {
+    toolKey: generic?.icon ?? (name || 'tool'),
+    spec: generic ?? { icon: 'tool', action: '处理任务' },
+  };
+}
+
+/** 将 ACP 和内置导演的调用统一转为中文活动行。外部工具的标题、命令和路径不进入摘要。 */
 export function formatToolCallDisplay(item: ToolCallView, view?: ReviewView) {
-  const running = item.status === 'pending' || item.status === 'in_progress';
-  const failed = item.status === 'failed';
-  const verb: VerbFn = (ing, done, err) => (failed ? err : running ? ing : done);
   const { wrappedToolName, args } = unwrapToolArgs(tryParseJson(item.inputText));
   const toolName =
     normalizeToolName(wrappedToolName) ||
@@ -228,31 +194,17 @@ export function formatToolCallDisplay(item: ToolCallView, view?: ReviewView) {
   const name = directorOperation(toolName, args);
   const displayInput = unwrapDisplayInput(item.inputText, args);
   const displayOutput = unwrapDisplayOutput(item.outputText);
-
-  const staticEntry = STATIC_TOOL_LABELS.get(name);
-  if (staticEntry) {
-    return {
-      label: verb(staticEntry.ing, staticEntry.done, staticEntry.err),
-      icon: staticEntry.icon,
-      toolKey: name,
-      displayInput,
-      displayOutput,
-    };
-  }
-  const formatter = DYNAMIC_FORMATTERS[name];
-  if (formatter) {
-    return { ...formatter({ name, args, view, verb, displayOutput }), displayInput, displayOutput };
-  }
-
-  // 外部智能体的标题、命令和路径可能含作品内部标识，仅在技术详情中展示。
-  const generic = GENERIC_TOOL_KINDS[item.toolKind?.toLowerCase() ?? ''] ?? {
-    icon: 'tool' as const,
-    action: '处理任务',
-  };
+  const { toolKey, spec } = resolveLabel(
+    { name, args: args ?? {}, view, displayOutput },
+    item.toolKind,
+  );
   return {
-    label: verb(`正在${generic.action}`, `已${generic.action}`, `${generic.action}失败`),
-    icon: generic.icon,
-    toolKey: generic.icon === 'tool' && name ? name : generic.icon,
+    toolKey,
+    label: statusLabel(item.status, spec) + (spec.suffix ?? ''),
+    icon: spec.icon,
+    ...(spec.targetName ? { targetName: spec.targetName } : {}),
+    ...(spec.clipCount ? { clipCount: spec.clipCount } : {}),
+    ...(spec.coverCandidates ? { coverCandidates: true } : {}),
     displayInput,
     displayOutput,
   };

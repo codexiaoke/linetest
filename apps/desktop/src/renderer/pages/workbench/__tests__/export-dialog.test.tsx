@@ -137,7 +137,7 @@ it('导出预检列表展示「N 个模板可刷新」非阻塞提醒，不标�
             severity: 'warning',
             category: 'outdated_template',
             message:
-              '2 个模板可刷新（「第3幕」（principle_matrix_grid · 旧版无标记）、「第6幕」（principle_distribution_compare · v1），可调用 propose_scene({ kind: "refresh_templates" }) 升级至当前运行时 v2）',
+              '2 个模板可刷新（「第3幕」（principle_matrix_grid · 旧版无标记）、「第6幕」（principle_distribution_compare · v1），可升级至当前运行时 v2）',
           },
         ],
       }}
@@ -145,7 +145,7 @@ it('导出预检列表展示「N 个模板可刷新」非阻塞提醒，不标�
   );
   expect(html).toContain('1 项提醒（仍可导出）');
   expect(html).toContain('2 个模板可刷新');
-  expect(html).not.toContain('propose_scene');
+  expect(html).not.toContain('principle_matrix_grid');
   expect(html).toContain('data-severity="warning"');
   expect(html).toContain('data-category="outdated_template"');
   expect(html).not.toContain('阻塞错误');

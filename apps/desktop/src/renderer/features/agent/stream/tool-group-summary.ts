@@ -14,87 +14,99 @@ interface SummaryClause {
   readonly icon: ToolIconCategory;
 }
 
-function exportClauseText(m: ToolMetrics): string {
-  if (m.exportVideo && m.exportSubs) return '导出了成片与字幕';
-  if (m.exportVideo) return '导出了 MP4 成片';
-  if (m.exportSubs) return '导出了字幕文件';
-  return `导出了 ${m.exportCount} 项产物`;
+function exportClauseText(products: string[]): string {
+  if (products.length > 2) return `导出了 ${products.length} 类文件`;
+  if (products.length === 1 && products[0] === '字幕') return '导出了字幕文件';
+  return '导出了' + products.join('与');
 }
 
-function sceneClauseText(m: ToolMetrics): string {
-  const first = m.sceneTitles[0];
-  if (m.sceneTitles.length === 1 && first) {
-    return m.sceneCalls > 1 ? `制作并打磨了「${first}」` : `制作了「${first}」`;
+function sceneClauseText(titles: string[], count: number): string {
+  const first = titles[0];
+  if (titles.length === 1 && first) {
+    return count > 1 ? `制作并打磨了「${first}」` : `制作了「${first}」`;
   }
-  if (m.sceneTitles.length > 1 && first) {
+  if (titles.length > 1 && first) {
     return first.length <= 10
-      ? `制作了「${first}」等 ${m.sceneTitles.length} 幕画面`
-      : `制作了 ${m.sceneTitles.length} 幕画面`;
+      ? `制作了「${first}」等 ${titles.length} 幕画面`
+      : `制作了 ${titles.length} 幕画面`;
   }
-  return m.sceneCalls === 1 ? '制作了新画面' : `制作了 ${m.sceneCalls} 个画面`;
-}
-
-function voiceClauseText(m: ToolMetrics): string {
-  if (m.voiceCount > 0 && m.voiceAlign) return '配好了旁白并对齐字幕';
-  return m.voiceCount > 0 ? '配好了旁白声音' : '对齐了口播与字幕';
+  return count === 1 ? '制作了新画面' : `制作了 ${count} 个画面`;
 }
 
 function pushCreationClauses(m: ToolMetrics, clauses: SummaryClause[]): void {
   const add = (rank: number, firstIndex: number, text: string) =>
     clauses.push({ priority: 0, rank, firstIndex, text, icon: 'propose' });
-  if (m.exportCount > 0) add(0, m.exportFirst, exportClauseText(m));
-  if (m.autoEditLabel) add(1, m.autoEditFirst, m.autoEditLabel);
-  if (m.sceneCalls > 0) add(2, m.sceneFirst, sceneClauseText(m));
-  if (m.voiceCount > 0 || m.voiceAlign) add(3, m.voiceFirst, voiceClauseText(m));
-  if (m.audioPkg && m.effectCount > 0) {
-    add(4, Math.min(m.audioPkgFirst, m.effectFirst), '配好了转场与音乐');
-  } else if (m.audioPkg) {
-    add(4, m.audioPkgFirst, '配好了音乐与音效');
-  } else if (m.effectCount > 0) {
-    add(4, m.effectFirst, '添加了转场与效果');
-  }
-  if (m.timelineEditCount > 0) add(5, m.timelineFirst, '调整了时间轴');
-  if (m.narrationText) add(6, m.narrationTextFirst, '整理了旁白文案');
+  const {
+    exports,
+    scenes,
+    narrations,
+    align,
+    audio,
+    style,
+    timeline,
+    text,
+    withdraw,
+    imports,
+    notes,
+  } = m.totals;
+  if (exports) add(0, exports.first, exportClauseText(m.exports));
+  if (scenes) add(1, scenes.first, sceneClauseText(m.sceneTitles, scenes.count));
+  if (narrations && align) {
+    add(2, Math.min(narrations.first, align.first), '配好了旁白并对齐字幕');
+  } else if (narrations) add(2, narrations.first, '配好了旁白声音');
+  else if (align) add(2, align.first, '对齐了口播与字幕');
+  if (audio) add(3, audio.first, '配好了音乐与音效');
+  if (style) add(4, style.first, '调整了成片风格与调色');
+  if (timeline) add(5, timeline.first, '调整了时间轴');
+  if (text) add(6, text.first, '整理了旁白文案');
+  if (withdraw) add(7, withdraw.first, '处理了修改卡撤回请求');
+  if (imports) add(8, imports.first, '引入了素材');
+  if (notes) add(9, notes.first, '记录了视觉场记');
 }
 
 function pushPreviewClauses(m: ToolMetrics, clauses: SummaryClause[]): void {
   const add = (rank: number, firstIndex: number, text: string, icon: ToolIconCategory = 'frame') =>
     clauses.push({ priority: 1, rank, firstIndex, text, icon });
-  if (m.preflight && (m.previewVideo || m.previewCheck)) {
-    add(0, Math.min(m.preflightFirst, m.previewFirst), '预览并完成了导出检查');
-  } else if (m.preflight) {
-    add(0, m.preflightFirst, '完成了导出预检', 'read');
-  } else if (m.previewVideo && m.previewCheck) {
-    add(1, m.previewFirst, '预览并检查了成片画面');
-  } else if (m.previewVideo) {
-    add(1, m.previewFirst, '预览了动态效果');
-  } else if (m.previewCheck) {
-    add(1, m.previewFirst, '抽帧检查了画面');
+  const { preflight, previews, coverCandidates } = m.totals;
+  if (preflight && previews) {
+    add(0, Math.min(preflight.first, previews.first), '预览并完成了导出检查');
+  } else if (preflight) {
+    add(0, preflight.first, '完成了导出预检', 'read');
+  } else if (previews) {
+    const text =
+      m.previewVideo && m.previewCheck
+        ? '预览并检查了成片画面'
+        : m.previewVideo
+          ? '渲染了预览小样'
+          : '检查了成片画面';
+    add(1, previews.first, text);
   }
+  if (coverCandidates) add(2, coverCandidates.first, '挑选了封面画面', 'read');
 }
 
-function pushReadClauses(m: ToolMetrics, clauses: SummaryClause[]): void {
+function pushReadClauses({ totals }: ToolMetrics, clauses: SummaryClause[]): void {
   const add = (rank: number, firstIndex: number, text: string, icon: ToolIconCategory = 'read') =>
     clauses.push({ priority: 2, rank, firstIndex, text, icon });
-  const hasWorkRead = m.outlineOrAsset || m.clipCount > 0;
-  if (m.guideCount > 0 && hasWorkRead) {
-    add(0, Math.min(m.guideFirst, m.workReadFirst), '查阅了制作指南与作品信息');
-  } else if (m.guideCount > 0) {
-    add(0, m.guideFirst, '查阅了制作指南');
-  } else if (hasWorkRead) {
-    const text =
-      m.outlineOrAsset && m.clipCount > 0
-        ? '查看了作品结构与片段'
-        : m.outlineOrAsset
-          ? '查看了作品大纲与素材'
-          : `查看了 ${m.clipCount} 个片段`;
-    add(1, m.workReadFirst, text);
+  const { guide, outline, clips, search, read, other, request, plan } = totals;
+  if (guide) add(0, guide.first, '查阅了制作指南');
+  if (outline && clips) add(1, Math.min(outline.first, clips.first), '查看了作品结构与片段');
+  else if (outline) add(1, outline.first, '查看了作品概况');
+  else if (clips) add(1, clips.first, `查看了 ${clips.count} 个片段`);
+  for (const [key, label] of [
+    ['media', '查看了素材'],
+    ['templates', '查看了画面模板'],
+    ['source', '查看了画面代码'],
+    ['provenance', '核对了素材出处'],
+    ['document', '读取了参考文稿'],
+  ] as const) {
+    const group = totals[key];
+    if (group) add(1, group.first, label);
   }
-  if (m.searchCount > 0) add(2, m.searchFirst, '检索了相关资料', 'search');
-  if (m.otherReads > 0 && !hasWorkRead && m.guideCount === 0) {
-    add(3, m.otherReadFirst, '查阅了相关内容');
-  }
-  if (m.otherOps > 0) add(4, m.otherOpFirst, `处理了 ${m.otherOps} 项操作`, 'tool');
+  if (request) add(1, request.first, '向你发出了请求', 'tool');
+  if (search) add(2, search.first, '检索了相关资料', 'search');
+  if (plan) add(2, plan.first, '更新了制作计划', 'tool');
+  if (read) add(3, read.first, '查阅了相关内容');
+  if (other) add(4, other.first, `处理了 ${other.count} 项操作`, 'tool');
 }
 
 /**

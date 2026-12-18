@@ -1,5 +1,6 @@
 import { executeVideoTool } from '../../workbench/director-work-port.js';
-import { chmodSync, lstatSync, readdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, lstatSync, readdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { removeProcessFixture } from './process-directory.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -43,7 +44,7 @@ export async function withMediaWork(
   } finally {
     await host.close();
     if (process.platform === 'win32') unlockFixtureFiles(root);
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeProcessFixture(root);
   }
 }
 

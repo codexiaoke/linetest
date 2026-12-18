@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as routerHooks from 'react-router';
+import * as workbench from '../../pages/workbench';
 import { fixture } from '../../shared/testing';
 import { AppRouter } from '../AppRouter';
 import { workKey, type EditorPosition } from '../../shared/state';
@@ -40,6 +42,26 @@ function markup(
     </WorkbenchRoot>,
   );
 }
+it('反复打开设置和语音识别复用当前历史项，避免内存路由随次数增长', () => {
+  const navigate = vi.fn();
+  const hook = vi.spyOn(routerHooks, 'useNavigate').mockReturnValue(navigate);
+  const page = vi.spyOn(workbench, 'WorkbenchPage');
+  try {
+    markup('base', '/workbench');
+    const props = page.mock.calls[0]?.[0];
+    if (!props?.openRecognitionSettings) throw Error('未接入工作台设置入口');
+    props.openSettings();
+    props.openRecognitionSettings();
+    expect(navigate.mock.calls).toEqual([
+      ['/settings/general', { replace: true }],
+      ['/settings/recognition', { replace: true }],
+    ]);
+  } finally {
+    page.mockRestore();
+    hook.mockRestore();
+  }
+});
+
 it('空态首页提供一步新建入口、打开已有作品与最近作品空态', () => {
   const html = markup('empty');
   for (const text of [

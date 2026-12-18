@@ -71,11 +71,14 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
   // 只保留已经显示过的当前作品。直接恢复设置页或切换作品时，不在后台挂载另一份时间轴。
   const [visited, setVisited] = useState(active ? key : '');
   if (visited !== key && (active || visited)) setVisited(active ? key : '');
-  // 直接进入通用设置，避免空路由重定向。
-  const openSettings = useCallback(() => void navigate(ROUTES.settings + '/general'), [navigate]);
+  // 返回入口由当前作品决定，工作台不会按历史索引后退。各入口替换当前项，防止内存路由永久保留每次往返。
+  const openSettings = useCallback(
+    () => void navigate(ROUTES.settings + '/general', { replace: true }),
+    [navigate],
+  );
   const capturePath = ROUTES.workbench + '?capture=1';
   const openRecognitionSettings = useCallback(
-    () => void navigate(ROUTES.settings + '/recognition'),
+    () => void navigate(ROUTES.settings + '/recognition', { replace: true }),
     [navigate],
   );
   const changeCapture = useCallback(
@@ -83,9 +86,8 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
     [navigate, capturePath],
   );
   const onDesktopAction = useEffectEvent((action: 'open_settings' | 'start_capture') => {
-    if (action === 'open_settings') void navigate(ROUTES.settings + '/general');
-    else if (view.status === 'base' && snapshot.capture.status === 'idle')
-      void navigate(capturePath);
+    if (action === 'open_settings') openSettings();
+    else if (view.status === 'base' && snapshot.capture.status === 'idle') changeCapture(true);
   });
   useEffect(() => window.subscribeLinetestDesktopAction?.((action) => onDesktopAction(action)), []);
   useEffect(() => {

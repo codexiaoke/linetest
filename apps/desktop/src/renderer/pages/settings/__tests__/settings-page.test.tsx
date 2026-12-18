@@ -1,9 +1,11 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as ui from '../../../shared/ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import { SettingsPage } from '../SettingsPage';
 import { PluginConfigCard } from '../PluginConfigCard';
+import { settingsPlugins } from '../sections/PluginSettings';
 import { PluginStatusSummarySchema, type WorkbenchSnapshot } from '@linetest/contracts';
 
 function markup(tab: string, snapshot: WorkbenchSnapshot = fixture('empty')) {
@@ -38,7 +40,17 @@ it.each([
     ],
   ],
   ['shortcuts', ['快捷键', '播放与预览', '⌘/Ctrl+Z', '⌘/Ctrl+Shift+Z', '⌘/Ctrl+B', 'Space']],
-  ['plugins', ['扩展能力', 'AI 配图生成', 'Pexels 免费素材', '本地素材文件夹', '配置']],
+  [
+    'plugins',
+    [
+      '扩展能力',
+      'AI 配图生成',
+      'Pexels 免费素材',
+      'Wikimedia 公共参考图',
+      '本地素材文件夹',
+      '配置',
+    ],
+  ],
 ] as const)('%s 分区展示精简 C 端设置且不铺陈底层说明', (tab, items) => {
   const html = markup(tab);
   for (const item of items) expect(html).toContain(item);
@@ -115,6 +127,34 @@ it('扩展能力默认收起表单、过滤只读视觉原语包且绝不泄漏�
   );
   expect(card).toContain('aria-expanded="false"');
   expect(card).not.toContain('synthetic-secret-');
+});
+
+it('Wikimedia 默认免密钥就绪，开关只提交启停状态，不提供配置表单', () => {
+  const plugin = settingsPlugins([])[2];
+  if (plugin?.id !== 'wikimedia_commons_media') throw new Error('图库排序错误');
+  expect(plugin.enabled).toBe(true);
+  const switches = vi.spyOn(ui, 'Switch');
+  const send = vi.fn(async () => true);
+  try {
+    for (const enabled of [true, false]) {
+      const card = renderToStaticMarkup(
+        <PluginConfigCard plugin={{ ...plugin, enabled }} send={send} />,
+      );
+      expect(card.includes('免密钥已就绪')).toBe(enabled);
+      expect(card).not.toMatch(/配置|待填写密钥|<form/);
+      const toggle = switches.mock.lastCall?.[0];
+      expect(toggle?.checked).toBe(enabled);
+      toggle?.onChange(!enabled);
+      expect(send).toHaveBeenLastCalledWith({
+        type: 'configure_plugin',
+        pluginId: plugin.id,
+        enabled: !enabled,
+        settings: {},
+      });
+    }
+  } finally {
+    switches.mockRestore();
+  }
 });
 
 it('AI 导演已连接时在状态胶囊展示活跃助手，不暴露底层会话 UUID', () => {

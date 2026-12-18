@@ -17,6 +17,7 @@ import {
   type VoiceNoteTarget,
 } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
+import { splitPluginContactSheet } from '../../../acp-bridge/compact-tools.js';
 import type { SessionLog, ToolCallPatch } from '../../domains/work/index.js';
 import type { AcpPolicy } from '../../infra/acp-policy.js';
 import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
@@ -116,6 +117,17 @@ function serializeToolValue(value: unknown): string | undefined {
   }
 }
 
+/** 部分适配器把工具原始 JSON 重新包装成文本块，仍须剔除顶层图片。 */
+function toolOutputText(text: string) {
+  if (!text.startsWith('{') || !text.includes('"contactSheet"')) return text;
+  try {
+    const { summary, image } = splitPluginContactSheet(JSON.parse(text));
+    return image ? JSON.stringify(summary) : text;
+  } catch {
+    return text;
+  }
+}
+
 function extractToolContentText(
   content: readonly ToolCallContent[] | null | undefined,
   rawOutput: unknown,
@@ -124,12 +136,15 @@ function extractToolContentText(
   for (const entry of content ?? []) {
     if (entry.type === 'content' && entry.content.type === 'text') {
       const text = entry.content.text.trim();
-      if (text) chunks.push(text);
+      if (text) chunks.push(toolOutputText(text));
     } else if (entry.type === 'diff' && 'path' in entry && typeof entry.path === 'string') {
       chunks.push(`修改文件：${entry.path}`);
     }
   }
-  return chunks.length > 0 ? chunks.join('\n') : serializeToolValue(rawOutput);
+  // 只记录可读摘要。原始图片由 MCP 的独立图片块传给模型，绝不写入日志。
+  if (chunks.length) return chunks.join('\n');
+  if (typeof rawOutput === 'string') return toolOutputText(rawOutput.trim()) || undefined;
+  return serializeToolValue(splitPluginContactSheet(rawOutput).summary);
 }
 
 function extractToolLocations(
@@ -228,6 +243,10 @@ export function normalizeAvailableCommands(
 export function stripToolOutputImages(name: VideoToolName, result: unknown): unknown {
   if (name === 'inspect_media') {
     const media = VideoToolSchemas.inspect_media.output.parse(result);
+    if ('items' in media) {
+      for (const item of media.items) delete item.thumbnail;
+      return media;
+    }
     if ('thumbnail' in media) {
       delete media.thumbnail;
       return media;

@@ -550,3 +550,45 @@ it('检索与查看模板 按只读并发执行，不互相阻塞写锁', async 
   );
   expect(peak).toBe(2);
 });
+
+it('图库拼图只向视觉模型发送独立图片，纯文字模型继续获得已脱敏的候选摘要', async () => {
+  const name = 'search_wikimedia_media';
+  const contactSheet = { mimeType: 'image/jpeg', data: 'QUJD'.repeat(3000) };
+  work.listPluginTools = () => [
+    {
+      name,
+      pluginId: 'wikimedia_commons_media',
+      description: '图库',
+      inputSchema: z.object({ query: z.string() }),
+      outputSchema: z.unknown(),
+      requiresConfirmation: false,
+      invoke: vi.fn(),
+    },
+  ];
+  work.executePluginTool = async () => ({
+    items: [{ id: 'page:5', title: '照片 token', filePath: '/tmp/private/name' }],
+    contactSheet,
+    bytes: new Uint8Array(100),
+  });
+  const clean = (value: string) => value.replaceAll('token', '[隐藏]');
+  const run = (textOnly: boolean) =>
+    new ToolDispatcher(
+      work,
+      id,
+      clean,
+      textOnly ? { withoutImages: (_name, value) => value } : {},
+    ).dispatch(call(name, { query: '天空' }), signal);
+  const visual = await run(false);
+  expect(visual.isError).toBe(false);
+  expect(visual.content[0]).toEqual({ type: 'image', ...contactSheet });
+  const onlyText = await run(true);
+  expect(onlyText.content).toEqual(visual.content.slice(1));
+  const text = onlyText.content[0];
+  if (text?.type !== 'text') throw Error('缺少素材摘要');
+  expect(text.text).not.toMatch(/QUJD|private|token/);
+  expect(JSON.parse(text.text)).toMatchObject({
+    items: [{ id: 'page:5', title: '照片 [隐藏]' }],
+    contactSheet: true,
+    bytes: expect.stringContaining('binary omitted'),
+  });
+});

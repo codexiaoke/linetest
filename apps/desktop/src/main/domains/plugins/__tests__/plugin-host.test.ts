@@ -252,7 +252,11 @@ it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及�
   const tool = host.listAgentTools().find((t) => t.name === 'search_stock_media');
   if (!tool) throw new Error('缺少素材检索工具');
   expect(tool.requiresConfirmation).toBe(false);
-  await expect(tool.invoke({ query: 'red & blue' }, { signal })).resolves.toEqual({ items });
+  await expect(
+    tool.invoke({ query: 'red & blue', includeContactSheet: false }, { signal }),
+  ).resolves.toEqual({
+    items: items.map((item) => ({ ...item, license: 'Pexels License' })),
+  });
   const apiOptions = {
     headers: { authorization: 'synthetic-stock-credential' },
     signal,

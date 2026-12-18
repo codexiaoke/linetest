@@ -5,7 +5,8 @@ import { encodeInspectionImage } from '../../../domains/export/index.js';
 import { ingestAsset, ingestGeneratedMedia } from '../../../domains/media/index.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 
-type AddMediaInput = NonNullable<VideoToolInput<'inspect_media'>['importFrom']>;
+type ImportSource = NonNullable<VideoToolInput<'inspect_media'>['importFrom']>;
+type AddMediaInput = Extract<ImportSource, { source: 'batch' }>['items'][number];
 
 async function acquireIncomingMedia(
   ctx: ToolContext,
@@ -62,7 +63,7 @@ async function ingestAcquiredMedia(
 }
 
 /** 生成图先缩略，失败或取消时尚未登记。归档后只返回公开的文件名或作品内路径。 */
-export async function importOrGenerateMediaTool(ctx: ToolContext, parsed: AddMediaInput) {
+async function importOne(ctx: ToolContext, parsed: AddMediaInput) {
   const { editor, request, services } = ctx;
   const acquired = await acquireIncomingMedia(ctx, parsed);
   request.throwIfAborted();
@@ -105,4 +106,24 @@ export async function importOrGenerateMediaTool(ctx: ToolContext, parsed: AddMed
     }
     throw error;
   }
+}
+
+/** 每项单独经过授权、去重和原子归档。上一项提交完毕再读取新版本，失败即停，避免重复生成。 */
+export async function importOrGenerateMediaTool(ctx: ToolContext, source: ImportSource) {
+  if (!Array.isArray(source) && source.source !== 'batch') return importOne(ctx, source);
+  const items = [];
+  for (const item of Array.isArray(source) ? source : source.items) {
+    ctx.request.throwIfAborted();
+    try {
+      items.push(await importOne(ctx, item));
+    } catch (error) {
+      ctx.request.throwIfAborted();
+      const message = error instanceof Error ? error.message : '导入失败';
+      throw new Error(
+        `第 ${items.length + 1} 项导入失败，前 ${items.length} 项已完成。${message}`,
+        { cause: error },
+      );
+    }
+  }
+  return { items };
 }

@@ -1,8 +1,11 @@
 import {
   formatShortCardId,
+  FrameImageSchema,
   variableAffectedClips,
+  type FrameImage,
   type ModificationCard,
 } from '@linetest/contracts';
+import { sanitizeExtraToolOutput } from './tool-schema.js';
 
 export {
   formatToolInputError,
@@ -149,6 +152,47 @@ function buildCardResult(parsed: Record<string, unknown>) {
   };
 }
 
+/** 插件只允许顶层拼图作为图片。先分离再清理其余二进制，避免长 Base64 被通用省略逻辑吞掉。 */
+export function splitPluginContactSheet(value: unknown) {
+  if (value && typeof value === 'object' && 'contactSheet' in value) {
+    const sheet = FrameImageSchema.safeParse(value.contactSheet);
+    if (sheet.success) return { summary: { ...value, contactSheet: true }, image: sheet.data };
+  }
+  return { summary: value };
+}
+
+/** 插件不借用核心工具的字段特权，仅公开已验证的拼图和清理后的 JSON。 */
+export function buildPluginMcpToolResult(value: unknown) {
+  const { summary, image } = splitPluginContactSheet(value);
+  const cleaned = sanitizeExtraToolOutput(summary);
+  const text = { type: 'text' as const, text: JSON.stringify(cleaned) ?? 'null' };
+  if (!image) return { content: [text] };
+  return {
+    structuredContent: cleaned as Record<string, unknown>,
+    content: [{ type: 'image' as const, ...image }, text],
+  };
+}
+
+function buildBatchImportResult(parsed: Record<string, unknown>, items: unknown[]) {
+  const images: FrameImage[] = [];
+  const summary = {
+    ...parsed,
+    items: items.map((item) => {
+      if (!item || typeof item !== 'object' || !('thumbnail' in item) || !item.thumbnail)
+        return item;
+      images.push(FrameImageSchema.parse(item.thumbnail));
+      return { ...item, thumbnail: true };
+    }),
+  };
+  return {
+    structuredContent: summary,
+    content: [
+      ...images.map((image) => ({ type: 'image' as const, ...image })),
+      { type: 'text' as const, text: JSON.stringify(summary) },
+    ],
+  };
+}
+
 /** 将已校验的宿主工具返回值格式化为低噪点、低 Token 的 MCP 响应。 */
 export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
   if (typeof parsed.markdown === 'string' && Object.keys(parsed).length === 1) {
@@ -165,6 +209,7 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
   if ('frames' in parsed && Array.isArray(parsed.frames)) {
     return buildFramesResult(parsed);
   }
+  if ('contactSheet' in parsed) return buildPluginMcpToolResult(parsed);
   // 生成图片等带缩略图返回：将 thumbnail 作为独立 image 块发送，绝不把 Base64 塞进文本块。
   if ('thumbnail' in parsed && parsed.thumbnail && typeof parsed.thumbnail === 'object') {
     const thumbnail = parsed.thumbnail as { mimeType: string; data: string };
@@ -181,6 +226,7 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
   if ('card' in parsed && parsed.card && typeof parsed.card === 'object') {
     return buildCardResult(parsed);
   }
+  if (Array.isArray(parsed.items)) return buildBatchImportResult(parsed, parsed.items);
   return {
     structuredContent: parsed,
     content: [{ type: 'text' as const, text: JSON.stringify(parsed) }],

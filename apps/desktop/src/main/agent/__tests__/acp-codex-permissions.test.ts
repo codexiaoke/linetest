@@ -269,6 +269,20 @@ it('Codex 逐项审批档只放行工具桥实际公开的插件工具', async (
     reply: 'reply:allow_once',
   });
   expect(await plugin('generate_image')).toMatchObject({ card: true, reply: 'reply:cancel' });
+  expect(await plugin('search_wikimedia_media')).toMatchObject({
+    card: false,
+    reply: 'reply:allow_once',
+  });
+  await host.dispatch({
+    type: 'configure_plugin',
+    pluginId: 'wikimedia_commons_media',
+    enabled: false,
+    settings: {},
+  });
+  expect(await plugin('search_wikimedia_media')).toMatchObject({
+    card: true,
+    reply: 'reply:cancel',
+  });
   await host.dispatch({
     type: 'configure_plugin',
     pluginId: 'pexels_stock_media',

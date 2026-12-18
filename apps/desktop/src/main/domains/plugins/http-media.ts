@@ -87,6 +87,35 @@ export interface MediaDownloadRequest {
   kind: 'image' | 'video';
   name: string;
   fallback: string;
+  maxBytes?: number;
+}
+
+/** 声明长度只能提早拒绝，分块或压缩响应也必须按实际读到的字节数限流。 */
+export async function readBoundedMedia(response: Response, maxBytes: number, signal: AbortSignal) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('下载的媒体内容为空');
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    if (Number(response.headers.get('content-length')) > maxBytes)
+      throw new Error('下载的媒体过大');
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for (;;) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new Error('下载的媒体过大');
+      chunks.push(value);
+    }
+    signal.throwIfAborted();
+    return Buffer.concat(chunks, bytes);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+    reader.releaseLock();
+  }
 }
 
 /** 从无鉴权 CDN 地址下载图片或视频字节，并按内容类型校验支持的扩展名。 */
@@ -101,7 +130,9 @@ export async function downloadMedia(
   const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
   const extension = resolveMediaExtension(url, mime, kind, fallback);
   if (!extension) throw new Error('下载的媒体格式不受支持');
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = request.maxBytes
+    ? await readBoundedMedia(response, request.maxBytes, signal)
+    : new Uint8Array(await response.arrayBuffer());
   signal.throwIfAborted();
   if (!bytes.length) throw new Error('下载的媒体内容为空');
   return { kind, filename: name + extension, bytes };

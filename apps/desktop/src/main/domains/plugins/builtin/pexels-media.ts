@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { PluginStatusSummary } from '@linetest/contracts';
+import { FrameImageSchema, type PluginStatusSummary } from '@linetest/contracts';
 import type { AgentToolDefinition, MediaSourcePlugin, PluginMedia } from '@linetest/plugin-sdk';
 import {
   downloadMedia,
@@ -9,13 +9,19 @@ import {
   type OnlineMediaSettings,
 } from '../http-media.js';
 import { PEXELS_MEDIA_PLUGIN_ID, type FetchImpl, type StoredPlugins } from '../plugin-ids.js';
+import { buildStockContactSheet, stockSearchInput } from './stock-contact-sheet.js';
 
 export const PEXELS_BASE_URL = 'https://api.pexels.com';
 
-const stockSearchInput = z.strictObject({
-  query: z.string().trim().min(1),
-  limit: z.int().min(1).max(50).default(20),
+const pexelsSearchInput = stockSearchInput.extend({
+  kind: z.enum(['all', 'image', 'video']).default('all'),
+  // 旧调用方仍可一次取 50 条，拼图始终只覆盖前 9 条。
+  limit: z.int().min(1).max(50).default(9),
 });
+const dimensions = {
+  width: z.int().positive().optional(),
+  height: z.int().positive().optional(),
+};
 const stockSearchOutput = z.strictObject({
   items: z.array(
     z.strictObject({
@@ -23,11 +29,18 @@ const stockSearchOutput = z.strictObject({
       title: z.string(),
       kind: z.enum(['image', 'video']),
       previewUrl: httpUrl,
+      ...dimensions,
+      durationSec: z.number().nonnegative().optional(),
+      author: z.string().optional(),
+      license: z.literal('Pexels License'),
     }),
   ),
+  contactSheet: FrameImageSchema.optional(),
 });
 const pexelsPhoto = z.object({
   id: z.int().positive(),
+  ...dimensions,
+  photographer: z.string().nullish(),
   alt: z.string().nullish(),
   src: z.object({
     original: httpUrl,
@@ -36,6 +49,9 @@ const pexelsPhoto = z.object({
 });
 const pexelsVideo = z.object({
   id: z.int().positive(),
+  ...dimensions,
+  duration: z.number().nonnegative().nullish(),
+  user: z.object({ name: z.string().nullish() }).nullish(),
   image: httpUrl,
 });
 const pexelsVideoDetails = z.object({
@@ -83,33 +99,46 @@ async function searchPexels(
   settings: OnlineMediaSettings,
   fetchImpl: FetchImpl,
   redactTitle: (text: string) => string,
-  input: { query: string; signal: AbortSignal },
+  input: z.output<typeof pexelsSearchInput> & { signal: AbortSignal },
 ) {
-  const { query, signal } = input;
+  const { query, signal, kind, orientation, limit } = input;
   signal.throwIfAborted();
   settings.requireAccess();
-  const parsed = stockSearchInput.parse({ query });
-  const qs = new URLSearchParams({ query: parsed.query, per_page: '25' });
+  const qs = new URLSearchParams({ query, per_page: String(limit) });
+  if (orientation) qs.set('orientation', orientation);
   const [photos, videos] = await Promise.all([
-    requestPexels(settings, fetchImpl, '/search?' + qs, signal).then((data) =>
-      z.object({ photos: z.array(pexelsPhoto) }).parse(data),
-    ),
-    requestPexels(settings, fetchImpl, '/videos/search?' + qs, signal).then((data) =>
-      z.object({ videos: z.array(pexelsVideo) }).parse(data),
-    ),
+    kind === 'video'
+      ? []
+      : requestPexels(settings, fetchImpl, '/search?' + qs, signal).then(
+          (data) => z.object({ photos: z.array(pexelsPhoto) }).parse(data).photos,
+        ),
+    kind === 'image'
+      ? []
+      : requestPexels(settings, fetchImpl, '/videos/search?' + qs, signal).then(
+          (data) => z.object({ videos: z.array(pexelsVideo) }).parse(data).videos,
+        ),
   ]);
   signal.throwIfAborted();
-  const images = photos.photos.map(({ id, alt, src }) => ({
+  const images = photos.map(({ id, alt, src, width, height, photographer }) => ({
     id: 'image:' + id,
     title: redactTitle(alt?.trim() || 'Pexels 图片 #' + id),
     kind: 'image' as const,
     previewUrl: src.medium ?? src.original,
+    width,
+    height,
+    author: photographer?.trim() ? redactTitle(photographer.trim()) : undefined,
+    license: 'Pexels License' as const,
   }));
-  const clips = videos.videos.map(({ id, image }) => ({
+  const clips = videos.map(({ id, image, width, height, duration, user }) => ({
     id: 'video:' + id,
     title: 'Pexels 视频 #' + id,
     kind: 'video' as const,
     previewUrl: image,
+    width,
+    height,
+    durationSec: duration ?? undefined,
+    author: user?.name?.trim() ? redactTitle(user.name.trim()) : undefined,
+    license: 'Pexels License' as const,
   }));
   // 交错保留两类的相关性排序，限制总条数时也能看到两类结果。
   return interleaveResults(images, clips);
@@ -160,8 +189,8 @@ export function createPexelsPlugin(
   fetchImpl: FetchImpl,
   redactTitle: (text: string) => string,
 ): MediaSourcePlugin {
-  const search = (query: string, signal: AbortSignal) =>
-    searchPexels(settings, fetchImpl, redactTitle, { query, signal });
+  const search = (input: z.output<typeof pexelsSearchInput>, signal: AbortSignal) =>
+    searchPexels(settings, fetchImpl, redactTitle, { ...input, signal });
 
   return {
     id: PEXELS_MEDIA_PLUGIN_ID,
@@ -169,16 +198,25 @@ export function createPexelsPlugin(
     tools: [
       {
         name: 'search_stock_media',
-        description: '在 Pexels 检索图片和视频，返回素材标识和预览地址。',
-        inputSchema: stockSearchInput,
+        description:
+          '按类型、画幅检索 Pexels 图片与视频。拼图编号对应前 9 项，选好后用 inspect_media 从 pexels_stock_media 导入。',
+        inputSchema: pexelsSearchInput,
         outputSchema: stockSearchOutput,
         async execute(input, signal) {
-          const { query, limit } = stockSearchInput.parse(input);
-          return { items: (await search(query, signal)).slice(0, limit) };
+          const options = pexelsSearchInput.parse(input);
+          const items = (await search(options, signal)).slice(0, options.limit);
+          const contactSheet = options.includeContactSheet
+            ? await buildStockContactSheet(items, fetchImpl, signal)
+            : undefined;
+          return { items, ...(contactSheet && { contactSheet }) };
         },
       },
     ],
-    search,
+    async search(query, signal) {
+      // SDK 检索仍各取 25 条，仅返回原有的预览字段，不下载拼图。
+      const items = await search(pexelsSearchInput.parse({ query, limit: 25 }), signal);
+      return items.map(({ id, title, kind, previewUrl }) => ({ id, title, kind, previewUrl }));
+    },
     fetch: (id, signal) => fetchPexelsItem(settings, fetchImpl, id, signal),
   };
 }

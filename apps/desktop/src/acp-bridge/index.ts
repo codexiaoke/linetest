@@ -7,10 +7,10 @@ import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { z } from 'zod';
 import {
   buildCompactMcpToolResult,
+  buildPluginMcpToolResult,
   parseVideoToolInput,
   mcpInputSchemaFor,
   restoreExtraToolInputSchema,
-  sanitizeExtraToolOutput,
 } from './compact-tools.js';
 import { receiveLines } from './socket-lines.js';
 import { buildQualityNote, buildTimingNote } from './tool-notes.js';
@@ -144,10 +144,7 @@ function registerToolCallHandler(
       if (plugin) {
         const checked = await plugin.schema.parseAsync(input);
         const output = await invoke(name, checked, mcpReq.signal);
-        return server.projectCallToolResult(
-          { content: [{ type: 'text', text: JSON.stringify(sanitizeExtraToolOutput(output)) }] },
-          undefined,
-        );
+        return server.projectCallToolResult(buildPluginMcpToolResult(output), undefined);
       }
       const toolName = name as VideoToolName;
       const checked = parseVideoToolInput(toolName, input);

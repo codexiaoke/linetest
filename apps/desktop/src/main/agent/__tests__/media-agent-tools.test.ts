@@ -288,3 +288,99 @@ it('没有语音配置时仍可按顺序创建文稿，回执提示未配音', a
   expect(clips?.[1]?.range.startTick).toBe(clips?.[0]?.range.endTick);
   expect(editor.repo.work.assets).toEqual([]);
 });
+
+it('批量导入串行读取最新作品，授权本地、插件和生成可混排，同批重复素材只登记一次', async () => {
+  const { dir, editor, queue, repo } = createTempWork();
+  const relativePath = '本地.png';
+  const absolutePath = join(dir, relativePath);
+  writeFileSync(absolutePath, TINY_PNG);
+  const order: string[] = [];
+  const plugin = { source: 'plugin', pluginId: 'wikimedia_commons_media', itemId: 'page:42' };
+  const output = VideoToolSchemas.inspect_media.output.options[3].parse(
+    await videoTool({
+      editor,
+      queue,
+      frames: dummyInspector,
+      name: 'inspect_media',
+      input: {
+        importFrom: [
+          { source: 'local', folderId: 'local', relativePath },
+          plugin,
+          { source: 'generate', prompt: '山峰' },
+          plugin,
+        ],
+      },
+      request: new AbortController().signal,
+      services: {
+        resolveAuthorizedFile: (id, path) => {
+          order.push(id + ' ' + path);
+          return {
+            folder: { id, name: '本地目录', path: dir, source: 'work' },
+            relativePath: path,
+            absolutePath,
+          };
+        },
+        fetchPluginMedia: async (id, itemId) => {
+          order.push([id, itemId, repo.work.assets.length].join(' '));
+          return {
+            kind: 'image',
+            filename: 'wiki.png',
+            bytes: Buffer.concat([TINY_PNG, Buffer.from('wiki')]),
+          };
+        },
+        generatePluginImage: async (_, prompt) => {
+          order.push([prompt, repo.work.assets.length].join(' '));
+          return {
+            kind: 'image',
+            filename: 'new.png',
+            bytes: Buffer.concat([TINY_PNG, Buffer.from('generated')]),
+          };
+        },
+        encodeThumbnail: async () => ({ mimeType: 'image/jpeg', data: 'QUJD' }),
+      },
+    }),
+  );
+  expect(order).toEqual([
+    'local 本地.png',
+    'wikimedia_commons_media page:42 1',
+    '山峰 2',
+    'wikimedia_commons_media page:42 3',
+  ]);
+  expect(output.items).toMatchObject([
+    { externalFileName: relativePath, deduplicated: false },
+    { deduplicated: false },
+    { deduplicated: false, thumbnail: { data: 'QUJD' } },
+    { deduplicated: true, assetId: output.items[1]?.assetId },
+  ]);
+  expect(repo.work.assets).toHaveLength(3);
+  expect(repo.index.pendingCards()).toEqual([]);
+  expect(JSON.stringify(stripToolOutputImages('inspect_media', output))).not.toContain('QUJD');
+  expect(JSON.stringify(output)).not.toContain(dir);
+});
+
+it('批次整体验参后才开始下载，失败保留已登记项并停止后续请求', async () => {
+  const { editor, queue, repo } = createTempWork();
+  const source = { source: 'plugin', pluginId: 'pexels_stock_media', itemId: 'image:42' };
+  const fetchPluginMedia = vi.fn(async (_pluginId: string, itemId: string) => {
+    if (itemId === 'image:43') throw Error('原件不可用');
+    return { kind: 'image' as const, filename: 'a.png', bytes: TINY_PNG };
+  });
+  const run = (items: object[]) =>
+    videoTool({
+      editor,
+      queue,
+      frames: dummyInspector,
+      name: 'inspect_media',
+      input: { importFrom: { source: 'batch', items } },
+      request: new AbortController().signal,
+      services: { fetchPluginMedia },
+    });
+  await expect(run(Array.from({ length: 9 }, () => source))).rejects.toThrow('参数校验');
+  expect(fetchPluginMedia).not.toHaveBeenCalled();
+  await expect(run([source, { ...source, itemId: 'image:43' }, source])).rejects.toThrow(
+    '第 2 项导入失败，前 1 项已完成。原件不可用',
+  );
+  expect(repo.work.assets).toHaveLength(1);
+  expect(fetchPluginMedia).toHaveBeenCalledTimes(2);
+  await expect(run([source])).resolves.toMatchObject({ items: [{ deduplicated: true }] });
+});

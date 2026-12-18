@@ -125,7 +125,7 @@ export class ToolDispatcher {
       const remoteWeb = name === 'web_search' || name === 'web_fetch';
       const content = remoteWeb
         ? compactRemoteContent(compact, this.clean)
-        : compactContent(compact, this.clean, video);
+        : compactContent(compact, this.clean, video, !this.options.withoutImages);
       if (prepared?.note) content.push({ type: 'text', text: prepared.note });
       if (name === 'write_scene') this.revisions.observe(quality);
       if (quality.hard.length)

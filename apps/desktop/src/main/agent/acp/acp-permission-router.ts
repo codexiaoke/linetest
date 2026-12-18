@@ -81,6 +81,8 @@ function isLocalMediaCall(host: AcpHostOptions, input: z.infer<typeof localToolS
   }
   if (input.tool !== 'inspect_media') return false;
   const source = importOnly.safeParse(input.arguments).data?.importFrom;
+  // 批次可能混有联网下载或生成请求，不能借用单个本地文件的免审权限。
+  if (Array.isArray(source)) return false;
   if (source?.source !== 'local' || !isSafeLocalRelativePath(source.relativePath)) return false;
   const kind = classifyLocalFile(source.relativePath);
   if (!kind || kind === 'document') return false;

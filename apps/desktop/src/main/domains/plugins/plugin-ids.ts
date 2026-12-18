@@ -6,6 +6,7 @@ export const OPENAI_SPEECH_PLUGIN_ID = 'openai_speech';
 export const LOCAL_MEDIA_LIBRARY_PLUGIN_ID = 'local_media_library';
 export const OPENAI_IMAGE_GEN_PLUGIN_ID = 'openai_image_gen';
 export const PEXELS_MEDIA_PLUGIN_ID = 'pexels_stock_media';
+export const WIKIMEDIA_MEDIA_PLUGIN_ID = 'wikimedia_commons_media';
 export const COSMIC_SCIFI_PACK_PLUGIN_ID = 'cosmic_scifi_pack';
 
 export type StoredPlugins = AppConfig['plugins'];

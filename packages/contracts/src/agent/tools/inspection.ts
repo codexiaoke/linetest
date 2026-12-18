@@ -215,11 +215,17 @@ const importedMedia = z.strictObject({
 });
 
 const noteInput = VisualNoteSchema.strip();
+const importItemSchema = z.discriminatedUnion('source', [
+  z.object({ source: z.literal('local'), folderId: IdSchema, relativePath: nonblank }),
+  z.object({ source: z.literal('plugin'), pluginId: IdSchema, itemId: IdSchema }),
+  z.object({ source: z.literal('generate'), prompt: nonblank, pluginId: IdSchema.optional() }),
+]);
+const importBatch = z.array(importItemSchema).min(1).max(8);
 
 /** 素材时间均相对原件。导入只登记素材，投放到时间轴另走修改卡。 */
 export const inspectMediaTool = {
   description:
-    'assetId 查素材、抽原片帧或写场记，folderId + relativePath 读授权文稿，query 搜台词和场记，importFrom 导入或生成素材。',
+    'assetId 查素材、抽原片帧或写场记，folderId + relativePath 读授权文稿，query 搜台词和场记，importFrom 导入或生成素材，传数组可按顺序导入 1–8 项。',
   input: z
     .object({
       assetId: IdSchema.optional(),
@@ -235,14 +241,10 @@ export const inspectMediaTool = {
       assetIds: z.array(IdSchema).optional(),
       limit: z.int().min(1).max(100).default(20),
       importFrom: z
-        .discriminatedUnion('source', [
-          z.object({ source: z.literal('local'), folderId: IdSchema, relativePath: nonblank }),
-          z.object({ source: z.literal('plugin'), pluginId: IdSchema, itemId: IdSchema }),
-          z.object({
-            source: z.literal('generate'),
-            prompt: nonblank,
-            pluginId: IdSchema.optional(),
-          }),
+        .union([
+          importItemSchema,
+          importBatch,
+          z.object({ source: z.literal('batch'), items: importBatch }),
         ])
         .optional(),
     })
@@ -250,5 +252,10 @@ export const inspectMediaTool = {
       (v) => v.assetId || (v.folderId && v.relativePath) || v.query || v.importFrom,
       '请指定素材、授权目录和相对路径、搜索词或导入来源',
     ),
-  output: z.union([mediaDetails, mediaMatches, importedMedia]),
+  output: z.union([
+    mediaDetails,
+    mediaMatches,
+    importedMedia,
+    z.strictObject({ items: z.array(importedMedia).min(1).max(8) }),
+  ]),
 };

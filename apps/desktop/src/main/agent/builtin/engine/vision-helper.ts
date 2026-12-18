@@ -49,10 +49,14 @@ export class VisionHelper {
     if (this.route.main.supportsImages) return content;
     const images = content.filter((block) => block.type === 'image');
     if (!images.length) return content;
-    const text =
+    const source = name === 'preview_canvas' ? '成片抽帧或故事板' : '素材截图';
+    // 插件仅有经校验的图库拼图能到达此处，按图上编号观察才能与原始候选逐项对应。
+    const text = await this.observe(
+      images,
       name === 'preview_canvas' || name === 'inspect_media'
-        ? await this.observe(images, name === 'preview_canvas' ? '成片抽帧或故事板' : '素材截图')
-        : IMAGE_INPUT_NOTICE;
+        ? source
+        : '图库拼图（按编号和素材 ID 描述）',
+    );
     return [...content.filter((block) => block.type === 'text'), { type: 'text', text }];
   }
 }

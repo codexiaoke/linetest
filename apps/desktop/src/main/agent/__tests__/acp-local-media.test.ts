@@ -65,6 +65,9 @@ it('不凭工具标题、冲突输入或拼接命令免审，不改变生成、�
   const allowed = inspect(local);
   for (const rawInput of [
     generate,
+    inspect([local]),
+    inspect([local, { source: 'generate', prompt: '片头' }]),
+    inspect({ source: 'batch', items: [local] }),
     inspect({ source: 'plugin', itemId: '图', pluginId: 'other' }),
     inspect({ ...local, relativePath: '../镜头.png' }),
     inspect({ ...local, relativePath: '.ssh/私密.png' }),

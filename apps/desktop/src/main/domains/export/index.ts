@@ -18,6 +18,7 @@ export { clearHtmlLayouts, clearHtmlLayoutsForScope } from './html-layout-cache.
 export { exportWorkToMp4, type ExportWorkToMp4Options } from './media-exporter.js';
 export {
   OffscreenFrameInspector,
+  buildContactSheetHtml,
   destroyOffscreenWindows,
   encodeInspectionImage,
   prepareOffscreenFrames,

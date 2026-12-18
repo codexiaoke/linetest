@@ -5,6 +5,25 @@ import { asset, card, clip, work } from './fixtures.js';
 const workOutput = VideoToolSchemas.inspect_work.output.shape;
 const inventory = workOutput.outline.unwrap().shape.inventory.unwrap();
 
+it('导入兼容单项和两种 1–8 项批次，禁止空批次、超限、嵌套或缺少来源字段', () => {
+  const { input, output } = VideoToolSchemas.inspect_media;
+  const source = { source: 'plugin', pluginId: 'wikimedia_commons_media', itemId: 'page:42' };
+  const item = { assetId: 'a', kind: 'image', deduplicated: false };
+  expect(input.parse({ importFrom: source }).importFrom).toEqual(source);
+  expect(output.parse(item)).toEqual(item);
+  for (const count of [0, 1, 8, 9]) {
+    const items = Array.from({ length: count }, () => source);
+    const valid = count === 1 || count === 8;
+    for (const importFrom of [items, { source: 'batch', items }]) {
+      expect(input.safeParse({ importFrom }).success).toBe(valid);
+    }
+    expect(output.safeParse({ items: items.map(() => item) }).success).toBe(valid);
+  }
+  for (const bad of [[source], { source: 'batch', items: [source] }, { source: 'generate' }]) {
+    expect(input.safeParse({ importFrom: [source, bad] }).success).toBe(false);
+  }
+});
+
 it('导演会话只注册八个核心工具', () => {
   expect(Object.keys(VideoToolSchemas)).toEqual([
     'inspect_work',

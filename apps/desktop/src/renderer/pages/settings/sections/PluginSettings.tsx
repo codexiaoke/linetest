@@ -21,9 +21,20 @@ const FALLBACK_PLUGINS = [
     id: 'pexels_stock_media',
     name: 'Pexels 免费素材',
     kind: 'media_source',
-    description: '搜索免版权高清图片与视频片段',
+    description: '按画幅搜索高清图片与视频',
     enabled: false,
     configured: false,
+    publicSettings: {},
+    hasSecret: false,
+    tools: [],
+  },
+  {
+    id: 'wikimedia_commons_media',
+    name: 'Wikimedia 公共参考图',
+    kind: 'media_source',
+    description: '免密钥搜索历史照片、人物、地图和科普图片',
+    enabled: true,
+    configured: true,
     publicSettings: {},
     hasSecret: false,
     tools: [],
@@ -44,7 +55,8 @@ const FALLBACK_PLUGINS = [
 const PLUGIN_ORDER: Record<string, number> = {
   openai_image_gen: 1,
   pexels_stock_media: 2,
-  local_media_library: 3,
+  wikimedia_commons_media: 3,
+  local_media_library: 4,
 };
 
 /** 只统计可开关的扩展能力。配音与识别由各自的设置页管理。 */

@@ -25,6 +25,7 @@ import {
   PEXELS_BASE_URL,
   summarizePexelsMedia,
 } from './builtin/pexels-media.js';
+import { createWikimediaPlugin, summarizeWikimediaMedia } from './builtin/wikimedia-media.js';
 import { onlineMediaSettings, publicBaseUrl } from './http-media.js';
 import {
   COSMIC_SCIFI_PACK_PLUGIN_ID,
@@ -33,6 +34,7 @@ import {
   OPENAI_IMAGE_GEN_PLUGIN_ID,
   OPENAI_SPEECH_PLUGIN_ID,
   PEXELS_MEDIA_PLUGIN_ID,
+  WIKIMEDIA_MEDIA_PLUGIN_ID,
   stringSetting,
   type FetchImpl,
   type PluginSettings,
@@ -47,6 +49,7 @@ export {
   OPENAI_IMAGE_GEN_PLUGIN_ID,
   OPENAI_SPEECH_PLUGIN_ID,
   PEXELS_MEDIA_PLUGIN_ID,
+  WIKIMEDIA_MEDIA_PLUGIN_ID,
   RecognitionHttpError,
 };
 
@@ -55,6 +58,7 @@ const CONFIGURABLE_PLUGINS = new Set<string>([
   LOCAL_MEDIA_LIBRARY_PLUGIN_ID,
   OPENAI_IMAGE_GEN_PLUGIN_ID,
   PEXELS_MEDIA_PLUGIN_ID,
+  WIKIMEDIA_MEDIA_PLUGIN_ID,
 ]);
 
 function assertConfigurablePlugin(pluginId: string): void {
@@ -92,6 +96,7 @@ export class PluginHost {
   private speechPlugin: SpeechPlugin | undefined;
   private mediaPlugin: MediaSourcePlugin | undefined;
   private pexelsPlugin: MediaSourcePlugin | undefined;
+  private wikimediaPlugin: MediaSourcePlugin | undefined;
   private imagePlugin: GenerativeMediaPlugin | undefined;
   private stored: StoredPlugins = {};
   private redact = (text: string) => text;
@@ -110,6 +115,11 @@ export class PluginHost {
     this.mediaPlugin = this.registerLocalMediaPlugin(next, plugins[LOCAL_MEDIA_LIBRARY_PLUGIN_ID]);
     this.imagePlugin = this.registerImagePlugin(next, plugins[OPENAI_IMAGE_GEN_PLUGIN_ID]);
     this.pexelsPlugin = this.registerPexelsPlugin(next, plugins[PEXELS_MEDIA_PLUGIN_ID]);
+    // 免密钥图库只在未设置时默认启用，不能在重载时覆盖用户的关闭选择。
+    const enabled = plugins[WIKIMEDIA_MEDIA_PLUGIN_ID]?.enabled ?? true;
+    const wikimedia = createWikimediaPlugin(this.fetchImpl);
+    next.register(wikimedia, enabled, builtinPluginManifest(WIKIMEDIA_MEDIA_PLUGIN_ID));
+    this.wikimediaPlugin = enabled ? wikimedia : undefined;
     this.disableAgentTools();
     this.registry = next;
   }
@@ -161,6 +171,7 @@ export class PluginHost {
     this.speechPlugin = undefined;
     this.mediaPlugin = undefined;
     this.pexelsPlugin = undefined;
+    this.wikimediaPlugin = undefined;
     this.imagePlugin = undefined;
   }
 
@@ -199,12 +210,9 @@ export class PluginHost {
   }
 
   private requireMediaSource(pluginId: string): MediaSourcePlugin {
-    const plugin =
-      pluginId === LOCAL_MEDIA_LIBRARY_PLUGIN_ID
-        ? this.mediaPlugin
-        : pluginId === PEXELS_MEDIA_PLUGIN_ID
-          ? this.pexelsPlugin
-          : undefined;
+    const plugin = [this.mediaPlugin, this.pexelsPlugin, this.wikimediaPlugin].find(
+      (item) => item?.id === pluginId,
+    );
     if (!plugin) throw new Error('素材源插件未启用或未配置：' + pluginId);
     return plugin;
   }
@@ -299,6 +307,7 @@ export class PluginHost {
       summarizeLocalMedia(this.stored[LOCAL_MEDIA_LIBRARY_PLUGIN_ID]),
       summarizeOpenAiImage(this.stored[OPENAI_IMAGE_GEN_PLUGIN_ID], tools),
       summarizePexelsMedia(this.stored[PEXELS_MEDIA_PLUGIN_ID], tools),
+      summarizeWikimediaMedia(Boolean(this.wikimediaPlugin), tools),
       summarizeCosmicScifiPack(),
     ];
     // 公开字段仍可能被手动填上同一份凭据，例如把密钥粘进服务路径。

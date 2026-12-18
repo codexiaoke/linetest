@@ -21,7 +21,11 @@ const PLUGIN_COPY: Record<string, { title: string; summary: string }> = {
   },
   pexels_stock_media: {
     title: 'Pexels 免费素材',
-    summary: '搜索免版权高清图片与视频',
+    summary: '按画幅搜索高清图片与视频',
+  },
+  wikimedia_commons_media: {
+    title: 'Wikimedia 公共参考图',
+    summary: '免密钥搜索历史照片、人物、地图和科普图片，查看作者与许可出处',
   },
   local_media_library: {
     title: '本地素材文件夹',
@@ -60,6 +64,7 @@ export function PluginConfigCard({
   const copy = PLUGIN_COPY[plugin.id];
   const displayName = copy?.title ?? plugin.name;
   const displaySummary = copy?.summary ?? plugin.description;
+  const readyLabel = plugin.id === 'wikimedia_commons_media' ? '免密钥已就绪' : '已启用';
 
   async function submitSettings(form: HTMLFormElement, enabled: boolean) {
     if (saving) return;
@@ -93,7 +98,7 @@ export function PluginConfigCard({
               <strong>{displayName}</strong>
               {plugin.enabled && (
                 <Badge tone={plugin.configured ? 'accent' : 'warning'}>
-                  {plugin.configured ? '已启用' : '待填写密钥'}
+                  {plugin.configured ? readyLabel : '待填写密钥'}
                 </Badge>
               )}
             </div>

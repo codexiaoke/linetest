@@ -5,6 +5,7 @@ import {
   OPENAI_IMAGE_GEN_PLUGIN_ID,
   OPENAI_SPEECH_PLUGIN_ID,
   PEXELS_MEDIA_PLUGIN_ID,
+  WIKIMEDIA_MEDIA_PLUGIN_ID,
 } from '../plugin-ids.js';
 
 const BUILTIN_VERSION = '0.5.1';
@@ -58,6 +59,19 @@ const RAW_BUILTIN_MANIFESTS: readonly PluginManifest[] = [
     permissions: ['network'],
     activationEvents: ['onMediaSearch', 'onTool:search_stock_media'],
     contributes: { slots: ['media_source'], tools: ['search_stock_media'] },
+  },
+  {
+    id: WIKIMEDIA_MEDIA_PLUGIN_ID,
+    name: 'Wikimedia 公共参考图',
+    version: BUILTIN_VERSION,
+    apiVersion: BUILTIN_API,
+    description:
+      '免密钥检索维基共享资源（Wikimedia Commons）公共领域与 CC 许可高清历史/人物/地图/科普图片，自动附带作者与许可出处。',
+    author: 'Linetest',
+    license: 'MIT',
+    permissions: ['network'],
+    activationEvents: ['onMediaSearch', 'onTool:search_wikimedia_media'],
+    contributes: { slots: ['media_source'], tools: ['search_wikimedia_media'] },
   },
   {
     id: COSMIC_SCIFI_PACK_PLUGIN_ID,

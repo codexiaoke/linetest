@@ -4,6 +4,7 @@ import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import {
   buildCompactMcpToolResult,
   sanitizeExtraToolOutput,
+  splitPluginContactSheet,
 } from '../../../acp-bridge/compact-tools.js';
 import { buildTimingNote } from '../../../acp-bridge/tool-notes.js';
 import {
@@ -99,19 +100,23 @@ export function compactRemoteContent(value: unknown, clean: (text: string) => st
   ];
 }
 
-/** 仅核心工具经契约识别的独立图片块可以原样转交。其他数据一律先脱敏再序列化。 */
+/** 核心工具图片与经校验的插件拼图单独转交，插件摘要继续逐字段脱敏。 */
 export function compactContent(
   value: unknown,
   clean: (text: string) => string,
   video = false,
+  allowPluginImages = true,
 ): ToolBlock[] {
-  if (!video)
+  if (!video) {
+    const { summary, image } = splitPluginContactSheet(value);
     return [
+      ...(allowPluginImages && image ? [{ type: 'image' as const, ...image }] : []),
       {
         type: 'text',
-        text: JSON.stringify(publicValue(sanitizeExtraToolOutput(value), clean)) ?? 'null',
+        text: JSON.stringify(publicValue(sanitizeExtraToolOutput(summary), clean)) ?? 'null',
       },
     ];
+  }
   const data = z.record(z.string(), z.unknown()).parse(value);
   const { content, structuredContent } = buildCompactMcpToolResult(data);
   const images = content.filter((item) => item.type === 'image');

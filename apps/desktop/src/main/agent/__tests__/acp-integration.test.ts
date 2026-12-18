@@ -96,7 +96,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
       socket: string;
       tools: string[];
     };
-    expect(connection.tools).toHaveLength(Object.keys(VideoToolSchemas).length);
+    expect(connection.tools).toEqual([...Object.keys(VideoToolSchemas), 'search_wikimedia_media']);
     await expect(
       send({ type: 'permission_response', requestId: permission.requestId, optionId: 'invalid' }),
     ).rejects.toThrow();
@@ -239,9 +239,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
       '-e',
       'builtin:mcp',
       '--tools',
-      Object.keys(VideoToolSchemas)
-        .map((name) => 'mcp__linetest__' + name)
-        .join(','),
+      connection.tools.map((name) => 'mcp__linetest__' + name).join(','),
       '--mode',
       'rpc',
     ]);

@@ -81,7 +81,10 @@ async function director(host: WorkbenchHostController, root: string, hold = fals
   const socket = createConnection(String(env.LINETEST_SOCKET));
   const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
   socket.write(JSON.stringify({ token: env.LINETEST_TOKEN }) + '\n');
-  expect(JSON.parse(String((await lines.next()).value))).toEqual({ ready: true });
+  expect(JSON.parse(String((await lines.next()).value))).toEqual({
+    ready: true,
+    extraTools: [expect.objectContaining({ name: 'search_wikimedia_media' })],
+  });
   return {
     turn,
     async ask(input: unknown) {

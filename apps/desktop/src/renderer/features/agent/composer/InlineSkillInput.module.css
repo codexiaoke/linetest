@@ -19,8 +19,12 @@
   caret-color: var(--ui-text);
   white-space: pre-wrap;
   word-break: break-word;
-  outline: none;
   cursor: text;
+}
+
+/* 输入卡已通过 :focus-within 提示焦点，避免工作台通用轮廓在编辑区内重复绘制。 */
+.editor:focus-visible {
+  outline: 0 none;
 }
 
 .editor[data-disabled='true'] {

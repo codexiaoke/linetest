@@ -1,4 +1,4 @@
-import { createRef, isValidElement, type ComponentProps, type ReactElement } from 'react';
+import { isValidElement, type ComponentProps, type ReactElement } from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -6,7 +6,7 @@ import type { Send } from '../../model';
 import * as React from 'react';
 import type { LibraryGuide } from '@linetest/contracts';
 import { CreateWorkForm, deriveWorkTitle } from '..';
-import * as popup from '../usePopup';
+import { GuideGallery } from '../guides/GuideGallery';
 import { GuidePanel } from '../guides/GuidePanel';
 
 vi.mock('react', { spy: true });
@@ -132,33 +132,44 @@ it('自动取名优先保留显式片名和手写名字', () => {
   expect(deriveWorkTitle('', '  ')).toBe('未命名作品');
 });
 
-it('已有模板在新建窗口内展开，选中唯一模板后没有空的个人分区', () => {
-  vi.spyOn(popup, 'usePopup').mockReturnValue({
-    open: true,
-    setOpen: vi.fn(),
-    trigger: createRef<HTMLButtonElement>(),
-    panel: createRef<HTMLDivElement>(),
-  });
+it('新建在同一层弹窗内选模板，选中和移除只影响当前草稿', () => {
   const guide = {
     id: 'slow',
     name: '周末慢镜头',
     description: '保留环境声',
     body: '多用缓慢推进的镜头。',
   };
-  const render = (selected?: LibraryGuide) => {
-    if (selected) selectGuide(selected);
-    return renderToStaticMarkup(<CreateWorkForm send={vi.fn<Send>()} guides={[guide]} />);
+  selectGuide(guide);
+  vi.mocked(React.useState).mockImplementationOnce(() => ['gallery', vi.fn()]);
+  const html = renderToStaticMarkup(<CreateWorkForm send={vi.fn<Send>()} guides={[guide]} />);
+  expect(html.match(/role="dialog"/g)).toHaveLength(1);
+  expect(html).not.toContain('popover="manual"');
+  expect(html).toContain('查看模板 周末慢镜头，当前使用');
+  expect(html).toContain('移除模板');
+  expect(html).toContain('写个模板');
+  expect(html).toContain(guide.body);
+});
+
+it('画廊不伪造内容，保留作品独有的版本，超过十二个才展示搜索框', () => {
+  const guide = {
+    id: 'slow',
+    name: '周末慢镜头',
+    description: '保留环境声',
+    body: '多用缓慢推进的镜头。',
   };
-  const menu = render();
-  expect(menu.match(/role="dialog"/g)).toHaveLength(1);
-  expect(menu).toContain('popover="manual"');
-  expect(menu).toContain('使用 周末慢镜头');
-  expect(menu).not.toContain('刷新');
-  const selected = render(guide);
-  expect(selected).toContain('当前使用');
-  expect(selected).toContain('移除模板');
-  expect(selected).not.toContain('我的模板');
-  expect(selected).toContain('写个模板');
+  const gallery = (count: number) =>
+    renderToStaticMarkup(
+      <GuideGallery
+        guides={Array.from({ length: count }, (_, i) => ({ ...guide, id: 'my-' + i }))}
+        active={guide}
+        open={vi.fn()}
+        clear={vi.fn()}
+      />,
+    );
+  expect(gallery(0)).toContain('此作品使用的版本');
+  expect(gallery(0)).not.toContain('查看模板 ');
+  expect(gallery(12)).not.toContain('搜索模板');
+  expect(gallery(13)).toContain('搜索模板');
 });
 
 it('模板编辑复用父窗口，提示可跳过，仅工作台提供独立保存', () => {
@@ -166,6 +177,8 @@ it('模板编辑复用父窗口，提示可跳过，仅工作台提供独立保�
     renderToStaticMarkup(
       <GuidePanel
         panel="new"
+        guides={[]}
+        show={vi.fn()}
         send={vi.fn<Send>()}
         choose={vi.fn()}
         back={vi.fn()}

@@ -25,8 +25,16 @@ export const CreativeGuideSchema = z.strictObject({
 });
 export type CreativeGuide = z.infer<typeof CreativeGuideSchema>;
 
-/** 仅模板选择器使用的本地 JPEG 缩略图，禁止传入路径和外部地址。 */
+/** 只在保存时通过 IPC 传送短片。模板列表仅带版本号，播放时按需流式读取。 */
+export const GUIDE_PREVIEW_LIMIT = 32 * 1024 * 1024;
+
+export function isMp4Header(bytes: Uint8Array) {
+  return bytes.length >= 12 && String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp';
+}
+
+/** 封面和预览只属于本机模板库，不接受磁盘路径和外部地址。 */
 export const LibraryGuideSchema = CreativeGuideSchema.extend({
+  previewRevision: z.number().int().nonnegative().optional(),
   cover: z
     .string()
     .max(65536)

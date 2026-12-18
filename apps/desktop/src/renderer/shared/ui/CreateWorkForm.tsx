@@ -5,7 +5,7 @@ import { TextArea } from './controls/Field';
 import type { AspectRatio, LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../model/workbench-view';
 import { GuidePicker } from './guides/GuidePicker';
-import { GuidePanel, guidePanelTitle, type Panel } from './guides/GuidePanel';
+import { GuidePanel, guidePanelTitle, guidePanelSize, type Panel } from './guides/GuidePanel';
 import { deriveWorkTitle } from './work-title';
 import s from './CreateWorkForm.module.css';
 
@@ -15,18 +15,20 @@ export function CreateWorkForm({
   done,
   projectsDirectory,
   guides = [],
+  initialGuideId,
 }: {
   send: Send;
   done?: () => void;
   projectsDirectory?: string | undefined;
   guides?: readonly LibraryGuide[];
+  initialGuideId?: string | undefined;
 }) {
   const [creating, setCreating] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [location, setLocation] = useState({ directory: '', pickManually: false });
   const { directory, pickManually } = location;
   const [aspect, setAspect] = useState<AspectRatio>('16:9');
-  const [guideId, setGuideId] = useState<string>();
+  const [guideId, setGuideId] = useState(initialGuideId);
   const [panel, show] = useState<Panel>();
   const idea = useRef<HTMLTextAreaElement>(null);
   const guide = guides.find((item) => item.id === guideId);
@@ -68,7 +70,7 @@ export function CreateWorkForm({
 
   return (
     <Dialog
-      size="creation"
+      size={panel ? guidePanelSize(panel) : 'creation'}
       title={panel ? guidePanelTitle(panel) : '新建作品'}
       close={() => (panel ? back() : done?.())}
     >
@@ -110,7 +112,7 @@ export function CreateWorkForm({
           setLocation={setLocation}
           projectsDirectory={projectsDirectory}
         >
-          <GuidePicker guides={guides} send={send} active={guide} choose={choose} show={show} />
+          <GuidePicker send={send} active={guide} show={show} />
         </CreationOptions>
         <CreationFooter
           creating={creating}
@@ -120,7 +122,15 @@ export function CreateWorkForm({
         />
       </form>
       {panel && (
-        <GuidePanel panel={panel} send={send} back={back} choose={choose} selectedId={guide?.id} />
+        <GuidePanel
+          panel={panel}
+          send={send}
+          back={back}
+          choose={choose}
+          guides={guides}
+          active={guide}
+          show={show}
+        />
       )}
     </Dialog>
   );

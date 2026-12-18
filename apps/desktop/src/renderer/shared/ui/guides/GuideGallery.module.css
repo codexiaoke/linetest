@@ -1,0 +1,225 @@
+.library {
+  min-width: 0;
+  display: grid;
+  gap: 24px;
+  container-type: inline-size;
+}
+.tools,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.actions {
+  margin-inline-start: auto;
+}
+.actions input {
+  width: 200px;
+}
+.library button[data-variant='primary'] {
+  height: 34px;
+  padding-inline: 15px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+.grid {
+  --columns: 6;
+  --gutter: 14px;
+  --cell: calc((100cqw + var(--gutter)) / var(--columns));
+  display: grid;
+  gap: var(--gutter);
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  grid-auto-rows: calc((var(--cell) * 2 - var(--gutter)) * 9 / 32 - var(--gutter) / 2);
+  grid-auto-flow: dense;
+}
+@container (width < 870px) {
+  .grid {
+    --columns: 4;
+  }
+}
+@container (width < 540px) {
+  .grid {
+    --columns: 2;
+  }
+}
+button.card[data-size] {
+  --tint: var(--ui-overlay);
+  position: relative;
+  isolation: isolate;
+  grid-area: span 2 / span 2;
+  white-space: normal;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--ui-text);
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--tint) 25%, var(--ui-panel)),
+    color-mix(in srgb, var(--tint) 7%, var(--ui-panel))
+  );
+  transition:
+    transform var(--ui-transition),
+    box-shadow var(--ui-transition);
+}
+button.card[data-tint='1'] {
+  --tint: var(--ui-audio);
+}
+button.card[data-tint='2'] {
+  --tint: var(--ui-warning);
+}
+button.card[data-tint='3'] {
+  --tint: var(--ui-success);
+}
+button.card[data-tint='4'] {
+  --tint: var(--ui-main-track);
+}
+button.card[data-portrait='true'] {
+  grid-area: span 3 / span 1;
+}
+.card img,
+.card video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.card video {
+  pointer-events: none;
+}
+.card .caption {
+  position: relative;
+  width: 100%;
+  padding: clamp(16px, 2.5cqw, 30px);
+  overflow-wrap: anywhere;
+}
+.caption strong,
+.caption > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.caption strong {
+  font-size: clamp(17px, 2cqw, 24px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.caption > span {
+  -webkit-line-clamp: 3;
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.65;
+  opacity: 0.74;
+}
+.card[data-media='true'] .caption {
+  align-self: flex-end;
+  padding: 46px 16px 15px;
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--ui-media-shade) 66%, transparent) 65%,
+    var(--ui-media-shade)
+  );
+  color: var(--ui-media-text);
+}
+.card[data-media='true'] strong {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+}
+.card[data-media='true'][data-portrait='true'] strong {
+  font-size: 14px;
+}
+.card:is(:hover, :focus-visible) {
+  transform: translateY(-3px);
+  box-shadow:
+    0 0 0 2px var(--ui-muted),
+    var(--ui-panel-shadow);
+}
+.card[data-selected='true'] {
+  box-shadow: 0 0 0 2px var(--ui-text);
+}
+.check,
+.play {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--ui-media-shade);
+  color: var(--ui-media-text);
+}
+.check {
+  background: var(--ui-primary);
+  color: var(--ui-on-primary);
+}
+.empty {
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  padding: 54px 20px;
+  text-align: center;
+}
+.library:has(.tools nav) .empty {
+  min-height: 50vh;
+}
+.empty h2 {
+  font-size: 21px;
+  font-weight: 600;
+}
+.empty p {
+  color: var(--ui-muted);
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.mark {
+  display: grid;
+  place-content: center;
+  position: relative;
+  width: 84px;
+  height: 60px;
+  border-radius: 12px;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-muted);
+  margin-bottom: 18px;
+  box-shadow: var(--ui-panel-shadow);
+}
+.mark::before,
+.mark::after {
+  position: absolute;
+  content: '';
+  inset: 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: inherit;
+  background: var(--ui-panel);
+  z-index: -1;
+  transform: rotate(-14deg) translate(-12px, -6px);
+}
+.mark::after {
+  transform: rotate(14deg) translate(12px, -6px);
+}
+.saved {
+  display: grid;
+  gap: 10px;
+  background: var(--ui-raised);
+  border-radius: 12px;
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.saved p {
+  white-space: pre-wrap;
+  max-height: 24vh;
+  overflow: auto;
+}

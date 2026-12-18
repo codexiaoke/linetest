@@ -17,4 +17,6 @@ export { Slider } from './controls/Slider';
 export { Switch } from './controls/Switch';
 export { TransitionGlyph } from './primitives/TransitionGlyph';
 export { isShortcutReserved } from './keyboard';
+export { GuideGallery } from './guides/GuideGallery';
+export { GuideDialog, type Panel as GuidePanelState } from './guides/GuidePanel';
 export { WorkGuidePicker } from './guides/GuidePicker';

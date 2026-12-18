@@ -90,6 +90,8 @@ iframe[data-scene-canvas] {
 
 /* 作品库与创作窗口采用中性明暗层级，编辑器的轨道、状态和成片颜色保持独立。 */
 [data-creation] {
+  --ui-media-shade: rgba(10, 10, 12, 0.87);
+  --ui-media-text: #fff;
   --ui-background: #111110;
   --ui-panel: #1c1c1a;
   --ui-raised: #272725;

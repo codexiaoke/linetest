@@ -45,7 +45,7 @@
 }
 .container:has(.firstActions) {
   min-height: 100%;
-  align-content: center;
+  grid-template-rows: auto 1fr;
   padding-bottom: clamp(48px, 15vh, 160px);
 }
 .firstActions {
@@ -66,17 +66,33 @@
   align-items: center;
   gap: 10px;
 }
-.libraryTitle {
-  margin: 0;
-  font-size: 24px;
-  letter-spacing: -0.025em;
-  font-weight: 600;
-  color: var(--ui-text);
+.tabs {
+  display: flex;
+  gap: 24px;
+  align-items: center;
 }
-.libraryCount {
-  font-size: 12px;
+.tabs button[aria-pressed] {
+  padding: 0;
+  height: 36px;
+  background: transparent;
+  border: 0;
   color: var(--ui-muted);
+  font-size: 22px;
+  font-weight: 560;
+  letter-spacing: -0.025em;
+}
+.tabs button span {
+  margin-inline-start: 3px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-weight: 450;
+  letter-spacing: normal;
   font-variant-numeric: tabular-nums;
+}
+.tabs button[aria-pressed='true'],
+.tabs button[aria-pressed]:hover:enabled {
+  background: transparent;
+  color: var(--ui-text);
 }
 .libraryControls {
   display: flex;
@@ -180,6 +196,7 @@
   }
 }
 .first {
+  align-self: center;
   text-align: center;
 }
 .first h1 {

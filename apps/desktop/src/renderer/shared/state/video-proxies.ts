@@ -29,7 +29,7 @@ const MAX_MEDIA_GENERATION = 999_999_999_999_999;
  * 每次新建解码器分配递增代数可确保绕过旧缓存、如实反映磁盘最新状态。
  */
 export function videoMediaUrl(
-  kind: 'asset' | 'proxy',
+  kind: 'asset' | 'proxy' | 'guide',
   assetId: string,
   generation?: number,
 ): string {

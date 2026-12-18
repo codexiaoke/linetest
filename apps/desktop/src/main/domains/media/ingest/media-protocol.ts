@@ -38,12 +38,12 @@ const CORS_HEADERS = {
 } as const;
 
 /**
- * 仅匹配两类合法地址：linetest-media://asset/<assetId> 与 linetest-media://proxy/<assetId>，
+ * 仅匹配已登记的素材、代理或本机模板预览（guide），
  * 以及可选的单一查询参数 `?g=<1~15 位十进制数字>`（Chromium `<video>` 媒体缓存无视 `Cache-Control: no-store`，
  * 渲染层通过递增加载代数 `g` 绕过旧缓存；协议层仅校验其格式，不向后续解析逻辑透传）。
  */
 const MEDIA_URL_PATTERN = new RegExp(
-  `^${LINETEST_MEDIA_SCHEME}:\\/\\/(asset|proxy)\\/([^/?#\\\\]+)(\\?[^#]*)?$`,
+  `^${LINETEST_MEDIA_SCHEME}:\\/\\/(asset|proxy|guide)\\/([^/?#\\\\]+)(\\?[^#]*)?$`,
   'i',
 );
 
@@ -52,7 +52,7 @@ const MEDIA_GENERATION_QUERY_PATTERN = /^\?g=\d{1,15}$/;
 
 /** 已解析的自定义媒体协议目标。 */
 export interface ParsedMediaProtocolUrl {
-  kind: 'asset' | 'proxy';
+  kind: 'asset' | 'proxy' | 'guide';
   assetId: string;
 }
 
@@ -83,7 +83,7 @@ export type MediaStreamResolution =
 
 /** 由主进程控制器提供的只读媒体流解析器；与 Electron 协议层解耦，便于单测。 */
 export type MediaProtocolResolver = (
-  kind: 'asset' | 'proxy',
+  kind: ParsedMediaProtocolUrl['kind'],
   assetId: string,
   signal?: AbortSignal,
 ) => Promise<MediaStreamResolution>;
@@ -137,7 +137,8 @@ export function parseMediaProtocolUrl(rawUrl: string): ParsedMediaProtocolUrl | 
   const rawKind = match[1]?.toLowerCase();
   const rawSegment = match[2];
   const rawQuery = match[3];
-  if ((rawKind !== 'asset' && rawKind !== 'proxy') || !rawSegment) return undefined;
+  if ((rawKind !== 'asset' && rawKind !== 'proxy' && rawKind !== 'guide') || !rawSegment)
+    return undefined;
   if (rawQuery !== undefined && !MEDIA_GENERATION_QUERY_PATTERN.test(rawQuery)) return undefined;
   const assetId = decodeSafeAssetId(rawSegment);
   return assetId ? { kind: rawKind, assetId } : undefined;

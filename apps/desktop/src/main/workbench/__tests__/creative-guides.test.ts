@@ -14,6 +14,7 @@ import {
   currentWork,
   withMediaWork,
 } from '../../__tests__/fixtures/media-fixtures.js';
+import { createMediaProtocolHandler } from '../../domains/media/index.js';
 import { AcpHostManager } from '../../agent/acp/acp-host.js';
 import { buildTurnPrompt } from '../../agent/acp/acp-prompt-builder.js';
 import { ContextManager } from '../../agent/builtin/engine/context-manager.js';
@@ -193,5 +194,60 @@ it('支持手写 SKILL.md，拒绝越界和读取时被替换的文件，不创�
       { cover: 'file:///etc/passwd' },
     ])
       expect(DesktopRequestSchema.safeParse(save({ ...guide, ...patch })).success).toBe(false);
+  });
+});
+
+it('预览只随模板保存在本机，首页按范围读取，改正文保留视频，删除或移除后无法再播放', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const preview = new TextEncoder().encode('0000ftypisom0000');
+    const file = join(root, 'config', 'templates', 'guides', guide.id, 'preview.mp4');
+    const handle = createMediaProtocolHandler((kind, id, signal) =>
+      host.resolveMediaStream(kind, id, signal),
+    );
+    const get = () =>
+      handle(new Request('linetest-media://guide/vlog', { headers: { Range: 'bytes=4-7' } }));
+    await host.dispatch({ ...save(guide), preview });
+    expect(readFileSync(file)).toEqual(Buffer.from(preview));
+    expect(host.getSnapshot().creativeGuides).toEqual([
+      { ...guide, previewRevision: expect.any(Number) },
+    ]);
+    await host.dispatch(select(guide.id));
+    expect(currentWork(host).templateContext?.guide).toEqual(guide);
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch(save({ ...guide, body: '用慢镜头' }, false));
+    const range = await get();
+    expect(range.status).toBe(206);
+    expect(await range.text()).toBe('ftyp');
+    await host.dispatch({ ...save(guide, false), preview: null });
+    expect(existsSync(file)).toBe(false);
+    expect((await get()).status).toBe(404);
+    await host.dispatch({ ...save(guide, false), preview });
+    const stream = await host.resolveMediaStream('guide', guide.id);
+    if (stream.status !== 'ok') throw new Error('预览未打开');
+    try {
+      await host.dispatch({ type: 'delete_creative_guide', id: guide.id });
+      expect(stream.isStillValid()).toBe(false);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      await stream.handle.close();
+    }
+  });
+});
+
+it('预览不接受路径或非 MP4 数据，磁盘文件被软链替换时拒绝读取', async () => {
+  await withMediaWork(async (host, _, root) => {
+    for (const preview of ['../config.json', new Uint8Array(20)])
+      expect(DesktopRequestSchema.safeParse({ ...save(guide), preview }).success).toBe(false);
+    const preview = new TextEncoder().encode('0000ftypisom0000');
+    await host.dispatch({ ...save(guide), preview });
+    const file = join(root, 'config', 'templates', 'guides', guide.id, 'preview.mp4');
+    const moved = join(root, 'outside.mp4');
+    renameSync(file, moved);
+    symlinkSync(moved, file);
+    expect((await host.resolveMediaStream('guide', 'vlog')).status).toBe('forbidden');
+    expect((await host.resolveMediaStream('guide', '../vlog')).status).toBe('not_found');
+    await host.dispatch({ ...refresh, guidesOnly: true });
+    expect(host.getSnapshot().creativeGuides).toEqual([guide]);
+    expect(readFileSync(moved)).toEqual(Buffer.from(preview));
   });
 });

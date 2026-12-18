@@ -11,6 +11,7 @@ import type { Send } from '../../../shared/model';
 import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
+import * as controls from '../../../shared/ui/controls/Button';
 import { WelcomePage } from '../WelcomePage';
 import css from '../WelcomePage.module.css#source?raw';
 
@@ -44,7 +45,7 @@ function renderWelcome(
   openSettings = vi.fn(),
   bridge?: CoverBridge,
 ) {
-  const buttons = vi.spyOn(ui, 'Button');
+  const buttons = vi.spyOn(controls, 'Button');
   const segments = vi.spyOn(ui, 'SegmentedControl');
   const areas = vi.spyOn(ui, 'TextArea');
   const fields = vi.spyOn(ui, 'TextField');
@@ -110,7 +111,7 @@ function replay(states: unknown[]) {
 }
 
 function projects() {
-  const states = [null, 'all', '', false];
+  const states = [null, false, undefined, 'all', '', false];
   return {
     draw(snapshot = populated, bridge?: CoverBridge) {
       replay(states);
@@ -157,6 +158,37 @@ describe('首页创作入口', () => {
     expect(html).not.toContain('aria-label="项目分类"');
     expect(html).not.toContain('>单集作品</span>');
     expect(html).toContain('aria-label="更多"');
+  });
+
+  it('首页默认显示作品，可从模板中心看详情并预选到新建弹窗', async () => {
+    const guide = {
+      id: 'slow',
+      name: '慢节奏',
+      description: '影像日记',
+      body: '保留环境声。',
+      previewRevision: 42,
+    };
+    const send = sender();
+    const states = [null, false, undefined];
+    function draw() {
+      replay(states);
+      return renderWelcome({ ...populated, creativeGuides: [guide] }, send);
+    }
+    const home = draw();
+    expect(home.html).not.toContain(guide.name);
+    await home.click('模板中心');
+    expect(send).toHaveBeenCalledWith({ type: 'refresh_template_catalog', guidesOnly: true });
+    const center = draw();
+    expect(center.html).not.toContain('二分查找');
+    expect(center.html).toContain('linetest-media://guide/slow?g=42');
+    await center.click('查看模板 慢节奏');
+    const detail = draw();
+    expect(detail.html).toContain('模板详情');
+    expect(detail.html).toContain('保留环境声。');
+    await detail.click('使用模板');
+    const creation = draw().html;
+    expect(creation.match(/role="dialog"/g)).toHaveLength(1);
+    expect(creation).toContain('创作模板，慢节奏');
   });
 
   it('新建弹窗默认横屏，可切换竖屏', () => {
@@ -351,7 +383,8 @@ describe('最近项目画廊', () => {
     const { html } = renderWelcome(fixture('empty'));
     expect(html).not.toContain('aria-label="灵感示例"');
     expect(html).not.toContain('<textarea');
-    expect(html).not.toMatch(/暂无最近打开|搜索最近项目|最近作品/);
+    expect(html).not.toMatch(/暂无最近打开|搜索最近项目/);
+    expect(html).toContain('模板中心');
     expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
     expect(html).toContain('打开本地作品');
     expect(html).toContain('新建作品');

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { LibraryGuideSchema } from '../templates/creative-guide.js';
+import {
+  GUIDE_PREVIEW_LIMIT,
+  LibraryGuideSchema,
+  isMp4Header,
+} from '../templates/creative-guide.js';
 import { IdSchema } from '../shared/fields.js';
 import { TickSchema } from '../shared/time.js';
 import {
@@ -22,7 +26,15 @@ const personalTemplate = {
 export const TEMPLATE_REQUESTS = [
   z.strictObject({
     type: z.literal('save_creative_guide'),
-    guide: LibraryGuideSchema,
+    guide: LibraryGuideSchema.omit({ previewRevision: true }),
+    // 省略保留已有预览，null 显式移除，只有选择新文件时才传字节。
+    preview: z
+      .instanceof(Uint8Array)
+      .refine(
+        (bytes) => bytes.byteLength <= GUIDE_PREVIEW_LIMIT && isMp4Header(bytes),
+        '请选择 32 MB 以内的 MP4 预览',
+      )
+      .nullish(),
     create: z.boolean(),
   }),
   z.strictObject({ type: z.literal('delete_creative_guide'), id: TemplateIdSchema }),

@@ -91,8 +91,8 @@ describe('WorkMediaSession 模块化直接单测', () => {
       900, 2900, 6900,
     ]);
 
-    const handler = createMediaProtocolHandler((kind, id, signal) =>
-      session.resolveMediaStream(kind, id, signal),
+    const handler = createMediaProtocolHandler(async (kind, id, signal) =>
+      kind === 'guide' ? { status: 'not_found' } : session.resolveMediaStream(kind, id, signal),
     );
     const assetRes = await handler(
       new Request('linetest-media://asset/video-1', { headers: { Range: 'bytes=0-9' } }),

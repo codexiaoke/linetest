@@ -90,20 +90,25 @@
 .overlay[data-creation] {
   backdrop-filter: blur(4px);
 }
-.dialog[data-size='creation'] {
+.dialog:is([data-size='creation'], [data-size='gallery']) {
   width: min(568px, 92vw);
   border-color: var(--ui-line);
   --inset: clamp(18px, 4vw, 28px);
 }
-.dialog[data-size='creation'] > header {
+.dialog:is([data-size='creation'], [data-size='gallery']) > header {
   padding: 24px var(--inset) 0;
   border: 0;
 }
-.dialog[data-size='creation'] h2 {
+.dialog:is([data-size='creation'], [data-size='gallery']) h2 {
   font-size: 18px;
   letter-spacing: -0.015em;
   font-weight: 600;
 }
-.dialog[data-size='creation'] .body {
+.dialog:is([data-size='creation'], [data-size='gallery']) .body {
   padding: 20px var(--inset) var(--inset);
+}
+
+.dialog[data-size='gallery'] {
+  width: min(980px, 92vw);
+  max-height: 88vh;
 }

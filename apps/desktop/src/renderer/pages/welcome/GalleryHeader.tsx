@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { isMacPlatform } from '../../shared/model';
 import {
   FolderOpenIcon,
@@ -14,6 +14,7 @@ import s from './WelcomePage.module.css';
 
 /** 最近项目画廊顶栏：分类筛选、搜索与打开/新建课程入口。 */
 export function GalleryHeader({
+  heading,
   hasCourses,
   effectiveCategory,
   counts,
@@ -30,6 +31,7 @@ export function GalleryHeader({
   send: Send;
   onSelectCategory: (next: ProjectFilter) => void;
   onQueryChange: (next: string) => void;
+  heading: ReactNode;
   openDialog: (dialog: WelcomeDialog) => void;
 }) {
   const [searching, setSearching] = useState(false);
@@ -37,8 +39,7 @@ export function GalleryHeader({
   return (
     <div className={s.libraryHead}>
       <div className={s.libraryHeading}>
-        <h1 className={s.libraryTitle}>最近作品</h1>
-        {!hasCourses && <span className={s.libraryCount}>{counts.all}</span>}
+        {heading}
         {hasCourses && (
           <div className={s.filters}>
             <SegmentedControl<ProjectFilter>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import { Film01Icon, Search01Icon } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
@@ -11,6 +11,7 @@ import s from './WelcomePage.module.css';
 
 /** 最近打开的单集作品与系列课程按最近访问时间混排。 */
 export function ProjectGallery({
+  heading,
   recentWorks,
   recentCourses,
   coverRevision,
@@ -18,6 +19,7 @@ export function ProjectGallery({
   openDialog,
 }: Pick<WorkbenchSnapshot, 'recentWorks' | 'recentCourses' | 'coverRevision'> & {
   send: Send;
+  heading: ReactNode;
   openDialog: (dialog: WelcomeDialog) => void;
 }) {
   const [category, setCategory] = useState<ProjectFilter>('all');
@@ -50,6 +52,7 @@ export function ProjectGallery({
   return (
     <section className={s.library} aria-label="最近项目">
       <GalleryHeader
+        heading={heading}
         hasCourses={hasCourses}
         effectiveCategory={effectiveCategory}
         counts={counts}

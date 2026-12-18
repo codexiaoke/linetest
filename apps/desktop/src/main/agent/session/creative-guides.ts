@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CreativeGuideSchema,
+  isMp4Header,
+  GUIDE_PREVIEW_LIMIT,
   sameCreativeGuide,
   LibraryGuideSchema,
   SafeRelativeDirSchema,
@@ -11,9 +13,11 @@ import {
   type LibraryGuide,
   type AgentPermissionMode,
 } from '@linetest/contracts';
+import { openProxyFileForRead, type MediaStreamResolution } from '../../domains/media/index.js';
 import { canonicalPath } from '../../infra/acp-policy.js';
 import { createFileAtomic, writeFileAtomic } from '../../infra/atomic-fs.js';
 import {
+  assertRealPath,
   ensureDirectory,
   parseSkill,
   readDirectoryIdentity,
@@ -25,6 +29,27 @@ function directory(root: string, id: string) {
   return join(root, SafeRelativeDirSchema.parse(TemplateIdSchema.parse(id)));
 }
 
+/** 列表只检查身份；不把整段视频装入快照。替换同名文件也要使 Chromium 的媒体缓存失效。 */
+function previewInfo(dir: string) {
+  const path = join(dir, 'preview.mp4');
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (
+    !stat ||
+    !stat.isFile() ||
+    stat.nlink !== 1n ||
+    stat.size < 12n ||
+    stat.size > GUIDE_PREVIEW_LIMIT
+  )
+    return;
+  assertRealPath(path);
+  const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+  const revision = Number.parseInt(
+    createHash('sha256').update(identity).digest('hex').slice(0, 12),
+    16,
+  );
+  return { path, revision, stat };
+}
+
 function readGuide(root: string, id: string): LibraryGuide {
   const dir = directory(root, id);
   if (!readDirectoryIdentity(dir)) throw new Error('模板已移除，请刷新后重选');
@@ -34,7 +59,9 @@ function readGuide(root: string, id: string): LibraryGuide {
   const heading = /^# +([^\r\n]+)\r?\n/u.exec(markdown);
   const body = markdown.slice(heading?.[0].length ?? 0).trim();
   const image = readSkillBytes(join(dir, 'cover.jpg'));
+  const preview = previewInfo(dir);
   return LibraryGuideSchema.parse({
+    ...(preview && { previewRevision: preview.revision }),
     id,
     name: heading?.[1] ?? id,
     description,
@@ -94,7 +121,44 @@ export class CreativeGuideLibrary {
     const { name, description, body } = item;
     return CreativeGuideSchema.parse({ id, name, description, body });
   }
-  save(input: LibraryGuide, create: boolean) {
+  /** 只按已登记 ID 打开固定文件。成功后由协议层持有句柄，校验失败则在这里释放。 */
+  async openPreview(id: string): Promise<MediaStreamResolution> {
+    const revision = this.items.find((item) => item.id === id)?.previewRevision;
+    if (revision === undefined) return { status: 'not_found' };
+    const dir = directory(this.root, id);
+    const info = previewInfo(dir);
+    if (info?.revision !== revision) return { status: 'forbidden' };
+    const { handle, sizeBytes, identity, mimeType } = await openProxyFileForRead(
+      info.path,
+      Number(info.stat.size),
+    );
+    try {
+      const header = Buffer.alloc(12);
+      await handle.read(header, 0, header.length, 0);
+      if (
+        identity.dev !== info.stat.dev ||
+        identity.ino !== info.stat.ino ||
+        previewInfo(dir)?.revision !== revision ||
+        !isMp4Header(header)
+      ) {
+        await handle.close();
+        return { status: 'forbidden' };
+      }
+      return {
+        status: 'ok',
+        handle,
+        sizeBytes,
+        mimeType,
+        isStillValid: () =>
+          this.items.some((item) => item.id === id && item.previewRevision === revision),
+        verifyFileUnchanged: async () => previewInfo(dir)?.revision === revision,
+      };
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  }
+  save(input: LibraryGuide, create: boolean, preview?: Uint8Array | null) {
     const { id, name, description, body, cover } = this.checked(input);
     const dir = directory(this.root, id);
     if (create) {
@@ -114,6 +178,9 @@ export class CreativeGuideLibrary {
       body,
       '',
     ].join('\n');
+    const video = join(dir, 'preview.mp4');
+    if (preview) writeFileAtomic(video, preview);
+    else if (preview === null && previewInfo(dir)) unlinkSync(video);
     const image = join(dir, 'cover.jpg');
     const old = this.items.find((entry) => entry.id === id)?.cover;
     if (cover && cover !== old)
@@ -127,7 +194,8 @@ export class CreativeGuideLibrary {
     this.resolve(id);
     const dir = directory(this.root, id);
     unlinkSync(join(dir, 'SKILL.md'));
-    // 手写目录中可能有用户自己的文件，只删除应用识别的两个文件。
+    // 手写目录中可能有用户自己的文件，只删除应用识别的文件。
+    if (previewInfo(dir)) unlinkSync(join(dir, 'preview.mp4'));
     if (readSkillBytes(join(dir, 'cover.jpg'))) unlinkSync(join(dir, 'cover.jpg'));
     if (!readdirSync(dir).length) rmdirSync(dir);
     this.refresh();

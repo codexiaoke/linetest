@@ -14,7 +14,7 @@ export function Dialog({
 }: {
   title: string;
   close: () => void;
-  size?: 'default' | 'medium' | 'wide' | 'creation';
+  size?: 'default' | 'medium' | 'wide' | 'creation' | 'gallery';
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null),
@@ -65,7 +65,7 @@ export function Dialog({
     <div
       ref={ref}
       className={s.overlay}
-      data-creation={size === 'creation' ? '' : undefined}
+      data-creation={size === 'creation' || size === 'gallery' ? '' : undefined}
       onClick={(e) => {
         if (e.target === e.currentTarget) close();
       }}

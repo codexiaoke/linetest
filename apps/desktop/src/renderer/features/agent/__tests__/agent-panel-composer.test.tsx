@@ -6,6 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Send } from '../../../shared/model';
 import { captureFixture, fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
+import * as popup from '../../../shared/ui/usePopup';
+import editorCss from '../composer/InlineSkillInput.module.css#source?raw';
 import { AgentPanel } from '../AgentPanel';
 import { DirectorStart } from '../composer/DirectorActions';
 import {
@@ -476,7 +478,6 @@ it('风格选择器只提供快照中的内置和个人风格，引用进入一�
       { ...BUILTIN_STYLE_KITS[0], source: 'user', id: 'personal', name: '我的蓝调' },
     ],
   });
-  const select = vi.spyOn(ui, 'Select');
   const reveal = vi.fn();
   const send = vi.fn<Send>();
   const capture = vi.fn<(value: ReturnType<typeof useDirectorComposer>) => void>();
@@ -495,12 +496,40 @@ it('风格选择器只提供快照中的内置和个人风格，引用进入一�
     );
   }
   const html = renderToStaticMarkup(<Probe />);
-  expect(html).toContain('aria-label="成片风格"');
-  const picker = select.mock.calls.find(([props]) => props['aria-label'] === '成片风格')?.[0];
-  expect(picker?.options.map((item) => item.label)).toEqual(
-    templates.styleKits.map((item) => item.name),
+  expect(html).toContain('aria-label="模板与风格"');
+  expect(html.indexOf('aria-label="智能体指令"')).toBeLessThan(
+    html.indexOf('aria-label="模板与风格"'),
   );
-  picker?.onChange?.('personal');
+  expect(html).not.toContain('我的蓝调');
+  const picker = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<typeof ui.WorkGuidePicker>> =>
+        React.isValidElement(item) && item.type === ui.WorkGuidePicker,
+    );
+  if (!picker) throw new Error('缺少模板与风格菜单');
+  vi.spyOn(popup, 'usePopup').mockReturnValue({
+    open: true,
+    setOpen: vi.fn(),
+    trigger: React.createRef<HTMLButtonElement>(),
+    panel: React.createRef<HTMLDivElement>(),
+  });
+  vi.mocked(jsxDEV).mockClear();
+  const menu = renderToStaticMarkup(picker);
+  expect(menu).toContain('创作模板');
+  for (const kit of templates.styleKits) expect(menu).toContain(kit.name);
+  const choice = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<typeof ui.Button>> =>
+        React.isValidElement<React.ComponentProps<typeof ui.Button>>(item) &&
+        item.props.title === templates.styleKits.at(-1)?.tagline &&
+        renderToStaticMarkup(item).includes('我的蓝调'),
+    );
+  if (!choice?.props.onClick) throw new Error('缺少个人风格');
+  Reflect.apply(choice.props.onClick, undefined, []);
   expect(reveal).toHaveBeenCalledOnce();
   const composer = capture.mock.calls[0]?.[0];
   expect(composer?.takeSuggestions()).toBe('请使用成片风格包「我的蓝调」（personal）。');
@@ -528,4 +557,8 @@ it('外部草稿替换 DOM 后将光标置于提示末尾，不抢走其他控�
   Object.assign(document, { activeElement: null });
   syncExternalDraftToDom(editor, '新草稿');
   expect(selection.addRange).toHaveBeenCalledOnce();
+});
+
+it('指令编辑区的焦点样式优先于工作台通用轮廓，不重复绘制蓝框', () => {
+  expect(editorCss).toMatch(/\.editor:focus-visible\s*\{\s*outline:\s*0 none;/);
 });

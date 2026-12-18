@@ -4,81 +4,8 @@ import type { Send } from '../../model/workbench-view';
 import { Button } from '../controls/Button';
 import { FieldLabel, TextArea, TextField } from '../controls/Field';
 import { Disclosure } from '../overlays/Disclosure';
+import { GuideMedia, type GuideMediaDraft } from './GuideMedia';
 import s from './GuidePicker.module.css';
-
-/** 只传递重新编码的小图，原始图片、元数据和文件路径不离开选择器。 */
-async function thumbnail(file: File) {
-  if (file.size > 16 * 1024 * 1024) throw new Error('图片过大');
-  const bitmap = await createImageBitmap(file);
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 144;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('缩略图生成失败');
-    const scale = Math.max(canvas.width / bitmap.width, canvas.height / bitmap.height);
-    const w = bitmap.width * scale,
-      h = bitmap.height * scale;
-    ctx.drawImage(bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-    return canvas.toDataURL('image/jpeg', 0.8);
-  } finally {
-    bitmap.close();
-  }
-}
-
-function GuideCover({
-  cover,
-  onChange,
-  busy,
-}: {
-  cover: string | undefined;
-  onChange: (next?: string) => void;
-  busy: (value: boolean) => void;
-}) {
-  const ref = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState(false);
-  const [reading, setReading] = useState(false);
-  async function pick(file: File) {
-    setReading(true);
-    busy(true);
-    setError(false);
-    try {
-      onChange(await thumbnail(file));
-    } catch {
-      setError(true);
-    } finally {
-      setReading(false);
-      busy(false);
-    }
-  }
-  return (
-    <>
-      <div className={s.actions}>
-        {cover && <img className={s.thumb} src={cover} alt="模板封面" />}
-        <input
-          ref={ref}
-          hidden
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void pick(file);
-          }}
-        />
-        <Button variant="subtle" disabled={reading} onClick={() => ref.current?.click()}>
-          {cover ? '更换封面' : '添加封面'}
-        </Button>
-        {cover && (
-          <Button disabled={reading} onClick={() => onChange()}>
-            移除封面
-          </Button>
-        )}
-      </div>
-      {error && <span role="alert">无法读取图片，请选用 16 MB 以内的 JPG、PNG 或 WebP。</span>}
-    </>
-  );
-}
 
 function guideSummary(body: string) {
   const compact = body.trim().replace(/\s+/gu, ' ');
@@ -90,6 +17,7 @@ export function GuideEditor({
   item,
   send,
   back,
+  cancel,
   choose,
   manage,
 }: {
@@ -97,6 +25,7 @@ export function GuideEditor({
   item: LibraryGuide | undefined;
   send: Send;
   back: () => void;
+  cancel: () => void;
   choose: (item: LibraryGuide) => Promise<boolean>;
 }) {
   const [body, setBody] = useState(item?.body ?? '');
@@ -105,7 +34,8 @@ export function GuideEditor({
   const [description, setDescription] = useState(() =>
     item && item.description !== guideSummary(item.body) ? item.description : '',
   );
-  const [cover, setCover] = useState(item?.cover);
+  const [media, setMedia] = useState<GuideMediaDraft>({ cover: item?.cover });
+  const { cover, preview } = media;
   const [busy, setBusy] = useState(false);
   async function save(use: boolean) {
     if (busy || !body.trim()) return;
@@ -120,8 +50,8 @@ export function GuideEditor({
     };
     setBusy(true);
     try {
-      if (!(await send({ type: 'save_creative_guide', guide, create: !item }))) return;
-      if (use) await choose(guide);
+      if (!(await send({ type: 'save_creative_guide', guide, create: !item, preview }))) return;
+      if (use && !(await choose(guide))) return;
       back();
     } finally {
       setBusy(false);
@@ -130,7 +60,7 @@ export function GuideEditor({
   return (
     <div className={s.stack}>
       <GuidePrompt value={body} change={setBody} />
-      <Disclosure title="名称、简介和封面（选填）" defaultOpen={!!item}>
+      <Disclosure title="名称、简介、封面和预览（选填）" defaultOpen={!!item}>
         <div className={s.stack}>
           <FieldLabel>
             模板名称
@@ -150,11 +80,16 @@ export function GuideEditor({
               placeholder={guideSummary(body) || '适合什么样的视频？'}
             />
           </FieldLabel>
-          <GuideCover cover={cover} onChange={setCover} busy={setBusy} />
+          <GuideMedia
+            draft={media}
+            change={setMedia}
+            busy={setBusy}
+            hasVideo={item?.previewRevision !== undefined}
+          />
         </div>
       </Disclosure>
       <div className={s.actions}>
-        <Button onClick={back} disabled={busy}>
+        <Button onClick={cancel} disabled={busy}>
           返回
         </Button>
         {manage && (

@@ -215,13 +215,17 @@ export async function readAssetMatte(ctx: WorkbenchHostContext, raw: unknown) {
   return { mimeType: result.mimeType, bytes: new Uint8Array(result.bytes) };
 }
 
-/** 仅供主进程只读媒体协议解析当前打开作品中的已登记视频素材或其已就绪代理。 */
+/** 模板预览与作品素材分开授权，首页没有打开作品时也可浏览本机模板。 */
 export async function resolveMediaStream(
   ctx: WorkbenchHostContext,
-  kind: 'asset' | 'proxy',
+  kind: 'asset' | 'proxy' | 'guide',
   rawAssetId: string,
   signal?: AbortSignal,
 ): Promise<MediaStreamResolution> {
+  if (kind === 'guide') {
+    if (ctx.closed) return { status: 'forbidden' };
+    return ctx.creativeGuides.openPreview(rawAssetId);
+  }
   const parsedId = IdSchema.safeParse(rawAssetId);
   if (!parsedId.success) return { status: 'not_found' };
   await ctx.waitLifecycle();

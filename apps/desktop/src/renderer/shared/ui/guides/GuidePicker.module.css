@@ -1,9 +1,5 @@
-.trigger,
-.compact {
-  min-width: 0;
-  max-width: 100%;
-}
 button.trigger {
+  min-width: 0;
   height: 34px;
   max-width: min(40%, 190px);
   padding-inline: 10px;
@@ -13,40 +9,133 @@ button.trigger {
   color: var(--ui-text);
 }
 .trigger span,
-.compact span,
-.meta > * {
+.preferences span,
+.choice span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-button.compact {
-  color: var(--ui-muted);
+button.preferences {
+  height: 30px;
+  gap: 5px;
   padding-inline: 6px;
+  color: var(--ui-muted);
 }
-.picker[popover] {
-  width: min(360px, 90vw);
-  padding: 16px;
+.preferences span {
+  max-width: 90px;
+}
+.preferences[data-active='true'],
+.preferences[aria-expanded='true'] {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+@container composer (max-width: 430px) {
+  .preferences span {
+    display: none;
+  }
+  button.preferences[data-active='true'] {
+    color: var(--ui-accent);
+  }
+}
+.preferencesMenu[popover] {
+  width: 258px;
+  padding: 6px;
+}
+button.choice {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  height: auto;
+  min-height: 32px;
+  text-align: left;
+  padding: 7px 10px;
+  line-height: 1.5;
+}
+.choice > span:not(.palette) {
+  flex: 1;
+}
+.choice small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.styles {
+  display: grid;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--ui-line);
+}
+.styles > small {
+  margin: 0 10px 6px;
+}
+.palette {
+  display: flex;
+  border-radius: 4px;
+  border: 1px solid var(--ui-border);
+}
+.palette i {
+  width: 7px;
+  height: 14px;
 }
 .stack,
-.group,
-.meta {
+.copy {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   font-size: 13px;
   line-height: 1.55;
 }
-.stack small {
-  color: var(--ui-muted);
-  font-size: 12px;
+.copy {
+  flex: 1;
+  align-content: center;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
-.group {
-  gap: 6px;
+.copy h3 {
+  font-size: 23px;
+  line-height: 1.4;
+}
+.copy small {
+  font-size: 13px;
+}
+.copy p {
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  max-height: 38vh;
+  overflow-y: auto;
+}
+.detail {
+  display: flex;
+  gap: 28px;
+  align-items: center;
+}
+.stage {
+  display: grid;
+  width: 60%;
+  background: var(--ui-media-shade);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.stage :is(video, img) {
+  width: 100%;
+  max-height: 64vh;
+  min-height: 230px;
+  object-fit: contain;
+}
+@media (max-width: 800px) {
+  .detail {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .stage {
+    width: 100%;
+  }
+  .stage :is(video, img) {
+    max-height: 34vh;
+  }
 }
 .actions,
-.item,
-.summary,
-.thumb,
 .hints {
   display: flex;
   align-items: center;
@@ -54,50 +143,6 @@ button.compact {
 }
 .right {
   margin-inline-start: auto;
-}
-.item {
-  padding: 8px;
-  margin-inline: -6px;
-  border-radius: 10px;
-  align-items: flex-start;
-}
-.item:hover,
-.item:focus-within {
-  background: var(--ui-raised);
-}
-.content,
-.meta {
-  flex: 1;
-  min-width: 0;
-  gap: 2px;
-}
-.content .summary {
-  width: 100%;
-  height: auto;
-  padding: 0;
-  text-align: left;
-  line-height: 1.5;
-}
-.summary[aria-expanded='true'] > svg {
-  transform: rotate(180deg);
-}
-.item > button {
-  margin-top: 5px;
-}
-.stack p {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  margin: 10px 0;
-}
-.thumb {
-  justify-content: center;
-  width: 52px;
-  height: 34px;
-  object-fit: cover;
-  border-radius: 6px;
-  background: var(--ui-raised);
-  color: var(--ui-muted);
-  flex: none;
 }
 .prompt label {
   gap: 12px;
@@ -138,4 +183,27 @@ button.compact {
 }
 .stack button[aria-controls] {
   font-size: 12px;
+}
+.media {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 14px;
+}
+.media > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  grid-column: 2;
+}
+.media img {
+  grid-row: span 2;
+  width: 92px;
+  height: 62px;
+  object-fit: contain;
+  border-radius: 7px;
+  background: var(--ui-raised);
+}
+.media [role='alert'] {
+  grid-column: 1/-1;
+  color: var(--ui-danger);
 }

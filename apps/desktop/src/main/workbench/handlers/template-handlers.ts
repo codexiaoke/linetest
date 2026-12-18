@@ -49,7 +49,7 @@ export const templateAppHandlers = {
     ctx: WorkbenchHostContext,
     req: Extract<HostRequest, { type: 'save_creative_guide' }>,
   ) {
-    ctx.creativeGuides.save(req.guide, req.create);
+    ctx.creativeGuides.save(req.guide, req.create, req.preview);
     ctx.broadcast();
   },
   delete_creative_guide(

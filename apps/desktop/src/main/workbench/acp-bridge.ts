@@ -36,7 +36,12 @@ export function makeAcpHost(ctx: WorkbenchHostContext, work: OpenWork): Director
     directory,
     preferredAgent: work.selectedAgent,
     agentResolution: ctx.agents.resolution(),
-    permissionMode: () => ctx.preferences.agentPermissionMode,
+    permissionMode: () =>
+      ctx.creativeGuides.permission(
+        editor.repo.work.templateContext?.guide,
+        ctx.preferences.agentPermissionMode,
+      ),
+    creativeGuide: () => editor.repo.work.templateContext?.guide,
     redactSecrets: ctx.redact,
     log: editor.log,
     referenceSource: () => referenceSource(ctx, work),

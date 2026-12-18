@@ -87,6 +87,7 @@ export function shareSnapshot(
     session: Object.freeze({ ...next.session, messages }),
     portraitWarnings: reuse(previous.portraitWarnings, next.portraitWarnings),
     templates: reuse(previous.templates, next.templates),
+    creativeGuides: reuse(previous.creativeGuides, next.creativeGuides),
     assetAnalysis: reuse(previous.assetAnalysis, next.assetAnalysis),
     plugins: reuse(previous.plugins, next.plugins),
     speechProfiles: reuse(previous.speechProfiles, next.speechProfiles),

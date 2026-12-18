@@ -1,5 +1,6 @@
 import type {
   AgentPermissionMode,
+  CreativeGuide,
   BuiltinDirectorToolName,
   PromptReference,
   SessionConfigItem,
@@ -38,6 +39,7 @@ export interface DirectorWorkPort {
   isDisclosureAccepted(): boolean;
   /** 仅含时间轴、定稿锁和待审卡的稳定摘要，不能带播放头或当前时钟。 */
   getWorkStateDigest(): string;
+  creativeGuide?(): CreativeGuide | undefined;
   readTranscript(conversationId: string): AgentTranscriptRecord | undefined;
   saveTranscript(record: AgentTranscriptRecord): void;
   deleteTranscript(conversationId: string): void;

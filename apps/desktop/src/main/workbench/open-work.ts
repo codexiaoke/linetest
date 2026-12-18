@@ -43,7 +43,11 @@ function buildWorkEditor(
     log: new SessionLog(repo.index, onSessionChanged, onEditorChanged),
     domain: withNarrationDrafts(domain, repo.directory),
     changed: onEditorChanged,
-    shouldAutoAccept: () => ctx.preferences.agentPermissionMode !== 'approval_required',
+    shouldAutoAccept: () =>
+      ctx.creativeGuides.permission(
+        repo.work.templateContext?.guide,
+        ctx.preferences.agentPermissionMode,
+      ) !== 'approval_required',
     speechProfile: (profileId) =>
       ctx.speech.narrationOptions({ profileId }, ctx.shutdown.signal).options.profile,
   });

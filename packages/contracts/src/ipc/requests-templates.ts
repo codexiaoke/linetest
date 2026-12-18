@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LibraryGuideSchema } from '../templates/creative-guide.js';
 import { IdSchema } from '../shared/fields.js';
 import { TickSchema } from '../shared/time.js';
 import {
@@ -19,6 +20,13 @@ const personalTemplate = {
 
 /** 渲染层只提交模板标识和编辑意图，不接收路径、源码或任意领域命令。 */
 export const TEMPLATE_REQUESTS = [
+  z.strictObject({
+    type: z.literal('save_creative_guide'),
+    guide: LibraryGuideSchema,
+    create: z.boolean(),
+  }),
+  z.strictObject({ type: z.literal('delete_creative_guide'), id: TemplateIdSchema }),
+  z.strictObject({ type: z.literal('set_creative_guide'), id: TemplateIdSchema.nullable() }),
   z.strictObject({
     type: z.literal('apply_style_kit'),
     styleKitId: TemplateIdSchema,

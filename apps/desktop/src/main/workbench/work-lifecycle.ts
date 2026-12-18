@@ -86,8 +86,20 @@ async function initialWork(
   req: Extract<DesktopRequest, { type: 'create_work' }>,
 ): Promise<WorkDocument> {
   const domain = ctx.options.domain ?? coreDomain;
-  if (!req.blueprintId && !req.styleKitId)
-    return domain.create(req.title, req.aspectRatio ?? '16:9');
+  if (req.guideId && req.blueprintId) throw new Error('请只选择一个创作模板');
+  const guide = req.guideId ? ctx.creativeGuides.resolve(req.guideId) : undefined;
+  const work =
+    req.blueprintId || req.styleKitId
+      ? await styledWork(ctx, req)
+      : domain.create(req.title, req.aspectRatio ?? '16:9');
+  return guide ? { ...work, templateContext: { ...work.templateContext, guide } } : work;
+}
+
+async function styledWork(
+  ctx: WorkbenchHostContext,
+  req: Extract<DesktopRequest, { type: 'create_work' }>,
+): Promise<WorkDocument> {
+  const domain = ctx.options.domain ?? coreDomain;
   await ensureTemplatesLoaded(ctx);
   const blueprint = req.blueprintId ? ctx.templates.resolveBlueprint(req.blueprintId) : undefined;
   if (req.blueprintId && !blueprint) throw new Error('找不到指定配方：' + req.blueprintId);

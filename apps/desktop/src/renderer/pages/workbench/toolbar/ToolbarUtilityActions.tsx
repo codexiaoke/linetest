@@ -111,7 +111,7 @@ function buildMoreMenuItems({
     view.work.tracks.some((t) => t.kind === 'main' && t.clips.length > 0)
   ) {
     baseItems.push({
-      label: '存为我的成片模板…',
+      label: '存为旧版配方…',
       icon: Film01Icon,
       run: () => onOpenPanel('save_blueprint'),
     });

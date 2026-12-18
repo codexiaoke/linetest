@@ -207,7 +207,10 @@ export async function executeVideoTool(
   const activeConversationId = conversationId ?? work.editor.log.state.activeConversationId;
   const normalizedInput = activeConversationId
     ? normalizeDirectorToolInput(name, input, {
-        permissionMode: ctx.preferences.agentPermissionMode,
+        permissionMode: ctx.creativeGuides.permission(
+          editor.repo.work.templateContext?.guide,
+          ctx.preferences.agentPermissionMode,
+        ),
         log: work.editor.log,
         conversationId: activeConversationId,
       }).input
@@ -264,7 +267,12 @@ export function directorWorkPort(ctx: WorkbenchHostContext, work: OpenWork): Dir
     log,
     skills: ctx.skills,
     getActiveConversationId: () => log.state.activeConversationId,
-    getPermissionMode: () => ctx.preferences.agentPermissionMode,
+    getPermissionMode: () =>
+      ctx.creativeGuides.permission(
+        editor.repo.work.templateContext?.guide,
+        ctx.preferences.agentPermissionMode,
+      ),
+    creativeGuide: () => editor.repo.work.templateContext?.guide,
     getWebResearchConfig: () => ctx.preferences.webResearch,
     isDisclosureAccepted: () => Boolean(ctx.preferences.builtinDisclosureAccepted),
     getWorkStateDigest: () => workDigest(editor),

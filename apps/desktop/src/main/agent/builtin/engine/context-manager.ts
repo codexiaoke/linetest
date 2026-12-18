@@ -1,3 +1,4 @@
+import { creativeGuideHint } from '../../session/creative-guides.js';
 import type { ChatAttachmentTag, ChatSkillTag } from '@linetest/contracts';
 import { z } from 'zod';
 import { AgentTranscriptRecordSchema } from '../../../domains/work/index.js';
@@ -83,6 +84,8 @@ export class ContextManager {
       );
       blocks.push('<work-state-delta>\n' + state + '\n' + hint + '\n</work-state-delta>');
     }
+    const guide = creativeGuideHint(this.work.creativeGuide?.());
+    if (guide) blocks.push(guide);
     if (options.selection) {
       const { image, ...selection } = options.selection;
       blocks.push('【画布选区】' + JSON.stringify(selection));

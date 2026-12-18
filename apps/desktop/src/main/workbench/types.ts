@@ -1,3 +1,4 @@
+import type { CreativeGuideLibrary } from '../agent/session/creative-guides.js';
 import type {
   AgentChannelAvailability,
   AppConfig,
@@ -210,6 +211,7 @@ export interface WorkbenchHostContext {
   readonly templates: TemplateRegistry;
   readonly templateThumbnails: TemplateThumbnailCache;
   /** 个人模板读写共用配置根，目录提供器和存储层各自追加 templates。 */
+  readonly creativeGuides: CreativeGuideLibrary;
   readonly userTemplatesRoot: string;
   readonly userTemplateProvider: UserTemplateCatalogProvider;
   readonly refreshTemplates: (mode?: 'after-write') => Promise<void>;

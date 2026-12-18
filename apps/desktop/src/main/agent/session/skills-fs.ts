@@ -84,7 +84,8 @@ function assertStableFileIdentity(
   }
 }
 
-export function readMarkdown(path: string, allowTruncation = false): string | undefined {
+/** 同一套真实路径、文件身份及体积检查也用于创作模板的小封面。 */
+export function readSkillBytes(path: string, allowTruncation = false) {
   const before = lstatSync(path, { throwIfNoEntry: false, bigint: true });
   if (!before) return undefined;
   if (before.isSymbolicLink()) throw new SkillFileError('文件不能是软链接');
@@ -102,15 +103,22 @@ export function readMarkdown(path: string, allowTruncation = false): string | un
     if (fstatSync(fd, { bigint: true }).size !== opened.size) {
       throw new SkillFileError('读取期间文件已变化，请重新加载');
     }
-    const markdown = new TextDecoder('utf-8', { fatal: true })
-      .decode(chunk, { stream: capped })
-      .trim();
-    if (!markdown || markdown.includes('\0')) throw new SkillFileError('Markdown 内容为空或无效');
-    return capped ? markdown + '\n（已截断）' : markdown;
+    return { chunk, capped };
   } finally {
     // 无论大小、路径或编码校验是否通过，都释放本次读取的独立句柄。
     closeSync(fd);
   }
+}
+
+export function readMarkdown(path: string, allowTruncation = false): string | undefined {
+  const data = readSkillBytes(path, allowTruncation);
+  if (!data) return undefined;
+  const { chunk, capped } = data;
+  const markdown = new TextDecoder('utf-8', { fatal: true })
+    .decode(chunk, { stream: capped })
+    .trim();
+  if (!markdown || markdown.includes('\0')) throw new SkillFileError('Markdown 内容为空或无效');
+  return capped ? markdown + '\n（已截断）' : markdown;
 }
 
 export function truncateSkillText(text: string) {

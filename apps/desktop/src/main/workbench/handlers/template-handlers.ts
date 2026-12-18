@@ -45,6 +45,20 @@ async function saveFromWork(
 /** 先发布目录，缩略图补齐后由后台任务再次广播，关闭时停止预热。 */
 export const templateAppHandlers = {
   ...userTemplateAppHandlers,
+  save_creative_guide(
+    ctx: WorkbenchHostContext,
+    req: Extract<HostRequest, { type: 'save_creative_guide' }>,
+  ) {
+    ctx.creativeGuides.save(req.guide, req.create);
+    ctx.broadcast();
+  },
+  delete_creative_guide(
+    ctx: WorkbenchHostContext,
+    req: Extract<HostRequest, { type: 'delete_creative_guide' }>,
+  ) {
+    ctx.creativeGuides.remove(req.id);
+    ctx.broadcast();
+  },
   async export_template_pack(
     ctx: WorkbenchHostContext,
     req: Extract<HostRequest, { type: 'export_template_pack' }>,
@@ -53,6 +67,7 @@ export const templateAppHandlers = {
     return exportPersonalTemplates(ctx, req);
   },
   async refresh_template_catalog(ctx: WorkbenchHostContext) {
+    ctx.creativeGuides.refresh();
     await ctx.refreshTemplates();
     void warmTemplateThumbnails(ctx).catch(() => console.warn('模板缩略图刷新失败'));
   },
@@ -60,6 +75,23 @@ export const templateAppHandlers = {
 
 /** 创作者直接提交一批命令，由内核统一核验片段、音轨和转场定稿锁，不跳过锁定端点。 */
 export const templateWorkHandlers = {
+  // 仅用户可切换作品的创作偏好。沿用原子提交和撤销历史，不改主题、混音或任何片段。
+  set_creative_guide(
+    ctx: WorkbenchHostContext,
+    current: OpenWork,
+    req: Extract<HostRequest, { type: 'set_creative_guide' }>,
+  ) {
+    assertEditable(ctx, current);
+    const { templateContext, ...work } = current.editor.repo.work;
+    const styleKitId = templateContext?.styleKitId;
+    const guide = req.id ? ctx.creativeGuides.resolve(req.id) : undefined;
+    current.editor.edit({
+      ...work,
+      ...((styleKitId || guide) && {
+        templateContext: { ...(styleKitId && { styleKitId }), ...(guide && { guide }) },
+      }),
+    });
+  },
   save_clip_as_component_template: saveFromWork,
   save_work_as_blueprint: saveFromWork,
   async apply_style_kit(

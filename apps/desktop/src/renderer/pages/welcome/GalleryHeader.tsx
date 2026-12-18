@@ -8,7 +8,7 @@ import {
 import type { Send } from '../../shared/model';
 import { Button, DropdownMenu, Icon, SegmentedControl, TextField } from '../../shared/ui';
 import { FILTER_LABELS, type ProjectFilter } from './recent-projects';
-import type { WelcomeDialog } from './WelcomeLaunch';
+import type { WelcomeDialog } from './useLaunchShortcuts';
 import s from './WelcomePage.module.css';
 
 /** 最近项目画廊顶栏：分类筛选、搜索与打开/新建课程入口。 */
@@ -96,16 +96,22 @@ export function ProjectActions({
           ⌘O
         </kbd>
       </Button>
+      <Button
+        className={s.createButton}
+        size="md"
+        variant="primary"
+        aria-keyshortcuts="Meta+N Control+N"
+        title="新建作品"
+        onClick={() => openDialog('16:9')}
+      >
+        <Icon icon={PlusSignIcon} size={16} />
+        新建作品
+      </Button>
       <DropdownMenu
         label="更多"
         items={[
           {
-            label: '自定义标题与保存位置…',
-            icon: PlusSignIcon,
-            run: () => openDialog('16:9'),
-          },
-          {
-            label: '我的成片模板',
+            label: '旧版模板与导入',
             icon: Film01Icon,
             run: () => openDialog('templates'),
           },

@@ -48,7 +48,12 @@ export function ToolbarDialogs({
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
       {panel === 'create' && (
         <Dialog close={close} title="新建作品">
-          <CreateWorkForm send={send} done={close} projectsDirectory={snapshot.projectsDirectory} />
+          <CreateWorkForm
+            snapshot={snapshot}
+            send={send}
+            done={close}
+            projectsDirectory={snapshot.projectsDirectory}
+          />
         </Dialog>
       )}
       {panel === 'save_blueprint' && base && (

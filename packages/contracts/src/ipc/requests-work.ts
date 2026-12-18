@@ -34,6 +34,7 @@ export const WORK_AND_MEDIA_REQUESTS = [
   }),
   z.strictObject({
     type: z.literal('create_work'),
+    guideId: TemplateIdSchema.optional(),
     blueprintId: TemplateIdSchema.optional(),
     styleKitId: TemplateIdSchema.optional(),
     directory: IdSchema.optional(),

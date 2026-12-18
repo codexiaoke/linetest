@@ -38,7 +38,7 @@ export function SaveTemplateDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const title = blueprint ? '存为我的成片模板' : '存为我的画件模板';
+  const title = blueprint ? '存为旧版配方' : '存为我的画件模板';
   return (
     <Dialog
       title={title}

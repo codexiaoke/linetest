@@ -1,6 +1,5 @@
 export { BrandLogo, BrandMark } from './primitives/BrandLogo';
 export { CreateWorkForm, deriveWorkTitle } from './CreateWorkForm';
-export { ThemeSwitcher } from './ThemeSwitcher';
 export { Icon } from './primitives/Icon';
 export { ErrorBanner, ErrorContext } from './overlays/ErrorBanner';
 export { Badge } from './primitives/Badge';
@@ -17,3 +16,4 @@ export { Slider } from './controls/Slider';
 export { Switch } from './controls/Switch';
 export { TransitionGlyph } from './primitives/TransitionGlyph';
 export { isShortcutReserved } from './keyboard';
+export { WorkGuidePicker } from './guides/GuidePicker';

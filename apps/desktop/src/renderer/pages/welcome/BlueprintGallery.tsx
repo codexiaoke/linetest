@@ -85,7 +85,7 @@ export function BlueprintGallery({
           />
         )}
         {personal.length === 0 && (
-          <small>还没有成片模板。你可以导入模板包，或在工作台把作品存为模板。</small>
+          <small>还没有旧版配方。你可以导入模板包，或在工作台选择「存为旧版配方」。</small>
         )}
         <Button variant="subtle" disabled={creating || busy} onClick={() => manage()}>
           {busy && !confirmId ? '正在导入…' : '导入模板包'}

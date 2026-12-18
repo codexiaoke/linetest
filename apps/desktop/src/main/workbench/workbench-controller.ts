@@ -1,3 +1,4 @@
+import { CreativeGuideLibrary } from '../agent/session/creative-guides.js';
 import { createIdlePreflightState } from '@linetest/contracts';
 import type {
   ComposerIntakeResult,
@@ -88,13 +89,19 @@ export class WorkbenchHostController {
       broadcast: this.broadcast,
     });
     const { loaded, skillsState, ...services } = core;
+    const templates = initTemplateServices(options, core, shutdown.signal);
+    const creativeGuides = new CreativeGuideLibrary(templates.userTemplatesRoot, (text) =>
+      redactor.text(text),
+    );
+    creativeGuides.refresh();
     this.ctx = {
       ...services,
       options,
       agents,
       webResearch: createWebResearch(options, () => preferences),
       ...speech,
-      ...initTemplateServices(options, core, shutdown.signal),
+      ...templates,
+      creativeGuides,
       templateNotice: undefined,
       shutdown,
       presetAudio: new Map(),

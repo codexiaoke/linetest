@@ -108,20 +108,20 @@ function replay(states: unknown[]) {
 }
 
 function projects(page = 1) {
-  const states = [null, '16:9', false, undefined, '', 'all', '', page];
+  const states = [null, false, undefined, 'all', '', page];
   return {
     draw(snapshot = populated, bridge?: CoverBridge) {
       replay(states);
       return renderWelcome(snapshot, sender(), vi.fn(), bridge);
     },
-    page: () => states[7],
-    category: () => states[5],
-    query: () => states[6],
+    page: () => states[5],
+    category: () => states[3],
+    query: () => states[4],
   };
 }
 
 describe('首页创作入口', () => {
-  it('从横幅一步直达创建和打开流程，顶栏保留外观切换及设置入口', async () => {
+  it('作品列表置顶，通过新建按钮打开弹窗，外观切换收进设置', async () => {
     const openDialog = vi.fn();
     const openSettings = vi.fn();
     const send = sender();
@@ -129,29 +129,24 @@ describe('首页创作入口', () => {
     const { html, click } = renderWelcome(populated, send, openSettings);
     expect(html).toContain('最近作品');
     expect(Array.from(html.matchAll(/<section [^>]*aria-label="([^"]+)"/g), (m) => m[1])).toEqual([
-      '新建作品',
       '最近项目',
     ]);
     expect(html).not.toContain('aria-label="灵感示例"');
-    expect(html).toContain('aria-label="描述你想做的视频"');
-    expect(html).toContain('aria-label="新建画幅比例"');
+    expect(html).not.toContain('<textarea');
+    expect(html).toContain('新建作品');
     expect(html).toContain('⌘O');
     expect(html).not.toContain('role="dialog"');
 
-    await click('空白进入');
+    await click('新建作品');
     await click('新建系列课程');
-    expect(openDialog.mock.calls).toEqual([['course']]);
+    expect(openDialog.mock.calls).toEqual([['16:9'], ['course']]);
 
     await click('打开本地作品');
     await click('打开系列课程');
     await click('设置');
     expect(openSettings).toHaveBeenCalledOnce();
-    expect(send.mock.calls).toEqual([
-      [{ type: 'create_work', title: '未命名作品', aspectRatio: '16:9', useDefaultLibrary: true }],
-      [{ type: 'open_work' }],
-      [{ type: 'open_course' }],
-    ]);
-    expect(html).toContain('aria-label="工作台外观"');
+    expect(send.mock.calls).toEqual([[{ type: 'open_work' }], [{ type: 'open_course' }]]);
+    expect(html).not.toContain('aria-label="工作台外观"');
   });
 
   it('无历史系列课程时，首屏隐藏课程按钮和项目分类筛选条，将其收纳到「更多」菜单', () => {
@@ -347,12 +342,12 @@ describe('最近项目画廊', () => {
 
   it('最近列表为空时提供创作入口', () => {
     const { html } = renderWelcome(fixture('empty'));
-    expect(html).toContain('aria-label="灵感示例"');
-    expect(html).toContain('App 操作演示');
+    expect(html).not.toContain('aria-label="灵感示例"');
+    expect(html).not.toContain('<textarea');
     expect(html).not.toMatch(/暂无最近打开|搜索最近项目|最近作品/);
-    expect(html.match(/>开始创作</g)).toHaveLength(1);
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
     expect(html).toContain('打开本地作品');
-    expect(html).toContain('空白进入');
+    expect(html).toContain('新建作品');
   });
 
   it('25 个条目按 12 条分页展示，翻页显示剩余条目，仅当前页触发封面读取且分类计数保持总数', async () => {
@@ -543,9 +538,9 @@ it('欢迎页样式通过语义变量着色', () => {
   expect(css).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
 });
 
-it('首页不展示模板，更多菜单可导入和使用个人模板，保留画幅、风格和输入', async () => {
+it('首页不展示模板，更多菜单可导入和使用个人模板，保留画幅、风格和首句示例', async () => {
   const send = sender();
-  const states = [null, '16:9', false, undefined, ''];
+  const states = [null, false, undefined];
   const draw = () => {
     replay(states);
     return renderWelcome({ ...populated, templates, templateNotice: '导入完成' }, send);
@@ -555,7 +550,7 @@ it('首页不展示模板，更多菜单可导入和使用个人模板，保留�
     expect(html).not.toMatch(/成片配方|模板题材|新品登场|漫游|导入模板包/);
     expect(html).toContain('aria-label="更多"');
   }
-  await draw().click('我的成片模板');
+  await draw().click('旧版模板与导入');
   const dialog = draw();
   expect(dialog.html).toContain('role="dialog"');
   expect(dialog.html).toMatch(/role="status"[^>]*>导入完成/);
@@ -572,22 +567,9 @@ it('首页不展示模板，更多菜单可导入和使用个人模板，保留�
   send.mockClear();
   await draw().click('套用模板 漫游');
   const selected = draw();
-  expect(selected.html).not.toContain('role="dialog"');
-  expect(selected.input?.placeholder).toBe(recipe.examplePrompt);
-  expect(selected.segment('新建画幅比例')?.value).toBe('9:16');
-  const text = '我的相机';
-  const change = selected.input?.onChange;
-  if (!change) throw Error('缺少输入框');
-  Reflect.apply(change, undefined, [{ target: { value: text } }]);
-  await draw().click('清除模板 漫游');
-  expect(draw().input?.value).toBe(text);
-  expect(draw().input?.placeholder).not.toBe(recipe.examplePrompt);
-  await draw().click('我的成片模板');
-  await draw().click('套用模板 漫游');
+  expect(selected.html).toContain('role="dialog"');
+  expect(selected.html).toContain(recipe.examplePrompt);
+  expect(selected.html).toContain('创作模板，漫游');
+  expect(selected.html).toContain('aria-pressed="true">9:16 竖屏');
   expect(send).not.toHaveBeenCalled();
-  const enter = draw().input?.onKeyDown;
-  if (!enter) throw Error('缺少回车事件');
-  Reflect.apply(enter, undefined, [{ key: 'Enter', nativeEvent: {}, preventDefault: vi.fn() }]);
-  await Promise.resolve();
-  expect(send.mock.calls).toEqual([[{ ...create, title: text }], [{ type: 'send_prompt', text }]]);
 });

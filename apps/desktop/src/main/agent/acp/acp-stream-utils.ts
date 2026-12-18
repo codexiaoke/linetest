@@ -5,6 +5,7 @@ import {
   VideoToolSchemas,
   type AcpAvailableCommand,
   type AgentPermissionMode,
+  type CreativeGuide,
   type AppConfig,
   type CanvasSelectionContext,
   type PlanItem,
@@ -46,6 +47,7 @@ export interface AcpHostOptions {
   redactSecrets?: (text: string) => string;
   log: SessionLog;
   referenceSource: () => ReferenceSource;
+  creativeGuide?(): CreativeGuide | undefined;
   policy: AcpPolicy;
   bridgeEntry?: string;
   cachedConfigs?: (agent: PreferredAgent) => readonly SessionConfigItem[] | undefined;

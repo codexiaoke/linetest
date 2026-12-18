@@ -1,0 +1,99 @@
+.trigger,
+.compact {
+  min-width: 0;
+  max-width: 100%;
+}
+button.trigger {
+  width: 100%;
+  height: 36px;
+  padding-inline: 11px;
+  gap: 8px;
+  background: var(--ui-raised);
+  border-color: var(--ui-border);
+}
+.trigger span,
+.compact span,
+.meta > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trigger span {
+  flex: 1;
+  text-align: left;
+}
+button.compact {
+  color: var(--ui-muted);
+  padding-inline: 6px;
+}
+.stack,
+.group,
+.meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.stack textarea {
+  line-height: 1.65;
+}
+.stack small {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+.group {
+  gap: 10px;
+}
+.actions,
+.item,
+.summary,
+.thumb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.right {
+  margin-inline-start: auto;
+}
+.item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  align-items: flex-start;
+}
+.content,
+.meta {
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.content .summary {
+  width: 100%;
+  height: auto;
+  padding: 0;
+  text-align: left;
+  line-height: 1.5;
+}
+.summary[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+.item > button {
+  margin-top: 5px;
+}
+.stack p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  margin: 10px 0;
+}
+.thumb {
+  justify-content: center;
+  width: 64px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 6px;
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+  flex: none;
+}

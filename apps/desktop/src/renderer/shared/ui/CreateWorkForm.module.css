@@ -1,0 +1,30 @@
+form.create {
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+form.create > :is(label, div) {
+  gap: 7px;
+}
+.create input,
+.create textarea {
+  padding: 9px 11px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.create [role='group'] {
+  display: flex;
+  width: 100%;
+}
+.create [role='group'] button {
+  flex: 1;
+  min-height: 32px;
+}
+.create button[type='submit'] {
+  height: 38px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.path {
+  overflow-wrap: anywhere;
+  color: var(--ui-muted);
+}

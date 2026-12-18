@@ -31,7 +31,7 @@ linetest/
 | `shared/` | 基础类型（`IdSchema`、有理数帧率、`60,000` Tick 时间基、作品变量 Schema） |
 | `work/` | 作品清单 `linetest.json`、课程清单、轨道/片段/候选、命令、修改卡与方案卡 Schema |
 | `media/` | 素材登记、代理索引、录屏事件、素材理解（镜头/质量/构图/转写）与语音配置 Schema |
-| `templates/` | 三层模板契约（`ComponentTemplate` / `StyleKit` / `DirectorBlueprint` / `.ltpack`）、舞台/原理/实拍包装模板目录与严格参数校验 Schema、模板运行时版本元数据 |
+| `templates/` | 作品创作指导（`CreativeGuide`）与三层模板契约（`ComponentTemplate` / `StyleKit` / `DirectorBlueprint` / `.ltpack`）、舞台/原理/实拍包装模板目录与严格参数校验 Schema、模板运行时版本元数据 |
 | `catalogs/` | 风格套件、底乐/微音效预设与导出预设目录 |
 | `preflight/` | 开机环境体检（硬件/引擎/导演/语音/静默权限）状态与报告契约 |
 | `agent/` | 18 个核心 MCP 视频工具输入/输出契约（`tools/`）与提示词元信息 |
@@ -97,7 +97,7 @@ linetest/
   - `plugins/`：`PluginHost`、外部资源授权与内置插件清单/实现（`builtin/`）。
   - `capture/`：macOS 单窗口录屏会话调度与点击事件旁车管理。
   - `update/`：GitHub Releases / Generic HTTPS 更新检查器。
-- **`agent/`（Layer 2）**：`acp/`（外部 ACP 连接、权限围栏与通道发现）、`runtime/`（统一 `DirectorRuntime` 契约、`ToolDispatcher` 读写分流调度与质检信号）、`builtin/`（独立 `utilityProcess` Worker 入口/协议/宿主及 `engine/` 第一方内置导演引擎）、`web/`（DeepSeek 官方联网搜索/抓取与 SSRF 硬化宿主直抓降级）、`session/`（导演会话、技能加载与提示词组装）、`video-tools/`（按 `read/` / `propose/` / `templates/` / `deliver/` 组织的 18 个核心视频工具处理器）。
+- **`agent/`（Layer 2）**：`session/creative-guides.ts`（独立创作模板库与两种导演共用的版本提示）、`acp/`（外部 ACP 连接、权限围栏与通道发现）、`runtime/`（统一 `DirectorRuntime` 契约、`ToolDispatcher` 读写分流调度与质检信号）、`builtin/`（独立 `utilityProcess` Worker 入口/协议/宿主及 `engine/` 第一方内置导演引擎）、`web/`（DeepSeek 官方联网搜索/抓取与 SSRF 硬化宿主直抓降级）、`session/`（导演会话、技能加载与提示词组装）、`video-tools/`（按 `read/` / `propose/` / `templates/` / `deliver/` 组织的 18 个核心视频工具处理器）。
 - **`workbench/`（Layer 3）**：`WorkbenchController`、多作品后台运行池（`work-runtime-pool.ts`）、按对话隔离的导演工具端口（`director-work-port.ts`）、IPC 通道注册、快照组装与分域命令处理器 `handlers/`。
 - **`app/`（Layer 4）**：主窗/悬浮拍摄条/托盘生命周期、`linetest-media://` 只读媒体协议与应用装配。
 
@@ -108,7 +108,7 @@ linetest/
 | `preload/` | `contextIsolation: true` 窄桥，全部入参/出参经 `@linetest/contracts` 校验 |
 | `acp-bridge/` | 随包极薄 `stdio` MCP 工具桥（由 `ELECTRON_RUN_AS_NODE=1` 拉起并经 UDS/Pipe 连回主进程） |
 | `offscreen/` | 隐藏离屏窗口渲染入口：两阶段 `paint` 同步、自定义画布缓存、RTen 构图 WASM 推理与 WebCodecs 编码 |
-| `renderer/` | 四层 FSD 界面：`app/`（片场开机自检 `preflight/`、路由与壳）、`pages/`（`welcome` 含最近作品与个人成片模板弹窗 / `workbench` 含个人模板沉淀弹窗 / `settings` 含本机语音模型库与体检重跑 / `capture-hud`）、`features/`（6 个零互引功能域，含 `resources/templates/` `.ltpack` 管理）、`shared/`（自研 `ui/` 控件、样式 Token、快照订阅） |
+| `renderer/` | 四层 FSD 界面：`app/`（片场开机自检 `preflight/`、路由与壳）、`pages/`（`welcome` 含最近作品、新建弹窗与旧版模板管理 / `workbench` 含个人模板沉淀弹窗 / `settings` 含本机语音模型库与体检重跑 / `capture-hud`）、`features/`（6 个零互引功能域，含 `resources/templates/` `.ltpack` 管理）、`shared/`（自研 `ui/` 控件、创作模板选择与编辑、样式 Token、快照订阅） |
 
 ---
 

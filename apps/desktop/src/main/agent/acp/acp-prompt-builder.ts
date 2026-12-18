@@ -1,3 +1,4 @@
+import { creativeGuideHint } from '../session/creative-guides.js';
 import type { ClientConnection, ContentBlock } from '@agentclientprotocol/sdk';
 import {
   IMAGE_INPUT_NOTICE,
@@ -182,6 +183,8 @@ export function buildTurnPrompt(input: BuildTurnPromptInput): BuiltTurnPrompt {
     primedGuide: input.primedGuide,
     lastInformedPermissionMode: input.lastInformedPermissionMode,
   });
+  const guide = creativeGuideHint(host.creativeGuide?.());
+  if (guide) prompt.push({ type: 'text', text: guide });
   appendSelectionBlocks(prompt, options.selection, canReceiveImages);
 
   const resolved =

@@ -27,9 +27,30 @@ skills/linetest-director/
 └── review/                    # 能力技能：出片检查
 ```
 
-### 用户本地覆盖与新增（热加载）
+### 只给指定作品使用的创作模板
 
-无需重新编译应用，只需在本地配置目录放置技能即可自动生效：
+在「新建作品 → 创作模板 → 写个模板」中写一句话就能保存。也可以手写 `<configDir>/templates/guides/travel/SKILL.md`，然后在模板选择器点击「刷新」。
+
+```markdown
+---
+name: travel
+description: 旅行短片，保留现场声音。
+---
+
+# 周末旅行
+
+开场保留几秒现场声，镜头缓慢向前推进。旁白只讲画面看不到的事。
+```
+
+`name` 与目录同名，使用 2–64 位小写字母、数字、连字符或下划线，以字母或数字开头。一级标题为显示名，省略时使用目录名。显示名最多 60 字，简介最多 240 字，正文最多 4000 字。选择器会把可选封面存成同目录的 `cover.jpg`。第一版只读取文字和封面，不加载脚本、素材或参考文件。
+
+模板独立于全局导演技能。同名模板不会覆盖内置技能，也不会自动出现在其他作品的导演提示中。选用时，主进程将名称、简介、标识与正文作为快照写入 `linetest.json` 的 `templateContext.guide`，随作品移动。不要将密钥或隐私内容写入模板。删除模板库条目不会移除作品里的副本。作品副本与本机库不一致时，导演的修改需要手动确认。
+
+旧配方和 `.ltpack` v1 仍可使用。新创作模板不参与 v1 模板包交换。旧版应用严格校验清单，不支持带 `guide` 字段的作品。如需回到旧版，请先备份作品并在新版中移除创作模板。
+
+### 用户本地覆盖与新增
+
+将技能放入下列目录，随后在设置中重新加载技能，或重启应用。
 
 ```text
 <configDir>/skills/linetest-director/<skill-name>/
@@ -39,7 +60,7 @@ skills/linetest-director/
 ```
 
 - 默认 `<configDir>` 为 `~/.linetest`（调试时可通过 `LINETEST_CONFIG_DIR` 重定向至临时目录）。
-- 同名 `<skill-name>` 会覆盖内置版本；新名称会作为新技能自动出现在导演的 `read_skill()` 技能目录中。
+- 同名 `<skill-name>` 会覆盖内置版本。新增的技能进入导演技能目录，可用 `inspect_work` 的 `skill` 参数读取。
 - 安全边界：宿主加载 `references/*.md` 时严格限制在当前技能目录内，拒绝目录穿越、软链接与硬链接。
 
 ---
@@ -62,7 +83,7 @@ description: 财经与财报拆解短视频剪辑规范，含数据卡片节奏�
 
 ## 工具调用建议
 - 图表对比优先选用 `principle_distribution_compare` 或 `principle_timeline_bars`。
-- 如需查阅字段参数，请调用 `read_skill({ name: 'finance-explainer', file: 'metrics-cheatsheet.md' })`。
+- 如需查阅字段参数，请调用 `inspect_work({ skill: { name: 'finance-explainer', file: 'metrics-cheatsheet.md' } })`。
 ```
 
 ---

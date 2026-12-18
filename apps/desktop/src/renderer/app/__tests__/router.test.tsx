@@ -44,7 +44,7 @@ it('空态首页提供一步新建入口和打开已有作品，不显示空列�
   const html = markup('empty');
   for (const text of [
     '会说话，就会做视频',
-    '开始创作',
+    '新建作品',
     '打开本地作品',
     'aria-keyshortcuts="Meta+N Control+N"',
     '⌘O',

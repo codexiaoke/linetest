@@ -42,7 +42,7 @@
 .library {
   display: grid;
   min-width: 0;
-  gap: 16px;
+  gap: 24px;
 }
 .container:has(.firstActions) {
   min-height: 100%;
@@ -69,7 +69,7 @@
 }
 .libraryTitle {
   margin: 0;
-  font-size: 17px;
+  font-size: 23px;
   font-weight: 600;
   color: var(--ui-text);
 }
@@ -146,7 +146,7 @@
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
-  gap: 16px;
+  gap: 26px 18px;
 }
 .pagination {
   display: flex;
@@ -212,4 +212,26 @@
   .grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.first {
+  text-align: center;
+}
+.first h1 {
+  margin: 0;
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -0.02em;
+}
+.first p {
+  margin: 12px 0 28px;
+  color: var(--ui-muted);
+  font-size: 14px;
+}
+.firstActions .createButton {
+  order: -1;
+}
+button.createButton[data-size='md'] {
+  height: 34px;
+  border-radius: 9px;
+  padding-inline: 15px;
+  font-size: 13px;
 }

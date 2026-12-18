@@ -214,7 +214,11 @@ export function ComposerFooter({
         >
           <Icon icon={Attachment01Icon} size={16} />
         </Button>
-        <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+        {snapshot.guideRequiresApproval ? (
+          <small title="当前模板与本机模板库不一致，导演的修改需手动确认。">逐项确认</small>
+        ) : (
+          <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+        )}
         <ContextUsage key={activeConversationId} snapshot={snapshot} busy={st.busy} send={send} />
       </div>
       <div className={s.footerActions}>

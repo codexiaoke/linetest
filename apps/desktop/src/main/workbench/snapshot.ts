@@ -142,6 +142,9 @@ function buildAgentAndSpeechFields(
     }),
     ...(ctx.preferences.builtinDisclosureAccepted && { builtinDisclosureAccepted: true }),
     agentPermissionMode: ctx.preferences.agentPermissionMode,
+    ...(ctx.creativeGuides.requiresApproval(
+      ctx.current?.editor.repo.work.templateContext?.guide,
+    ) && { guideRequiresApproval: true }),
     detectedAgents: ctx.agents.detectedAgents,
     agentAvailability: ctx.agents.availabilitySnapshot(),
     agentConfigs: ctx.agents.configs,
@@ -165,6 +168,7 @@ export function buildWorkbenchSnapshot(ctx: WorkbenchHostContext): WorkbenchSnap
   const cache = snapshotCache(ctx);
   return cache.parse({
     appVersion: ctx.appVersion,
+    creativeGuides: ctx.creativeGuides.snapshot(),
     templates: ctx.templates.snapshot(),
     ...(ctx.templateNotice ? { templateNotice: ctx.templateNotice } : {}),
     localModels: ctx.localModelsSnapshot,

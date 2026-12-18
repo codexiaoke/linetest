@@ -27,6 +27,7 @@ export * from './agent/config.js';
 export * from './agent/tools/index.js';
 export * from './templates/scene-template-meta.js';
 export * from './templates/template-system.js';
+export * from './templates/creative-guide.js';
 export * from './templates/style-kits.js';
 export * from './templates/style-kit-command.js';
 export * from './templates/overlay-templates.js';

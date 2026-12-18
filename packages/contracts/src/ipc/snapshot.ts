@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LibraryGuideSchema } from '../templates/creative-guide.js';
 import { AcpSessionSchema, SessionConfigItemSchema } from '../agent/acp.js';
 import {
   AgentChannelAvailabilitySchema,
@@ -101,6 +102,8 @@ export const WorkbenchSnapshotSchema = z
     snapshots: z.array(WorkSnapshotEntrySchema).default([]),
     recentWorks: z.array(RecentWorkEntrySchema).default([]),
     course: CourseSnapshotSchema.nullable().default(null),
+    creativeGuides: z.array(LibraryGuideSchema).default([]),
+    guideRequiresApproval: z.boolean().optional(),
     templates: TemplateCatalogSnapshotSchema.default(createEmptyTemplateCatalogSnapshot),
     recentCourses: z.array(RecentWorkEntrySchema).default([]),
     projectsDirectory: z.string().default(''),

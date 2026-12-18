@@ -147,7 +147,7 @@ function toolbar(status: 'base' | 'preview', emptyMain = false) {
     );
   const menu = vi.spyOn(ui, 'DropdownMenu');
   render(null);
-  const item = menu.mock.lastCall?.[0].items.find((entry) => entry.label === '存为我的成片模板…');
+  const item = menu.mock.lastCall?.[0].items.find((entry) => entry.label === '存为旧版配方…');
   menu.mockRestore();
   return { item, render, send, onPanelChange };
 }

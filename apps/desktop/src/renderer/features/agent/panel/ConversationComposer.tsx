@@ -1,3 +1,4 @@
+import { WorkGuidePicker } from '../../../shared/ui';
 import { useRef } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
@@ -213,12 +214,15 @@ export function ConversationComposer({
             onOpenFolderMenu={() => st.setPlusOpen(true)}
             onClearVoiceNote={() => st.setVoiceNote(undefined)}
           />
-          {composer && (
-            <DirectorStylePicker
-              styleKits={snapshot.templates.styleKits}
-              suggest={composer.api.suggest}
-            />
-          )}
+          <div className={s.preferences}>
+            <WorkGuidePicker snapshot={snapshot} send={send} />
+            {composer && (
+              <DirectorStylePicker
+                styleKits={snapshot.templates.styleKits}
+                suggest={composer.api.suggest}
+              />
+            )}
+          </div>
           <ComposerInputBox
             viewStatus={view.status}
             capturing={capturing}

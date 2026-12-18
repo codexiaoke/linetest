@@ -31,7 +31,7 @@ export function Dialog({
     background.forEach((n) => {
       n.inert = true;
     });
-    el.querySelector('button')?.focus();
+    if (!el.contains(previous)) el.querySelector('button')?.focus();
     // 关闭错误条可能同时移除焦点所在按钮，仍需在文档层接住 Esc 和 Tab。
     const onKey = (event: KeyboardEvent) => {
       if (el.inert || event.defaultPrevented) return;

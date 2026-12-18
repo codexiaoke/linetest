@@ -11,7 +11,7 @@ import { Button, Icon } from '../../shared/ui';
 import { GalleryHeader } from './GalleryHeader';
 import { ProjectCard } from './ProjectCard';
 import { toRecentProject, type ProjectFilter } from './recent-projects';
-import type { WelcomeDialog } from './WelcomeLaunch';
+import type { WelcomeDialog } from './useLaunchShortcuts';
 import s from './WelcomePage.module.css';
 
 /**

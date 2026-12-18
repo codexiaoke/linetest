@@ -1,3 +1,4 @@
+import { nodeExecutable } from '../../__tests__/fixtures/node-executable.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,9 +30,9 @@ function writeFakeBinary(
   bannerLines: readonly string[],
 ): string {
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, name);
-  const body = bannerLines.map((line) => `echo ${JSON.stringify(line)}`).join('\n');
-  writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const file = nodeExecutable(dir, name);
+  const body = JSON.stringify(bannerLines.join('\n'));
+  writeFileSync(file, `#!${process.execPath}\nconsole.log(${body});\n`, { mode: 0o755 });
   return file;
 }
 

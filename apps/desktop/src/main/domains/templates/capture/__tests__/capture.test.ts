@@ -1,12 +1,5 @@
-import {
-  existsSync,
-  linkSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, linkSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../../__tests__/fixture-link.js';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { DesktopRequestSchema } from '@linetest/contracts';
@@ -159,7 +152,7 @@ it('拒绝链接、硬链接、非法编码和超限的候选源码', async () =
   const { source, root, input } = test;
   const other = join(root, 'other');
   renameSync(source, other);
-  symlinkSync(other, source);
+  fixtureLink(other, source);
   await expect(saveClipAsComponentTemplate(input)).rejects.toThrow();
   rmSync(source);
   linkSync(other, source);
@@ -232,15 +225,15 @@ it('保存与删除都拒绝模板根和目录内的软链', async () => {
   const { configDir, root, source, input } = test;
   const base = join(configDir, 'templates');
   mkdirSync(configDir);
-  symlinkSync(root, base, 'dir');
+  fixtureLink(root, base, 'dir');
   await expect(saveClipAsComponentTemplate(input)).rejects.toThrow();
   rmSync(base);
   const dir = join(base, 'components', 'mine');
   mkdirSync(dir, { recursive: true });
-  symlinkSync(source, join(dir, 'scene.ts'));
+  fixtureLink(source, join(dir, 'scene.ts'));
   expect(() => deleteUserTemplate({ configDir, kind: 'component', id: 'mine' })).toThrow();
   mkdirSync(join(base, 'styles'));
-  symlinkSync(source, join(base, 'styles/mine.json'));
+  fixtureLink(source, join(base, 'styles/mine.json'));
   expect(() => deleteUserTemplate({ configDir, kind: 'style_kit', id: 'mine' })).toThrow();
   expect(existsSync(source)).toBe(true);
 });

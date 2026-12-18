@@ -298,8 +298,8 @@ it('VideoDecoderPool 仅在永久解码失败时上报主进程：同一 ready �
       pool.decodeFrame({ content, mode: 'proxy', seconds: 0, readIndex, signal: ac.signal }),
       pool.decodeFrame({ content, mode: 'proxy', seconds: 0.1, readIndex, signal: ac.signal }),
     ]);
-    expect(r1.image).toBe('asset-img');
-    expect(r2.image).toBe('asset-img');
+    expect(r1).toMatchObject({ image: 'asset-img' });
+    expect(r2).toMatchObject({ image: 'asset-img' });
     expect(onProxyDecodeFailure).toHaveBeenCalledTimes(1);
     expect(onProxyDecodeFailure).toHaveBeenLastCalledWith({ assetId, sourceSha256: sha });
 

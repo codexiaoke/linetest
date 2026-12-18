@@ -29,6 +29,21 @@
 
 ---
 
+### Windows 回归
+
+- Git 按 `.gitattributes` 检出 LF，模板源码哈希与快照按相同字节校验。不要在测试中忽略换行差异。
+- `fixtureLink` 优先使用原生符号链接。Windows 未获得创建权限时，拒绝链接的测试用真实目录联接点覆盖重解析点检查。需要读取目标文件的用例在父目录建立联接点。硬链接、越界拒绝与文件身份断言仍需单独验证。
+- 合成的命令行工具通过 `nodeExecutable` 明确登记。Windows 由测试进程为这些脚本补上 Node 解释器。标准输入输出、许可横幅、退出码和进程回收均使用真实子进程。生产查找逻辑不执行脚本替换。
+- 先构建桌面端，指向该构建使用的 Electron 可执行文件并运行真实窗口测试。离屏窗口要验证 PNG 尺寸、BGRA 长度、单像素边框和交替变色，工作台窗口按系统 DIP 取整后的内容区域核对布局。
+
+```powershell
+pnpm --filter @linetest/desktop build
+$env:LINETEST_TEST_DESKTOP_ELECTRON = (Resolve-Path apps/desktop/node_modules/electron/dist/electron.exe).Path
+pnpm exec vitest run apps/desktop/src/main/__tests__/electron --maxWorkers=3
+```
+
+- 性能复测使用相同分辨率、帧率、缩放和可见窗口。分开记录播放头、前台画面提交、长任务、进程私有内存与整机 CPU 占比。纯视频观察实际画布绘制，合成画面观察前台文档切换。静态画面只在内容发生变化时更新，提交次数不可换算为显示器帧率。
+
 ## 3. 常用验证命令
 
 ```bash

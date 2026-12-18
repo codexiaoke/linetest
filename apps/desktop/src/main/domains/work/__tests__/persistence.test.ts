@@ -7,10 +7,10 @@ import {
   readdirSync,
   rmSync,
   renameSync,
-  symlinkSync,
   realpathSync,
   existsSync,
 } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
@@ -97,12 +97,12 @@ describe('磁盘边界', () => {
       ).toBe('deny');
       expect(policy.decide('sensitive', path)).toBe('deny');
     }
-    symlinkSync(join(src, 'source.ts'), join(work, 'scenes/.staging/alias.ts'));
-    symlinkSync(join(root, 'missing'), join(work, 'scenes/.staging/dangling.ts'));
+    fixtureLink(join(src, 'source.ts'), join(work, 'scenes/.staging/alias.ts'));
+    fixtureLink(join(root, 'missing'), join(work, 'scenes/.staging/dangling.ts'));
     expect(policy.decide('write', 'scenes/.staging/alias.ts')).toBe('deny');
     expect(policy.decide('write', 'scenes/.staging/dangling.ts')).toBe('deny');
     renameSync(join(work, 'scenes/.staging'), join(work, 'scenes/old'));
-    symlinkSync(src, join(work, 'scenes/.staging'), 'dir');
+    fixtureLink(src, join(work, 'scenes/.staging'), 'dir');
     expect(policy.decide('write', 'scenes/.staging/new.ts')).toBe('deny');
   });
   it('Codex 命令逐次确认，明示清单、私有目录和作品外路径时硬拒绝，结构化编辑仍按路径审批', () => {

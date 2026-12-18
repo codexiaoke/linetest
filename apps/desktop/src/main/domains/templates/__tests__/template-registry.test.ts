@@ -7,9 +7,9 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -378,15 +378,15 @@ it('根、分类、画件目录、清单、源码软链和硬链都不能读取�
   writeFileSync(outside, 'private');
   const symlinked = writeComponent('linked_json');
   rmSync(join(symlinked, 'manifest.json'));
-  symlinkSync(manifest, join(symlinked, 'manifest.json'));
-  symlinkSync(dir, join(templates, 'components', 'linked_dir'), 'dir');
+  fixtureLink(manifest, join(symlinked, 'manifest.json'));
+  fixtureLink(dir, join(templates, 'components', 'linked_dir'), 'dir');
   const hard = writeComponent('linked_source');
   rmSync(join(hard, 'scene.ts'));
   linkSync(outside, join(hard, 'scene.ts'));
   expect((await user.listTemplates()).components.map((meta) => meta.id)).toEqual([component.id]);
   expect(user.resolveUserComponentSource(component.id)?.source).toBe(code);
   rmSync(join(dir, 'scene.ts'));
-  symlinkSync(outside, join(dir, 'scene.ts'));
+  fixtureLink(outside, join(dir, 'scene.ts'));
   expect(user.resolveUserComponentSource(component.id)).toBeUndefined();
   expect((await user.listTemplates()).components).toEqual([]);
   const outsideTemplates = join(root, 'outside');
@@ -395,10 +395,10 @@ it('根、分类、画件目录、清单、源码软链和硬链都不能读取�
   writeFileSync(join(source, 'manifest.json'), JSON.stringify(component));
   writeFileSync(join(source, 'scene.ts'), code);
   rmSync(join(templates, 'components'), { recursive: true });
-  symlinkSync(join(outsideTemplates, 'components'), join(templates, 'components'), 'dir');
+  fixtureLink(join(outsideTemplates, 'components'), join(templates, 'components'), 'dir');
   expect(user.resolveUserComponentSource(component.id)).toBeUndefined();
   rmSync(templates, { recursive: true });
-  symlinkSync(outsideTemplates, templates, 'dir');
+  fixtureLink(outsideTemplates, templates, 'dir');
   expect((await user.listTemplates()).components).toEqual([]);
 });
 
@@ -514,7 +514,7 @@ it('未接通、非 PNG、超限及渲染失败不写盘，缓存不能跟随软
   expect(existsSync(cacheDir)).toBe(false);
   const outside = join(root, 'outside');
   mkdirSync(outside);
-  symlinkSync(outside, cacheDir, 'dir');
+  fixtureLink(outside, cacheDir, 'dir');
   expect(await cache.getOrRender(spec)).toBeUndefined();
   expect(readdirSync(outside)).toEqual([]);
   rmSync(cacheDir);
@@ -523,7 +523,7 @@ it('未接通、非 PNG、超限及渲染失败不写盘，缓存不能跟随软
   rmSync(path);
   const external = join(outside, 'data.png');
   writeFileSync(external, png);
-  symlinkSync(external, path);
+  fixtureLink(external, path);
   expect(
     await new TemplateThumbnailCache({ cacheDir, renderFrame }).getOrRender(spec),
   ).toBeUndefined();

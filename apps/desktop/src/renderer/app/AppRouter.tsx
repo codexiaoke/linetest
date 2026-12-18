@@ -65,7 +65,8 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
   const { pathname, search } = useLocation();
   const view = snapshot.view;
   const home = defaultPath(view);
-  const openSettings = useCallback(() => void navigate(ROUTES.settings), [navigate]);
+  // 直接进入通用设置，避免卸载时间轴后再经历一次空路由与重定向。
+  const openSettings = useCallback(() => void navigate(ROUTES.settings + '/general'), [navigate]);
   const capturePath = ROUTES.workbench + '?capture=1';
   const openRecognitionSettings = useCallback(
     () => void navigate(ROUTES.settings + '/recognition'),

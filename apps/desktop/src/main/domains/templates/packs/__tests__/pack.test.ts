@@ -5,9 +5,9 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { fixtureLink } from '../../../__tests__/fixture-link.js';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BUILTIN_STYLE_KITS } from '@linetest/contracts';
@@ -166,7 +166,7 @@ it('空选、内置、缺失和扫描后被替换的个人模板不允许导出�
 it('文件对话框选中的软链、硬链接和超大文件仍须拒绝', async () => {
   const other = join(test.root, 'other.ltpack');
   writeFileSync(other, writeLtpackZip(example().files));
-  symlinkSync(other, packFilePath);
+  fixtureLink(other, packFilePath);
   await expect(importTemplatePack({ configDir, packFilePath })).rejects.toThrow();
   await expect(exportTemplatePack(exportInput())).rejects.toThrow('不安全');
   rmSync(packFilePath);
@@ -314,7 +314,7 @@ it('第二项发布失败时还原已换入的第一项，不留下暂存目录'
 it('目标子目录软链不能用作暂存或替换位置', async () => {
   const templates = join(configDir, 'templates');
   mkdirSync(templates, { recursive: true });
-  symlinkSync(test.workDirectory, join(templates, 'components'), 'dir');
+  fixtureLink(test.workDirectory, join(templates, 'components'), 'dir');
   await expect(load(writeLtpackZip(example().files))).rejects.toThrow();
   expect(readdirSync(test.workDirectory)).toEqual(['scenes']);
   expect(readdirSync(templates)).toEqual(['components']);
@@ -338,7 +338,7 @@ it('拒绝伪造非 HTML 画件的透明声明，支持 TypedArray 画件并允�
   const realPack = join(realDir, 'ok.ltpack');
   writeFileSync(realPack, writeLtpackZip(typedPack.files));
   const linkDir = join(test.root, 'icloud-link');
-  symlinkSync(realDir, linkDir, 'dir');
+  fixtureLink(realDir, linkDir, 'dir');
   const summary = await importTemplatePack({
     configDir,
     packFilePath: join(linkDir, 'ok.ltpack'),

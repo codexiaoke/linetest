@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,7 @@ export async function runElectronTest(
       killSignal: 'SIGKILL',
     });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    // Windows 上子进程退出后缓存目录的句柄可能延迟释放。异步退避后仍无法清理时必须让测试失败。
+    await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 }

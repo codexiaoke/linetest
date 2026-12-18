@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, truncateSync } from 'node:fs';
-import { link, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -368,7 +369,7 @@ it.each(['hard', 'symbolic'])('拒绝通过 %s 链接的临时文件覆写其他
   const other = join(directory, 'other');
   await writeFile(other, 'safe');
   if (kind === 'hard') await link(other, part);
-  else await symlink(other, part);
+  else fixtureLink(other, part);
   await expect(download()).rejects.toThrow();
   expect(fetchMock).not.toHaveBeenCalled();
   expect(await readFile(other, 'utf8')).toBe('safe');

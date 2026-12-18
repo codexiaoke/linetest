@@ -101,6 +101,7 @@ function formatSceneFrameOutput(
 ) {
   return {
     svg: displayed?.svg ?? '',
+    canvas: displayed?.canvas,
     scene: displayedScene,
     issues: displayed?.issues ?? [],
     evaluated: displayed?.evaluated,
@@ -154,7 +155,7 @@ export function useSceneFrame({
     frame,
     viewport: v,
   });
-  const media = useMediaFrames(work, initialEvaluated, report);
+  const media = useMediaFrames(work, initialEvaluated, report, playing);
   const surface = useSurfaceFrames({
     work,
     evaluated: initialEvaluated,
@@ -165,6 +166,7 @@ export function useSceneFrame({
   const result = useMemo(
     () =>
       composeRenderedFrame({
+        canvas: media.canvas,
         prepared,
         initial,
         frame,

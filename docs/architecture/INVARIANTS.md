@@ -26,6 +26,7 @@
 
 - **不变量**：同一作品与准备态在任意乱序重复调用 `evalFrame(frame)` 时，预览、试看、抽帧与两条导出路径产出的画面必须逐像素一致。
 - **为什么**：抽帧质检、离线逐帧渲染与静止帧复用都依赖帧求值无副作用、无时钟依赖。
+- **桌面预览与导出**：顺播仅允许单个无裁剪、无特效、无转场、宽高比一致的全幅视频直接显示解码像素。取帧按源时间戳半开区间匹配，暂停、倒放、缺帧与不支持的编码回到精确定位。自定义内容和合成文档始终在沙箱内。Windows 的离屏视口独立于桌面缩放，裁切仅移除目标边缘之外的取整余量，禁止放大欠尺寸截图。
 - **守卫机制**：`eslint.config.mjs` 在 `packages/scene-runtime/src/**` 静态禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.getRandomValues` 与 `crypto.randomUUID`；自定义画面编译器在主进程走带超时保护的独立 `node:vm` 上下文，`validateCustomSceneCode` 拦截挂钟时间、真随机、异步定时器、网络请求与宿主窗口环境全局变量；`html` 运行时通过 `@scope` 隔离样式并强制关闭浏览器自动 `transition` / `animation`，成片渲染运行于无脚本 `sandbox=""` 预览 `iframe` 与受 CSP 隔离的离屏光栅化窗口（详见 [ADR-0008](adr/0008-unrestricted-canvas-and-inline-media.md)）。
 
 ## 5. 工作台双主题与成片画面严格隔离（Theme Isolation）

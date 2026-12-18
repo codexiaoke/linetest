@@ -3,6 +3,12 @@ import type { FrameViewport } from '@linetest/scene-runtime';
 import { registerRasterizerRunner } from '../../../infra/rasterizer-port.js';
 import type { OffscreenControls, SurfaceSlotDescriptor } from '../export-bridge.js';
 import type { ExportTimingRecorder } from '../export-timing.js';
+import {
+  captureSurface,
+  capturedViewport,
+  readViewportImage,
+  pinPixelViewport,
+} from './pixel-viewport.js';
 import type {
   CallPage,
   FrameRasterizer,
@@ -154,19 +160,9 @@ function loadOffscreenPage(window: Electron.BrowserWindow, isPackaged: boolean):
     devUrl &&
     devUrl.protocol === 'http:' &&
     (devUrl.hostname === 'localhost' || devUrl.hostname === '127.0.0.1');
-  const ready = useDevUrl
+  return useDevUrl
     ? window.loadURL(devUrl.href)
     : window.loadFile(fileURLToPath(new URL('../renderer/offscreen/index.html', import.meta.url)));
-  // 初始化即可能取消，加载被销毁窗口的拒绝仍由实际调用方取得。
-  ready.catch(() => {});
-  return ready;
-}
-
-function assertCapturedSize(image: Electron.NativeImage, widthPx: number, heightPx: number): void {
-  const size = image.getSize();
-  if (size.width !== widthPx || size.height !== heightPx || image.isEmpty()) {
-    throw new Error('离屏截图为空或像素尺寸错误');
-  }
 }
 
 interface CaptureState {
@@ -229,9 +225,7 @@ async function captureSyncedImage(
   }
   signal.throwIfAborted();
   if (!changed) {
-    const image =
-      cache.image ?? (await window.webContents.capturePage(undefined, { stayHidden: true }));
-    assertCapturedSize(image, widthPx, heightPx);
+    const image = cache.image ?? capturedViewport(await captureSurface(window), widthPx, heightPx);
     cache.image = image;
     return { image, reused: true };
   }
@@ -245,13 +239,10 @@ async function captureSyncedImage(
     throw error;
   }
   signal.throwIfAborted();
-  const image = await runMeasured(timing, 'capturePageMs', async () => {
-    const painted = await waiter.promise;
-    if (painted && !painted.isEmpty()) return painted;
-    // 极少数场景下不同 HTML 产出逐像素一致画面导致合成器跳过 paint，超时后安全回退 capturePage。
-    return window.webContents.capturePage(undefined, { stayHidden: true });
+  const surface = await runMeasured(timing, 'capturePageMs', async () => {
+    return readViewportImage(window, await waiter.promise, !cache.image);
   });
-  assertCapturedSize(image, widthPx, heightPx);
+  const image = capturedViewport(surface, widthPx, heightPx);
   cache.image = image;
   cache.png = undefined;
   cache.rawBitmap = undefined;
@@ -293,7 +284,12 @@ export const createElectronRasterizer: RasterizerFactory = async (viewport, sign
   signal.throwIfAborted();
   const window = createOffscreenBrowserWindow(BrowserWindow, viewport);
 
-  const ready = loadOffscreenPage(window, app.isPackaged);
+  const ready = loadOffscreenPage(window, app.isPackaged).then(() => {
+    signal.throwIfAborted();
+    return pinPixelViewport(window, widthPx, heightPx);
+  });
+  // 初始化即可能取消，加载被销毁窗口的拒绝仍由实际调用方取得。
+  ready.catch(() => {});
   const ipc = createIpcCaller(window, ipcMain, ready, signal);
   const paintSync = createPaintSync(window);
   const cache: CaptureState = { image: undefined, png: undefined, rawBitmap: undefined };

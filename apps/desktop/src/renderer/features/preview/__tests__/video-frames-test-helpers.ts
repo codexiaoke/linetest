@@ -82,7 +82,9 @@ export function installMockDom(
       const canvas = {
         width: 0,
         height: 0,
-        getContext: () => ({ drawImage: vi.fn() }),
+        getContext() {
+          return { canvas: this, clearRect: vi.fn(), drawImage: vi.fn() };
+        },
         toDataURL: () => `data:image/jpeg;base64,${canvas.width}x${canvas.height}`,
       };
       return canvas;

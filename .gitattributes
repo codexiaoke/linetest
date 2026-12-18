@@ -1,2 +1,5 @@
+# 模板哈希、快照与格式检查依赖各平台检出相同字节。
+* text=auto eol=lf
+
 # Windows 发布机使用 Git Bash 编译离线语音组件，脚本需要保留 LF。
 scripts/*.sh text eol=lf

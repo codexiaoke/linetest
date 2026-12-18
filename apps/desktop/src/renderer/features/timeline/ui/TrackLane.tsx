@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   TICKS_PER_SECOND,
   type AssetRecord,
@@ -136,7 +137,7 @@ function LaneTransitionBadge({
 }
 
 /** 单条时间轴轨道泳道：承载片段条、拖放预览幽灵与接缝转场徽标。 */
-export function TrackLane(p: TrackLaneProps) {
+export const TrackLane = memo(function TrackLane(p: TrackLaneProps) {
   const { track, span } = p;
   return (
     <div
@@ -218,4 +219,4 @@ export function TrackLane(p: TrackLaneProps) {
       })}
     </div>
   );
-}
+});

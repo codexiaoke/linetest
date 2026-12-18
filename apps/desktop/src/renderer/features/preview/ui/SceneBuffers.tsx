@@ -56,14 +56,12 @@ export function SceneBuffers({
         current === buffers ? { front: back, docs, loading: false } : current,
       );
     };
-    // 无位图的 HTML 播放帧在 load 时即可翻转。暂停检查及含图片、视频、画布的帧仍等待两次合成。
+    // 静态 SVG 顺播在 load 时即可显示。位图或暂停检查等下一次合成，避免重复等两个刷新周期。
     const next = docs[slot];
-    if (playing && next.includes('data-lt-scene="') && !/data:image\//i.test(next)) return commit();
+    if (playing && !/data:image\//i.test(next)) return commit();
     // 仅为已经加载、但合成回调被节流的文档兜底，不能超时翻到未就绪的空白文档。
     watchdog.current = window.setTimeout(commit, 220);
-    raf.current = window.requestAnimationFrame(() => {
-      raf.current = window.requestAnimationFrame(commit);
-    });
+    raf.current = window.requestAnimationFrame(commit);
   }
 
   return ([0, 1] as const).map((slot) => {

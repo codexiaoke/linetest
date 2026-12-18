@@ -6,11 +6,11 @@ import {
   writeFileSync,
   readFileSync,
   linkSync,
-  symlinkSync,
   existsSync,
   readdirSync,
   statSync,
 } from 'node:fs';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -500,12 +500,15 @@ it('拖入内置包装模板、底乐与音效可原子归档入轨并支持撤�
 
 it('输入框拖入本地图片、文稿与软链文件无需文件夹授权即可直接入库与附带', async () => {
   await withMediaWork(async (host, _dir, root) => {
-    const imgPath = join(root, 'cover.png');
+    const original = join(root, 'original');
+    mkdirSync(original);
+    const imgPath = join(original, 'cover.png');
     const docPath = join(root, 'script.md');
-    const linkPath = join(root, 'cover-link.png');
+    const linkDir = join(root, 'linked');
+    const linkPath = join(linkDir, 'cover.png');
     writeFileSync(imgPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     writeFileSync(docPath, '# 分镜脚本\n第一幕开场');
-    symlinkSync(imgPath, linkPath);
+    fixtureLink(original, linkDir, 'dir');
 
     const res = await host.intakeComposerFiles({ paths: [linkPath, docPath] });
     expect(res.skipped).toEqual([]);

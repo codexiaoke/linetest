@@ -437,7 +437,8 @@ async function compare(host: WorkbenchHostController, dir: string) {
       await delay(20);
     assert.equal(currentWork(host).tracks[0]?.clips[0]?.activeTakeId, 'first');
     await run(toggle + '.click()');
-    await waitFor(frames + '.length===1');
+    // 对比窗先卸载，已采用的主画面还要等待异步布局和后台文档提交。
+    await waitFor(frames + '.length===1 && ' + frames + '[0]===' + JSON.stringify(left));
     const exported = await prepareOffscreenFrames(currentWork(host), view, signal, {
       directory: dir,
     });

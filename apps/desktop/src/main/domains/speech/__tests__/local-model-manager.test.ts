@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -8,7 +9,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -356,7 +356,7 @@ it('拒绝类型错误、未声明架构和导入后换成的链接', async () =
   const model = await manager.importLocalDirectory(source, 'asr');
   const weight = join(source, 'model.onnx');
   rmSync(weight);
-  symlinkSync(join(source, 'tokens.txt'), weight);
+  fixtureLink(join(source, 'tokens.txt'), weight);
   expect(() => manager.resolveInstalledModel(model.id)).toThrow('链接');
   await expect(manager.importLocalDirectory(source)).rejects.toThrow('链接');
   await expect(manager.deleteModel('../unmarked')).rejects.toThrow();
@@ -368,7 +368,7 @@ it('拒绝缓存目录替换成外部链接，下载和取消均不触及外部�
   downloader();
   const other = fixture(join(root, 'private'), ['model.tar.gz.part']);
   mkdirSync(library);
-  symlinkSync(other, join(library, '.download-' + id), 'dir');
+  fixtureLink(other, join(library, '.download-' + id), 'dir');
   await expect(manager.downloadModel(id)).rejects.toThrow();
   await expect(manager.cancelDownload(id)).rejects.toThrow();
   expect(readFileSync(join(other, 'model.tar.gz.part'), 'utf8')).toBe('test');

@@ -1,4 +1,5 @@
 import { ChildProcess, spawn } from 'node:child_process';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -11,7 +12,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   utimesSync,
   writeFileSync,
   writeSync,
@@ -205,7 +205,7 @@ it('已验证的 FFmpeg 缺少预览可用编码器时如实返回降级', async
 it('代理目录软链越界和归档素材路径穿越都在启动 FFmpeg 前拒绝', async () => {
   const { root, record } = fixture();
   const outside = fixture().root;
-  symlinkSync(outside, join(root, '.linetest'), 'dir');
+  fixtureLink(outside, join(root, '.linetest'), 'dir');
   await expect(ensureVideoProxy(root, record)).resolves.toMatchObject({
     status: 'failed',
     reason: expect.stringContaining('链接或越界'),

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   createModificationCard,
@@ -182,7 +183,7 @@ it('关闭静音检测时只返回对齐，片段锁定和归档越界时均不�
     ).rejects.toThrow('素材文件不存在');
     const outside = join(root, 'outside.wav');
     writeFileSync(outside, recordedWav());
-    symlinkSync(outside, join(directory, 'assets/outside.wav'));
+    fixtureLink(outside, join(directory, 'assets/outside.wav'));
     const unsafe = {
       ...work,
       assets: [{ ...asset, location: { kind: 'archived' as const, path: 'assets/outside.wav' } }],

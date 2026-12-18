@@ -2,7 +2,11 @@ import { expect, it, vi } from 'vitest';
 import { AssetsTab } from '../tabs/AssetsTab';
 import { renderActions, resourceProps } from './resource-fixture';
 
-it('空素材库导入只登记素材，也可触发拍演示', () => {
+it('空素材库导入只登记素材，也可触发拍演示', ({ onTestFinished }) => {
+  vi.stubGlobal('navigator', { platform: 'MacIntel' });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const props = resourceProps();
   const onOpenCapture = vi.fn();
   const view = { ...props.view, work: { ...props.view.work, tracks: [] } };

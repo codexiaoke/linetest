@@ -1,4 +1,5 @@
-import { existsSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
@@ -205,7 +206,7 @@ it('满池时自动腾出已完成且无待审卡的后台作品，软链接路�
     const secondDir = join(root, 'second');
     await host.dispatch({ type: 'create_work', directory: secondDir, title: '第二部' });
     const alias = join(root, 'first-link');
-    symlinkSync(directory, alias);
+    fixtureLink(directory, alias);
     expect(host['ctx'].pool.get(alias)).toBe(first);
     pending.get(directory)?.resolve(join(directory, 'done.mp4'));
     await vi.waitFor(() => expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('completed'));

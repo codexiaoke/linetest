@@ -280,7 +280,10 @@ function checkFileImports(
     } else {
       reason = packageImportViolation(file, specifier, owner, ctx);
     }
-    if (reason) violations.push(`${relative(ctx.root, file)}:${line} ${specifier} — ${reason}`);
+    if (reason)
+      violations.push(
+        `${relative(ctx.root, file).split(sep).join('/')}:${line} ${specifier} — ${reason}`,
+      );
   }
   return violations;
 }
@@ -298,7 +301,7 @@ export function checkBoundaries(root: string): string[] {
   for (const file of files) {
     if (desktop) {
       const reason = placementViolation(join(desktop.directory, 'src'), file, legacyMainSet);
-      if (reason) violations.push(relative(root, file) + ':1 — ' + reason);
+      if (reason) violations.push(relative(root, file).split(sep).join('/') + ':1 — ' + reason);
     }
     if (file.endsWith('.css')) {
       if (desktop && isWithin(join(desktop.directory, 'src/renderer'), file)) {

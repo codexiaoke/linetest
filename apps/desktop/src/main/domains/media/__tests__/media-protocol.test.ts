@@ -5,11 +5,11 @@ import {
   mkdirSync,
   openSync,
   rmSync,
-  symlinkSync,
   utimesSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AssetRecordSchema, type VideoProxyState } from '@linetest/contracts';
@@ -175,6 +175,7 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
     expect(partial.headers.get('access-control-allow-origin')).toBe('*');
     expect(partial.headers.get('content-range')).toBe(`bytes 2-7/${sourceText.length}`);
     expect(partial.headers.get('content-length')).toBe('6');
+    expect(partial.headers.get('Access-Control-Expose-Headers')).toContain('Content-Range');
     expect(partial.headers.get('accept-ranges')).toBe('bytes');
     expect(await partial.text()).toBe('234567');
 
@@ -355,8 +356,12 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
     expect(hashSpy).toHaveBeenCalledTimes(2);
 
     // 3. 外部素材路径被替换为指向别的文件的软链接，必须拒绝（403）
-    const externalPath = join(root, 'ext.mp4');
-    const decoyPath = join(root, 'decoy.mp4');
+    const original = join(root, 'original');
+    const replacement = join(root, 'replacement');
+    mkdirSync(original);
+    mkdirSync(replacement);
+    const externalPath = join(original, 'ext.mp4');
+    const decoyPath = join(replacement, 'ext.mp4');
     writeFileSync(externalPath, 'REAL-EXTERNAL-VIDEO');
     writeFileSync(decoyPath, 'SECRET-OTHER-FILE!!');
     const extAsset = AssetRecordSchema.parse({
@@ -369,8 +374,8 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
     applyFixture(host, { type: 'register_asset', asset: extAsset });
     expect((await handle(new Request('linetest-media://asset/vid-ext'))).status).toBe(200);
 
-    rmSync(externalPath);
-    symlinkSync(decoyPath, externalPath);
+    rmSync(original, { recursive: true });
+    fixtureLink(replacement, original, 'dir');
     const symlinkReplaced = await handle(new Request('linetest-media://asset/vid-ext'));
     await expectMediaErrorResponse(symlinkReplaced, 403, 'forbidden');
 

@@ -1,11 +1,5 @@
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
@@ -106,7 +100,7 @@ it('无法授权的路径不阻断发送，导演、历史消息和附件中的�
     const image = join(root, '忽略.png');
     const link = join(root, '别名.png');
     writeFileSync(image, '图片');
-    symlinkSync(image, link);
+    fixtureLink(image, link);
     current.editor.log.add('system', { kind: 'text', text: image });
     const prompt = vi.spyOn(current.acp, 'prompt').mockResolvedValue(undefined);
     const text = [
@@ -137,7 +131,7 @@ it('多个原件依次登记，等待期间被改成软链的下一项不再导�
     const unsubscribe = host.subscribe(({ view }) => {
       if (replaced || view.status !== 'base' || !view.work.assets.length) return;
       renameSync(next, join(root, '已移走.png'));
-      symlinkSync(hidden, next);
+      fixtureLink(hidden, next);
       replaced = true;
     });
     const prompt = vi.spyOn(current.acp, 'prompt').mockResolvedValue(undefined);

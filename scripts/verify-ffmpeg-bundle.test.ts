@@ -15,6 +15,15 @@ import {
 
 const scriptPath = fileURLToPath(new URL('./verify-ffmpeg-bundle.mjs', import.meta.url));
 const roots: string[] = [];
+// 合成包的目标始终是 Darwin。在 Windows 上无法直接执行 POSIX 脚本，
+// 仅替换读横幅的系统调用，配置解析和依赖许可校验仍执行原逻辑。
+const banners = new Map<string, string>();
+const darwin = {
+  platform: 'darwin',
+  ...(process.platform === 'win32'
+    ? { readVersionBanner: (file: string) => banners.get(file) ?? '' }
+    : {}),
+} as const;
 const notice = new URL('./ffmpeg-third-party-notices.txt', import.meta.url);
 
 function createTempDir(): string {
@@ -25,6 +34,7 @@ function createTempDir(): string {
 
 function writeFakeBinary(dir: string, binary: 'ffmpeg' | 'ffprobe', lines: readonly string[]) {
   const file = join(dir, binary);
+  banners.set(file, lines.join('\n'));
   const body = lines.map((line) => `echo ${JSON.stringify(line)}`).join('\n');
   writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   return file;
@@ -55,6 +65,7 @@ const SYSTEM_DEPS = [
 ];
 
 afterEach(() => {
+  banners.clear();
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -78,6 +89,7 @@ it('全部文件齐全、横幅合规且仅依赖系统库时校验通过', () =
   const root = createTempDir();
   const dir = createValidBundleDir(root);
   const result = verifyFfmpegBundle({
+    ...darwin,
     bundleDir: dir,
     listDynamicDeps: () => SYSTEM_DEPS,
   });
@@ -96,15 +108,19 @@ it.each(['--enable-gpl', '--enable-nonfree', '--enable-version3'])(
     ]);
 
     const result = verifyFfmpegBundle({
+      ...darwin,
       bundleDir: dir,
       listDynamicDeps: () => SYSTEM_DEPS,
     });
     expect(result.status).toBe('failed');
     expect(result.errors.some((e) => e.includes('许可证不合规'))).toBe(true);
 
-    const cli = spawnSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
+    const cli = spawnSync(process.execPath, [scriptPath, dir, '--platform', 'darwin'], {
+      encoding: 'utf8',
+    });
     expect(cli.status).toBe(1);
-    expect(cli.stderr).toContain('许可证不合规');
+    // Windows CLI 对无法执行的目标二进制也必须失败关闭。
+    expect(cli.stderr).toContain(process.platform === 'win32' ? '横幅校验失败' : '许可证不合规');
   },
 );
 
@@ -116,7 +132,11 @@ it.each(['--enable-libaom', '--enable-libx264', '--enable-openssl'])(
       'ffmpeg version 9.1',
       `configuration: --enable-libdav1d ${flag}`,
     ]);
-    const result = verifyFfmpegBundle({ bundleDir: dir, listDynamicDeps: () => SYSTEM_DEPS });
+    const result = verifyFfmpegBundle({
+      ...darwin,
+      bundleDir: dir,
+      listDynamicDeps: () => SYSTEM_DEPS,
+    });
     expect(result.status).toBe('failed');
     expect(result.errors.join()).toContain('未授权');
   },
@@ -130,13 +150,16 @@ it.each(['LICENSE.md', 'BUILD-INFO.txt', 'THIRD_PARTY_NOTICES.txt'])(
     rmSync(join(dir, missingFile));
 
     const result = verifyFfmpegBundle({
+      ...darwin,
       bundleDir: dir,
       listDynamicDeps: () => SYSTEM_DEPS,
     });
     expect(result.status).toBe('failed');
     expect(result.errors).toContain(`缺少必需文件或文件为空：${missingFile}`);
 
-    const cli = spawnSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
+    const cli = spawnSync(process.execPath, [scriptPath, dir, '--platform', 'darwin'], {
+      encoding: 'utf8',
+    });
     expect(cli.status).toBe(1);
     expect(cli.stderr).toContain(missingFile);
   },
@@ -166,6 +189,7 @@ it('依赖了非系统库时校验失败，并能准确解析 otool -L 输出', 
   ]);
 
   const result = verifyFfmpegBundle({
+    ...darwin,
     bundleDir: dir,
     listDynamicDeps: () => parsed,
   });

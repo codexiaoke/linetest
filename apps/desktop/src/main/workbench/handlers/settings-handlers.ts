@@ -83,13 +83,15 @@ async function handleAnalysisCache(
   ctx: WorkbenchHostContext,
   req: RefreshCacheReq | ClearCacheReq,
 ): Promise<void> {
+  const previous = ctx.analysisCache.bytes;
   try {
     if (req.type === 'clear_analysis_cache') await ctx.analysisCache.clear();
     else await ctx.analysisCache.refresh();
   } catch {
     throw new Error('无法访问分析缓存，请检查本机目录权限');
   }
-  ctx.broadcast();
+  // 重进设置时仍重新扫描，但用量未变时不必把整部作品重新投影、序列化并发送到窗口。
+  if (req.type === 'clear_analysis_cache' || previous !== ctx.analysisCache.bytes) ctx.broadcast();
 }
 
 export const settingsLifecycleHandlers = {

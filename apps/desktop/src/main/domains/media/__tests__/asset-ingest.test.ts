@@ -1,4 +1,6 @@
+import { nodeExecutable } from '../../../__tests__/fixtures/node-executable.js';
 import { createHash } from 'node:crypto';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import {
   linkSync,
   mkdirSync,
@@ -7,7 +9,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -175,7 +176,7 @@ it('读取归档资产时拒绝指纹匹配的内部软链接与硬链接', asyn
     if (!asset) throw new Error('缺少归档素材');
     await expect(readAssetBytes(directory, asset)).resolves.toMatchObject({ bytes });
     writeFileSync(copy, bytes);
-    for (const makeLink of [symlinkSync, linkSync]) {
+    for (const makeLink of [fixtureLink, linkSync]) {
       unlinkSync(path);
       makeLink(copy, path);
       await expect(readAssetBytes(directory, asset)).rejects.toThrow(/链接|独立普通文件/);
@@ -215,7 +216,7 @@ it('作品内 WAV 的 PCM 采样帧精确落音轨，未登记 ID、非法输入
     await expect(host.readAsset(asset.id)).rejects.toThrow('不存在');
     const outside = join(root, 'outside.wav');
     writeFileSync(outside, bytes);
-    symlinkSync(outside, path);
+    fixtureLink(outside, path);
     await expect(host.readAsset(asset.id)).rejects.toThrow('越界');
   });
 });
@@ -250,7 +251,7 @@ it('无法探测的视频仍以四秒落主轨，素材桥使用对应容器的 
 it.each([true, false])('ffprobe 只有许可证合规后才可探测容器，合规=%s', async (allowed) => {
   await withMediaWork(async (host, _directory, root) => {
     const path = join(root, 'input.webm'),
-      probe = join(root, 'ffprobe'),
+      probe = nodeExecutable(root, 'ffprobe'),
       called = join(root, 'called');
     writeFileSync(path, '合成测试容器');
     writeFileSync(
@@ -286,7 +287,7 @@ it('作品目录经符号链接传入时，assets 内素材仍归档为相对路
     const assetsDir = join(realWorkDir, 'assets');
     mkdirSync(assetsDir, { recursive: true });
     const symlinkWorkDir = join(root, 'work-link');
-    symlinkSync(realWorkDir, symlinkWorkDir, 'dir');
+    fixtureLink(realWorkDir, symlinkWorkDir, 'dir');
 
     const work = coreDomain.create('符号链接路径作品', '16:9');
     const insideFile = join(symlinkWorkDir, 'assets', 'hero.png');
@@ -326,16 +327,16 @@ it('probeMedia 优先使用已配置 FFmpeg 同目录的 ffprobe，探测器缺�
     mkdirSync(bundledDir, { recursive: true });
     mkdirSync(emptyPath, { recursive: true });
     writeFileSync(media, '合成测试视频');
-    const customFfmpeg = join(customDir, 'ffmpeg');
+    const customFfmpeg = nodeExecutable(customDir, 'ffmpeg');
     writeFileSync(
       customFfmpeg,
-      '#!/bin/sh\necho "ffmpeg version 9.1"\necho "configuration: --disable-gpl"\n',
+      `#!${process.execPath}\nconsole.log("ffmpeg version 9.1\\nconfiguration: --disable-gpl")`,
       {
         mode: 0o755,
       },
     );
     writeFileSync(
-      join(customDir, 'ffprobe'),
+      nodeExecutable(customDir, 'ffprobe'),
       `#!${process.execPath}
 if (process.argv.includes('-version')) console.log('ffprobe version 9.1\\nconfiguration: --disable-gpl');
 else console.log(JSON.stringify({format:{duration:'2.5'},streams:[{codec_type:'video'}]}));
@@ -343,7 +344,7 @@ else console.log(JSON.stringify({format:{duration:'2.5'},streams:[{codec_type:'v
       { mode: 0o755 },
     );
     writeFileSync(
-      join(bundledDir, 'ffprobe'),
+      nodeExecutable(bundledDir, 'ffprobe'),
       `#!${process.execPath}
 if (process.argv.includes('-version')) console.log('ffprobe version 9.1\\nconfiguration: --disable-gpl');
 else console.log(JSON.stringify({format:{duration:'9.0'},streams:[{codec_type:'video'}]}));

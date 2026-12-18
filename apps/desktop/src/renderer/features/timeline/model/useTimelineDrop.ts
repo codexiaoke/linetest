@@ -1,4 +1,11 @@
-import { useCallback, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
 import type { AssetRecord, TransitionSpec, WorkCommand } from '@linetest/contracts';
 import {
   clearActiveTimelineDrag,
@@ -137,16 +144,14 @@ function performLaneDrop(input: {
 
 /** 管理时间轴轨道与顶底新建区的拖放预览与释放落轨逻辑。 */
 export function useTimelineDrop(input: UseTimelineDropInput) {
-  const {
-    baseEditable,
-    surface,
-    span,
-    tick,
-    snapEnabled,
-    points,
-    setDropPreview,
-    setTransitionPreview,
-  } = input;
+  const { baseEditable, surface, span, snapEnabled, points, setDropPreview, setTransitionPreview } =
+    input;
+
+  // 事件读取最近一次已提交的播放头与命令上下文，避免每个时钟刻度都使整条轨道失效。
+  const current = useRef(input);
+  useLayoutEffect(() => {
+    current.current = input;
+  }, [input]);
 
   const clientXToTick = useCallback(
     (clientX: number, durationTicks: number) =>
@@ -154,12 +159,12 @@ export function useTimelineDrop(input: UseTimelineDropInput) {
         clientX,
         box: surface.current?.getBoundingClientRect(),
         span,
-        fallbackTick: tick,
+        fallbackTick: current.current.tick,
         snapEnabled,
         points,
         durationTicks,
       }),
-    [points, snapEnabled, span, surface, tick],
+    [points, snapEnabled, span, surface],
   );
 
   const handleZoneDragOver = useCallback(
@@ -207,9 +212,9 @@ export function useTimelineDrop(input: UseTimelineDropInput) {
     (e: React.DragEvent, targetTrackId: LaneDropTargetId) => {
       setDropPreview(null);
       setTransitionPreview(null);
-      if (baseEditable) performLaneDrop({ e, targetTrackId, ctx: input, clientXToTick });
+      if (baseEditable) performLaneDrop({ e, targetTrackId, ctx: current.current, clientXToTick });
     },
-    [baseEditable, clientXToTick, input, setDropPreview, setTransitionPreview],
+    [baseEditable, clientXToTick, setDropPreview, setTransitionPreview],
   );
 
   return {

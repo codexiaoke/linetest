@@ -1,12 +1,5 @@
-import {
-  existsSync,
-  linkSync,
-  lstatSync,
-  mkdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -189,7 +182,7 @@ it('作品切换、sha256 变更或归档素材被替换为软链/硬链后拒�
 
     // 3. 归档素材被替换为指向作品外的软链时拒绝（403 空正文 + 错误码头）
     rmSync(clipPath);
-    symlinkSync(outside, clipPath);
+    fixtureLink(outside, clipPath);
     const symlinkRes = await handle(new Request('linetest-media://asset/vid-a'));
     await expectMediaErrorResponse(symlinkRes, 403, 'forbidden', [outside]);
 

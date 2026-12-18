@@ -1,3 +1,4 @@
+import '../../../__tests__/fixtures/node-executable.js';
 import { executeVideoTool } from '../../../workbench/director-work-port.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';

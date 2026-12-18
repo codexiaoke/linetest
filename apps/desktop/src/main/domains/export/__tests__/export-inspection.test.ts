@@ -1,14 +1,8 @@
+import '../../../__tests__/fixtures/node-executable.js';
 import { execFileSync } from 'node:child_process';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { videoTool } from '../../../agent/video-tools/video-tools.js';
@@ -146,7 +140,7 @@ it.each(['16:9', '9:16'] as const)(
     rmSync(join(captures, 'frame.events.json'));
     const outside = join(temporary(), 'private.json');
     writeFileSync(outside, '[]');
-    symlinkSync(outside, join(captures, 'frame.events.json'));
+    fixtureLink(outside, join(captures, 'frame.events.json'));
     await expect(inspector.inspect(work, input, signal, root)).rejects.toThrow('链接或越界');
     expect(factory).toHaveBeenCalledTimes(1);
   },
@@ -316,7 +310,7 @@ it.each(['缺失', '指纹不符', '原件不符', '越界软链', '解码失败
     if (failure === '越界软链') {
       rmSync(path);
       writeFileSync(source, 'broken');
-      symlinkSync(source, path);
+      fixtureLink(source, path);
     }
     vi.stubEnv('LINETEST_FFMPEG_PATH', join(root, 'missing'));
     const capture = vi.fn<FrameRasterizer['capture']>(async () => png);

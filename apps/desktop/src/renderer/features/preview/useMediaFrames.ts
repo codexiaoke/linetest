@@ -13,6 +13,7 @@ import {
   type AssetContent,
   type VideoProxySource,
 } from '../../shared/state';
+import { plainVideoRatio } from './media/plain-video';
 import { readMatteFrame } from './media/matte-frames';
 import { VideoDecoderPool } from './media/video-decoder-pool';
 
@@ -28,6 +29,7 @@ export {
 } from './media/video-decoder-pool';
 
 interface FrameImages {
+  canvas?: HTMLCanvasElement | OffscreenCanvas;
   pending: boolean;
   frames: MediaFrameImages;
   sizes: Record<string, MediaSource>;
@@ -75,6 +77,7 @@ export async function loadMediaFrameBatch({
 }: LoadMediaFrameBatchOptions): Promise<FrameImages> {
   const frames: Record<string, Record<number, string>> = Object.create(null);
   const sizes: Record<string, MediaSource> = Object.create(null);
+  let canvas: HTMLCanvasElement | OffscreenCanvas | undefined;
   async function load(request: MediaFrameRequest) {
     const { asset, frame, mode, content, matte, matteQuality } = request;
     if (matte) {
@@ -94,7 +97,7 @@ export async function loadMediaFrameBatch({
       );
       return;
     }
-    const { image, widthPx, heightPx } =
+    const result =
       asset.kind === 'video'
         ? await pool.decodeFrame({
             content,
@@ -104,8 +107,9 @@ export async function loadMediaFrameBatch({
             signal,
           })
         : await content.image();
-    (frames[asset.id] ??= {})[frame] = image;
-    sizes[asset.id] = { widthPx, heightPx };
+    if ('canvas' in result) canvas = result.canvas;
+    else (frames[asset.id] ??= {})[frame] = result.image;
+    sizes[asset.id] = { widthPx: result.widthPx, heightPx: result.heightPx };
   }
   await Promise.all(
     requests.map((r) =>
@@ -114,7 +118,7 @@ export async function loadMediaFrameBatch({
       }),
     ),
   );
-  return { pending: false, frames, sizes };
+  return { pending: false, frames, sizes, ...(canvas ? { canvas } : {}) };
 }
 
 function collectLayerMediaRefs(evaluated: EvaluatedFrame | undefined) {
@@ -144,6 +148,7 @@ function buildMediaSignature(
   work: ProjectedWork,
   evaluated: EvaluatedFrame | undefined,
   proxySource: VideoProxySource,
+  ratio: number,
 ): string {
   const seen = new Set<string>();
   const entries: SignedRequest[] = [];
@@ -164,7 +169,7 @@ function buildMediaSignature(
       ...(ref.matteQuality ? { matteQuality: ref.matteQuality } : {}),
     });
   }
-  return JSON.stringify(entries);
+  return JSON.stringify({ entries, ratio });
 }
 
 /**
@@ -175,6 +180,7 @@ export function useMediaFrames(
   work: ProjectedWork,
   evaluated: EvaluatedFrame | undefined,
   report: (e: unknown) => void,
+  playing = false,
 ) {
   const cache = useContext(AssetReaderContext);
   const proxySource = useVideoProxies();
@@ -188,9 +194,10 @@ export function useMediaFrames(
   );
   const poolRef = useRef(pool);
   poolRef.current = pool;
-  const signature = buildMediaSignature(work, evaluated, proxySource);
+  const ratio = playing ? plainVideoRatio(evaluated) : 0;
+  const signature = buildMediaSignature(work, evaluated, proxySource, ratio);
   const requests = useMemo<MediaFrameRequest[]>(() => {
-    const entries: SignedRequest[] = JSON.parse(signature);
+    const { entries }: { entries: SignedRequest[] } = JSON.parse(signature);
     return entries.flatMap((entry) => {
       const asset = work.assets.find((a) => a.id === entry.assetId);
       return asset && cache && (asset.kind === 'image' || asset.kind === 'video')
@@ -205,6 +212,9 @@ export function useMediaFrames(
     currentPool.activate();
     return () => currentPool.disposeAll();
   }, []);
+  useEffect(() => {
+    poolRef.current.setPlaying(ratio);
+  }, [ratio]);
   useEffect(() => {
     poolRef.current.syncProxyStates(proxySource.proxies, proxySource.readyRevisions);
   }, [proxySource.proxies, proxySource.readyRevisions]);

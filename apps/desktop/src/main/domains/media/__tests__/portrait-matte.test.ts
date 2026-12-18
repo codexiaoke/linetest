@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { createHash } from 'node:crypto';
 import {
   linkSync,
@@ -7,7 +8,6 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -185,13 +185,13 @@ it('拒绝非 PNG 推理结果、软硬链接和目录跳转，绝不覆盖目�
   mkdirSync(dirname(path), { recursive: true });
   const outside = join(directory, 'other.png');
   writeFileSync(outside, png);
-  symlinkSync(outside, path);
+  fixtureLink(outside, path);
   await expect(load()).rejects.toThrow(/链接/);
   rmSync(path);
   linkSync(outside, path);
   await expect(load()).rejects.toThrow('独立文件');
   rmSync(dirname(path), { recursive: true });
-  symlinkSync(directory, dirname(path), 'junction');
+  fixtureLink(directory, dirname(path), 'junction');
   await expect(load()).rejects.toThrow(/链接/);
   expect(readFileSync(outside)).toEqual(png);
 });

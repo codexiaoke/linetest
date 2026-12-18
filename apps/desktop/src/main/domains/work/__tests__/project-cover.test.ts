@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -192,7 +193,7 @@ describe('ProjectCoverService', () => {
     createWorkWithClip(workDir);
     const outside = join(root, 'outside.png');
     writeFileSync(outside, TINY_PNG);
-    symlinkSync(outside, join(workDir, 'assets/cover.png'));
+    fixtureLink(outside, join(workDir, 'assets/cover.png'));
 
     const service = new ProjectCoverService({
       frames: mockFrames(),

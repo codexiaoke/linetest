@@ -1,13 +1,6 @@
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  linkSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
+import { existsSync, linkSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { planCaptureIdleTrim } from '../capture-edit.js';
@@ -234,7 +227,7 @@ it('枚举或读取只接受窄桥数据，旧数组旁车兼容，拒绝软链�
       });
       const outside = join(root, 'synthetic.json');
       writeFileSync(outside, JSON.stringify(events));
-      symlinkSync(outside, path);
+      fixtureLink(outside, path);
       await expect(host.readCaptureEvents(asset.id)).rejects.toThrow('链接');
       rmSync(path);
       linkSync(outside, path);

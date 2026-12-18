@@ -25,8 +25,8 @@ import { WorkbenchHostController } from '../../workbench/workbench-controller.js
 let root: string;
 let config: AppConfigStore;
 let host: WorkbenchHostController | undefined;
-const downloadUrl =
-  'https://github.com/codexiaoke/linetest/releases/download/v0.2.0/Linetest-arm64.dmg';
+const installer = process.platform === 'win32' ? 'Linetest-win-x64.exe' : 'Linetest-arm64.dmg';
+const downloadUrl = 'https://github.com/codexiaoke/linetest/releases/download/v0.2.0/' + installer;
 const releasePageUrl = 'https://github.com/codexiaoke/linetest/releases/tag/v0.2.0';
 
 beforeEach(() => {
@@ -64,7 +64,7 @@ function releaseFeeds() {
           draft: false,
           prerelease: false,
           html_url: releasePageUrl,
-          assets: [{ name: 'Linetest-arm64.dmg', browser_download_url: downloadUrl }],
+          assets: [{ name: installer, browser_download_url: downloadUrl }],
         },
       ]),
     )
@@ -139,7 +139,7 @@ it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源�
   );
   await host.dispatch({ type: 'check_for_updates' });
   expect(updateFetch).toHaveBeenLastCalledWith(
-    feedUrl + '/beta-mac.yml',
+    feedUrl + (process.platform === 'win32' ? '/beta.yml' : '/beta-mac.yml'),
     expect.objectContaining({ signal: expect.any(AbortSignal) }),
   );
   expect(states.slice(-2)).toMatchObject([

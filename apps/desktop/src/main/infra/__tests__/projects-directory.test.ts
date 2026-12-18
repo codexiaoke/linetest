@@ -7,9 +7,9 @@ import {
   realpathSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -71,7 +71,7 @@ describe('作品库路径与临时目录保护辅助函数', () => {
     mkdirSync(customTmp, { recursive: true });
     mkdirSync(persistent, { recursive: true });
     const linkToTmp = join(persistent, 'link-to-tmp');
-    symlinkSync(customTmp, linkToTmp);
+    fixtureLink(customTmp, linkToTmp);
 
     expect(isTemporaryLocation('/tmp/demo', customTmp)).toBe(true);
     expect(isTemporaryLocation(join(customTmp, 'new-work'), customTmp)).toBe(true);
@@ -195,7 +195,7 @@ describe('WorkbenchHostController 默认作品库与临时目录保护', () => {
   it('choose_projects_directory 原子写入合法目录，并拒绝系统临时目录与软链接', async () => {
     const syntheticLibrary = '/Users/synthetic/Movies/LinetestLibrary';
     const tempSymlink = join(root, 'symlink-to-tmp');
-    symlinkSync(tmpdir(), tempSymlink);
+    fixtureLink(tmpdir(), tempSymlink);
     const legacy = '{"uiTheme":"light"}';
     mkdirSync(config.configDir, { recursive: true });
     writeFileSync(config.path, legacy);

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import {
   existsSync,
   linkSync,
@@ -8,7 +9,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -433,7 +433,7 @@ describe('课程工作区', () => {
     writeFileSync(external, 'new external');
     writeFileSync(local, 'new local');
     const alias = join(directory, 'shared/alias.ts');
-    symlinkSync(external, alias);
+    fixtureLink(external, alias);
     addAnchoredExample(episode.id, 0, [
       { ...code(external, digest('old external')), id: 'external' },
       { ...code(local, digest('old local')), id: 'local' },
@@ -460,7 +460,7 @@ describe('课程工作区', () => {
     const outside = join(root, 'outside');
     mkdirSync(outside);
     const linked = join(directory, 'linked');
-    symlinkSync(outside, linked, 'dir');
+    fixtureLink(outside, linked, 'dir');
     expect(() => coursePath(directory, '../outside')).toThrow();
     expect(() => coursePath(directory, 'linked/item')).toThrow();
     expect(() => service.createEpisode({ title: '越界', relativeDir: '../outside' })).toThrow();
@@ -471,7 +471,7 @@ describe('课程工作区', () => {
     const moved = join(root, 'moved');
     renameSync(original, moved);
     expect(service.snapshot()?.episodes[0]?.exists).toBe(false);
-    symlinkSync(moved, original, 'dir');
+    fixtureLink(moved, original, 'dir');
     expect(() => service.snapshot()).toThrow();
     rmSync(original);
     renameSync(moved, original);
@@ -491,7 +491,7 @@ describe('课程工作区', () => {
     rmSync(index);
     for (const suffix of ['', '-wal', '-shm', '-journal']) {
       const path = index + suffix;
-      for (const makeLink of [symlinkSync, linkSync]) {
+      for (const makeLink of [fixtureLink, linkSync]) {
         makeLink(external, path);
         expect(() => service.openCourse(directory)).toThrow();
         expect(service.snapshot()).toBeNull();
@@ -518,15 +518,16 @@ describe('课程工作区', () => {
   it('扫描拒绝链接、相对穿越和配置文件，且仍返回其余可核对的来源', () => {
     service.createCourse(directory, { title: '课程' });
     const episode = service.createEpisode({ title: '第一节' });
-    const configPath = join(root, 'config.json');
-    vi.stubEnv('LINETEST_CONFIG_DIR', root);
+    const configDir = join(root, 'linked-config');
+    const configPath = join(configDir, 'config.json');
+    vi.stubEnv('LINETEST_CONFIG_DIR', configDir);
     service.closeCourse();
     service.openCourse(directory);
-    const configTarget = join(directory, 'shared/config-target.json');
+    const configTarget = join(directory, 'shared/config.json');
     writeFileSync(configTarget, 'no access');
-    symlinkSync(configTarget, configPath);
+    fixtureLink(join(directory, 'shared'), configDir, 'dir');
     const link = join(directory, 'shared/linked.ts');
-    symlinkSync(configPath, link);
+    fixtureLink(configPath, link);
     const hardlink = join(directory, 'shared/hardlink.ts');
     const outside = join(root, 'outside.ts');
     writeFileSync(outside, 'outside');

@@ -134,11 +134,17 @@ async function run() {
       : { mimeType: 'video/mp4', bytes: Uint8Array.of(0) },
   );
   await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
-  for (const [width, height] of [
+  for (const [requestedWidth, requestedHeight] of [
     [1440, 831],
     [1080, 680],
   ] as const) {
-    win.setContentSize(width, height);
+    win.setContentSize(requestedWidth, requestedHeight);
+    const [width = 0, height = 0] = win.getContentSize();
+    const tolerance = process.platform === 'win32' ? 2 : 0;
+    assert.ok(
+      Math.abs(width - requestedWidth) <= tolerance &&
+        Math.abs(height - requestedHeight) <= tolerance,
+    );
     for (const theme of ['dark', 'light'] as const) {
       win.webContents.send('workbench:changed', snapshot(theme));
       const measured = await win.webContents.executeJavaScript(`(async()=>{

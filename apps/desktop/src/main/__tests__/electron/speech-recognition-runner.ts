@@ -72,7 +72,7 @@ async function run() {
     throw new Error('等待页面超时 ' + condition);
   }
   async function click(label: string) {
-    const button = `[...document.querySelectorAll('button')].find(b=>b.innerText.trim()===${JSON.stringify(label)})`;
+    const button = `[...document.querySelectorAll('button')].find(b=>b.innerText.trim()===${JSON.stringify(label)} || b.querySelector(':scope > span')?.textContent===${JSON.stringify(label)})`;
     await wait(button + '?.disabled===false');
     await dom(button + '.click()');
   }

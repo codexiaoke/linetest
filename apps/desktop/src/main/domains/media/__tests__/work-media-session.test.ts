@@ -1,4 +1,6 @@
-import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssetRecordSchema, type AssetRecord, type WorkDocument } from '@linetest/contracts';
@@ -17,6 +19,11 @@ import {
   waitWithImmediate,
   writeReadyProxy,
 } from './media-protocol-test-helpers.js';
+
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const harness = createProtocolTestHarness();
 afterEach(() => harness.cleanup());
@@ -207,18 +214,20 @@ describe('WorkMediaSession 模块化直接单测', () => {
     await session.waitForVideoProxies(abort.signal);
 
     const proxyPath = join(dir, '.linetest', 'proxies', `${asset.sha256.slice(0, 16)}.720p.mp4`);
-    chmodSync(proxyPath, 0o000);
+    expect(statSync(proxyPath).isFile()).toBe(true);
+    // Windows 的 chmod 不会禁止读取，直接让首次打开代理文件返回真实系统错误码。
+    vi.mocked(open).mockRejectedValueOnce(
+      Object.assign(new Error('permission denied'), { code: 'EACCES' }),
+    );
     try {
       const blocked = await session.resolveMediaStream('proxy', asset.id);
       expect(blocked.status).toBe('forbidden');
       expect(session.proxyStates(work)[asset.id]?.status).toBe('failed');
-      chmodSync(proxyPath, 0o644);
       vi.advanceTimersByTime(PROXY_TRANSIENT_RETRY_MS + 50);
       await waitWithImmediate(() => session.proxyStates(work)[asset.id]?.status === 'ready');
       expect(session.proxyStates(work)[asset.id]?.status).toBe('ready');
       expect(ensureVideoProxy).toHaveBeenCalledTimes(1);
     } finally {
-      chmodSync(proxyPath, 0o644);
       session.clearAllProxyTransientRetryTimers();
     }
 

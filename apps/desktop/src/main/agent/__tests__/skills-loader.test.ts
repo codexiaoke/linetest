@@ -7,9 +7,9 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
@@ -75,7 +75,7 @@ it('只列出并读取 references 直接包含的普通 Markdown，换链和越�
   mkdirSync(refs);
   writeFileSync(join(refs, 'guide.md'), '可读取');
   writeFileSync(join(root, 'outside.md'), '目录外');
-  symlinkSync(join(root, 'outside.md'), join(refs, 'link.md'));
+  fixtureLink(join(root, 'outside.md'), join(refs, 'link.md'));
   linkSync(join(root, 'outside.md'), join(refs, 'hard.md'));
   writeFileSync(join(refs, 'ignored.txt'), '文本');
   writeFileSync(join(refs, 'bad.md'), Buffer.from([255]));
@@ -92,7 +92,7 @@ it('只列出并读取 references 直接包含的普通 Markdown，换链和越�
   ])
     expect(() => loader.readSkill('explainer', file)).toThrow();
   rmSync(refs, { recursive: true });
-  symlinkSync(root, refs);
+  fixtureLink(root, refs);
   expect(() => loader.readSkill('explainer', 'outside.md')).toThrow(/软链接/);
 });
 it('坏技能逐个告警、长正文截断，缺失的提示词使用中文兜底', () => {
@@ -120,10 +120,10 @@ it('打开目录只创建一次私有说明，目录或技能文件被链接替�
   expect(readFileSync(readme, 'utf8')).toBe('自定义说明');
   const skill = writeSkill(overridesDir, 'unsafe', '用户技能', '正文');
   rmSync(join(skill, 'SKILL.md'));
-  symlinkSync(readme, join(skill, 'SKILL.md'));
+  fixtureLink(readme, join(skill, 'SKILL.md'));
   expect(loader.reload().errors.join(' ')).toContain('软链接');
   rmSync(overridesDir, { recursive: true });
-  symlinkSync(builtinDir, overridesDir);
+  fixtureLink(builtinDir, overridesDir);
   expect(() => loader.ensureOverridesDir()).toThrow('软链接');
 });
 
@@ -133,7 +133,7 @@ it.each(['symlink', 'directory'])('创建 README 期间祖先被换成 %s 时拒
   const config = join(root, 'skills');
   vi.mocked(openSync).mockImplementationOnce(() => {
     renameSync(config, moved);
-    if (replacement === 'symlink') symlinkSync(moved, config);
+    if (replacement === 'symlink') fixtureLink(moved, config);
     else mkdirSync(overridesDir, { recursive: true });
     // 模拟 README 已存在的竞态，仍应在返回前检查目录身份。
     throw Object.assign(new Error('已有 README'), { code: 'EEXIST' });

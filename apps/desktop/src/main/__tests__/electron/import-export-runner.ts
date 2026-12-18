@@ -124,7 +124,7 @@ async function checkImport() {
         await wait("document.body.innerText.includes('2 个文件格式不支持')");
         const work = currentWork(host);
         assert.equal(work.assets.length, 4);
-        assert(work.assets.every((a) => a.licenseStatus === 'unconfirmed'));
+        assert(work.assets.every((a) => a.licenseStatus === 'owned'));
         assert(work.tracks.every((t) => !t.clips.length));
         const audio = work.assets.find((a) => a.kind === 'audio');
         assert(audio && host.getSnapshot().assetAnalysis[audio.id]);
@@ -160,6 +160,15 @@ async function checkExport() {
         sound,
       ]);
       await host.dispatch({ type: 'import_asset', filePaths: [image, sound] });
+      // 新导入默认自有。显式改为待确认后，继续验证导出页的来源提醒和文件名脱敏。
+      assert(currentWork(host).assets.every((a) => a.licenseStatus === 'owned'));
+      await host.dispatch({
+        type: 'commands',
+        commands: currentWork(host).assets.map((asset) => ({
+          type: 'update_asset',
+          asset: { ...asset, licenseStatus: 'unconfirmed' },
+        })),
+      });
       const commands = currentWork(host).assets.map((asset) => ({
         type: 'add_clip',
         trackId: asset.kind === 'image' ? 'main' : 'voice',

@@ -147,7 +147,8 @@ function buildUpdatedAssetRecord(input: {
     id: existing?.id ?? randomUUID(),
     kind: mediaKind,
     sha256,
-    licenseStatus: existing?.licenseStatus ?? 'unconfirmed',
+    // 创作者直接提供的本地素材默认自有，重新关联不得覆盖已有的授权判断。
+    licenseStatus: existing?.licenseStatus ?? 'owned',
     location: rel.startsWith('assets/')
       ? { kind: 'archived', path: WorkAssetPathSchema.parse(rel) }
       : { kind: 'external', path: file },
@@ -259,7 +260,14 @@ export interface IngestGeneratedMediaOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-/** 插件字节用内容指纹归档。登记沿用本地导入规则，文件名不由插件控制。 */
+/** 插件字节经本地归档入库，不能据此推断创作者拥有版权。仅在首次登记时设定来源。 */
+function applyGeneratedOrigin(asset: AssetRecord, origin: IngestGeneratedMediaOptions['origin']) {
+  asset.licenseStatus = origin?.licenseStatus ?? 'unconfirmed';
+  if (origin?.audioSource) asset.audioSource = origin.audioSource;
+  if (origin?.durationTicks !== undefined) asset.durationTicks = origin.durationTicks;
+}
+
+/** 插件字节用内容指纹归档，文件名不由插件控制。 */
 export async function ingestGeneratedMedia(
   directory: string,
   work: WorkDocument,
@@ -291,11 +299,7 @@ export async function ingestGeneratedMedia(
     });
     if (asset.kind !== media.kind) throw new Error('生成素材指纹与已登记类型冲突');
     const entry = commands[0];
-    if (entry?.type === 'register_asset' && origin) {
-      entry.asset.licenseStatus = origin.licenseStatus;
-      if (origin.audioSource) entry.asset.audioSource = origin.audioSource;
-      if (origin.durationTicks !== undefined) entry.asset.durationTicks = origin.durationTicks;
-    }
+    if (entry?.type === 'register_asset') applyGeneratedOrigin(entry.asset, origin);
     // 同指纹已有可用登记时复用原件，清除本次创建的重复副本。
     if (!entry) discard();
     return { asset, commands, discard: entry ? discard : undefined };

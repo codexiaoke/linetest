@@ -8,11 +8,14 @@ import type {
   PromptReference,
   VideoToolName,
 } from '@linetest/contracts';
-import type { z } from 'zod';
 import type { DirectorRuntime } from '../runtime/index.js';
 import { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import { AcpInteractions } from './acp-interactions.js';
-import { createAcpClientHandlers, relativeWorkPath } from './acp-permission-router.js';
+import {
+  createAcpClientHandlers,
+  relativeWorkPath,
+  type AcpRouterHooks,
+} from './acp-permission-router.js';
 import { runManagedPromptTurn } from './acp-prompt-builder.js';
 import {
   applySessionConfigOption,
@@ -25,7 +28,6 @@ import {
   stripToolOutputImages,
   type AcpHostOptions,
   type AcpPromptOptions,
-  type mcpToolSchema,
 } from './acp-stream-utils.js';
 import { teardownAcpTransport } from './acp-launch-setup.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
@@ -49,7 +51,7 @@ export class AcpHostManager implements DirectorRuntime {
   private sessionId?: string;
   private resolvedAgent?: PreferredAgent;
   private isCodex = false;
-  private readonly codexMcpCalls = new Map<string, z.infer<typeof mcpToolSchema>>();
+  private readonly mcpCalls: AcpRouterHooks['mcpCalls'] = new Map();
   private readonly codexPluginTools = new Set<string>();
   private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
@@ -144,7 +146,7 @@ export class AcpHostManager implements DirectorRuntime {
       replayingLoad: () => this.replayingLoad,
       acceptStreamUpdates: () => this.acceptStreamUpdates,
       redact: this.host.redactSecrets,
-      codexMcpCalls: this.codexMcpCalls,
+      mcpCalls: this.mcpCalls,
       codexPluginTools: this.codexPluginTools,
       nativeWrites: this.nativeWrites,
       assertSession: (id) => this.assertSession(id),
@@ -283,7 +285,7 @@ export class AcpHostManager implements DirectorRuntime {
       onEndStream: (outcome) => {
         this.chunks.flush();
         this.acceptStreamUpdates = false;
-        this.codexMcpCalls.clear();
+        this.mcpCalls.clear();
         this.host.log.finishTurn(this.streamFailure ? 'failed' : outcome);
         if (this.streamFailure) throw this.streamFailure;
       },
@@ -360,7 +362,7 @@ export class AcpHostManager implements DirectorRuntime {
     this.chunks.dispose();
     if (!failure) this.released = true;
     this.lifetime.abort();
-    this.codexMcpCalls.clear();
+    this.mcpCalls.clear();
     try {
       this.discardReplies();
       this.interactions.close();

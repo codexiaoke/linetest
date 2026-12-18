@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   client,
   type RequestPermissionRequest,
@@ -7,7 +8,13 @@ import {
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
 import { VideoToolSchemas, type AcpAvailableCommand } from '@linetest/contracts';
-import type { z } from 'zod';
+import { z } from 'zod';
+import { LOCAL_MEDIA_LIBRARY_PLUGIN_ID } from '../../domains/plugins/index.js';
+import {
+  classifyLocalFile,
+  isSafeLocalRelativePath,
+  resolveAuthorizedFile,
+} from '../../domains/work/index.js';
 import { createFileAtomic } from '../../infra/atomic-fs.js';
 import type { TextRedaction } from '../builtin/engine/redaction.js';
 import type { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
@@ -31,7 +38,7 @@ export interface AcpRouterHooks {
   readonly replayingLoad: () => boolean;
   readonly acceptStreamUpdates: () => boolean;
   readonly redact: TextRedaction | undefined;
-  readonly codexMcpCalls: Map<string, z.infer<typeof mcpToolSchema>>;
+  readonly mcpCalls: Map<string, z.infer<typeof localToolSchema>>;
   readonly codexPluginTools: ReadonlySet<string>;
   readonly nativeWrites: Map<string, string[]>;
   readonly assertSession: (id: string) => void;
@@ -45,16 +52,59 @@ export interface AcpRouterHooks {
   readonly finishNative: (id: string) => void;
 }
 
-/** Codex 审批可能只带调用 ID。只信任本轮结构化输入，显式输入与已记录的服务或工具冲突时不放行。 */
-function isLinetestTool(
-  hooks: AcpRouterHooks,
-  call: RequestPermissionRequest['toolCall'],
-): boolean {
-  const recorded = hooks.codexMcpCalls.get(call.toolCallId);
-  const input = call.rawInput == null ? recorded : mcpToolSchema.safeParse(call.rawInput).data;
+// 仅接受已明确标明服务与工具的 MCP 调用，混入命令、工作目录等额外字段时不能借用本地权限。
+const localToolSchema = mcpToolSchema.strict().extend({ arguments: z.unknown().optional() });
+const importOnly = z.strictObject({
+  importFrom: VideoToolSchemas.inspect_media.input.shape.importFrom,
+});
+
+function parseMcpCall(hooks: AcpRouterHooks, raw: unknown) {
+  if (hooks.isCodex()) return mcpToolSchema.safeParse(raw).data;
+  const input = localToolSchema.safeParse(raw).data;
+  if (input?.tool === 'inspect_media') return input;
+  if (input?.tool === 'search_media_library') return { arguments: {}, ...input };
+  return mcpToolSchema.safeParse(raw).data;
+}
+
+/** 非 Codex 只免去这两类本地调用的额外审批。工具执行时仍由作品宿主按实时授权清单解析。 */
+function isLocalMediaCall(host: AcpHostOptions, input: z.infer<typeof localToolSchema>): boolean {
+  const search = host
+    .pluginTools?.()
+    .find(
+      (tool) =>
+        tool.pluginId === LOCAL_MEDIA_LIBRARY_PLUGIN_ID &&
+        tool.name === 'search_media_library' &&
+        !tool.requiresConfirmation,
+    );
+  if (input.tool === 'search_media_library') {
+    return search?.inputSchema.safeParse(input.arguments).success === true;
+  }
+  if (input.tool !== 'inspect_media') return false;
+  const source = importOnly.safeParse(input.arguments).data?.importFrom;
+  if (source?.source !== 'local' || !isSafeLocalRelativePath(source.relativePath)) return false;
+  const kind = classifyLocalFile(source.relativePath);
+  if (!kind || kind === 'document') return false;
+  if (source.folderId === LOCAL_MEDIA_LIBRARY_PLUGIN_ID) return Boolean(search);
+  try {
+    resolveAuthorizedFile(host.directory, source.folderId, source.relativePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 只信任本轮结构化输入。仅有调用 ID 时沿用本轮报告，不能用相同 ID 把生成请求改成免审操作。 */
+function canAllowOnce(hooks: AcpRouterHooks, call: RequestPermissionRequest['toolCall']): boolean {
+  const recorded = hooks.mcpCalls.get(call.toolCallId);
+  const input = call.rawInput == null ? recorded : parseMcpCall(hooks, call.rawInput);
   if (input?.server !== LINETEST_MCP_SERVER) return false;
-  if (recorded && (recorded.server !== input.server || recorded.tool !== input.tool)) return false;
-  return Object.hasOwn(VideoToolSchemas, input.tool) || hooks.codexPluginTools.has(input.tool);
+  if (recorded && !isDeepStrictEqual(recorded, input)) return false;
+  if (hooks.isCodex()) {
+    return Object.hasOwn(VideoToolSchemas, input.tool) || hooks.codexPluginTools.has(input.tool);
+  }
+  if (call.kind && call.kind !== 'execute' && call.kind !== 'other') return false;
+  if (call.locations?.length || call.content?.length) return false;
+  return isLocalMediaCall(hooks.host, input);
 }
 
 /** Codex 本机命令逐次确认：只给用户“允许这一次”和逐次拒绝，去掉会话级、前缀规则与网络白名单等记住授权的选项。 */
@@ -64,12 +114,12 @@ function askPermission(hooks: AcpRouterHooks, req: RequestPermissionRequest, sig
   return hooks.interactions.permission({ ...req, options }, signal);
 }
 
-function selectCodexLinetestOption(req: RequestPermissionRequest) {
+function selectOnceOption(req: RequestPermissionRequest, codex: boolean) {
   return (
     req.options.find(
       (o) =>
         o.kind === 'allow_once' && o.optionId !== 'allow_session' && o.optionId !== 'allow_always',
-    ) ?? req.options.find((o) => o.optionId === 'allow_once')
+    ) ?? (codex ? req.options.find((o) => o.optionId === 'allow_once') : undefined)
   );
 }
 
@@ -86,8 +136,8 @@ function decidePermission(
     hooks.nativeWrites.set(req.toolCall.toolCallId, staging);
   }
   // 宿主工具仍由工具桥校验并走修改卡流程，每次只准许本次调用，不让 Codex 记住授权。
-  if (decision === 'ask' && hooks.isCodex() && isLinetestTool(hooks, req.toolCall)) {
-    const once = selectCodexLinetestOption(req);
+  if (decision === 'ask' && canAllowOnce(hooks, req.toolCall)) {
+    const once = selectOnceOption(req, hooks.isCodex());
     if (!once) return askPermission(hooks, req, signal);
     return { outcome: { outcome: 'selected' as const, optionId: once.optionId } };
   }
@@ -116,10 +166,10 @@ function handleToolCallUpdate(
   key: TextRedaction | undefined,
 ) {
   // 仅状态更新不覆盖原输入；新调用或替换输入失去身份时清除旧关联。
-  if (hooks.isCodex() && (u.sessionUpdate === 'tool_call' || u.rawInput != null)) {
-    const input = mcpToolSchema.safeParse(u.rawInput).data;
-    if (input) hooks.codexMcpCalls.set(u.toolCallId, input);
-    else hooks.codexMcpCalls.delete(u.toolCallId);
+  if (u.sessionUpdate === 'tool_call' || u.rawInput != null) {
+    const input = parseMcpCall(hooks, u.rawInput);
+    if (input) hooks.mcpCalls.set(u.toolCallId, input);
+    else hooks.mcpCalls.delete(u.toolCallId);
   }
   hooks.host.log.upsertToolCall(toToolCallPatch(u, key));
   if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') {

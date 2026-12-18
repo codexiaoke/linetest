@@ -15,7 +15,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { AppConfigSchema } from '@linetest/contracts';
-import { ingestAsset, mediaMime, readAssetBytes } from '../ingest/asset-ingest.js';
+import {
+  ingestAsset,
+  ingestGeneratedMedia,
+  mediaMime,
+  readAssetBytes,
+} from '../ingest/asset-ingest.js';
 import { AppConfigStore } from '../../../infra/config/config-store.js';
 import { bundledFfmpegLookup } from '../../../infra/media/ffmpeg-bin.js';
 import { coreDomain } from '../../../infra/ports.js';
@@ -40,7 +45,7 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
       if (!asset) throw Error('缺少素材');
       expect(asset).toMatchObject({
         kind: 'image',
-        licenseStatus: 'unconfirmed',
+        licenseStatus: 'owned',
         sha256: createHash('sha256').update(bytes).digest('hex'),
         location: { kind: 'external', path: file },
       });
@@ -84,6 +89,63 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
     },
     { chooseRequestFiles },
   );
+});
+
+it.each(['unconfirmed', 'restricted'] as const)(
+  '本地素材默认自有，显式标为 %s 后同指纹重导入、重新关联均保留授权和导出提醒',
+  async (licenseStatus) => {
+    await withMediaWork(async (host, _, root) => {
+      const original = join(root, '原声.wav');
+      const copy = join(root, '副本.wav');
+      writeFileSync(original, tone());
+      writeFileSync(copy, tone());
+      await host.dispatch({ type: 'import_asset', filePath: original, insertAtTick: 0 });
+      const asset = currentWork(host).assets[0];
+      if (!asset) throw new Error('缺少测试素材');
+      expect(asset.licenseStatus).toBe('owned');
+      const warnings = async () =>
+        (await host.preflightExport()).issues.filter(
+          (issue) => issue.category === 'unconfirmed_license',
+        );
+      expect(await warnings()).toEqual([]);
+      await host.dispatch({
+        type: 'command',
+        command: { type: 'update_asset', asset: { ...asset, licenseStatus } },
+      });
+      await host.dispatch({ type: 'import_asset', filePath: copy });
+      expect(currentWork(host).assets).toEqual([{ ...asset, licenseStatus }]);
+      unlinkSync(original);
+      await host.dispatch({ type: 'import_asset', filePath: copy });
+      expect(currentWork(host).assets).toMatchObject([
+        { id: asset.id, licenseStatus, location: { path: copy } },
+      ]);
+      expect(await warnings()).toMatchObject([
+        {
+          severity: 'warning',
+          fileNames: ['副本.wav'],
+          message: expect.stringContaining(
+            licenseStatus === 'unconfirmed' ? '还没标注来源' : '使用受限',
+          ),
+        },
+      ]);
+    });
+  },
+);
+
+it('生成素材未声明来源时仍待确认，已声明的授权按来源登记', async () => {
+  await withMediaWork(async (host, directory) => {
+    const media = {
+      kind: 'image' as const,
+      filename: 'generated.png',
+      bytes: Buffer.from('image'),
+    };
+    const first = await ingestGeneratedMedia(directory, currentWork(host), media);
+    expect(first.asset.licenseStatus).toBe('unconfirmed');
+    const licensed = await ingestGeneratedMedia(directory, currentWork(host), media, {
+      origin: { licenseStatus: 'licensed' },
+    });
+    expect(licensed.asset.licenseStatus).toBe('licensed');
+  });
 });
 
 it('批量导入跳过缺失、目录和不支持的文件，后面的录音照常入库且不落轨', async () => {

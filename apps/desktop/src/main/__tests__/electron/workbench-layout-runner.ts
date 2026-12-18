@@ -116,6 +116,54 @@ function snapshot(theme: 'light' | 'dark') {
   });
 }
 
+/** 设置页保留同一作品的时间轴节点，但不能继续占用预览或接收全局编辑快捷键。 */
+async function checkSettingsNavigation(win: BrowserWindow) {
+  const actual = await win.webContents.executeJavaScript(`(async()=>{
+    const q=s=>document.querySelector(s);
+    const wait=async fn=>{
+      for(let i=0;i<150;i++){
+        if(fn())return;
+        await new Promise(r=>setTimeout(r,20));
+      }
+      throw Error('设置切换未完成 '+String(fn));
+    };
+    const clip=q('[data-clip-id="s1"]');
+    const clock=()=>q('[aria-label="预览走带条"] div[title]')?.title;
+    const intercepted=()=>!window.dispatchEvent(new KeyboardEvent('keydown',{
+      ctrlKey:true,key:'a',cancelable:true
+    }));
+    clip.click();
+    await wait(()=>clip.getAttribute('aria-pressed')==='true' && clock());
+    const previous=clock();
+    const open=async()=>{
+      q('button[aria-label="设置"]').click();
+      await wait(()=>q('#settings-section')&&!q('[data-transport=play]'));
+    };
+    await open();
+    const hidden=clip.isConnected&&!clip.getClientRects().length;
+    const consumed=intercepted();
+    const back=[...document.querySelectorAll('button')].find(b=>b.innerText.includes('返回工作台'));
+    back.click();
+    await wait(()=>q('[data-clip-id="s1"]')?.clientWidth && clock());
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const restored=clip===q('[data-clip-id="s1"]') && clip.getAttribute('aria-pressed')==='true'
+      && previous===clock();
+    const reconnected=intercepted();
+    await open();
+    return {hidden,consumed,restored,reconnected};
+  })()`);
+  assert.deepEqual(actual, { hidden: true, consumed: false, restored: true, reconnected: true });
+  win.webContents.send('workbench:changed', fixture('empty'));
+  const released = await win.webContents.executeJavaScript(`(async()=>{
+    for(let i=0;i<150;i++){
+      if(!document.querySelector('[data-clip-id]') && document.body.innerText.includes('返回首页')) return true;
+      await new Promise(r=>setTimeout(r,20));
+    }
+    return false;
+  })()`);
+  assert.equal(released, true);
+}
+
 async function run() {
   const win = new BrowserWindow({
     show: false,
@@ -126,6 +174,9 @@ async function run() {
       contextIsolation: true,
       sandbox: true,
     },
+  });
+  ipcMain.handle('workbench:dispatch', (_, request: unknown) => {
+    assert.deepEqual(request, { type: 'refresh_analysis_cache' });
   });
   ipcMain.handle('workbench:snapshot', () => snapshot('dark'));
   ipcMain.handle('workbench:asset', (_, id: string) =>
@@ -193,6 +244,7 @@ async function run() {
       });
     }
   }
+  await checkSettingsNavigation(win);
   win.destroy();
 }
 void app

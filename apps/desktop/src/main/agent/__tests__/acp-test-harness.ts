@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { removeProcessFixture } from '../../__tests__/fixtures/process-directory.js';
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -446,7 +447,7 @@ export function modeFixture(id = 'codex', script = 'agent.mjs', ...flags: string
     for (const host of hosts) await host.close();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    await removeProcessFixture(root);
   });
   const start = (autoConnectAgent = false) => {
     const host = new WorkbenchHostController({

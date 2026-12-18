@@ -17,7 +17,7 @@ it.skipIf(!electron).each([
 );
 
 it.skipIf(!electron)(
-  '明暗两种主题和两种窗口尺寸下，素材、模型、转场与循环波形不被截断遮挡',
+  '明暗主题和两种窗口尺寸下内容不被截断，设置往返保留时间轴并停用隐藏的快捷键',
   async () => {
     if (!electron) return;
     await runElectronTest(electron, new URL('./workbench-layout-runner.ts', import.meta.url));

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useEffectEvent } from 'react';
+import { Activity, useCallback, useEffect, useEffectEvent, useState } from 'react';
 import {
   MemoryRouter,
   Navigate,
   Route,
   Routes,
   useLocation,
+  useMatch,
   useNavigate,
   type MemoryRouterProps,
 } from 'react-router';
@@ -65,7 +66,12 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
   const { pathname, search } = useLocation();
   const view = snapshot.view;
   const home = defaultPath(view);
-  // 直接进入通用设置，避免卸载时间轴后再经历一次空路由与重定向。
+  const active = Boolean(useMatch(ROUTES.workbench));
+  const key = workKey(view);
+  // 只保留已经显示过的当前作品。直接恢复设置页或切换作品时，不在后台挂载另一份时间轴。
+  const [visited, setVisited] = useState(active ? key : '');
+  if (visited !== key && (active || visited)) setVisited(active ? key : '');
+  // 直接进入通用设置，避免空路由重定向。
   const openSettings = useCallback(() => void navigate(ROUTES.settings + '/general'), [navigate]);
   const capturePath = ROUTES.workbench + '?capture=1';
   const openRecognitionSettings = useCallback(
@@ -86,54 +92,55 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
     savePersistedRoute(pathname + search);
   }, [pathname, search]);
   return (
-    <Routes>
-      <Route
-        path={ROUTES.welcome}
-        element={
-          view.status === 'empty' ? (
-            <WelcomePage snapshot={snapshot} send={send} openSettings={openSettings} />
-          ) : (
-            <Navigate to={home} replace />
-          )
-        }
-      />
-      <Route
-        path={ROUTES.workbench}
-        element={
-          view.status !== 'empty' ? (
-            <WorkbenchPage
-              key={workKey(view)}
-              snapshot={snapshot}
-              view={view}
-              send={send}
-              report={report}
-              session={session}
-              openSettings={openSettings}
-              openRecognitionSettings={openRecognitionSettings}
-              captureOpen={search === '?capture=1'}
-              onCaptureOpenChange={changeCapture}
-            />
-          ) : (
-            <Navigate to={home} replace />
-          )
-        }
-      />
-      <Route
-        path={ROUTES.settings}
-        element={<Navigate to={ROUTES.settings + '/general'} replace />}
-      />
-      <Route
-        path={ROUTES.settingsTab}
-        element={
-          <SettingsPage
+    <>
+      {view.status !== 'empty' && (active || visited === key) && (
+        <Activity key={key} mode={active ? 'visible' : 'hidden'}>
+          <WorkbenchPage
+            inSettings={!active}
             snapshot={snapshot}
+            view={view}
             send={send}
-            onBack={() => void navigate(home, { replace: true })}
+            report={report}
+            session={session}
+            openSettings={openSettings}
+            openRecognitionSettings={openRecognitionSettings}
+            captureOpen={search === '?capture=1'}
+            onCaptureOpenChange={changeCapture}
           />
-        }
-      />
-      <Route path="*" element={<Navigate to={home} replace />} />
-    </Routes>
+        </Activity>
+      )}
+      <Routes>
+        <Route
+          path={ROUTES.welcome}
+          element={
+            view.status === 'empty' ? (
+              <WelcomePage snapshot={snapshot} send={send} openSettings={openSettings} />
+            ) : (
+              <Navigate to={home} replace />
+            )
+          }
+        />
+        <Route
+          path={ROUTES.workbench}
+          element={view.status === 'empty' ? <Navigate to={home} replace /> : null}
+        />
+        <Route
+          path={ROUTES.settings}
+          element={<Navigate to={ROUTES.settings + '/general'} replace />}
+        />
+        <Route
+          path={ROUTES.settingsTab}
+          element={
+            <SettingsPage
+              snapshot={snapshot}
+              send={send}
+              onBack={() => void navigate(home, { replace: true })}
+            />
+          }
+        />
+        <Route path="*" element={<Navigate to={home} replace />} />
+      </Routes>
+    </>
   );
 }
 /** 内存导航不触碰主帧 URL，宿主 IPC 的来源鉴权始终使用原始入口；通过 sessionStorage 保持刷新不丢页。 */

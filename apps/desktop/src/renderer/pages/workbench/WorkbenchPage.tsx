@@ -29,6 +29,7 @@ function findClipById(view: WorkView, id: string | null | undefined) {
 }
 
 interface WorkbenchPageProps {
+  inSettings?: boolean;
   snapshot: WorkbenchSnapshot;
   view: WorkView;
   send: Send;
@@ -79,6 +80,7 @@ function useWorkbenchControls(
 
 /** 三栏共享同一编辑位置；临时画布选区及截图仅属于当前挂载的作品。 */
 export function WorkbenchPage({
+  inSettings = false,
   snapshot,
   view,
   send,
@@ -115,17 +117,9 @@ export function WorkbenchPage({
     (...args: Parameters<typeof attach>) => void attach(...args).catch(report),
     [attach, report],
   );
+  const toolbarProps = { snapshot: toolbar, view, send, session, openSettings, frame, frameCount };
   const utilityActions = layout.fuseUtilityIntoAgent ? (
-    <ToolbarUtilityActions
-      snapshot={toolbar}
-      view={view}
-      send={send}
-      session={session}
-      openSettings={openSettings}
-      frame={frame}
-      frameCount={frameCount}
-      onOpenPanel={changePanel}
-    />
+    <ToolbarUtilityActions {...toolbarProps} onOpenPanel={changePanel} />
   ) : undefined;
 
   return (
@@ -142,43 +136,42 @@ export function WorkbenchPage({
         data-agent-collapsed={position.agentCollapsed}
         data-agent-resizing={width.resizingAgent || undefined}
       >
-        <TopToolbar
-          frame={frame}
-          frameCount={frameCount}
-          tick={tick}
-          openSettings={openSettings}
-          snapshot={toolbar}
-          view={view}
-          send={send}
-          session={session}
-          captureOpen={captureOpen}
-          onCaptureOpenChange={onCaptureOpenChange}
-          panel={toolbarPanel}
-          onPanelChange={changePanel}
-          hideRightActions={layout.fuseUtilityIntoAgent}
-          ownsRightEdge={!layout.fusedHeader}
-        />
-        <ResourcePanel
-          templates={snapshot.templates}
-          templateNotice={snapshot.templateNotice}
-          onUseTemplateWithDirector={suggestTemplate}
-          importNotice={snapshot.importNotice}
-          assetAnalysis={snapshot.assetAnalysis}
-          openRecognitionSettings={openRecognitionSettings}
-          view={view}
-          clip={clip}
-          tick={tick}
-          select={select}
-          seek={seek}
-          send={send}
-          plugins={snapshot.plugins}
-          speechProfiles={snapshot.speechProfiles}
-          activeSpeechProfileId={snapshot.activeSpeechProfileId}
-          onOpenCapture={openCapture}
-          collapsed={layout.resourcesCollapsed}
-          onToggleCollapse={toggleResources}
-        />
+        {!inSettings && (
+          <TopToolbar
+            {...toolbarProps}
+            tick={tick}
+            captureOpen={captureOpen}
+            onCaptureOpenChange={onCaptureOpenChange}
+            panel={toolbarPanel}
+            onPanelChange={changePanel}
+            hideRightActions={layout.fuseUtilityIntoAgent}
+            ownsRightEdge={!layout.fusedHeader}
+          />
+        )}
+        {!inSettings && (
+          <ResourcePanel
+            templates={snapshot.templates}
+            templateNotice={snapshot.templateNotice}
+            onUseTemplateWithDirector={suggestTemplate}
+            importNotice={snapshot.importNotice}
+            assetAnalysis={snapshot.assetAnalysis}
+            openRecognitionSettings={openRecognitionSettings}
+            view={view}
+            clip={clip}
+            tick={tick}
+            select={select}
+            seek={seek}
+            send={send}
+            plugins={snapshot.plugins}
+            speechProfiles={snapshot.speechProfiles}
+            activeSpeechProfileId={snapshot.activeSpeechProfileId}
+            onOpenCapture={openCapture}
+            collapsed={layout.resourcesCollapsed}
+            onToggleCollapse={toggleResources}
+          />
+        )}
         <WorkbenchStage
+          inSettings={inSettings}
           snapshot={snapshot}
           view={view}
           clip={clip}
@@ -208,22 +201,24 @@ export function WorkbenchPage({
           onWidthCommit={width.persistAgentWidth}
           onResizingChange={width.setResizingAgent}
         />
-        <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
-          <AgentPanel
-            composer={composer}
-            focusedStudio={layout.isEmptyStudio}
-            fusedHeader={layout.fusedHeader}
-            headerActions={utilityActions}
-            pauseForVoice={() => monitor.current?.pause() ?? false}
-            snapshot={snapshot}
-            send={send}
-            clip={clip}
-            selection={canvas.selection}
-            capturing={canvas.capturing}
-            clearSelection={canvas.clearSelection}
-            frame={frame}
-          />
-        </Activity>
+        {!inSettings && (
+          <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
+            <AgentPanel
+              composer={composer}
+              focusedStudio={layout.isEmptyStudio}
+              fusedHeader={layout.fusedHeader}
+              headerActions={utilityActions}
+              pauseForVoice={() => monitor.current?.pause() ?? false}
+              snapshot={snapshot}
+              send={send}
+              clip={clip}
+              selection={canvas.selection}
+              capturing={canvas.capturing}
+              clearSelection={canvas.clearSelection}
+              frame={frame}
+            />
+          </Activity>
+        )}
       </div>
     </DirectorComposerContext>
   );

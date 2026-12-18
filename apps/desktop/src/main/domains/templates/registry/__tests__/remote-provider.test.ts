@@ -1,14 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import { BUILTIN_STYLE_KITS } from '@linetest/contracts';
 import {
-  BUILTIN_DIRECTOR_BLUEPRINTS,
   BUILTIN_HTML_COMPONENTS,
   RemoteJsonTemplateCatalogProvider,
   TemplateRegistry,
 } from '../../index.js';
 
 const manifestUrl = 'https://templates.example.org/catalog.json';
-const empty = { components: [], styleKits: [], blueprints: [] };
+const empty = { components: [], styleKits: [] };
 
 it.each([
   'http://example.org',
@@ -54,18 +53,16 @@ it('只请求一次清单，剥离内置身份、缩略图，过滤含本地路�
         { ...component, id: 'code', sourceFile: 'entry.js' },
       ],
       styleKits: [BUILTIN_STYLE_KITS[0]],
-      blueprints: [BUILTIN_DIRECTOR_BLUEPRINTS[0]],
     }),
   );
   const provider = new RemoteJsonTemplateCatalogProvider({ manifestUrl, fetch, warn });
   const registry = new TemplateRegistry({ providers: [provider] });
-  const { components, styleKits, blueprints } = await registry.refresh();
+  const { components, styleKits } = await registry.refresh();
   expect(components).toHaveLength(1);
   expect(components[0]).toMatchObject({ id: 'remote_card', source: 'remote' });
   expect(components[0]).not.toHaveProperty('legacySceneTemplateId');
   expect(components[0]).not.toHaveProperty('thumbnailDataUrl');
   expect(styleKits[0]?.source).toBe('remote');
-  expect(blueprints[0]?.source).toBe('remote');
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
     manifestUrl,
     expect.objectContaining({ redirect: 'error', signal: expect.any(AbortSignal) }),

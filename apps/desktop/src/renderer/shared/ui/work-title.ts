@@ -15,12 +15,3 @@ export function deriveWorkTitle(title: string, prompt: string): string {
   const picked = named?.[1] ?? named?.[2] ?? sentence ?? line;
   return Array.from(picked.trim()).slice(0, 24).join('').trim() || '未命名作品';
 }
-
-/** 仅为旧版首句截断产生的标题生成显示名，不重命名磁盘上的作品。 */
-export function recentWorkTitle(title: string): string {
-  if (title.length < 17 || title.length > 18 || !creationVerb.test(title)) return title;
-  const compact = deriveWorkTitle('', title)
-    .replace(/^[《「]/u, '')
-    .trim();
-  return compact || title;
-}

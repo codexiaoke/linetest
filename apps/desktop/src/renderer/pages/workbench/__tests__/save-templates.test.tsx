@@ -147,28 +147,26 @@ function toolbar(status: 'base' | 'preview', emptyMain = false) {
     );
   const menu = vi.spyOn(ui, 'DropdownMenu');
   render(null);
-  const item = menu.mock.lastCall?.[0].items.find((entry) => entry.label === '存为旧版配方…');
+  const item = menu.mock.lastCall?.[0].items.find((entry) => entry.label === '存为我的风格包…');
   menu.mockRestore();
   return { item, render, send, onPanelChange };
 }
 
-it('更多菜单仅在正式作品有主轨画面时可保存配方，提交成功关闭弹窗', async () => {
+it('更多菜单只在正式作品可保存风格，空作品也可保存，提交成功关闭弹窗', async () => {
   expect(toolbar('preview').item).toBeUndefined();
-  expect(toolbar('base', true).item).toBeUndefined();
+  expect(toolbar('base', true).item).toBeDefined();
   const { item, render, send, onPanelChange } = toolbar('base');
   item?.run();
-  expect(onPanelChange).toHaveBeenCalledWith('save_blueprint');
+  expect(onPanelChange).toHaveBeenCalledWith('save_style_kit');
   const form = render(onPanelChange.mock.lastCall?.[0] ?? null);
   expect(form.html).toContain('value="队列演示"');
   const values = {
     ...details,
     genre: 'explainer',
-    directorNotes: '先演示',
-    examplePrompt: '介绍队列',
   };
   await form.submit(values);
   expect(send).toHaveBeenCalledExactlyOnceWith(
-    DesktopRequestSchema.parse({ type: 'save_work_as_blueprint', ...values }),
+    DesktopRequestSchema.parse({ type: 'save_work_as_style_kit', ...values }),
   );
   expect(onPanelChange).toHaveBeenLastCalledWith(null);
 });

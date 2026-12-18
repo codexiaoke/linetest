@@ -58,11 +58,9 @@ export const TEMPLATE_REQUESTS = [
     propsFields: z.array(TemplatePropFieldSchema).max(24).optional(),
   }),
   z.strictObject({
-    type: z.literal('save_work_as_blueprint'),
+    type: z.literal('save_work_as_style_kit'),
     ...personalTemplate,
     genre: TemplateGenreSchema.optional(),
-    directorNotes: z.string().trim().max(400).optional(),
-    examplePrompt: z.string().trim().max(240).optional(),
   }),
   z.strictObject({
     type: z.literal('delete_user_template'),
@@ -79,11 +77,9 @@ export const TEMPLATE_REQUESTS = [
       description: z.string().trim().max(240).optional(),
       componentIds: z.array(TemplateIdSchema).max(64).default([]),
       styleKitIds: z.array(TemplateIdSchema).max(32).default([]),
-      blueprintIds: z.array(TemplateIdSchema).max(32).default([]),
     })
     .refine(
-      ({ componentIds, styleKitIds, blueprintIds }) =>
-        componentIds.length + styleKitIds.length + blueprintIds.length > 0,
+      ({ componentIds, styleKitIds }) => componentIds.length + styleKitIds.length > 0,
       '请至少选择一项个人模板',
     ),
   z.strictObject({ type: z.literal('import_template_pack') }),

@@ -10,9 +10,8 @@ const searchTool = TemplateToolSchemas.search_templates;
 export type TemplateSearchInput = z.input<typeof searchTool.input>;
 type ParsedSearch = z.output<typeof searchTool.input>;
 type Component = TemplateCatalogSnapshot['components'][number];
-type Blueprint = TemplateCatalogSnapshot['blueprints'][number];
 type StyleKitEntry = TemplateCatalogSnapshot['styleKits'][number];
-type Entry = Component | Blueprint | StyleKitEntry;
+type Entry = Component | StyleKitEntry;
 
 export const SOURCE_PRIORITY: Record<TemplateSource, number> = {
   user: 0,
@@ -21,7 +20,7 @@ export const SOURCE_PRIORITY: Record<TemplateSource, number> = {
   remote: 3,
 };
 
-const KIND_ORDER: readonly TemplateKind[] = ['blueprint', 'style_kit', 'component'];
+const KIND_ORDER: readonly TemplateKind[] = ['style_kit', 'component'];
 
 function tokenizeQuery(query: string | undefined): string[] {
   if (!query) return [];
@@ -36,11 +35,10 @@ function searchFields(entry: Entry): {
   primary: string[];
   secondary: string[];
 } {
-  const genres = 'genre' in entry ? [entry.genre] : entry.genres;
   const primary = [entry.id, entry.name, entry.tagline, ...entry.tags].map((t) => t.toLowerCase());
   const secondary = [
     entry.description,
-    ...genres,
+    ...entry.genres,
     ...('category' in entry ? [entry.category, entry.runtime, entry.trackPreference] : []),
   ].map((t) => t.toLowerCase());
   return { primary, secondary };
@@ -55,8 +53,7 @@ function passesFilters(entry: Entry, kind: TemplateKind, input: ParsedSearch): b
     return false;
   }
   if (!isActiveCreationEntry(entry)) return false;
-  const genres = 'genre' in entry ? [entry.genre] : entry.genres;
-  if (input.genre && !genres.includes(input.genre)) return false;
+  if (input.genre && !entry.genres.includes(input.genre)) return false;
   if (input.aspectRatio && 'supportedAspectRatios' in entry) {
     return entry.supportedAspectRatios.includes(input.aspectRatio);
   }
@@ -116,7 +113,7 @@ function summarize(entry: Entry, kind: TemplateKind) {
     source,
     tags,
     userPriority: source === 'user',
-    genres: 'genre' in entry ? [entry.genre] : entry.genres,
+    genres: entry.genres,
     ...('category' in entry
       ? {
           category: entry.category,
@@ -144,7 +141,7 @@ function compareRanked(a: RankedItem, b: RankedItem): number {
   );
 }
 
-/** 未限定 kind 时按来源分段，并在每段内先为每个匹配层级保留 1 个高分代表，防止画件把风格包与配方活埋。 */
+/** 未限定 kind 时按来源分段，并在每段内先为每个匹配层级保留 1 个高分代表，避免画件占满风格包的名额。 */
 function selectBalanced(sorted: readonly RankedItem[], limit: number, explicitKind: boolean) {
   if (explicitKind || sorted.length <= limit) return sorted.slice(0, limit);
   const picked: RankedItem[] = [];
@@ -197,7 +194,6 @@ export function searchTemplateCatalog(
   const collectAllKinds = (mode: 'all' | 'partial') => {
     collect(snapshot.components, 'component', mode);
     collect(snapshot.styleKits, 'style_kit', mode);
-    collect(snapshot.blueprints, 'blueprint', mode);
   };
   // 只在整个目录没有全词匹配时放宽，避免其他类别的部分匹配挤掉精确结果。
   collectAllKinds('all');

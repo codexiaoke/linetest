@@ -12,12 +12,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BUILTIN_STYLE_KITS } from '@linetest/contracts';
 import {
-  BUILTIN_DIRECTOR_BLUEPRINTS,
   BUILTIN_HTML_COMPONENTS,
   exportTemplatePack,
   importTemplatePack,
   saveClipAsComponentTemplate,
-  saveWorkAsBlueprint,
+  saveWorkAsStyleKit,
 } from '../../index.js';
 import { fixture, html, library, svg } from '../../capture/__tests__/fixture.js';
 import { readLtpackZip, writeLtpackZip } from '../ltpack-zip.js';
@@ -63,7 +62,6 @@ function example(id = 'my_card', extra: object = {}, code = html) {
     schemaVersion: 1,
     components: [path],
     styleKits: [] as string[],
-    blueprints: [] as string[],
   };
   const meta = {
     ...BUILTIN_HTML_COMPONENTS[0],
@@ -101,16 +99,15 @@ function exportInput() {
     version: '1.2.3',
     author: '作者',
     componentIds: ['title_card', 'end_card'],
-    styleKitIds: ['recipe_style'],
-    blueprintIds: ['recipe'],
+    styleKitIds: ['travel_style'],
   };
 }
 
-it('从正常入口导出两种画件、风格和配方，再导入全新目录立即检索及物化', async () => {
+it('从正常入口导出两种画件、风格包，再导入全新目录立即检索及物化', async () => {
   const { input, registry } = test;
   await saveClipAsComponentTemplate({ ...input, id: 'title_card' });
   await saveClipAsComponentTemplate({ ...input, id: 'end_card', clipId: 'end' });
-  saveWorkAsBlueprint({ ...input, id: 'recipe', registry });
+  saveWorkAsStyleKit({ ...input, id: 'travel_style', registry });
   await registry.refresh();
   const saved = await exportTemplatePack(exportInput());
   const files = readLtpackZip(readFileSync(packFilePath));
@@ -120,8 +117,7 @@ it('从正常入口导出两种画件、风格和配方，再导入全新目录�
     'components/title_card/scene.ts',
     'components/end_card/manifest.json',
     'components/end_card/scene.ts',
-    'styles/recipe_style.json',
-    'blueprints/recipe.json',
+    'styles/travel_style.json',
   ]);
   expect(Buffer.concat([...files.values()]).toString()).not.toMatch(
     /thumbnailDataUrl|legacySceneTemplateId|linetest-capture-/,
@@ -132,16 +128,14 @@ it('从正常入口导出两种画件、风格和配方，再导入全新目录�
     packName: '个人画件合集',
     version: '1.2.3',
     components: ['title_card', 'end_card'],
-    styleKits: ['recipe_style'],
-    blueprints: ['recipe'],
+    styleKits: ['travel_style'],
   });
   const target = library(configDir);
   await target.registry.refresh();
-  expect(target.registry.search({ source: 'user' }).total).toBe(4);
-  expect(target.registry.resolveStyleKit('recipe_style')).toEqual(
-    registry.resolveStyleKit('recipe_style'),
+  expect(target.registry.search({ source: 'user' }).total).toBe(3);
+  expect(target.registry.resolveStyleKit('travel_style')).toEqual(
+    registry.resolveStyleKit('travel_style'),
   );
-  expect(target.registry.resolveBlueprint('recipe')).toEqual(registry.resolveBlueprint('recipe'));
   expect(target.registry.materializeComponent({ templateId: 'title_card' }).source).toBe(html);
   expect(target.registry.materializeComponent({ templateId: 'end_card' }).source).toBe(svg);
 });
@@ -151,7 +145,7 @@ it('空选、内置、缺失和扫描后被替换的个人模板不允许导出�
   await saveClipAsComponentTemplate({ ...input, id: 'original' });
   await registry.refresh();
   writeFileSync(packFilePath, 'old');
-  const options = { ...exportInput(), styleKitIds: [], blueprintIds: [] };
+  const options = { ...exportInput(), styleKitIds: [] };
   for (const componentIds of [[], ['html_bento_showcase'], ['original', 'missing']]) {
     await expect(exportTemplatePack({ ...options, componentIds })).rejects.toThrow();
   }
@@ -218,17 +212,18 @@ it('引用缺失、目录与 ID 不符、入口非法、标识跨层冲突或清
   await refuse(writeLtpackZip(files));
 });
 
-it('不能借不同的模板类型覆盖内置画件、风格或配方', async () => {
+it('不能借不同的模板类型覆盖内置画件或风格', async () => {
   await refuse(writeLtpackZip(example('html_bento_showcase').files));
   const { files, pack } = example();
   const style = 'styles/style_swiss_minimal.json';
   files.set(style, json({ ...BUILTIN_STYLE_KITS[0], id: 'style_swiss_minimal' }));
   files.set('pack.json', json({ ...pack, styleKits: [style] }));
   await refuse(writeLtpackZip(files));
-  files.delete(style);
-  const bp = 'blueprints/bp_kinetic_typography.json';
-  files.set(bp, json(BUILTIN_DIRECTOR_BLUEPRINTS[0]));
-  files.set('pack.json', json({ ...pack, blueprints: [bp] }));
+});
+
+it('含退役配方清单的包整体拒绝，不留下部分画件', async () => {
+  const { files, pack } = example();
+  files.set('pack.json', json({ ...pack, blueprints: [] }));
   await refuse(writeLtpackZip(files));
 });
 

@@ -14,7 +14,7 @@ export async function ensureTemplatesLoaded(ctx: WorkbenchHostContext) {
   if (!ctx.templates.snapshot().styleKits.length) await ctx.refreshTemplates();
 }
 
-/** 显式选择和配方默认风格都不能静默回退。 */
+/** 显式选择的风格不能静默回退。 */
 export function requireStyleKit(ctx: WorkbenchHostContext, id: TemplateId) {
   const kit = ctx.templates.resolveStyleKit(id);
   if (!kit) throw new Error('找不到指定风格包：' + id);
@@ -35,7 +35,7 @@ function assertEditable(ctx: WorkbenchHostContext, current: OpenWork) {
 async function saveFromWork(
   ctx: WorkbenchHostContext,
   current: OpenWork,
-  req: Extract<HostRequest, { type: 'save_clip_as_component_template' | 'save_work_as_blueprint' }>,
+  req: Extract<HostRequest, { type: 'save_clip_as_component_template' | 'save_work_as_style_kit' }>,
 ) {
   await ensureTemplatesLoaded(ctx);
   assertEditable(ctx, current);
@@ -71,7 +71,7 @@ export const templateAppHandlers = {
     req: Extract<HostRequest, { type: 'refresh_template_catalog' }>,
   ) {
     ctx.creativeGuides.refresh();
-    // 展开个人模板时只重读指导文件，不触发旧版配方和画件缩略图的离屏渲染。
+    // 展开个人模板时只重读指导文件，不触发画件缩略图的离屏渲染。
     if (req.guidesOnly) {
       ctx.broadcast();
       return;
@@ -101,7 +101,7 @@ export const templateWorkHandlers = {
     });
   },
   save_clip_as_component_template: saveFromWork,
-  save_work_as_blueprint: saveFromWork,
+  save_work_as_style_kit: saveFromWork,
   async apply_style_kit(
     ctx: WorkbenchHostContext,
     current: OpenWork,

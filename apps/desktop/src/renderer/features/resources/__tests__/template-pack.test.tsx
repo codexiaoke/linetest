@@ -27,25 +27,6 @@ const templates = TemplateCatalogSnapshotSchema.parse({
     { ...BUILTIN_HTML_TEMPLATE_METAS[0], ...personal, name: '圆形标题' },
   ],
   styleKits: [BUILTIN_STYLE_KITS[0], { ...BUILTIN_STYLE_KITS[0], ...personal, name: '低饱和' }],
-  blueprints: [
-    {
-      ...personal,
-      version: '1.0.0',
-      name: '旅程',
-      license: 'MIT',
-      tags: [],
-      tagline: '游记',
-      description: '海边',
-      genre: 'vlog',
-      defaultAspectRatio: '16:9',
-      supportedAspectRatios: ['16:9'],
-      defaultStyleKitId: 'personal',
-      recommendedComponentIds: ['personal'],
-      beats: [{ role: 'hook', label: '开场', targetSeconds: 2, note: '日出' }],
-      directorNotes: '远景',
-      examplePrompt: '开场',
-    },
-  ],
 });
 
 it('空目录也能导入，只在主画廊展示状态栏，暂无个人模板时不能导出', () => {
@@ -62,14 +43,14 @@ it('空目录也能导入，只在主画廊展示状态栏，暂无个人模板�
   );
 });
 
-it('仅有个人配方也可以导出，按类型区分同名标识，取消勾选后仅提交剩余项', async () => {
+it('仅有个人风格也可以导出，按类型区分同名标识，取消勾选后仅提交剩余项', async () => {
   const { send } = resourceProps();
   send.mockResolvedValue(true);
   const open = vi.fn(),
     close = vi.fn();
   vi.mocked(React.useState).mockImplementationOnce(() => [false, open]);
   renderActions(
-    <TemplatePackToolbar templates={{ ...templates, components: [], styleKits: [] }} send={send} />,
+    <TemplatePackToolbar templates={{ ...templates, components: [] }} send={send} />,
   ).click('导出 .ltpack');
   expect(open).toHaveBeenCalledWith(true);
   let excluded: string[] = [];
@@ -89,8 +70,8 @@ it('仅有个人配方也可以导出，按类型区分同名标识，取消勾�
     return { ...dialog, actions };
   }
   const all = draw();
-  expect(all.actions.map((p) => p.label)).toEqual(['圆形标题', '低饱和', '旅程']);
-  expect(all.html.match(/aria-checked="true"/g)).toHaveLength(3);
+  expect(all.actions.map((p) => p.label)).toEqual(['圆形标题', '低饱和']);
+  expect(all.html.match(/aria-checked="true"/g)).toHaveLength(2);
   expect(all.html).toContain('value="1.0.0"');
   const fields = new FormData();
   fields.set('name', '  假期  ');
@@ -103,7 +84,6 @@ it('仅有个人配方也可以导出，按类型区分同名标识，取消勾�
   await empty.submit('导出模板包', fields);
   expect(send).not.toHaveBeenCalled();
   empty.actions[0]?.onChange?.(true);
-  empty.actions[2]?.onChange?.(true);
   await draw().submit('导出模板包', fields);
   expect(send).toHaveBeenCalledExactlyOnceWith(
     DesktopRequestSchema.parse({
@@ -114,7 +94,6 @@ it('仅有个人配方也可以导出，按类型区分同名标识，取消勾�
       description: '旅途片头',
       componentIds: ['personal'],
       styleKitIds: [],
-      blueprintIds: ['personal'],
     }),
   );
   expect(close).toHaveBeenCalledOnce();

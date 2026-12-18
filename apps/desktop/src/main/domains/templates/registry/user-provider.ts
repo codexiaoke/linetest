@@ -2,7 +2,6 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ComponentTemplateMetaSchema,
-  DirectorBlueprintSchema,
   SafeRelativeDirSchema,
   StyleKitSchema,
   TemplateIdSchema,
@@ -18,7 +17,7 @@ import { sha256 } from '../../../infra/media/scene-files.js';
 import { assertPortableMetadata } from './metadata.js';
 import { readTemplateFile, templateRoot } from './template-files.js';
 
-type Section = 'components' | 'styles' | 'blueprints';
+type Section = 'components' | 'styles';
 const manifest = ComponentTemplateMetaSchema.extend({
   // 源文件只能与清单同级，禁止用入口名读配置或跳转到另一个模板。
   sourceFile: SafeRelativeDirSchema.regex(/\.(?:tsx?|m?js)$/).default('scene.ts'),
@@ -101,11 +100,6 @@ export class UserTemplateCatalogProvider implements TemplateCatalogProvider {
         return meta;
       }),
       styleKits: this.scan('styles', (path, id) => readMetadata(path, id, StyleKitSchema)),
-      blueprints: this.scan('blueprints', (path, id) => {
-        const meta = readMetadata(path, id, DirectorBlueprintSchema);
-        delete meta.thumbnailDataUrl;
-        return meta;
-      }),
     };
   }
 

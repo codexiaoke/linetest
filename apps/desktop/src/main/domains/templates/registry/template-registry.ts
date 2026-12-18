@@ -1,13 +1,11 @@
 import {
   ComponentTemplateMetaSchema,
   createEmptyTemplateCatalogSnapshot,
-  DirectorBlueprintSchema,
   HTML_BUILTIN_RUNTIME_VERSION,
   SCENE_TEMPLATE_RUNTIME_VERSION,
   StyleKitSchema,
   TemplateCatalogSnapshotSchema,
   type ComponentTemplateMeta,
-  type DirectorBlueprint,
   type StyleKit,
   type TemplateCatalogProvider,
   type TemplateCatalogSnapshot,
@@ -38,7 +36,6 @@ export interface TemplateRegistryOptions {
 }
 
 type Component = TemplateCatalogSnapshot['components'][number];
-type Blueprint = TemplateCatalogSnapshot['blueprints'][number];
 
 /** 同一 ID 只发布优先级最高的条目，来源由提供器决定，清单不能自行抢占优先级。 */
 export class TemplateRegistry {
@@ -67,7 +64,6 @@ export class TemplateRegistry {
     const seen = new Set<TemplateId>();
     const components: ComponentTemplateMeta[] = [];
     const styleKits: StyleKit[] = [];
-    const blueprints: DirectorBlueprint[] = [];
     for (const { source, catalog } of sources.sort(
       (a, b) => SOURCE_PRIORITY[a.source] - SOURCE_PRIORITY[b.source],
     )) {
@@ -81,71 +77,37 @@ export class TemplateRegistry {
         });
       components.push(...select(catalog.components));
       styleKits.push(...select(catalog.styleKits));
-      blueprints.push(...select(catalog.blueprints));
     }
-    const hydratedComponents = components.map((meta) => this.withThumbnail(meta, styleKits));
-    const hydratedBlueprints = blueprints.map((meta) => this.withThumbnail(meta, styleKits));
+    const hydratedComponents = components.map((meta) => this.withThumbnail(meta));
     const next = TemplateCatalogSnapshotSchema.parse({
       components: hydratedComponents,
       styleKits,
-      blueprints: hydratedBlueprints,
       updatedAt: new Date().toISOString(),
     });
     if (revision === this.revision) this.current = next;
     return this.current;
   }
 
-  /** 目录与离屏请求必须使用同一首帧规格；源码、运行时版本或配方关联色板变化均使旧缓存失效。 */
-  thumbnailSpec(
-    meta: Component | Blueprint,
-    styleKits: readonly { readonly id: TemplateId; readonly visualTheme: unknown }[] = this.current
-      .styleKits,
-  ): TemplateThumbnailSpec {
+  /** 目录与离屏请求共用首帧规格，画件源码或运行时变化均使旧缓存失效。 */
+  thumbnailSpec(meta: Component): TemplateThumbnailSpec {
     const sourceHash =
-      meta.source === 'user' && 'runtime' in meta
-        ? this.userProvider?.componentSourceHash(meta.id)
-        : undefined;
+      meta.source === 'user' ? this.userProvider?.componentSourceHash(meta.id) : undefined;
     const runtimeVersion =
-      'runtime' in meta
-        ? (meta.runtimeVersion ??
-          (meta.runtime === 'html' ? HTML_BUILTIN_RUNTIME_VERSION : SCENE_TEMPLATE_RUNTIME_VERSION))
-        : [HTML_BUILTIN_RUNTIME_VERSION, SCENE_TEMPLATE_RUNTIME_VERSION];
-    const linkedStyleTheme =
-      'defaultStyleKitId' in meta
-        ? styleKits.find((kit) => kit.id === meta.defaultStyleKitId)?.visualTheme
-        : undefined;
-    // 在计算摘要前统一清单字段顺序和缺省值，避免同一份数据经过快照解析后无法命中。
-    const content =
-      'runtime' in meta
-        ? ComponentTemplateMetaSchema.parse(meta)
-        : DirectorBlueprintSchema.parse(meta);
+      meta.runtimeVersion ??
+      (meta.runtime === 'html' ? HTML_BUILTIN_RUNTIME_VERSION : SCENE_TEMPLATE_RUNTIME_VERSION);
+    // 统一清单字段顺序和缺省值，缩略图本身不参与摘要。
+    const content = ComponentTemplateMetaSchema.parse(meta);
     delete content.thumbnailDataUrl;
-    const contentHash = sha256(
-      JSON.stringify([content, sourceHash, runtimeVersion, linkedStyleTheme]),
-    );
-    if ('defaultAspectRatio' in meta)
-      return {
-        templateId: meta.id,
-        version: meta.version,
-        aspectRatio: meta.defaultAspectRatio,
-        styleKitId: meta.defaultStyleKitId,
-        contentHash,
-      };
     return {
       templateId: meta.id,
       version: meta.version,
       aspectRatio: meta.supportedAspectRatios[0] ?? '16:9',
-      contentHash,
+      contentHash: sha256(JSON.stringify([content, sourceHash, runtimeVersion])),
     };
   }
 
-  private withThumbnail<T extends ComponentTemplateMeta | DirectorBlueprint>(
-    meta: T,
-    styleKits: readonly { readonly id: TemplateId; readonly visualTheme: unknown }[],
-  ): T {
-    const thumbnailDataUrl = this.options.thumbnailCache?.getCached(
-      this.thumbnailSpec(meta, styleKits),
-    );
+  private withThumbnail(meta: ComponentTemplateMeta) {
+    const thumbnailDataUrl = this.options.thumbnailCache?.getCached(this.thumbnailSpec(meta));
     return thumbnailDataUrl ? { ...meta, thumbnailDataUrl } : meta;
   }
 
@@ -154,23 +116,21 @@ export class TemplateRegistry {
     return this.current;
   }
 
-  /** 先在三层活跃目录中分词筛选、相关性打分与均衡召回，总数始终包含未返回的匹配项。 */
+  /** 先在活跃目录中分词筛选、相关性打分与均衡召回，总数始终包含未返回的匹配项。 */
   search(input: TemplateSearchInput) {
     return searchTemplateCatalog(this.current, input);
   }
 
-  /** 只有显式查看才复制完整参数与配方，目录本身保持不可变；缺省 kind 时依次按画件/风格/配方解析。 */
+  /** 只有显式查看才复制完整参数，目录本身保持不可变；缺省 kind 时依次按画件或风格解析。 */
   inspect(kind: TemplateKind | undefined, id: TemplateId) {
     if (!kind) {
-      return this.resolveComponent(id) ?? this.resolveStyleKit(id) ?? this.resolveBlueprint(id);
+      return this.resolveComponent(id) ?? this.resolveStyleKit(id);
     }
     switch (kind) {
       case 'component':
         return this.resolveComponent(id);
       case 'style_kit':
         return this.resolveStyleKit(id);
-      case 'blueprint':
-        return this.resolveBlueprint(id);
     }
   }
 
@@ -184,12 +144,6 @@ export class TemplateRegistry {
   resolveStyleKit(id: TemplateId) {
     const item = this.current.styleKits.find((entry) => entry.id === id);
     return item && StyleKitSchema.parse(item);
-  }
-
-  /** 返回含全部节拍与导演说明的配方。 */
-  resolveBlueprint(id: TemplateId) {
-    const item = this.current.blueprints.find((entry) => entry.id === id);
-    return item && DirectorBlueprintSchema.parse(item);
   }
 
   /** 只准备后续制卡所需的源码和参数，不在此处执行或发布。 */

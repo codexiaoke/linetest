@@ -105,7 +105,6 @@ const setStyle = z.object({
   op: z.literal('set_style'),
   aspectRatio: AspectRatioSchema.optional(),
   styleKitId: TemplateIdSchema.optional(),
-  blueprintId: TemplateIdSchema.optional(),
   visualTheme: WorkVisualThemeSchema.partial().strip().optional(),
   colorGrade: ColorGradePresetIdSchema.optional(),
   gradeIntensity: intensity,

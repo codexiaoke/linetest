@@ -116,8 +116,9 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
    - **主路径（纯 LGPL FFmpeg）**：主进程驱动离屏窗口两阶段同步提交（`prepareSceneFrame` → `webContents.on('paint')` 屏障 → `commitPreparedScene`），按帧将原始 BGRA 像素经有界异步队列送入 `ffmpeg`（macOS VideoToolbox / Windows Media Foundation `h264_mf` / 兜底 `mpeg4`），异常时自动无缝回退 PNG 管道；支持纯包装层 ProRes 4444 透明 `.mov` 导出与 EBU R128 `-16 LUFS` 响度归一化。
    - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
    - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
-4. **三层模板体系与界面复刻（`html` 运行时）**：
-   - 通过 `TemplateRegistry` 统一纳管三层模板：L1 画件（43 套内置画件：12 套 100% 原创潮流 HTML 画件 + 31 套舞台/原理/实拍透明包装与容器，以及个人画件）、L2 正交风格包（6 套内置 `StyleKit` + 个人风格）、L3 成片配方（12 套原创 `DirectorBlueprint` + 个人配方）；支持离屏首帧缩略图缓存、用户沉淀与声明式 `.ltpack` 安全导入导出。
+4. **创作模板、画件、风格包与界面复刻（`html` 运行时）**：
+   - 个人创作模板使用独立的 `SKILL.md` 目录，选用时将文字副本写入作品，供导演按需读取。
+   - `TemplateRegistry` 管理内置和个人画件与风格包，支持画件离屏首帧缩略图缓存、个人风格保存与声明式 `.ltpack` 安全导入导出。
    - `html` 运行时经无 DOM 白名单净化器剥离脚本、外部资源与非确定性 CSS，支持 `opaqueBackdrop: false` 透明叠层（配合 ProRes 4444 透明通道与前景盒构图避让）、`@scope` 隔离、CSS 锚点光标、`cameraSequence` 镜头序列与排版/遮挡诊断。
 
 ---

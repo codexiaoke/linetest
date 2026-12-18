@@ -124,7 +124,6 @@ it('音频抽屉默认分离音乐音效与 TTS 配音，导入仅登记素材',
 const thumbnailDataUrl = 'data:image/webp;base64,AQID';
 const templates = TemplateCatalogSnapshotSchema.parse({
   styleKits: BUILTIN_STYLE_KITS,
-  blueprints: [],
   components: [
     ...BUILTIN_HTML_TEMPLATE_METAS,
     {

@@ -8,7 +8,6 @@ import {
   type ClipPayload,
   type ComponentTemplateMeta,
   type CustomSceneRuntime,
-  type DirectorBlueprint,
   type EditProposal,
   type ExportPreset,
   type MediaPluginPublicSummary,
@@ -60,7 +59,6 @@ export interface DirectorTemplateServices {
   ) => ReturnType<typeof TemplateToolSchemas.inspect_template.output.parse> | undefined;
   resolveComponent?: (id: TemplateId) => ComponentTemplateMeta | undefined;
   resolveStyleKit: (id: TemplateId) => StyleKit | undefined;
-  resolveBlueprint?: (id: TemplateId) => DirectorBlueprint | undefined;
   /** 物化结果仍须经过与手写画面相同的编译、净化和暂存检查。 */
   materializeComponent?: (input: {
     templateId: TemplateId;

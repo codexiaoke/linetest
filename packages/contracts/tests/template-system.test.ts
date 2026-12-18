@@ -11,7 +11,6 @@ import {
   createEmptyTemplateCatalogSnapshot,
   CustomSceneSchema,
   DesktopRequestSchema,
-  DirectorBlueprintSchema,
   findBuiltinStyleKit,
   formatSceneTemplateHeader,
   isBuiltinHtmlTemplateId,
@@ -55,20 +54,6 @@ const component = {
   defaultDurationTicks: 180_000,
 };
 const styleKitId = 'style_deep_space';
-const blueprint = {
-  ...metadata,
-  id: 'user_intro',
-  genre: 'kinetic',
-  defaultAspectRatio: '16:9',
-  supportedAspectRatios: ['16:9'],
-  defaultStyleKitId: styleKitId,
-  recommendedComponentIds: [component.id],
-  beats: [
-    { role: 'hook', label: '开场', targetSeconds: 3, componentId: component.id, note: '提出问题' },
-  ],
-  directorNotes: '用短句',
-  examplePrompt: '解释缓存命中',
-};
 
 it('旧模板、HTML 和个人模板共享安全标识及源码头，旧版枚举与舞台白名单保持独立', () => {
   expect(SCENE_TEMPLATE_IDS).toHaveLength(31);
@@ -99,13 +84,12 @@ it('旧模板、HTML 和个人模板共享安全标识及源码头，旧版枚�
   }
 });
 
-it('画件和配方拒绝额外字段、错误版本、非图片缩略图及非法节拍', () => {
+it('画件拒绝额外字段、错误版本和非图片缩略图', () => {
   expect(ComponentTemplateMetaSchema.parse(component)).toEqual({
     ...component,
     propsFields: [],
     defaultProps: {},
   });
-  expect(DirectorBlueprintSchema.parse(blueprint)).toEqual(blueprint);
   for (const thumbnailDataUrl of ['data:image/png;base64,YQ==', 'data:image/webp;base64,YQ==']) {
     expect(
       ComponentTemplateMetaSchema.parse({ ...component, thumbnailDataUrl }).thumbnailDataUrl,
@@ -122,15 +106,7 @@ it('画件和配方拒绝额外字段、错误版本、非图片缩略图及非�
     { supportedAspectRatios: [] },
   ]) {
     expect(ComponentTemplateMetaSchema.safeParse({ ...component, ...extra }).success).toBe(false);
-    expect(DirectorBlueprintSchema.safeParse({ ...blueprint, ...extra }).success).toBe(false);
   }
-  expect(DirectorBlueprintSchema.safeParse({ ...blueprint, beats: [] }).success).toBe(false);
-  expect(
-    DirectorBlueprintSchema.safeParse({
-      ...blueprint,
-      beats: [{ ...blueprint.beats[0], targetSeconds: 0 }],
-    }).success,
-  ).toBe(false);
   const field = { key: 'count', label: '数量', type: 'number', required: true, min: 1, max: 10 };
   expect(TemplatePropFieldSchema.parse({ ...field, defaultValue: 2 }).defaultValue).toBe(2);
   for (const defaultValue of ['2', 11, { value: 1 }])
@@ -165,14 +141,13 @@ it('六套内置风格均可独立检索，预览色与实际主题一致', () =
   expect(BuiltinStyleKitIdSchema.safeParse('user_other').success).toBe(false);
 });
 
-it('目录默认空态，旧快照无须迁移，嵌套默认值也深冻结且不允许本机目录', () => {
+it('目录默认空态，嵌套默认值也深冻结且不允许本机目录', () => {
   const empty = WorkbenchSnapshotSchema.parse(emptySnapshot).templates;
   expect(empty).toEqual(createEmptyTemplateCatalogSnapshot());
   expect(Object.isFrozen(empty.components)).toBe(true);
   const catalog = {
     components: [{ ...component, defaultProps: { lines: ['合成标题'] } }],
     styleKits: BUILTIN_STYLE_KITS,
-    blueprints: [blueprint],
     updatedAt: '2026-12-01T00:00:00Z',
   };
   const snapshot = TemplateCatalogSnapshotSchema.parse(catalog);
@@ -182,7 +157,6 @@ it('目录默认空态，旧快照无须迁移，嵌套默认值也深冻结且�
   expect(defaults.lines).toEqual(['合成标题']);
   expect(Object.isFrozen(defaults.lines)).toBe(true);
   expect(Object.isFrozen(snapshot.styleKits[0]?.visualTheme)).toBe(true);
-  expect(Object.isFrozen(snapshot.blueprints[0]?.beats[0])).toBe(true);
   expect(
     TemplateCatalogSnapshotSchema.safeParse({ ...catalog, userTemplatesDirectory: undefined })
       .success,
@@ -204,7 +178,6 @@ it('模板包只引用包内 JSON 声明，拒绝可执行入口、绝对路径�
     license: 'Custom',
     components: ['components/title.json'],
     styleKits: [],
-    blueprints: [],
   };
   expect(TemplatePackManifestSchema.parse(manifest)).toEqual(manifest);
   for (const file of [
@@ -246,7 +219,7 @@ it.each(['html_kinetic_headline', component.id])(
 );
 
 it('作品与课程可选记录模板标识，换肤命令可制卡但不能经工作台直接写入', () => {
-  const templateContext = { blueprintId: blueprint.id, styleKitId };
+  const templateContext = { styleKitId };
   expect(WorkDocumentSchema.parse(work)).not.toHaveProperty('templateContext');
   expect(WorkDocumentSchema.parse({ ...work, templateContext }).templateContext).toEqual(
     templateContext,
@@ -311,7 +284,6 @@ it('导演通过作品检查查询模板，检索标记来源及用户优先级�
     ).toBe(false);
   expect(inspect.input.parse({ kind: item.kind, id })).toEqual({ kind: item.kind, id });
   expect(inspect.output.parse(component)).toMatchObject({ propsFields: [], defaultProps: {} });
-  expect(inspect.output.parse(blueprint)).toEqual(blueprint);
   expect(inspect.output.parse(BUILTIN_STYLE_KITS[0])).toEqual(BUILTIN_STYLE_KITS[0]);
   const request = {
     styleKitId,
@@ -322,4 +294,26 @@ it('导演通过作品检查查询模板，检索标记来源及用户优先级�
   expect(apply.input.parse(request)).toEqual(request);
   expect(apply.input.safeParse({ ...request, visualTheme: work.visualTheme }).success).toBe(false);
   expect(apply.output.parse({ card })).toMatchObject({ card });
+});
+
+it('新建、作品清单、目录和模板包均拒绝已移除的成片配方字段', () => {
+  const blueprintId = 'bp_demo';
+  expect(
+    DesktopRequestSchema.safeParse({ type: 'create_work', title: '旅行', blueprintId }).success,
+  ).toBe(false);
+  expect(WorkDocumentSchema.safeParse({ ...work, templateContext: { blueprintId } }).success).toBe(
+    false,
+  );
+  expect(
+    TemplateCatalogSnapshotSchema.safeParse({ components: [], styleKits: [], blueprints: [] })
+      .success,
+  ).toBe(false);
+  expect(
+    DesktopRequestSchema.safeParse({
+      type: 'export_template_pack',
+      name: '作品',
+      styleKitIds: [styleKitId],
+      blueprintIds: [],
+    }).success,
+  ).toBe(false);
 });

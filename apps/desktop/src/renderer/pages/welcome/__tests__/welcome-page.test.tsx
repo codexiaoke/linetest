@@ -12,7 +12,6 @@ import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { WelcomePage } from '../WelcomePage';
-import { recipe, templates, thumbnailDataUrl } from './template-fixture';
 import css from '../WelcomePage.module.css#source?raw';
 
 vi.mock('react', async (importOriginal) => {
@@ -111,7 +110,7 @@ function replay(states: unknown[]) {
 }
 
 function projects() {
-  const states = [null, false, undefined, 'all', '', false];
+  const states = [null, 'all', '', false];
   return {
     draw(snapshot = populated, bridge?: CoverBridge) {
       replay(states);
@@ -139,7 +138,7 @@ describe('首页创作入口', () => {
 
     await click('新建作品');
     await click('新建系列课程');
-    expect(openDialog.mock.calls).toEqual([['16:9'], ['course']]);
+    expect(openDialog.mock.calls).toEqual([['create'], ['course']]);
 
     await click('打开本地作品');
     await click('打开系列课程');
@@ -160,14 +159,15 @@ describe('首页创作入口', () => {
     expect(html).toContain('aria-label="更多"');
   });
 
-  it.each(['16:9', '9:16'] as const)('从 %s 入口打开时，表单预选该画幅', (ratio) => {
-    vi.mocked(React.useState).mockImplementationOnce(() => [ratio, vi.fn()]);
+  it('新建弹窗默认横屏，可切换竖屏', () => {
+    vi.mocked(React.useState).mockImplementationOnce(() => ['create', vi.fn()]);
     const { html } = renderWelcome();
     expect(html).toContain('role="dialog"');
     expect(html).toContain('name="title"');
     expect(html).toContain('name="directory"');
     expect(html).toContain('空白创建');
-    expect(html).toContain(ratio + '" aria-pressed="true"');
+    expect(html).toContain('横屏 · 16:9" aria-pressed="true"');
+    expect(html).toContain('竖屏 · 9:16" aria-pressed="false"');
   });
 
   it('新建系列课程入口渲染现有课程表单', () => {
@@ -210,7 +210,7 @@ describe('首页创作入口', () => {
     expect(shortcut('n')).toBe(true);
     expect(shortcut('o')).toBe(true);
     expect(shortcut('o', true)).toBe(false);
-    expect(onDialogChange).toHaveBeenCalledExactlyOnceWith('16:9');
+    expect(onDialogChange).toHaveBeenCalledExactlyOnceWith('create');
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'open_work' });
     lifecycle.dispose?.();
     expect(shortcut('o')).toBe(false);
@@ -378,7 +378,7 @@ describe('最近项目画廊', () => {
     expect(draw().html).not.toContain('合成项目 24');
   });
 
-  it('截断的旧指令只精简卡片标题，保留原路径，不显示重复横屏标记', async () => {
+  it('最近作品按保存的标题原样显示，保留原路径，不显示重复横屏标记', async () => {
     const original = {
       title: '创作一个以「协和逐日」为主题的电影级',
       path: workPath,
@@ -386,7 +386,7 @@ describe('最近项目画廊', () => {
     };
     const send = sender();
     const { html, click } = renderWelcome({ ...fixture('empty'), recentWorks: [original] }, send);
-    expect(html).toContain('<strong>协和逐日</strong>');
+    expect(html).toContain('<strong>' + original.title + '</strong>');
     expect(html).not.toContain('16:9 横屏');
     expect(original.title).toBe('创作一个以「协和逐日」为主题的电影级');
     await click(workPath);
@@ -470,38 +470,13 @@ it('欢迎页样式通过语义变量着色', () => {
   expect(css).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
 });
 
-it('首页不展示模板，更多菜单可导入和使用个人模板，保留画幅、风格和首句示例', async () => {
-  const send = sender();
-  const states = [null, false, undefined];
-  const draw = () => {
-    replay(states);
-    return renderWelcome({ ...populated, templates, templateNotice: '导入完成' }, send);
-  };
+it('首次进入和有作品时均不显示旧配方入口，更多菜单只提供课程操作', () => {
   for (const snapshot of [fixture('empty'), { ...populated, recentCourses: [] }, populated]) {
-    const { html } = renderWelcome({ ...snapshot, templates });
-    expect(html).not.toMatch(/成片配方|模板题材|新品登场|漫游|导入模板包/);
-    expect(html).toContain('aria-label="更多"');
+    const { html, actions } = renderWelcome(snapshot);
+    expect(html).not.toMatch(/成片配方|旧版模板|导入模板包/);
+    expect(actions.find((menu) => menu.label === '更多')?.items.map((item) => item.label)).toEqual([
+      '新建系列课程',
+      '打开系列课程',
+    ]);
   }
-  await draw().click('旧版模板与导入');
-  const dialog = draw();
-  expect(dialog.html).toContain('role="dialog"');
-  expect(dialog.html).toMatch(/role="status"[^>]*>导入完成/);
-  expect(dialog.html).not.toContain('新品登场');
-  expect(dialog.html).toContain('src="' + thumbnailDataUrl + '"');
-  expect(dialog.html).toContain('深空流光');
-  await dialog.click('导入模板包');
-  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'import_template_pack' });
-  send.mockClear();
-  const ids = { blueprintId: 'tour', styleKitId: recipe.defaultStyleKitId };
-  const create = { type: 'create_work', aspectRatio: '9:16', useDefaultLibrary: true, ...ids };
-  await draw().click('用模板新建 漫游');
-  expect(send).toHaveBeenCalledExactlyOnceWith({ ...create, title: '漫游' });
-  send.mockClear();
-  await draw().click('套用模板 漫游');
-  const selected = draw();
-  expect(selected.html).toContain('role="dialog"');
-  expect(selected.html).toContain(recipe.examplePrompt);
-  expect(selected.html).toContain('创作模板，漫游');
-  expect(selected.html).toContain('竖屏 · 9:16" aria-pressed="true"');
-  expect(send).not.toHaveBeenCalled();
 });

@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { isMacPlatform } from '../../shared/model';
 import {
-  Film01Icon,
   FolderOpenIcon,
   Layers01Icon,
   PlusSignIcon,
@@ -97,7 +96,7 @@ export function GalleryHeader({
   );
 }
 
-/** 没有历史记录时也要能打开本地作品、系列课程和个人模板。 */
+/** 没有历史记录时也要能打开本地作品和系列课程。 */
 export function ProjectActions({
   showLabel = false,
   send,
@@ -125,7 +124,7 @@ export function ProjectActions({
         variant="primary"
         aria-keyshortcuts="Meta+N Control+N"
         title="新建作品"
-        onClick={() => openDialog('16:9')}
+        onClick={() => openDialog('create')}
       >
         <Icon icon={PlusSignIcon} size={16} />
         新建作品
@@ -134,14 +133,8 @@ export function ProjectActions({
         label="更多"
         items={[
           {
-            label: '旧版模板与导入',
-            icon: Film01Icon,
-            run: () => openDialog('templates'),
-          },
-          {
             label: '新建系列课程',
             icon: PlusSignIcon,
-            groupStart: true,
             run: () => openDialog('course'),
           },
           {

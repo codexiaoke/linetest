@@ -7,8 +7,6 @@ export const ApplyStyleKitCommandSchema = z.strictObject({
   type: z.literal('apply_style_kit'),
   styleKitId: TemplateIdSchema,
   styleKitName: z.string().trim().min(1).optional(),
-  /** 可选同步写入成片配方来源，用于分镜粗剪或一键套用配方时保持上下文一致。 */
-  blueprintId: TemplateIdSchema.optional(),
   visualTheme: WorkVisualThemeSchema,
   audioMix: WorkAudioMixConfigSchema.optional(),
   preferredTransition: StyleKitSchema.shape.preferredTransition.optional(),

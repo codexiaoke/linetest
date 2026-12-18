@@ -19,7 +19,7 @@ import type { EditorSession } from '../../../shared/state';
 import { Button, DropdownMenu, Icon } from '../../../shared/ui';
 import s from '../TopToolbar.module.css';
 
-export type ToolbarPanel = 'create' | 'history' | 'jobs' | 'export' | 'save_blueprint' | null;
+export type ToolbarPanel = 'create' | 'history' | 'jobs' | 'export' | 'save_style_kit' | null;
 
 type MenuItem = {
   label: string;
@@ -103,19 +103,13 @@ function buildMoreMenuItems({
             Boolean(snapshot.currentWorkHasCustomCover),
             send,
           ),
+          {
+            label: '存为我的风格包…',
+            icon: Film01Icon,
+            run: () => onOpenPanel('save_style_kit'),
+          },
         ]
       : [];
-
-  if (
-    view.status === 'base' &&
-    view.work.tracks.some((t) => t.kind === 'main' && t.clips.length > 0)
-  ) {
-    baseItems.push({
-      label: '存为旧版配方…',
-      icon: Film01Icon,
-      run: () => onOpenPanel('save_blueprint'),
-    });
-  }
 
   return [
     {

@@ -80,41 +80,23 @@ function selectEpisode(
   else delete opened.pendingSeek;
 }
 
-/** 默认作品库的目录分配也会写盘，必须先校验配方及最终风格，再一次性创建完整清单。 */
+/** 默认作品库的目录分配也会写盘，必须先校验创作指导及风格，再一次性创建完整清单。 */
 async function initialWork(
   ctx: WorkbenchHostContext,
   req: Extract<DesktopRequest, { type: 'create_work' }>,
 ): Promise<WorkDocument> {
   const domain = ctx.options.domain ?? coreDomain;
-  if (req.guideId && req.blueprintId) throw new Error('请只选择一个创作模板');
   const guide = req.guideId ? ctx.creativeGuides.resolve(req.guideId) : undefined;
-  const work =
-    req.blueprintId || req.styleKitId
-      ? await styledWork(ctx, req)
-      : domain.create(req.title, req.aspectRatio ?? '16:9');
-  return guide ? { ...work, templateContext: { ...work.templateContext, guide } } : work;
-}
-
-async function styledWork(
-  ctx: WorkbenchHostContext,
-  req: Extract<DesktopRequest, { type: 'create_work' }>,
-): Promise<WorkDocument> {
-  const domain = ctx.options.domain ?? coreDomain;
-  await ensureTemplatesLoaded(ctx);
-  const blueprint = req.blueprintId ? ctx.templates.resolveBlueprint(req.blueprintId) : undefined;
-  if (req.blueprintId && !blueprint) throw new Error('找不到指定配方：' + req.blueprintId);
-  const styleKitId = req.styleKitId ?? blueprint?.defaultStyleKitId;
-  if (!styleKitId) throw new Error('配方缺少默认风格包');
-  const kit = requireStyleKit(ctx, styleKitId);
-  return {
-    ...domain.create(req.title, req.aspectRatio ?? blueprint?.defaultAspectRatio ?? '16:9'),
-    visualTheme: kit.visualTheme,
-    audioMix: styleAudioMix(kit),
-    templateContext: {
-      ...(blueprint && { blueprintId: blueprint.id }),
-      styleKitId: kit.id,
-    },
-  };
+  const work = domain.create(req.title, req.aspectRatio ?? '16:9');
+  if (guide) work.templateContext = { guide };
+  if (req.styleKitId) {
+    await ensureTemplatesLoaded(ctx);
+    const kit = requireStyleKit(ctx, req.styleKitId);
+    work.visualTheme = kit.visualTheme;
+    work.audioMix = styleAudioMix(kit);
+    work.templateContext = { ...work.templateContext, styleKitId: kit.id };
+  }
+  return work;
 }
 
 async function openWorkAtDirectory(

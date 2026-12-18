@@ -14,7 +14,7 @@ import {
   buildSceneTemplate,
   deleteUserTemplate,
   saveClipAsComponentTemplate,
-  saveWorkAsBlueprint,
+  saveWorkAsStyleKit,
 } from '../../index.js';
 import { fixture, html, info } from './fixture.js';
 
@@ -29,7 +29,7 @@ afterEach(() => {
 it('窄桥只接受声明式输入，导出选择非空且各清单补齐空数组', () => {
   const requests = [
     { type: 'save_clip_as_component_template', clipId: 'one', ...info },
-    { type: 'save_work_as_blueprint', ...info },
+    { type: 'save_work_as_style_kit', ...info },
     { type: 'delete_user_template', kind: 'component', id: 'mine' },
     { type: 'import_template_pack' },
     { type: 'export_template_pack', name: ' 我的模板 ', componentIds: ['mine'] },
@@ -42,7 +42,6 @@ it('窄桥只接受声明式输入，导出选择非空且各清单补齐空数�
   expect(DesktopRequestSchema.parse(requests[4])).toMatchObject({
     name: '我的模板',
     styleKitIds: [],
-    blueprintIds: [],
   });
   expect(
     DesktopRequestSchema.safeParse({ type: 'export_template_pack', name: '空包' }).success,
@@ -128,7 +127,6 @@ it('拒绝内置标识、字段不匹配、无效候选与本地路径', async (
   for (const id of [
     'html_kinetic_headline',
     'overlay_keyword_pop',
-    'bp_kinetic_typography',
     'style_swiss_minimal',
     '../escape',
   ]) {
@@ -172,60 +170,36 @@ it('拒绝链接、硬链接、非法编码和超限的候选源码', async () =
   expect(existsSync(test.configDir)).toBe(false);
 });
 
-it('按主轨时间抽取节拍，沿用已知风格并引用未刷新入目录的个人模板', async () => {
+it('保存作品实际主题和混音，沿用所选风格的转场建议，不包含片段或创作指导', async () => {
   const { input, registry, work } = test;
   await registry.refresh();
-  const { id } = await saveClipAsComponentTemplate(input);
-  work.templateContext = { styleKitId: 'style_swiss_minimal' };
-  const payload = work.tracks[0]?.clips[1]?.takes[0]?.payload;
-  if (payload?.kind !== 'custom_scene') throw new Error('夹具错误');
-  payload.templateId = id;
-  const result = saveWorkAsBlueprint({ ...input, registry });
-  expect(result.createdStyleKit).toBeUndefined();
-  expect(result.blueprint).toMatchObject({
-    defaultStyleKitId: 'style_swiss_minimal',
-    supportedAspectRatios: ['9:16', '16:9'],
-    beats: [
-      { role: 'hook', label: 'start', targetSeconds: 1, componentId: id },
-      { role: 'outro', label: 'end', targetSeconds: 2.5 },
-    ],
-    recommendedComponentIds: [id],
-  });
-});
-
-it('缺失风格时固化主题和混音，三类个人项均可删除，空主轨不能保存', async () => {
-  const { input, work, registry, userProvider, configDir } = test;
-  work.templateContext = { styleKitId: 'missing_style' };
-  const { createdStyleKit, blueprint } = saveWorkAsBlueprint({
-    ...input,
-    registry,
-    id: 'mine',
-    genre: 'kinetic',
-  });
-  expect(createdStyleKit).toMatchObject({
-    id: 'mine_style',
+  const styleKitId = 'style_swiss_minimal';
+  work.templateContext = {
+    styleKitId,
+    guide: { id: 'mine', name: '作品', description: '描述', body: '不要把这段文字存进风格包' },
+  };
+  const kit = saveWorkAsStyleKit({ ...input, registry });
+  expect(kit).toMatchObject({
+    name: input.name,
     visualTheme: work.visualTheme,
     audioPackage: work.audioMix,
+    preferredTransition: registry.resolveStyleKit(styleKitId)?.preferredTransition,
   });
-  expect(blueprint.recommendedComponentIds).toContain('html_kinetic_headline');
-  expect(await userProvider.listTemplates()).toMatchObject({
-    styleKits: [createdStyleKit],
-    blueprints: [blueprint],
-  });
+  expect(JSON.stringify(kit)).not.toContain(work.templateContext.guide?.body);
+  expect(kit).not.toHaveProperty('tracks');
+});
+
+it('空主轨也能保存独立风格，画件与风格包均可删除', async () => {
+  const { input, work, registry, userProvider, configDir } = test;
   const { id } = await saveClipAsComponentTemplate(input);
-  deleteUserTemplate({ configDir, kind: 'component', id });
-  deleteUserTemplate({ configDir, kind: 'style_kit', id: 'mine_style' });
-  deleteUserTemplate({ configDir, kind: 'blueprint', id: 'mine' });
-  expect(await userProvider.listTemplates()).toEqual({
-    components: [],
-    styleKits: [],
-    blueprints: [],
-  });
-  expect(() => deleteUserTemplate({ configDir, kind: 'component', id })).toThrow('不存在');
   work.tracks = [];
-  expect(() => saveWorkAsBlueprint({ ...input, registry })).toThrow(
-    '作品至少需要一个画面片段才能存为成片配方',
-  );
+  const kit = saveWorkAsStyleKit({ ...input, registry, id: 'mine', genre: 'kinetic' });
+  expect(kit).toMatchObject({ id: 'mine', genres: ['kinetic'], visualTheme: work.visualTheme });
+  expect(await userProvider.listTemplates()).toMatchObject({ styleKits: [kit] });
+  deleteUserTemplate({ configDir, kind: 'component', id });
+  deleteUserTemplate({ configDir, kind: 'style_kit', id: 'mine' });
+  expect(await userProvider.listTemplates()).toEqual({ components: [], styleKits: [] });
+  expect(() => deleteUserTemplate({ configDir, kind: 'component', id })).toThrow('不存在');
 });
 
 it('保存与删除都拒绝模板根和目录内的软链', async () => {

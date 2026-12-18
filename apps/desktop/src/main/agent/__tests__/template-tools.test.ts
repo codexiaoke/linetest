@@ -192,11 +192,14 @@ function timeline() {
     kind: 'slide',
     durationTicks: 12_000,
   });
-  work.templateContext = { blueprintId: 'demo_recipe', styleKitId: 'style_warm_film' };
+  work.templateContext = {
+    guide: { id: 'demo', name: '旅行', description: '风光', body: '保留环境音' },
+    styleKitId: 'style_warm_film',
+  };
   return work;
 }
 
-it('个人风格包优先，保留方案修订关系，接受后更新主题、配方和闪避', async () => {
+it('个人风格包优先，保留方案修订关系，接受后更新主题和闪避', async () => {
   const kit = findBuiltinStyleKit(styleKitId);
   assert(kit);
   const user = { ...kit, name: '个人配色', source: 'user' as const };
@@ -204,7 +207,7 @@ it('个人风格包优先，保留方案修订关系，接受后更新主题、�
   const { call, editor, repo } = fixture(work, { ...catalog, resolveStyleKit: () => user });
   const input = {
     plan: '整片配色',
-    ops: [{ op: 'set_style', styleKitId, blueprintId: 'bp_explainer_keynote' }],
+    ops: [{ op: 'set_style', styleKitId }],
   };
   const propose = async (options: object) =>
     VideoToolSchemas.edit_timeline.output.options[0].parse(
@@ -226,7 +229,7 @@ it('个人风格包优先，保留方案修订关系，接受后更新主题、�
   const { duckingEnabled, duckingGainDb } = kit.audioPackage;
   expect((await call('inspect_work', {})).outline).toMatchObject({
     visualTheme: kit.visualTheme,
-    templateContext: { styleKitId, blueprintId: 'bp_explainer_keynote' },
+    templateContext: { styleKitId, guide: work.templateContext?.guide },
     audioMix: { duckingEnabled, duckingGainDb },
   });
   expect(repo.work.transitions).toEqual(work.transitions);

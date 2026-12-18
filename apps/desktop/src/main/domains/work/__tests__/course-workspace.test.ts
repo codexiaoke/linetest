@@ -205,7 +205,7 @@ describe('课程工作区', () => {
     expect(service.snapshot()).toBeNull();
   });
 
-  it('新课节继承风格包，显式同步保留课节配方，已打开与关闭的课节结果一致', () => {
+  it('新课节继承风格包，显式同步保留课节创作模板，已打开与关闭的课节结果一致', () => {
     const styleKitId = 'style_warm_film';
     service.createCourse(directory, {
       title: '课程',
@@ -214,21 +214,21 @@ describe('课程工作区', () => {
     const first = service.createEpisode({ title: '继承' });
     const second = service.createEpisode({ title: '跳过', inheritStyle: false });
     withWork(first.id, ({ work }) => expect(work.templateContext).toEqual({ styleKitId }));
-    const blueprintId = 'demo_recipe';
+    const guide = { id: 'demo', name: '课程', description: '适合科普', body: '先提问' };
     withWork(second.id, (repository) => {
       expect(repository.work.templateContext).toBeUndefined();
       repository.save({
         ...repository.work,
-        templateContext: { blueprintId, styleKitId: 'style_neon_pulse' },
+        templateContext: { guide, styleKitId: 'style_neon_pulse' },
       });
     });
     service.applyStyleToEpisode(second.id);
     withWork(second.id, (repository) => {
-      expect(repository.work.templateContext).toEqual({ blueprintId, styleKitId });
-      repository.save({ ...repository.work, templateContext: { blueprintId } });
+      expect(repository.work.templateContext).toEqual({ guide, styleKitId });
+      repository.save({ ...repository.work, templateContext: { guide } });
       service.setActiveEpisode(second.id);
       service.applyStyleToEpisode(undefined, repository, (next) => repository.save(next));
-      expect(repository.work.templateContext).toEqual({ blueprintId, styleKitId });
+      expect(repository.work.templateContext).toEqual({ guide, styleKitId });
     });
   });
 

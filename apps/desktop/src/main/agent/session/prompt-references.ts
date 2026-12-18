@@ -131,12 +131,7 @@ function resolveTemplateRef(
 ): ResolvedRef | undefined {
   const found = templates?.inspect(ref.templateKind, ref.templateId);
   if (templates && !found) return;
-  const kindLabel =
-    ref.templateKind === 'style_kit'
-      ? '风格包'
-      : ref.templateKind === 'blueprint'
-        ? '配方'
-        : '画件模板';
+  const kindLabel = ref.templateKind === 'style_kit' ? '风格包' : '画件模板';
   const name = cleanText(found?.name ?? ref.label ?? ref.templateId, key);
   return {
     label: promptReferenceLabel(ref, name),

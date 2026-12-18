@@ -130,12 +130,7 @@ export function promptReferenceLabel(ref: PromptReference, text: string): string
     case 'asset':
       return line;
     case 'template': {
-      const prefix =
-        ref.templateKind === 'style_kit'
-          ? '风格：'
-          : ref.templateKind === 'blueprint'
-            ? '配方：'
-            : '模板：';
+      const prefix = ref.templateKind === 'style_kit' ? '风格：' : '模板：';
       return prefix + (line || ref.templateId);
     }
   }

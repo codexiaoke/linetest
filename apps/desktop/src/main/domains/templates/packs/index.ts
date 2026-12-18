@@ -74,12 +74,6 @@ async function selectedTemplates(input: ExportTemplatePackInput) {
     if (!meta || registry.resolveStyleKit(id)?.source !== 'user') missing(id);
     items.push({ kind: 'style_kit', meta });
   }
-  for (const id of input.blueprintIds) {
-    personalId(id);
-    const meta = live.blueprints.find((item) => item.id === id);
-    if (!meta || registry.resolveBlueprint(id)?.source !== 'user') missing(id);
-    items.push({ kind: 'blueprint', meta });
-  }
   return items;
 }
 
@@ -102,7 +96,6 @@ export async function exportTemplatePack(input: ExportTemplatePackInput) {
     description: req.description,
     components: req.componentIds.map((id) => 'components/' + id + '/manifest.json'),
     styleKits: req.styleKitIds.map((id) => 'styles/' + id + '.json'),
-    blueprints: req.blueprintIds.map((id) => 'blueprints/' + id + '.json'),
   });
   const files = new Map([['pack.json', Buffer.from(JSON.stringify(pack))]]);
   for (const item of items) {

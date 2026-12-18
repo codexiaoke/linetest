@@ -25,7 +25,6 @@ import { AppConfigStore } from '../../infra/config/config-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
 const templateId = 'personal_title';
-const blueprintId = 'personal_story';
 const styleKitId = 'personal_story_style';
 const code =
   'export function renderFrame({props}) {return {html:"<div>"+props.title+"</div>",opaqueBackdrop:true}}';
@@ -36,12 +35,11 @@ const saveClip = {
   name: '片名卡',
   ...info,
 };
-const saveWork = { type: 'save_work_as_blueprint', id: blueprintId, name: '系列片', ...info };
+const saveWork = { type: 'save_work_as_style_kit', id: styleKitId, name: '系列片', ...info };
 const exportPack = {
   type: 'export_template_pack',
   name: '团队视觉包',
   componentIds: [templateId],
-  blueprintIds: [blueprintId],
   styleKitIds: [styleKitId],
 };
 const importPack = { type: 'import_template_pack' };
@@ -97,20 +95,13 @@ async function reuseScene(host: WorkbenchHostController, directory: string) {
   expect(payload).toMatchObject({ runtime: 'html', templateId, props: { title: '第一集' } });
   expect(readFileSync(join(directory, payload.path), 'utf8')).toBe(code);
   await host.dispatch(saveWork);
-  expect(host.getSnapshot().templateNotice).toBe(
-    '已存为个人成片配方「系列片」（含同步保存的个人风格）',
-  );
+  expect(host.getSnapshot().templateNotice).toBe('已存为个人风格「系列片」');
   expectPersonalCatalog(host);
 }
 
 function expectPersonalCatalog(host: WorkbenchHostController) {
   const { templates } = host.getSnapshot();
   expect(templates.components.find((c) => c.id === templateId)?.source).toBe('user');
-  expect(templates.blueprints.find((b) => b.id === blueprintId)).toMatchObject({
-    source: 'user',
-    defaultStyleKitId: styleKitId,
-    recommendedComponentIds: [templateId],
-  });
   expect(templates.styleKits.find((s) => s.id === styleKitId)?.source).toBe('user');
 }
 
@@ -132,16 +123,16 @@ async function importAndCreate(root: string, packFilePath: string) {
     await host.dispatch(importPack);
     expectPersonalCatalog(host);
     expect(host.getSnapshot().templateNotice).toBe(
-      '已导入模板包「团队视觉包」：1 个画件、1 套风格、1 个配方',
+      '已导入模板包「团队视觉包」：1 个画件、1 套风格',
     );
     expect(existsSync(join(templatesDirectory, 'components', templateId, 'scene.ts'))).toBe(true);
     await host.dispatch({
       type: 'create_work',
       directory: join(root, 'third'),
       title: '第三集',
-      blueprintId,
+      styleKitId,
     });
-    expect(currentWork(host).templateContext).toEqual({ blueprintId, styleKitId });
+    expect(currentWork(host).templateContext).toEqual({ styleKitId });
     await host.dispatch({ type: 'insert_component_template', templateId });
     expect(mainClip(host).takes[0]?.payload).toMatchObject({ templateId });
     await host.dispatch(remove);
@@ -165,7 +156,7 @@ async function importAndCreate(root: string, packFilePath: string) {
   }
 }
 
-it('正式 HTML 画面可跨作品复用，并连同配方和风格打包导入独立工作台', async () => {
+it('正式 HTML 画面可跨作品复用，并连同风格打包导入独立工作台', async () => {
   const choose = vi.fn<(name: string) => Promise<string | undefined>>();
   await withMediaWork(
     async (host, _, root) => {
@@ -208,7 +199,7 @@ it('已读完个人目录的旧扫描不能吞掉写后刷新，导出复用同�
     config: new AppConfigStore(join(root, 'config')),
     templatesDirectory,
     templateProviders: [user, createBuiltinTemplateProvider()],
-    chooseTemplatePackExportPath: async () => join(root, 'recipe.ltpack'),
+    chooseTemplatePackExportPath: async () => join(root, 'style.ltpack'),
   });
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -226,11 +217,11 @@ it('已读完个人目录的旧扫描不能吞掉写后刷新，导出复用同�
     const previous = host.dispatch(refresh);
     await vi.waitFor(() => expect(calls).toHaveBeenCalledOnce());
     const saving = host.dispatch(saveWork);
-    const file = join(templatesDirectory, 'templates', 'blueprints', blueprintId + '.json');
+    const file = join(templatesDirectory, 'templates', 'styles', styleKitId + '.json');
     await vi.waitFor(() => expect(existsSync(file)).toBe(true));
     release();
     await Promise.all([previous, saving]);
-    expect(host.getSnapshot().templates.blueprints.find((b) => b.id === blueprintId)?.source).toBe(
+    expect(host.getSnapshot().templates.styleKits.find((b) => b.id === styleKitId)?.source).toBe(
       'user',
     );
     expect(calls).toHaveBeenCalledTimes(2);

@@ -5,12 +5,11 @@ import { writeFileAtomic } from '../../../infra/atomic-fs.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { readTemplateFile, templateRoot } from '../registry/template-files.js';
 
-/** 首帧缓存的全部输入。画幅、风格或内容变化都必须使用独立的缓存条目。 */
+/** 首帧缓存的全部输入。画幅、版本或内容变化都必须使用独立的缓存条目。 */
 export interface TemplateThumbnailSpec {
   readonly templateId: TemplateId;
   readonly version: string;
   readonly aspectRatio: AspectRatio;
-  readonly styleKitId?: TemplateId;
   readonly contentHash: string;
 }
 
@@ -27,15 +26,9 @@ function validPng(bytes: Uint8Array) {
   return bytes.length <= maxBytes && signature.every((byte, i) => bytes[i] === byte);
 }
 
-function cacheKey({
-  templateId,
-  version,
-  aspectRatio,
-  styleKitId,
-  contentHash,
-}: TemplateThumbnailSpec) {
+function cacheKey({ templateId, version, aspectRatio, contentHash }: TemplateThumbnailSpec) {
   // 固定元组次序且只把摘要用作文件名，不能让调用方的字段拼接路径。
-  return sha256(JSON.stringify([templateId, version, aspectRatio, styleKitId, contentHash]));
+  return sha256(JSON.stringify([templateId, version, aspectRatio, contentHash]));
 }
 
 /** 主进程仅对外返回 PNG 数据 URL。内存按最近使用顺序保留 200 张，磁盘腐损按未命中处理。 */

@@ -12,12 +12,8 @@ import {
   BUILTIN_HTML_TEMPLATE_IDS,
   BUILTIN_STYLE_KITS,
   HTML_BUILTIN_RUNTIME_VERSION,
-  isRetiredBuiltinHtmlTemplateId,
-  isRetiredSceneTemplateId,
-  SCENE_TEMPLATE_IDS,
   TICKS_PER_SECOND,
   ComponentTemplateMetaSchema,
-  DirectorBlueprintSchema,
   EditProposalSchema,
   formatSceneTemplateHeader,
   resolveTemplateProps,
@@ -51,7 +47,6 @@ import {
 } from '../index.js';
 import {
   BUILTIN_HTML_COMPONENTS,
-  BUILTIN_DIRECTOR_BLUEPRINTS,
   buildBuiltinHtmlTemplate,
   validateBuiltinHtmlTemplateProps,
 } from '../html-builtin/index.js';
@@ -291,28 +286,6 @@ it('光标与按压表只点选指定行，按 action 展示中性结果胶囊�
   expect(scene(at + 0.2)).toContain('已开启');
 });
 
-it('配方覆盖全部 33 套活跃画件且不含退役项，风格、节拍和推荐画件均有对应登记', () => {
-  const registered = new Set<string>([...SCENE_TEMPLATE_IDS, ...BUILTIN_HTML_TEMPLATE_IDS]);
-  expect(new Set(BUILTIN_DIRECTOR_BLUEPRINTS.map((b) => b.id)).size).toBe(12);
-  expect(BUILTIN_DIRECTOR_BLUEPRINTS).toHaveLength(12);
-  for (const bp of BUILTIN_DIRECTOR_BLUEPRINTS) {
-    expect(DirectorBlueprintSchema.parse(bp)).toEqual(bp);
-    expect(bp.source).toBe('builtin');
-    expect(BUILTIN_STYLE_KITS.some((k) => k.id === bp.defaultStyleKitId)).toBe(true);
-    expect(bp.supportedAspectRatios).toContain(bp.defaultAspectRatio);
-    for (const id of bp.recommendedComponentIds) {
-      expect(registered.has(id)).toBe(true);
-      expect(isRetiredSceneTemplateId(id)).toBe(false);
-      expect(isRetiredBuiltinHtmlTemplateId(id)).toBe(false);
-    }
-    for (const beat of bp.beats) expect(bp.recommendedComponentIds).toContain(beat.componentId);
-  }
-  const all = BUILTIN_DIRECTOR_BLUEPRINTS.flatMap((b) => b.recommendedComponentIds);
-  expect(all).toEqual(
-    expect.arrayContaining([...ACTIVE_BUILTIN_HTML_TEMPLATE_IDS, ...ACTIVE_SCENE_TEMPLATE_IDS]),
-  );
-});
-
 function metaWithProps(id: string, props: object) {
   const meta = BUILTIN_HTML_COMPONENTS.find((m) => m.id === id);
   if (!meta) throw new Error(id);
@@ -452,7 +425,7 @@ it.skipIf(!electron)(
   40000,
 );
 
-it('默认内置注册表聚合 44 套画件、6 套风格与 12 套配方，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
+it('默认内置注册表聚合 44 套画件与 6 套风格，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
   const registry = new TemplateRegistry({
     providers: [createBuiltinTemplateProvider()],
     htmlMaterializer: builtinHtmlMaterializer,
@@ -460,7 +433,12 @@ it('默认内置注册表聚合 44 套画件、6 套风格与 12 套配方，ass
   const catalog = await registry.refresh();
   expect(catalog.components).toHaveLength(44);
   expect(catalog.styleKits).toHaveLength(6);
-  expect(catalog.blueprints).toHaveLength(12);
+  const active = catalog.components
+    .filter((item) => item.catalogTier !== 'legacy')
+    .map((item) => item.id);
+  expect(new Set(active)).toEqual(
+    new Set([...ACTIVE_BUILTIN_HTML_TEMPLATE_IDS, ...ACTIVE_SCENE_TEMPLATE_IDS]),
+  );
   const built = registry.materializeComponent({
     templateId: 'html_kinetic_headline',
     props: { eyebrow: '开场', lines: ['第一行', '第二行'] },

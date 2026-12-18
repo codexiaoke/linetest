@@ -79,7 +79,7 @@ it('权限失败时在对话框内保留后端错误和重试入口', () => {
   });
   expect(dialog()).toMatch(/role="dialog"[\s\S]*重试[\s\S]*role="alert">请授予屏幕录制权限/);
 });
-it.each(['export', 'create', 'history', 'jobs', 'save_blueprint'] as const)(
+it.each(['export', 'create', 'history', 'jobs', 'save_style_kit'] as const)(
   '录屏选择器与受控面板 %s 同时请求打开时仅渲染拍演示',
   (panel) => {
     const snapshot = fixture('base');

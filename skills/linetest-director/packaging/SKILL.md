@@ -11,4 +11,4 @@ description: 当用户要给实拍加标注、字幕以外的信息、分屏样�
 - 要让素材随版式运动，直接在 HTML/SVG 用 `ctx.asset` 放入原图或同步视频。比如用剪贴簿抠边围住活动视频窗，配一张定格图做前后对照。画幅变化时一起重排。
 - 留出字幕安全区，看最长一句和双语同屏时的实际高度。抽查运动中和落稳后的画面，尤其是手势、脸、画内文字与图表底轴。换过焦点或裁切后再用 `preview_canvas` 看一次。
 
-本轮标记的创作模板从 `inspect_work` 的 `outline.templateContext.guide` 读取，按用户最新要求和素材事实取舍。旧配方与风格芯片用 `templateId` 核对。未指定时可自由设计，需要现成画件时查 `templates.md`。镜头连接见 `effects.md`，色彩与字幕见 `themes.md`。
+本轮标记的创作模板从 `inspect_work` 的 `outline.templateContext.guide` 读取，按用户最新要求和素材事实取舍。画件与风格芯片用 `templateId` 核对。未指定时可自由设计，需要现成画件时查 `templates.md`。镜头连接见 `effects.md`，色彩与字幕见 `themes.md`。

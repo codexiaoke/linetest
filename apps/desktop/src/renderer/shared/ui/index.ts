@@ -1,6 +1,6 @@
 export { BrandLogo, BrandMark } from './primitives/BrandLogo';
 export { CreateWorkForm } from './CreateWorkForm';
-export { deriveWorkTitle, recentWorkTitle } from './work-title';
+export { deriveWorkTitle } from './work-title';
 export { Icon } from './primitives/Icon';
 export { ErrorBanner, ErrorContext } from './overlays/ErrorBanner';
 export { Badge } from './primitives/Badge';

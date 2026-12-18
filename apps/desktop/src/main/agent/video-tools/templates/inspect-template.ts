@@ -44,8 +44,7 @@ export function inspectTemplateTool(
   if (input.kind && templates) {
     const actual = templates.inspect({ id: input.id });
     if (actual) {
-      const actualKind =
-        'visualTheme' in actual ? 'style_kit' : 'beats' in actual ? 'blueprint' : 'component';
+      const actualKind = 'visualTheme' in actual ? 'style_kit' : 'component';
       throw new Error(
         `${message}。该 ID 属于 kind="${actualKind}"，请传 kind="${actualKind}" 或省略 kind。`,
       );

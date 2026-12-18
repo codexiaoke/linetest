@@ -2,7 +2,6 @@ import { posix } from 'node:path';
 import {
   ComponentTemplateMetaSchema,
   DEFAULT_WORK_VISUAL_THEME,
-  DirectorBlueprintSchema,
   StyleKitSchema,
   TemplatePackManifestSchema,
   type TemplateId,
@@ -85,12 +84,7 @@ export async function validatePack(files: Files) {
     if (path !== 'styles/' + meta.id + '.json') throw new Error('风格包标识和清单路径不符');
     return { kind: 'style_kit' as const, meta };
   });
-  const blueprints = pack.blueprints.map((path) => {
-    const meta = DirectorBlueprintSchema.parse(userMeta(files, path));
-    if (path !== 'blueprints/' + meta.id + '.json') throw new Error('配方标识和清单路径不符');
-    return { kind: 'blueprint' as const, meta };
-  });
-  const items = [...components, ...styleKits, ...blueprints];
+  const items = [...components, ...styleKits];
   collectIds(items, files);
   const opacity = await inspectScenes(
     components.map(({ meta, source }) => ({
@@ -114,7 +108,6 @@ export async function validatePack(files: Files) {
       version: pack.version,
       components: components.map(idOf),
       styleKits: styleKits.map(idOf),
-      blueprints: blueprints.map(idOf),
     },
   };
 }

@@ -3,7 +3,7 @@ import { isTemporaryProjectPath } from '@linetest/contracts';
 import { Cancel01Icon, FolderOpenIcon, Image01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
 import { assetDuration, type Send } from '../../shared/model';
 import { useProjectCover, type LoadedProjectCover } from '../../shared/state';
-import { Button, DropdownMenu, Icon, recentWorkTitle } from '../../shared/ui';
+import { Button, DropdownMenu, Icon } from '../../shared/ui';
 import { formatRelativeTime, type RecentProject } from './recent-projects';
 import s from './ProjectCard.module.css';
 
@@ -157,7 +157,7 @@ export function ProjectCard({
   coverRevision: number;
 }) {
   const isCourse = item.kind === 'course';
-  const title = isCourse ? item.title : recentWorkTitle(item.title);
+  const { title } = item;
   const when = formatRelativeTime(item.accessedAtMs, now);
   const { ref, cover } = useVisibleCover(item, coverRevision);
   const duration =

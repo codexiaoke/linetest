@@ -1,6 +1,5 @@
 import {
   ComponentTemplateMetaSchema,
-  DirectorBlueprintSchema,
   StyleKitSchema,
   type TemplateCatalogProvider,
 } from '@linetest/contracts';
@@ -26,7 +25,6 @@ interface RemoteCatalogOptions {
 const catalog = z.strictObject({
   components: z.array(z.unknown()),
   styleKits: z.array(z.unknown()),
-  blueprints: z.array(z.unknown()),
   updatedAt: z.iso.datetime().optional(),
 });
 
@@ -144,11 +142,10 @@ export class RemoteJsonTemplateCatalogProvider implements TemplateCatalogProvide
       return {
         components: this.entries(raw.components, ComponentTemplateMetaSchema),
         styleKits: this.entries(raw.styleKits, StyleKitSchema),
-        blueprints: this.entries(raw.blueprints, DirectorBlueprintSchema),
       };
     } catch {
       this.warn('无法读取远端模板清单');
-      return { components: [], styleKits: [], blueprints: [] };
+      return { components: [], styleKits: [] };
     }
   }
 }

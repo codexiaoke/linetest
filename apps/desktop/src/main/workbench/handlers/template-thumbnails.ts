@@ -24,19 +24,12 @@ export async function renderTemplateFrame(
   spec: TemplateThumbnailSpec,
   signal: AbortSignal,
 ) {
-  const blueprint = templates.resolveBlueprint(spec.templateId);
-  const id =
-    blueprint?.beats[0]?.componentId ?? blueprint?.recommendedComponentIds[0] ?? spec.templateId;
+  const id = spec.templateId;
   const meta = templates.resolveComponent(id);
   if (!meta) return;
   const component = templates.materializeComponent({ templateId: id });
   const { clip, path } = componentClip(meta, component, 0);
   const work = coreDomain.create(meta.name, spec.aspectRatio);
-  if (spec.styleKitId) {
-    const kit = templates.resolveStyleKit(spec.styleKitId);
-    if (!kit) return;
-    work.visualTheme = kit.visualTheme;
-  }
   const kind = component.opaqueBackdrop ? 'main' : 'overlay';
   const track = work.tracks.find((t) => t.kind === kind);
   if (!track) return;
@@ -66,14 +59,14 @@ function yieldToForeground(signal: AbortSignal, ms: number) {
   });
 }
 
-/** 按需串行预热全部活跃画件（含 HTML、Canvas/Three、个人画件）与配方首帧。 */
+/** 按需串行预热全部活跃画件（含 HTML、Canvas/Three、个人画件）的首帧。 */
 export async function warmTemplateThumbnails(ctx: WorkbenchHostContext) {
   const { frames, renderTemplateThumbnail } = ctx.options;
   const { signal } = ctx.shutdown;
   if (!renderTemplateThumbnail && (!frames || frames === unavailableFrames)) return;
-  const { blueprints, components } = ctx.templates.snapshot();
-  const activeComponents = components.filter((meta) => meta.catalogTier !== 'legacy');
-  const entries = [...blueprints, ...activeComponents];
+  const entries = ctx.templates
+    .snapshot()
+    .components.filter((meta) => meta.catalogTier !== 'legacy');
   let changed = false;
   for (const meta of entries) {
     if (meta.thumbnailDataUrl) continue;

@@ -69,7 +69,6 @@ function buildVideoToolServices(
       inspect: ({ kind, id }) => ctx.templates.inspect(kind, id),
       resolveComponent: (id) => ctx.templates.resolveComponent(id),
       resolveStyleKit: (id) => ctx.templates.resolveStyleKit(id),
-      resolveBlueprint: (id) => ctx.templates.resolveBlueprint(id),
       materializeComponent: (input) => ctx.templates.materializeComponent(input),
     },
     analysis: current.analysis,

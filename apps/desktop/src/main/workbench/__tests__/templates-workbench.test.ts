@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findBuiltinStyleKit, VideoToolSchemas, WorkDocumentSchema } from '@linetest/contracts';
+import { tickToFrameFloor } from '@linetest/core';
 import { expect, it, vi } from 'vitest';
 import {
   acceptCardRequest,
@@ -15,7 +16,6 @@ import type { DirectorFrameInspector } from '../../agent/video-tools/tool-contex
 
 const headline = 'html_kinetic_headline';
 const editorial = 'html_talking_editorial_card';
-const blueprintId = 'bp_kinetic_typography';
 const neon = 'style_neon_pulse';
 const swiss = 'style_swiss_minimal';
 const insert = { type: 'insert_component_template', templateId: headline };
@@ -39,7 +39,6 @@ it('启动自动发布完整目录，个人目录刷新只公开元数据', asyn
     await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(44));
     const { templates } = host.getSnapshot();
     expect(templates.styleKits).toHaveLength(6);
-    expect(templates.blueprints).toHaveLength(12);
     const dir = join(root, 'config', 'templates', 'styles');
     mkdirSync(dir, { recursive: true });
     const id = 'personal_swiss';
@@ -52,7 +51,7 @@ it('启动自动发布完整目录，个人目录刷新只公开元数据', asyn
   });
 });
 
-it('启动扫描尚未完成时，导演首轮检索和配方建项等待同一次扫描', async () => {
+it('启动扫描尚未完成时，导演首轮检索和风格建项等待同一次扫描', async () => {
   const provider = createBuiltinTemplateProvider();
   const gate = pause();
   const listTemplates = vi.fn(async () => {
@@ -68,8 +67,8 @@ it('启动扫描尚未完成时，导演首轮检索和配方建项等待同一�
       const create = host.dispatch({
         type: 'create_work',
         directory: join(root, 'second'),
-        title: '配方',
-        blueprintId,
+        title: '风格',
+        styleKitId: neon,
       });
       try {
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -80,17 +79,23 @@ it('启动扫描尚未完成时，导演首轮检索和配方建项等待同一�
       await expect(search).resolves.toMatchObject({ templates: { total: 33 } });
       expect(lookup).toHaveBeenCalledOnce();
       await create;
-      expect(currentWork(host).templateContext).toEqual({ blueprintId, styleKitId: neon });
+      expect(currentWork(host).templateContext).toEqual({ styleKitId: neon });
       expect(listTemplates).toHaveBeenCalledTimes(1);
     },
     { templateProviders: [{ ...provider, listTemplates }] },
   );
 });
 
-it('创建时首份清单和导演首轮大纲都带配方，显式画幅和风格优先', async () => {
+it('创建时首份清单和导演首轮大纲都带所选风格，画幅独立设置', async () => {
   await withMediaWork(async (host, _, root) => {
     const directory = join(root, 'kinetic');
-    const create = { type: 'create_work', directory, title: '节奏', blueprintId };
+    const create = {
+      type: 'create_work',
+      directory,
+      title: '节奏',
+      styleKitId: neon,
+      aspectRatio: '9:16',
+    };
     await host.dispatch(create);
     const disk = WorkDocumentSchema.parse(
       JSON.parse(readFileSync(join(directory, 'linetest.json'), 'utf8')),
@@ -98,7 +103,7 @@ it('创建时首份清单和导演首轮大纲都带配方，显式画幅和风�
     const kit = findBuiltinStyleKit(neon);
     assert(kit);
     const { duckingGainDb, duckingEnabled } = kit.audioPackage;
-    const templateContext = { blueprintId, styleKitId: neon };
+    const templateContext = { styleKitId: neon };
     expect(disk).toMatchObject({
       templateContext,
       visualTheme: kit.visualTheme,
@@ -117,7 +122,7 @@ it('创建时首份清单和导演首轮大纲都带配方，显式画幅和风�
     });
     expect(currentWork(host)).toMatchObject({
       aspectRatio: '9:16',
-      templateContext: { blueprintId, styleKitId: swiss },
+      templateContext: { styleKitId: swiss },
       visualTheme: findBuiltinStyleKit(swiss)?.visualTheme,
     });
     await host.dispatch({
@@ -128,23 +133,21 @@ it('创建时首份清单和导演首轮大纲都带配方，显式画幅和风�
     });
     expect(currentWork(host).templateContext).toEqual({ styleKitId: neon });
     await host.dispatch({
-      ...create,
-      directory: join(root, 'portrait'),
-      blueprintId: 'bp_talking_short_punch',
+      type: 'create_work',
+      title: '无模板',
+      directory: join(root, 'blank'),
     });
-    expect(currentWork(host).aspectRatio).toBe('9:16');
+    expect(currentWork(host).templateContext).toBeUndefined();
+    expect(currentWork(host).aspectRatio).toBe('16:9');
   });
 });
 
-it('无效配方或风格在创建目录前失败，原作品保持打开', async () => {
+it('无效风格在创建目录前失败，原作品保持打开', async () => {
   await withMediaWork(async (host, _, root) => {
     const before = currentWork(host);
     const directory = join(root, 'invalid');
-    const create = { type: 'create_work', directory, title: '错误配方' };
-    await expect(host.dispatch({ ...create, blueprintId: 'missing' })).rejects.toThrow(
-      '找不到指定配方',
-    );
-    await expect(host.dispatch({ ...create, blueprintId, styleKitId: 'missing' })).rejects.toThrow(
+    const create = { type: 'create_work', directory, title: '错误风格' };
+    await expect(host.dispatch({ ...create, styleKitId: 'missing' })).rejects.toThrow(
       '找不到指定风格包：missing',
     );
     expect(existsSync(directory)).toBe(false);
@@ -153,11 +156,11 @@ it('无效配方或风格在创建目录前失败，原作品保持打开', asyn
     await expect(
       host.dispatch({
         type: 'create_work',
-        title: '错误配方',
+        title: '错误风格',
         useDefaultLibrary: true,
-        blueprintId: 'missing',
+        styleKitId: 'missing',
       }),
-    ).rejects.toThrow('找不到指定配方');
+    ).rejects.toThrow('找不到指定风格包');
     expect(existsSync(directory)).toBe(false);
     expect(currentWork(host)).toEqual(before);
   });
@@ -316,24 +319,28 @@ it('目录刷新不等首帧，预热完成后广播 PNG，下一次复用缓存
   await withMediaWork(
     async (host) => {
       const onRefresh = vi.fn();
-      host.subscribe((s) => onRefresh(s.templates.blueprints[0]?.thumbnailDataUrl));
+      host.subscribe((s) =>
+        onRefresh(s.templates.components.find((c) => c.id === headline)?.thumbnailDataUrl),
+      );
       await host.dispatch(refresh);
       expect(renderTemplateThumbnail).toHaveBeenCalledOnce();
-      expect(host.getSnapshot().templates.blueprints[0]?.thumbnailDataUrl).toBeUndefined();
+      expect(
+        host.getSnapshot().templates.components.find((c) => c.id === headline)?.thumbnailDataUrl,
+      ).toBeUndefined();
       gate.resume();
       const url = 'data:image/png;base64,' + png.toString('base64');
-      // 45 张首帧逐张让出事件循环，除约 720 毫秒等待外还要为渲染、落盘和刷新留出时间。
+      // 33 张首帧逐张让出事件循环，除约 528 毫秒等待外还要为渲染、落盘和刷新留出时间。
       await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledWith(url), { timeout: 3000 });
       const catalog = host.getSnapshot().templates;
       expect(catalog.components.find((c) => c.id === headline)?.thumbnailDataUrl).toBe(url);
       await host.dispatch(refresh);
-      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(45);
+      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(33);
     },
     { renderTemplateThumbnail },
   );
 });
 
-it('默认抽帧使用配方首节拍及风格的中点，失败单项不阻断后续渲染', async () => {
+it('默认抽帧使用画件的中点，失败单项不阻断后续渲染', async () => {
   const inspect = vi
     .fn<DirectorFrameInspector['inspect']>()
     .mockRejectedValueOnce(new Error('离屏失败'))
@@ -349,21 +356,25 @@ it('默认抽帧使用配方首节拍及风格的中点，失败单项不阻断�
   await withMediaWork(
     async (host) => {
       await host.dispatch(refresh);
-      await vi.waitFor(
-        () => expect(host.getSnapshot().templates.blueprints[1]?.thumbnailDataUrl).toBeDefined(),
-        { timeout: 3000 },
-      );
+      const active = () =>
+        host.getSnapshot().templates.components.filter((c) => c.catalogTier !== 'legacy');
+      await vi.waitFor(() => expect(active()[1]?.thumbnailDataUrl).toBeDefined(), {
+        timeout: 3000,
+      });
       const first = inspect.mock.calls[0];
       assert(first);
       const [work, input, , directory, sources] = first;
-      expect(input.frameIndices).toEqual([45]);
-      expect(work.visualTheme).toEqual(findBuiltinStyleKit(neon)?.visualTheme);
+      const component = active()[0];
+      assert(component);
+      expect(input.frameIndices).toEqual([
+        tickToFrameFloor(Math.floor(component.defaultDurationTicks / 2), work.fps),
+      ]);
       const payload = work.tracks.flatMap((t) => t.clips)[0]?.takes[0]?.payload;
       assert(payload?.kind === 'custom_scene');
-      expect(payload.templateId).toBe(headline);
+      expect(payload.templateId).toBe(component.id);
       expect(directory).toBeUndefined();
       expect(sources?.get(payload.path)).toContain('renderFrame');
-      expect(host.getSnapshot().templates.blueprints[0]?.thumbnailDataUrl).toBeUndefined();
+      expect(active()[0]?.thumbnailDataUrl).toBeUndefined();
       expect(currentWork(host).tracks.flatMap((t) => t.clips)).toEqual([]);
     },
     { frames: { inspect } },

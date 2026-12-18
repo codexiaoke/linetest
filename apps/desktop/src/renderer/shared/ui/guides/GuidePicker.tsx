@@ -10,19 +10,14 @@ import { Icon } from '../primitives/Icon';
 import { GuidePanel, guidePanelTitle, type Panel } from './GuidePanel';
 import s from './GuidePicker.module.css';
 
-type Legacy = WorkbenchSnapshot['templates']['blueprints'][number];
-export type TemplateChoice = LibraryGuide | Legacy;
-
 type Props = {
   guides: readonly LibraryGuide[];
-  legacy?: readonly Legacy[] | undefined;
-  active?: TemplateChoice | undefined;
+  active?: LibraryGuide | undefined;
   send: Send;
-  choose: (item?: TemplateChoice) => Promise<boolean>;
+  choose: (item?: LibraryGuide) => Promise<boolean>;
   compact?: boolean;
   show: (panel: Panel) => void;
   disabled?: boolean;
-  missingId?: string | undefined;
 };
 
 function GuideRow({
@@ -31,14 +26,13 @@ function GuideRow({
   remove,
   choose,
 }: {
-  guide: TemplateChoice;
+  guide: LibraryGuide;
   edit?: (guide: LibraryGuide) => void;
   remove?: (guide: LibraryGuide) => void;
   choose?: () => void;
 }) {
   const [expanded, toggle] = useState(false);
-  const old = 'directorNotes' in guide;
-  const cover = old ? guide.thumbnailDataUrl : guide.cover;
+  const { cover } = guide;
   return (
     <div className={s.item}>
       <div className={s.content}>
@@ -56,8 +50,8 @@ function GuideRow({
           </span>
           <Icon icon={ArrowDown01Icon} size={14} />
         </Button>
-        {expanded && <p>{old ? guide.directorNotes : guide.body}</p>}
-        {expanded && !old && edit && remove && (
+        {expanded && <p>{guide.body}</p>}
+        {expanded && edit && remove && (
           <div className={s.actions}>
             <Button onClick={() => edit(guide)}>编辑模板</Button>
             <Button variant="danger" onClick={() => remove(guide)}>
@@ -75,27 +69,17 @@ function GuideRow({
   );
 }
 
-function guideOptions({ guides, legacy, active, missingId, compact }: Props) {
-  const oldId = active && 'directorNotes' in active ? active.id : undefined;
-  const personal = legacy?.filter((item) => item.source === 'user' && item.id !== oldId) ?? [];
-  const attached = active || missingId;
-  const matching =
-    active && 'body' in active ? guides.find((item) => sameCreativeGuide(item, active)) : undefined;
-  const detached = compact && active && 'body' in active && !matching;
-  return { personal, attached, matching, detached };
-}
-
 function GuideList({
   options,
   select,
   show,
 }: {
   options: Props;
-  select: (item?: TemplateChoice) => Promise<void>;
+  select: (item?: LibraryGuide) => Promise<void>;
   show: (panel: Panel) => void;
 }) {
-  const { guides, active, missingId, compact } = options;
-  const { personal, attached, matching, detached } = guideOptions(options);
+  const { guides, active, compact } = options;
+  const matching = active && guides.find((item) => sameCreativeGuide(item, active));
   const otherGuides = guides.filter((guide) => guide !== matching);
   const manage = {
     edit: (edit: LibraryGuide) => show({ edit }),
@@ -103,7 +87,7 @@ function GuideList({
   };
   return (
     <div className={s.stack}>
-      {attached && (
+      {active && (
         <section className={s.group}>
           <div className={s.actions}>
             <strong>当前使用</strong>
@@ -111,12 +95,8 @@ function GuideList({
               移除模板
             </Button>
           </div>
-          {active ? (
-            <GuideRow guide={matching ?? active} {...(matching && manage)} />
-          ) : (
-            <small>旧版模板 {missingId} 已不在本机。</small>
-          )}
-          {detached && (
+          <GuideRow guide={matching ?? active} {...(matching && manage)} />
+          {compact && !matching && (
             <small>此作品沿用保存时的版本。由于和本机模板库不一致，修改需手动确认。</small>
           )}
         </section>
@@ -134,14 +114,6 @@ function GuideList({
           <GuideRow key={guide.id} guide={guide} {...manage} choose={() => select(guide)} />
         ))}
       </section>
-      {!!personal.length && (
-        <section className={s.group}>
-          <strong>旧版模板</strong>
-          {personal.map((guide) => (
-            <GuideRow key={guide.id} guide={guide} choose={() => select(guide)} />
-          ))}
-        </section>
-      )}
       {compact && <small>从下一轮对话开始参考，已有画面和声音保持不变。</small>}
     </div>
   );
@@ -151,10 +123,9 @@ function GuideList({
 export function GuidePicker(options: Props) {
   const { trigger, panel, open, setOpen } = usePopup();
   const id = useId();
-  const { active, compact, missingId, disabled, guides, send, show } = options;
-  const name = active?.name ?? (missingId ? '旧版模板' : undefined);
-  const { attached, personal } = guideOptions(options);
-  const empty = !attached && !guides.length && !personal.length;
+  const { active, compact, disabled, guides, send, show } = options;
+  const name = active?.name;
+  const empty = !active && !guides.length;
   // 重读后再决定是否跳过列表，否则首次手写的模板要等到第二次打开才能选到。
   useLayoutEffect(() => {
     if (!open) return;
@@ -217,23 +188,20 @@ export function GuidePicker(options: Props) {
   );
 }
 
-/** 正式作品里的快照优先于库里的同名版本，旧配方即便丢失也可解除。 */
+/** 正式作品里的快照优先于库里的同名版本。 */
 export function WorkGuidePicker({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
   const [panel, show] = useState<Panel>();
-  const { view, creativeGuides, templates } = snapshot;
+  const { view, creativeGuides } = snapshot;
   if (view.status === 'empty') return null;
-  const context = view.work.templateContext;
-  const active =
-    context?.guide ?? templates.blueprints.find((item) => item.id === context?.blueprintId);
+  const active = view.work.templateContext?.guide;
   const close = () => show(undefined);
-  const choose = (item?: TemplateChoice) =>
+  const choose = (item?: LibraryGuide) =>
     send({ type: 'set_creative_guide', id: item?.id ?? null });
   return (
     <>
       <GuidePicker
         compact
         active={active}
-        missingId={active ? undefined : context?.blueprintId}
         guides={creativeGuides}
         send={send}
         disabled={view.status !== 'base'}

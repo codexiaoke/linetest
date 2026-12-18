@@ -3,7 +3,6 @@ import { IdSchema } from '../../shared/fields.js';
 import { AspectRatioSchema } from '../../shared/time.js';
 import {
   ComponentTemplateMetaSchema,
-  DirectorBlueprintSchema,
   StyleKitSchema,
   TemplateGenreSchema,
   TemplateIdSchema,
@@ -33,7 +32,7 @@ const summary = z.strictObject({
 /** 模板域内部复用的契约，导演经 inspect_work 检索，经 edit_timeline 应用风格。 */
 export const TemplateToolSchemas = {
   search_templates: {
-    description: '检索画件、风格包与配方，按返回的 kind 和 id 查看。',
+    description: '检索画件与风格包，按返回的 kind 和 id 查看。',
     input: z.strictObject({
       query: z.string().optional(),
       kind: TemplateKindSchema.optional(),
@@ -50,13 +49,12 @@ export const TemplateToolSchemas = {
       kind: TemplateKindSchema.optional(),
       id: TemplateIdSchema,
     }),
-    output: z.union([ComponentTemplateMetaSchema, StyleKitSchema, DirectorBlueprintSchema]),
+    output: z.union([ComponentTemplateMetaSchema, StyleKitSchema]),
   },
   apply_style_kit: {
     description: '提交整片换肤修改卡，可同时调整已有转场与人声闪避。',
     input: z.strictObject({
       styleKitId: TemplateIdSchema,
-      blueprintId: TemplateIdSchema.optional(),
       summary: IdSchema.optional(),
       applyTransitions: z.boolean().optional(),
       preserveTransitionKinds: z.boolean().optional(),

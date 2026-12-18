@@ -138,21 +138,23 @@ it('模板正文随作品移动，封面只留在库中，库中编辑、删除�
   });
 });
 
-it('旧配方可以解除，原有风格、混音和画面保留，切换风格也不会清除新模板', async () => {
+it('解除创作模板时，原有风格、混音和画面保留，切换风格也不会清除新模板', async () => {
   await withMediaWork(async (host, _, root) => {
+    await host.dispatch(save(guide));
     await host.dispatch({
       type: 'create_work',
-      title: '旧作品',
-      blueprintId: 'bp_kinetic_typography',
-      directory: join(root, 'old'),
+      title: '风格和创作模板',
+      guideId: guide.id,
+      styleKitId: 'style_neon_pulse',
+      directory: join(root, 'styled'),
     });
     const { templateContext, ...content } = currentWork(host);
+    expect(templateContext).toEqual({ guide, styleKitId: 'style_neon_pulse' });
     await host.dispatch(select(null));
     expect(currentWork(host)).toEqual({
       ...content,
       templateContext: { styleKitId: templateContext?.styleKitId },
     });
-    await host.dispatch(save(guide));
     await host.dispatch(select(guide.id));
     await host.dispatch({ type: 'apply_style_kit', styleKitId: 'style_swiss_minimal' });
     expect(currentWork(host).templateContext).toEqual({ guide, styleKitId: 'style_swiss_minimal' });

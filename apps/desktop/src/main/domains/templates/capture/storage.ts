@@ -8,25 +8,22 @@ import {
   TemplateIdSchema,
   TemplateKindSchema,
   type ComponentTemplateMeta,
-  type DirectorBlueprint,
   type StyleKit,
   type TemplateId,
   type TemplateKind,
 } from '@linetest/contracts';
 import { canonicalPath } from '../../../infra/acp-policy.js';
 import { writeFileAtomic } from '../../../infra/atomic-fs.js';
-import { BUILTIN_DIRECTOR_BLUEPRINTS, BUILTIN_HTML_COMPONENTS } from '../html-builtin/index.js';
+import { BUILTIN_HTML_COMPONENTS } from '../html-builtin/index.js';
 import { assertPortableMetadata } from '../registry/metadata.js';
 import { templateRoot } from '../registry/template-files.js';
 
 const reserved = new Set<string>([
   ...SCENE_TEMPLATE_IDS,
-  ...[...BUILTIN_HTML_COMPONENTS, ...BUILTIN_STYLE_KITS, ...BUILTIN_DIRECTOR_BLUEPRINTS].map(
-    (item) => item.id,
-  ),
+  ...[...BUILTIN_HTML_COMPONENTS, ...BUILTIN_STYLE_KITS].map((item) => item.id),
 ]);
 
-/** 目录在三类模板之间共用标识空间，不能用另一种类型遮住内置项。 */
+/** 目录在画件与风格包之间共用标识空间，不能用另一种类型遮住内置项。 */
 export function personalId(id: string = 'user_' + randomUUID()): TemplateId {
   TemplateIdSchema.parse(id);
   SafeRelativeDirSchema.parse(id);
@@ -36,10 +33,9 @@ export function personalId(id: string = 'user_' + randomUUID()): TemplateId {
 
 export type PersonalTemplate =
   | { kind: 'component'; meta: ComponentTemplateMeta; source: string }
-  | { kind: 'style_kit'; meta: StyleKit }
-  | { kind: 'blueprint'; meta: DirectorBlueprint };
+  | { kind: 'style_kit'; meta: StyleKit };
 
-const sections = { component: 'components', style_kit: 'styles', blueprint: 'blueprints' };
+const sections = { component: 'components', style_kit: 'styles' };
 
 function targetPath(root: string, kind: TemplateKind, id: TemplateId) {
   return join(root, sections[kind], kind === 'component' ? id : id + '.json');

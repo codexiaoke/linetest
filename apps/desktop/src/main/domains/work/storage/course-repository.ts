@@ -119,7 +119,7 @@ function workStyle({ visualTheme, aspectRatio, fps }: WorkDocument | CourseStyle
   return { visualTheme, aspectRatio, fps };
 }
 
-/** 课程只绑定风格包，不改变单集配方；旧课程没有绑定时保留原上下文，包括字段缺省。 */
+/** 课程只绑定风格包，不改变单集创作指导；旧课程没有绑定时保留原上下文，包括字段缺省。 */
 function applyCourseStyle(work: WorkDocument, style: CourseStyleTemplate): WorkDocument {
   const next = { ...work, ...workStyle(style) };
   if (style.styleKitId)

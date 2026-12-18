@@ -471,7 +471,6 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
 it('风格选择器只提供快照中的内置和个人风格，引用进入一次性草稿', () => {
   const templates = TemplateCatalogSnapshotSchema.parse({
     components: [],
-    blueprints: [],
     styleKits: [
       ...BUILTIN_STYLE_KITS,
       { ...BUILTIN_STYLE_KITS[0], source: 'user', id: 'personal', name: '我的蓝调' },

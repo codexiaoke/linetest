@@ -65,7 +65,7 @@ function setStyle(
   draft: EditDraft,
   op: Extract<TimelineOp, { op: 'set_style' }>,
 ) {
-  const { styleKitId, blueprintId, visualTheme, aspectRatio, pronunciationDict, variables } = op;
+  const { styleKitId, visualTheme, aspectRatio, pronunciationDict, variables } = op;
   if (aspectRatio) draft.add({ type: 'set_aspect_ratio', aspectRatio });
   if (styleKitId) {
     const kit =
@@ -76,7 +76,6 @@ function setStyle(
       type: 'apply_style_kit',
       styleKitId,
       styleKitName: kit.name,
-      blueprintId,
       visualTheme: kit.visualTheme,
       audioMix: { duckingEnabled, duckingGainDb },
     });

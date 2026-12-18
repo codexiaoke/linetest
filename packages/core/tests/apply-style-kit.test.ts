@@ -61,9 +61,10 @@ function expectBlocked(doc: WorkDocument, command: ApplyStyleKitCommand, ids: st
   expect(doc).toEqual(before);
 }
 
-it('换肤卡试看与接受一致，保留配方和转场的独立参数，不污染原作品', () => {
+it('换肤卡试看与接受一致，保留创作指导和转场的独立参数，不污染原作品', () => {
   const doc = timeline();
-  doc.templateContext = { blueprintId: 'blueprint_demo', styleKitId: 'style_warm_editorial' };
+  const guide = { id: 'demo', name: '慢节奏', description: '旅行', body: '保留环境音' };
+  doc.templateContext = { guide, styleKitId: 'style_warm_editorial' };
   const before = structuredClone(doc);
   const card = propose(doc, { ...style, audioMix, preferredTransition });
   expect(card.status).toBe('pending');
@@ -73,7 +74,7 @@ it('换肤卡试看与接受一致，保留配方和转场的独立参数，不�
   expect(next).toEqual({
     ...doc,
     visualTheme: style.visualTheme,
-    templateContext: { blueprintId: 'blueprint_demo', styleKitId: style.styleKitId },
+    templateContext: { guide, styleKitId: style.styleKitId },
     audioMix,
     transitions: doc.transitions.map((transition) => ({
       ...transition,

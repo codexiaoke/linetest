@@ -23,7 +23,6 @@ export type ToolbarSnapshot = Pick<
   | 'snapshots'
   | 'projectsDirectory'
   | 'creativeGuides'
-  | 'templates'
   | 'normalizeLoudness'
   | 'currentWorkHasCustomCover'
 > & { readonly previewCard?: ReturnType<typeof findPreviewCard> };
@@ -41,7 +40,6 @@ export function useToolbarSnapshot(snapshot: WorkbenchSnapshot, view: WorkView):
     snapshots,
     projectsDirectory,
     creativeGuides,
-    templates,
     normalizeLoudness,
     currentWorkHasCustomCover,
   } = snapshot;
@@ -59,7 +57,6 @@ export function useToolbarSnapshot(snapshot: WorkbenchSnapshot, view: WorkView):
       snapshots,
       projectsDirectory,
       creativeGuides,
-      templates,
       normalizeLoudness,
       currentWorkHasCustomCover,
       previewCard,
@@ -76,7 +73,6 @@ export function useToolbarSnapshot(snapshot: WorkbenchSnapshot, view: WorkView):
       snapshots,
       projectsDirectory,
       creativeGuides,
-      templates,
       normalizeLoudness,
       currentWorkHasCustomCover,
       previewCard,

@@ -8,7 +8,6 @@ import {
   LEGACY_RETIRED_SCENE_TEMPLATE_IDS,
 } from '@linetest/contracts';
 import { expect, it } from 'vitest';
-import { BUILTIN_DIRECTOR_BLUEPRINTS } from '../../domains/templates/html-builtin/index.js';
 import { repoRoot } from '../../infra/app-paths.js';
 
 function collectMarkdownFiles(dir: string): string[] {
@@ -30,7 +29,6 @@ const activeCatalogIds = new Set<string>([
   ...ACTIVE_BUILTIN_HTML_TEMPLATE_IDS,
   ...ACTIVE_SCENE_TEMPLATE_IDS,
   ...BUILTIN_STYLE_KITS.map((kit) => kit.id),
-  ...BUILTIN_DIRECTOR_BLUEPRINTS.map((bp) => bp.id),
 ]);
 
 it('所有导演技能文档不包含已退役模板 ID 或旧虚拟技能 style-packs，且引用的模板 ID 均存在于活跃目录', () => {
@@ -39,7 +37,7 @@ it('所有导演技能文档不包含已退役模板 ID 或旧虚拟技能 style
   const templateIdPattern = /`((?:html|principle|overlay|three|canvas|style|bp)_[a-z0-9_]+)`/g;
   for (const file of files) {
     const content = readFileSync(file, 'utf8');
-    expect(content, file).not.toContain('style-packs');
+    expect(content, file).not.toMatch(/style-packs|旧配方|成片配方/);
     for (const retired of retiredIds) {
       expect(content, `${file} 不应再推荐已退役模板 ${retired}`).not.toContain(retired);
     }

@@ -194,16 +194,13 @@ export function resolveStyleKitTransition(
   };
 }
 
-/** 风格包只覆盖指定维度，保留配方、转场端点、方向、曲线与音效。 */
+/** 风格包只覆盖指定维度，保留创作指导、转场端点、方向、曲线与音效。 */
 function applyStyleKit(work: ProjectedWork, cmd: ApplyStyleKitCommand): void {
   work.visualTheme = cmd.visualTheme;
   work.templateContext = {
     ...work.templateContext,
     styleKitId: cmd.styleKitId,
   };
-  // 应用风格包不能替换用户已选的创作指导。
-  if (cmd.blueprintId && !work.templateContext.guide)
-    work.templateContext.blueprintId = cmd.blueprintId;
   if (cmd.audioMix) work.audioMix = cmd.audioMix;
   if (!cmd.preferredTransition && !cmd.transitionPalette?.length) return;
   const locked = new Set<string>();

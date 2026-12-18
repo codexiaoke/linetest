@@ -3,8 +3,7 @@ import type { WorkbenchSnapshot } from '@linetest/contracts';
 import { Settings02Icon } from '@hugeicons/core-free-icons';
 import { CourseEpisodeBar, CreateCourseDialog } from '../../features/course';
 import type { Send } from '../../shared/model';
-import { BrandLogo, Button, Icon, CreateWorkForm, Dialog } from '../../shared/ui';
-import { BlueprintGallery, type Blueprint } from './BlueprintGallery';
+import { BrandLogo, Button, Icon, CreateWorkForm } from '../../shared/ui';
 import { ProjectActions } from './GalleryHeader';
 import { ProjectGallery } from './ProjectGallery';
 import { useLaunchShortcuts, type WelcomeDialog } from './useLaunchShortcuts';
@@ -12,32 +11,10 @@ import s from './WelcomePage.module.css';
 
 function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
   const [dialog, setDialog] = useState<WelcomeDialog>(null);
-  const [creating, setCreating] = useState(false);
-  const [selectedId, setSelectedId] = useState<string>();
   useLaunchShortcuts(send, dialog, setDialog);
-  const selected = snapshot.templates.blueprints.find(
-    (item) => item.source === 'user' && item.id === selectedId,
-  );
   const hasRecent = snapshot.recentWorks.length > 0 || snapshot.recentCourses.length > 0;
   function close() {
-    setSelectedId(undefined);
     setDialog(null);
-  }
-  async function start(blueprint: Blueprint) {
-    if (creating) return;
-    setCreating(true);
-    try {
-      await send({
-        type: 'create_work',
-        title: blueprint.name,
-        useDefaultLibrary: true,
-        aspectRatio: blueprint.defaultAspectRatio,
-        blueprintId: blueprint.id,
-        styleKitId: blueprint.defaultStyleKitId,
-      });
-    } finally {
-      setCreating(false);
-    }
   }
   return (
     <>
@@ -58,30 +35,13 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
           </div>
         </div>
       )}
-      {dialog === 'templates' ? (
-        <Dialog title="旧版模板与导入" size="wide" close={close}>
-          <BlueprintGallery
-            send={send}
-            templateNotice={snapshot.templateNotice}
-            templates={snapshot.templates}
-            selected={selected}
-            creating={creating}
-            onSelect={(item) => {
-              setSelectedId(item.id);
-              setDialog(item.defaultAspectRatio);
-            }}
-            onStart={start}
-          />
-        </Dialog>
-      ) : dialog === 'course' ? (
+      {dialog === 'course' ? (
         <CreateCourseDialog send={send} close={close} />
       ) : dialog ? (
         <CreateWorkForm
+          guides={snapshot.creativeGuides}
           send={send}
-          snapshot={snapshot}
-          initialTemplate={selected}
           done={close}
-          defaultAspectRatio={dialog}
           projectsDirectory={snapshot.projectsDirectory}
         />
       ) : null}

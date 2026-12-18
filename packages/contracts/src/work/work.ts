@@ -231,14 +231,12 @@ export const ProjectedWorkSchema = z
     aspectRatio: AspectRatioSchema,
     fps: RationalFpsSchema,
     visualTheme: WorkVisualThemeSchema,
-    /** 创作指导随作品固化。风格和旧配方仅记录来源，渲染仍以主题与画面为准。 */
+    /** 创作指导随作品固化。风格包仅记录来源，渲染仍以主题与画面为准。 */
     templateContext: z
       .strictObject({
         guide: CreativeGuideSchema.optional(),
-        blueprintId: TemplateIdSchema.optional(),
         styleKitId: TemplateIdSchema.optional(),
       })
-      .refine((value) => !value.guide || !value.blueprintId, '同一作品只选用一个创作模板')
       .optional(),
     silentReadingCpm: SilentReadingCpmSchema.optional(),
     audioMix: WorkAudioMixConfigSchema.optional(),

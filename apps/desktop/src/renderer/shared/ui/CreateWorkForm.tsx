@@ -2,57 +2,42 @@ import { useRef, useState } from 'react';
 import { CreationOptions, CreationFooter } from './CreationOptions';
 import { Dialog } from './overlays/Dialog';
 import { TextArea } from './controls/Field';
-import type { AspectRatio, WorkbenchSnapshot } from '@linetest/contracts';
+import type { AspectRatio, LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../model/workbench-view';
-import { GuidePicker, type TemplateChoice } from './guides/GuidePicker';
+import { GuidePicker } from './guides/GuidePicker';
 import { GuidePanel, guidePanelTitle, type Panel } from './guides/GuidePanel';
 import { deriveWorkTitle } from './work-title';
 import s from './CreateWorkForm.module.css';
-
-type TemplateLibrary = Pick<WorkbenchSnapshot, 'creativeGuides' | 'templates'>;
-
-function creationTemplates(snapshot?: TemplateLibrary, template?: TemplateChoice) {
-  const legacy = template && 'directorNotes' in template ? template : undefined;
-  const guides = snapshot?.creativeGuides ?? [];
-  const guide =
-    template && 'body' in template ? guides.find((item) => item.id === template.id) : undefined;
-  return { legacy, guides, guide };
-}
 
 /** 新建和模板编辑共用一层弹窗。临时隐藏表单保留想法、手填名称、保存位置和画幅。 */
 export function CreateWorkForm({
   send,
   done,
-  defaultAspectRatio = '16:9',
   projectsDirectory,
-  snapshot,
-  initialTemplate,
+  guides = [],
 }: {
   send: Send;
   done?: () => void;
-  defaultAspectRatio?: AspectRatio;
   projectsDirectory?: string | undefined;
-  snapshot?: TemplateLibrary;
-  initialTemplate?: TemplateChoice | undefined;
+  guides?: readonly LibraryGuide[];
 }) {
   const [creating, setCreating] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [location, setLocation] = useState({ directory: '', pickManually: false });
   const { directory, pickManually } = location;
-  const [aspect, setAspect] = useState(defaultAspectRatio);
-  const [template, setTemplate] = useState(initialTemplate);
+  const [aspect, setAspect] = useState<AspectRatio>('16:9');
+  const [guideId, setGuideId] = useState<string>();
   const [panel, show] = useState<Panel>();
   const idea = useRef<HTMLTextAreaElement>(null);
-  const { legacy, guides, guide } = creationTemplates(snapshot, template);
+  const guide = guides.find((item) => item.id === guideId);
   const trimmedDir = directory.trim();
 
   function back() {
     show(undefined);
     requestAnimationFrame(() => idea.current?.focus());
   }
-  async function choose(item?: TemplateChoice) {
-    setTemplate(item);
-    if (item && 'directorNotes' in item) setAspect(item.defaultAspectRatio);
+  async function choose(item?: LibraryGuide) {
+    setGuideId(item?.id);
     return true;
   }
 
@@ -71,7 +56,6 @@ export function CreateWorkForm({
             : { useDefaultLibrary: true }),
         aspectRatio: aspect,
         ...(guide && { guideId: guide.id }),
-        ...(legacy && { blueprintId: legacy.id, styleKitId: legacy.defaultStyleKitId }),
       });
       if (!created) return;
       // 创建成功才离开弹窗；首句发送失败由工作台统一提示。
@@ -117,9 +101,7 @@ export function CreateWorkForm({
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           aria-label="想做什么样的视频？"
-          placeholder={
-            legacy?.examplePrompt ?? '想做什么样的视频？比如，把海边的素材剪成 30 秒旅行短片。'
-          }
+          placeholder="想做什么样的视频？比如，把海边的素材剪成 30 秒旅行短片。"
         />
         <CreationOptions
           aspect={aspect}
@@ -128,14 +110,7 @@ export function CreateWorkForm({
           setLocation={setLocation}
           projectsDirectory={projectsDirectory}
         >
-          <GuidePicker
-            guides={guides}
-            legacy={snapshot?.templates.blueprints}
-            send={send}
-            active={guide ?? legacy}
-            choose={choose}
-            show={show}
-          />
+          <GuidePicker guides={guides} send={send} active={guide} choose={choose} show={show} />
         </CreationOptions>
         <CreationFooter
           creating={creating}

@@ -3,7 +3,7 @@ import {
   exportTemplatePack,
   importTemplatePack,
   saveClipAsComponentTemplate,
-  saveWorkAsBlueprint,
+  saveWorkAsStyleKit,
 } from '../../domains/templates/index.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { warmTemplateThumbnails } from './template-thumbnails.js';
@@ -29,11 +29,11 @@ async function publishCatalog(ctx: WorkbenchHostContext, notice: string) {
   notify(ctx, notice);
 }
 
-/** 从已核验的正式作品取源码和结构，IPC 只提供片段标识及模板信息。 */
+/** 从已核验的正式作品取源码或风格，IPC 只提供片段标识及模板信息。 */
 export async function savePersonalTemplate(
   ctx: WorkbenchHostContext,
   current: OpenWork,
-  req: Request<'save_clip_as_component_template' | 'save_work_as_blueprint'>,
+  req: Request<'save_clip_as_component_template' | 'save_work_as_style_kit'>,
 ) {
   const { work, directory } = current.editor.repo;
   const configDir = ctx.userTemplatesRoot;
@@ -46,14 +46,13 @@ export async function savePersonalTemplate(
     });
     return publishCatalog(ctx, '已存为个人画件「' + saved.meta.name + '」');
   }
-  const saved = saveWorkAsBlueprint({
+  const saved = saveWorkAsStyleKit({
     ...templateInput(req),
     work,
     configDir,
     registry: ctx.templates,
   });
-  const style = saved.createdStyleKit ? '（含同步保存的个人风格）' : '';
-  await publishCatalog(ctx, '已存为个人成片配方「' + saved.blueprint.name + '」' + style);
+  await publishCatalog(ctx, '已存为个人风格「' + saved.name + '」');
 }
 
 /** 导出只读当前个人目录，不把取消保存当成成功。 */
@@ -88,10 +87,10 @@ export const userTemplateAppHandlers = {
     const packFilePath = await choose();
     if (!packFilePath || ctx.closed) return;
     const summary = await importTemplatePack({ configDir: ctx.userTemplatesRoot, packFilePath });
-    const { packName, components, styleKits, blueprints } = summary;
+    const { packName, components, styleKits } = summary;
     await publishCatalog(
       ctx,
-      `已导入模板包「${packName}」：${components.length} 个画件、${styleKits.length} 套风格、${blueprints.length} 个配方`,
+      `已导入模板包「${packName}」：${components.length} 个画件、${styleKits.length} 套风格`,
     );
   },
 };

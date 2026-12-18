@@ -7,7 +7,7 @@ import { CaptureDialog } from '../CaptureDialog';
 import { ExportDialog } from '../ExportDialog';
 import { JobsDrawer } from '../JobsDrawer';
 import { SnapshotHistoryDialog } from '../SnapshotHistoryDialog';
-import { SaveBlueprintDialog } from '../templates/SaveBlueprintDialog';
+import { SaveStyleKitDialog } from '../templates/SaveStyleKitDialog';
 import type { ToolbarPanel } from './ToolbarUtilityActions';
 
 /** 顶栏触发的录屏条、录屏选择及全局弹窗集合。 */
@@ -48,14 +48,14 @@ export function ToolbarDialogs({
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
       {panel === 'create' && (
         <CreateWorkForm
-          snapshot={snapshot}
+          guides={snapshot.creativeGuides}
           send={send}
           done={close}
           projectsDirectory={snapshot.projectsDirectory}
         />
       )}
-      {panel === 'save_blueprint' && base && (
-        <SaveBlueprintDialog view={view} send={send} close={close} />
+      {panel === 'save_style_kit' && base && (
+        <SaveStyleKitDialog view={view} send={send} close={close} />
       )}
       {panel === 'export' && (
         <ExportDialog

@@ -3,11 +3,13 @@ import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Send } from '../../model';
-import { createEmptyTemplateCatalogSnapshot, type LibraryGuide } from '@linetest/contracts';
-import { CreateWorkForm, deriveWorkTitle, recentWorkTitle } from '..';
+import * as React from 'react';
+import type { LibraryGuide } from '@linetest/contracts';
+import { CreateWorkForm, deriveWorkTitle } from '..';
 import * as popup from '../usePopup';
 import { GuidePanel } from '../guides/GuidePanel';
 
+vi.mock('react', { spy: true });
 vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
 
@@ -15,24 +17,22 @@ const title = '青岛三日游 Vlog';
 const create = { type: 'create_work', title, aspectRatio: '16:9', useDefaultLibrary: true };
 const text = '  海边的镜头放开头。\n配轻快的音乐。  ';
 
+function selectGuide(guide: LibraryGuide) {
+  // 静态渲染回放新建表单内已选的模板 ID，不给正式入口添加预设模板。
+  for (const value of [false, '', { directory: '', pickManually: false }, '16:9', guide.id]) {
+    vi.mocked(React.useState).mockImplementationOnce(() => [value, vi.fn()]);
+  }
+}
+
 function submit(
   prompt: string,
   send: Send,
   done: () => void,
   { customTitle = title, guide }: { customTitle?: string; guide?: LibraryGuide } = {},
 ) {
+  if (guide) selectGuide(guide);
   const factory = vi.mocked(jsxDEV).mockClear();
-  renderToStaticMarkup(
-    <CreateWorkForm
-      send={send}
-      done={done}
-      initialTemplate={guide}
-      snapshot={{
-        creativeGuides: guide ? [guide] : [],
-        templates: createEmptyTemplateCatalogSnapshot(),
-      }}
-    />,
-  );
+  renderToStaticMarkup(<CreateWorkForm send={send} done={done} guides={guide ? [guide] : []} />);
   const form = factory.mock.results
     .map(({ value }) => value)
     .find(
@@ -124,14 +124,12 @@ it('新建只提交模板 ID，首句独立发送，模板里的竖屏建议不�
   ]);
 });
 
-it('自动取名优先保留显式片名和手写名字，兼容旧版截断的首句', () => {
+it('自动取名优先保留显式片名和手写名字', () => {
   expect(deriveWorkTitle('', '帮我做一个《海边的周末》，配轻快的音乐')).toBe('海边的周末');
   expect(deriveWorkTitle('', '创作一个以「协和逐日」为主题的电影级短片')).toBe('协和逐日');
   expect(deriveWorkTitle('自定义的长标题', '写一条《短片》')).toBe('自定义的长标题');
   expect(deriveWorkTitle('', '做一个云南旅行短片，节奏放慢')).toBe('云南旅行短片');
   expect(deriveWorkTitle('', '  ')).toBe('未命名作品');
-  expect(recentWorkTitle('做一个《Agent多轮任务怎么处理')).toBe('Agent多轮任务怎么处理');
-  expect(recentWorkTitle('做一个好人')).toBe('做一个好人');
 });
 
 it('已有模板在新建窗口内展开，选中唯一模板后没有空的个人分区', () => {
@@ -147,11 +145,10 @@ it('已有模板在新建窗口内展开，选中唯一模板后没有空的个�
     description: '保留环境声',
     body: '多用缓慢推进的镜头。',
   };
-  const snapshot = { creativeGuides: [guide], templates: createEmptyTemplateCatalogSnapshot() };
-  const render = (selected?: LibraryGuide) =>
-    renderToStaticMarkup(
-      <CreateWorkForm send={vi.fn<Send>()} snapshot={snapshot} initialTemplate={selected} />,
-    );
+  const render = (selected?: LibraryGuide) => {
+    if (selected) selectGuide(selected);
+    return renderToStaticMarkup(<CreateWorkForm send={vi.fn<Send>()} guides={[guide]} />);
+  };
   const menu = render();
   expect(menu.match(/role="dialog"/g)).toHaveLength(1);
   expect(menu).toContain('popover="manual"');

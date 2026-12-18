@@ -31,7 +31,7 @@ linetest/
 | `shared/` | 基础类型（`IdSchema`、有理数帧率、`60,000` Tick 时间基、作品变量 Schema） |
 | `work/` | 作品清单 `linetest.json`、课程清单、轨道/片段/候选、命令、修改卡与方案卡 Schema |
 | `media/` | 素材登记、代理索引、录屏事件、素材理解（镜头/质量/构图/转写）与语音配置 Schema |
-| `templates/` | 作品创作指导（`CreativeGuide`）与三层模板契约（`ComponentTemplate` / `StyleKit` / `DirectorBlueprint` / `.ltpack`）、舞台/原理/实拍包装模板目录与严格参数校验 Schema、模板运行时版本元数据 |
+| `templates/` | 作品创作指导（`CreativeGuide`）与画件、风格包契约（`ComponentTemplate` / `StyleKit` / `.ltpack`）、舞台/原理/实拍包装模板目录与严格参数校验 Schema、模板运行时版本元数据 |
 | `catalogs/` | 风格套件、底乐/微音效预设与导出预设目录 |
 | `preflight/` | 开机环境体检（硬件/引擎/导演/语音/静默权限）状态与报告契约 |
 | `agent/` | 18 个核心 MCP 视频工具输入/输出契约（`tools/`）与提示词元信息 |
@@ -93,7 +93,7 @@ linetest/
   - `media/`：媒体入库与内容寻址归档（`ingest/`）、FFmpeg 引擎与 720p 代理（`engine/`）、素材理解队列/构图/画质/全局分析缓存（`analysis/`）。
   - `export/`：离屏光栅化与 HTML 布局测量（`rasterizer/`）、FFmpeg / WebCodecs / ProRes 4444 / 字幕 / 封面 / 发布文案导出（`video/`）。
   - `speech/`：11 种云端、长驻复用池 `mcp_speech` 与本机模型配音网关（`tts/`）、无 GPL `sherpa-onnx` 常驻离线推理工作器（`local-runtime/`）、推荐模型目录/安全解压/导入迁移管理（`models/`）、本地模型/MCP/云端 ASR 识别与对导演说话（`recognition/`）、确定性底乐/微音效与混音（`audio/`）。
-  - `templates/`：统一多源 `TemplateRegistry` 与 `RemoteJsonTemplateCatalogProvider`（`registry/`）、离屏首帧缩略图缓存（`thumbnails/`）、12 套原创 HTML 标杆画件与配方（`html-builtin/`）、个人模板沉淀与隔离预审工作线程（`capture/`）、声明式 `.ltpack` ZIP 安全导入导出（`packs/`）、既有 31 套舞台/原理/实拍包装模板（`stage/` / `principle/` / `overlay/`）及版本刷新检测（`versioning/`）。
+  - `templates/`：统一多源 `TemplateRegistry` 与 `RemoteJsonTemplateCatalogProvider`（`registry/`）、离屏首帧缩略图缓存（`thumbnails/`）、13 套内置 HTML 画件（`html-builtin/`）、个人模板沉淀与隔离预审工作线程（`capture/`）、声明式 `.ltpack` ZIP 安全导入导出（`packs/`）、既有 31 套舞台/原理/实拍包装模板（`stage/` / `principle/` / `overlay/`）及版本刷新检测（`versioning/`）。
   - `plugins/`：`PluginHost`、外部资源授权与内置插件清单/实现（`builtin/`）。
   - `capture/`：macOS 单窗口录屏会话调度与点击事件旁车管理。
   - `update/`：GitHub Releases / Generic HTTPS 更新检查器。
@@ -108,7 +108,7 @@ linetest/
 | `preload/` | `contextIsolation: true` 窄桥，全部入参/出参经 `@linetest/contracts` 校验 |
 | `acp-bridge/` | 随包极薄 `stdio` MCP 工具桥（由 `ELECTRON_RUN_AS_NODE=1` 拉起并经 UDS/Pipe 连回主进程） |
 | `offscreen/` | 隐藏离屏窗口渲染入口：两阶段 `paint` 同步、自定义画布缓存、RTen 构图 WASM 推理与 WebCodecs 编码 |
-| `renderer/` | 四层 FSD 界面：`app/`（片场开机自检 `preflight/`、路由与壳）、`pages/`（`welcome` 含最近作品、新建弹窗与旧版模板管理 / `workbench` 含个人模板沉淀弹窗 / `settings` 含本机语音模型库与体检重跑 / `capture-hud`）、`features/`（6 个零互引功能域，含 `resources/templates/` `.ltpack` 管理）、`shared/`（自研 `ui/` 控件、创作模板选择与编辑、样式 Token、快照订阅） |
+| `renderer/` | 四层 FSD 界面：`app/`（片场开机自检 `preflight/`、路由与壳）、`pages/`（`welcome` 含最近作品与新建弹窗 / `workbench` 含画件和风格包保存弹窗 / `settings` 含本机语音模型库与体检重跑 / `capture-hud`）、`features/`（6 个零互引功能域，含 `resources/templates/` `.ltpack` 管理）、`shared/`（自研 `ui/` 控件、创作模板选择与编辑、样式 Token、快照订阅） |
 
 ---
 

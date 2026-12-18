@@ -13,8 +13,8 @@ export function TemplatePackToolbar({
 }: Pick<ResourcePanelProps, 'templates' | 'send' | 'templateNotice'>) {
   const [exporting, setExporting] = useState(false);
   const { busy, error, run } = useTemplateRequest(send);
-  const hasPersonal = [templates.components, templates.styleKits, templates.blueprints].some(
-    (items) => items.some((item) => item.source === 'user'),
+  const hasPersonal = [templates.components, templates.styleKits].some((items) =>
+    items.some((item) => item.source === 'user'),
   );
   return (
     <div className={s.toolbar}>

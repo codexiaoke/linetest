@@ -13,10 +13,10 @@ export { TemplateIdSchema, type TemplateId } from './scene-template-meta.js';
 /** 来源和层级独立，检索时不能根据标识前缀推断授权或优先级。 */
 export const TemplateSourceSchema = z.enum(['builtin', 'user', 'pack', 'remote']);
 export type TemplateSource = z.infer<typeof TemplateSourceSchema>;
-export const TemplateKindSchema = z.enum(['component', 'style_kit', 'blueprint']);
+export const TemplateKindSchema = z.enum(['component', 'style_kit']);
 export type TemplateKind = z.infer<typeof TemplateKindSchema>;
 
-/** 题材供检索筛选，风格包不绑定某一种配方或画件。 */
+/** 题材供检索筛选，风格包不绑定某一种画件。 */
 export const TemplateGenreSchema = z.enum([
   'kinetic',
   'talking_head',
@@ -171,31 +171,6 @@ export const StyleKitSchema = z.strictObject({
 });
 export type StyleKit = z.infer<typeof StyleKitSchema>;
 
-/** 配方节拍给出目标秒数，真正落入时间轴时由宿主转换为整数刻度。 */
-export const BlueprintBeatSchema = z.strictObject({
-  role: z.enum(['hook', 'intro', 'point', 'demo', 'proof', 'transition', 'outro']),
-  label: z.string().min(1),
-  targetSeconds: z.number().positive(),
-  componentId: TemplateIdSchema.optional(),
-  note: z.string().min(1),
-});
-export type BlueprintBeat = z.infer<typeof BlueprintBeatSchema>;
-
-/** L3 只推荐结构、画件和初始风格，不能借配方直接执行编辑。 */
-export const DirectorBlueprintSchema = z.strictObject({
-  ...metadata,
-  genre: TemplateGenreSchema,
-  defaultAspectRatio: AspectRatioSchema,
-  supportedAspectRatios,
-  defaultStyleKitId: TemplateIdSchema,
-  recommendedComponentIds: z.array(TemplateIdSchema).min(1),
-  beats: z.array(BlueprintBeatSchema).min(1),
-  directorNotes: z.string().min(1),
-  examplePrompt: z.string().min(1),
-  thumbnailDataUrl: thumbnail.optional(),
-});
-export type DirectorBlueprint = z.infer<typeof DirectorBlueprintSchema>;
-
 /** 聚合器仅接收各来源的元数据，目录路径与凭据始终由来源自行持有。 */
 export interface TemplateCatalogProvider {
   readonly id: string;
@@ -203,7 +178,6 @@ export interface TemplateCatalogProvider {
   listTemplates(): Promise<{
     components: readonly ComponentTemplateMeta[];
     styleKits: readonly StyleKit[];
-    blueprints: readonly DirectorBlueprint[];
   }>;
 }
 
@@ -212,7 +186,6 @@ export const TemplateCatalogSnapshotSchema = z
   .strictObject({
     components: z.array(ComponentTemplateMetaSchema),
     styleKits: z.array(StyleKitSchema),
-    blueprints: z.array(DirectorBlueprintSchema),
     userTemplatesDirectory: z.never().exactOptional(),
     updatedAt: z.iso.datetime().optional(),
   })
@@ -221,7 +194,7 @@ export type TemplateCatalogSnapshot = z.infer<typeof TemplateCatalogSnapshotSche
 
 /** 尚未装配目录时使用真实空态，不预填未接入的内置项。 */
 export function createEmptyTemplateCatalogSnapshot(): TemplateCatalogSnapshot {
-  return TemplateCatalogSnapshotSchema.parse({ components: [], styleKits: [], blueprints: [] });
+  return TemplateCatalogSnapshotSchema.parse({ components: [], styleKits: [] });
 }
 
 const manifests = z.array(CourseRelativePathSchema.endsWith('.json'));
@@ -233,6 +206,5 @@ export const TemplatePackManifestSchema = z.strictObject({
   description: z.string().optional(),
   components: manifests,
   styleKits: manifests,
-  blueprints: manifests,
 });
 export type TemplatePackManifest = z.infer<typeof TemplatePackManifestSchema>;

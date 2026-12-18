@@ -19,7 +19,6 @@ import {
   ClipSchema,
   ComponentTemplateMetaSchema,
   CONTAINER_TEMPLATE_IDS,
-  DirectorBlueprintSchema,
   isContainerTemplateId,
   isOverlayTemplateId,
   NEWS_PRODUCT_OVERLAY_IDS,
@@ -104,31 +103,13 @@ const component = ComponentTemplateMetaSchema.parse({
   description: '突出开篇的关键词',
   supportedAspectRatios: ['9:16'],
 });
-const blueprint = DirectorBlueprintSchema.parse({
-  id: 'opening',
-  name: '开场配方',
-  tagline: '首句提问',
-  description: '抛出疑问引出主题',
-  version: '1.0.0',
-  license: 'MIT',
-  source: 'builtin',
-  tags: ['悬念'],
-  genre: 'kinetic',
-  defaultAspectRatio: '9:16',
-  supportedAspectRatios: ['9:16'],
-  defaultStyleKitId: 'style_neon_pulse',
-  recommendedComponentIds: [component.id],
-  beats: [{ role: 'hook', label: '开场', targetSeconds: 3, note: '提出疑问' }],
-  directorNotes: '简洁',
-  examplePrompt: '用问题开场',
-});
 
 function provider(source: TemplateSource, ...ids: string[]): TemplateCatalogProvider {
   return {
     id: source,
     source,
     async listTemplates() {
-      return { components: ids.map((id) => ({ ...component, id })), styleKits: [], blueprints: [] };
+      return { components: ids.map((id) => ({ ...component, id })), styleKits: [] };
     },
   };
 }
@@ -141,7 +122,6 @@ it('31 套旧模板逐套沿用构建器名称、参数、时长和源码，含 
   expect(snapshot.components.map((item) => item.id)).toEqual(SCENE_TEMPLATE_IDS);
   expect(snapshot.styleKits).toHaveLength(6);
   expect(snapshot.styleKits).toEqual(BUILTIN_STYLE_KITS);
-  expect(snapshot.blueprints).toEqual([]);
   expect(Object.isFrozen(snapshot.components[0]?.defaultProps)).toBe(true);
   expect(Object.isFrozen(snapshot.styleKits[0]?.visualTheme)).toBe(true);
   for (const templateId of SCENE_TEMPLATE_IDS) {
@@ -184,7 +164,7 @@ it('来源由提供器决定，同名条目按个人、模板包、内置、远�
   const registry = new TemplateRegistry({
     providers: [
       provider('remote', 'canvas_metric_hero', 'remote_only', 'canvas_chapter_title'),
-      createBuiltinLegacyProvider({ htmlComponents: [component], blueprints: [blueprint] }),
+      createBuiltinLegacyProvider({ htmlComponents: [component] }),
       provider('pack', component.id, 'canvas_chapter_title'),
       provider('user', component.id),
     ],
@@ -196,23 +176,21 @@ it('来源由提供器决定，同名条目按个人、模板包、内置、远�
   expect(registry.resolveComponent('remote_only')?.source).toBe('remote');
   expect(registry.inspect('component', component.id)).toEqual({ ...component, source: 'user' });
   expect(registry.inspect('style_kit', 'style_deep_space')).toEqual(BUILTIN_STYLE_KITS[0]);
-  expect(registry.inspect('blueprint', blueprint.id)).toEqual(blueprint);
-  expect(registry.inspect('component', blueprint.id)).toBeUndefined();
   const results = registry.search({});
   expect(results.items).toHaveLength(5);
   // 8 个退居历史兼容集的内置旧画件不参与新建搜索，但仍可通过 resolveComponent/inspect 识别打开旧工程。
-  expect(results.total).toBe(32);
+  expect(results.total).toBe(31);
   expect(results.items[0]).toMatchObject({ id: component.id, userPriority: true, source: 'user' });
   expect(results.items[1]?.userPriority).toBe(false);
   expect(results.items[0]).not.toHaveProperty('defaultProps');
   expect(TemplateToolSchemas.search_templates.output.parse(results)).toEqual(results);
   expect(registry.search({ query: 'canvas_wish_pond_stage' }).total).toBe(0);
   expect(registry.resolveComponent('canvas_wish_pond_stage')?.catalogTier).toBe('legacy');
-  // 多词分词 AND 检索与无 kind 时的多层级均衡召回（含配方、风格包与画件）。
+  // 多词分词 AND 检索与无 kind 时的多层级均衡召回（含风格包与画件）。
   expect(registry.search({ query: '深空 原理' }).items[0]?.id).toBe('style_deep_space');
   const balanced = registry.search({ genre: 'kinetic', limit: 5 });
   expect(new Set(balanced.items.map((item) => item.kind))).toEqual(
-    new Set(['blueprint', 'style_kit', 'component']),
+    new Set(['style_kit', 'component']),
   );
   expect(registry.search({ limit: 12 }).items).toHaveLength(12);
   expect(() => registry.search({ limit: 13 })).toThrow();
@@ -233,10 +211,6 @@ it('来源由提供器决定，同名条目按个人、模板包、内置、远�
     items: [{ kind: 'style_kit' }],
     total: 6,
   });
-  expect(registry.search({ kind: 'blueprint', genre: 'kinetic' })).toMatchObject({
-    items: [{ id: blueprint.id, genres: ['kinetic'] }],
-    total: 1,
-  });
 });
 
 it('多源并行读取，慢刷新不能覆盖较新的快照，非法元数据也不发布', async () => {
@@ -251,7 +225,6 @@ it('多源并行读取，慢刷新不能覆盖较新的快照，非法元数据�
     .mockResolvedValueOnce({
       components: [{ ...component, defaultProps: { path: '/tmp/test' } }],
       styleKits: [],
-      blueprints: [],
     });
   const second = provider('pack', 'second');
   const spy = vi.spyOn(second, 'listTemplates');
@@ -319,7 +292,7 @@ function writeComponent(id: string, extra: Record<string, unknown> = {}) {
   return dir;
 }
 
-it('个人模板目录缺失不创建；三类清单来源不可伪造，单项损坏和嵌套绝对路径隔离', async () => {
+it('个人模板目录缺失不创建；画件和风格清单来源不可伪造，单项损坏和嵌套绝对路径隔离', async () => {
   const warn = vi.fn();
   const userProvider = new UserTemplateCatalogProvider(undefined, warn);
   const registry = new TemplateRegistry({
@@ -328,7 +301,6 @@ it('个人模板目录缺失不创建；三类清单来源不可伪造，单项�
   expect(await userProvider.listTemplates()).toEqual({
     components: [],
     styleKits: [],
-    blueprints: [],
   });
   expect(existsSync(config)).toBe(false);
   writeComponent(component.id);
@@ -341,9 +313,7 @@ it('个人模板目录缺失不创建；三类清单来源不可伪造，单项�
   const huge = writeComponent('large_source');
   writeFileSync(join(huge, 'scene.ts'), Buffer.alloc(256 * 1024 + 1, 65));
   const styles = join(templates, 'styles');
-  const recipes = join(templates, 'blueprints');
   mkdirSync(styles);
-  mkdirSync(recipes);
   writeFileSync(join(styles, 'broken.json'), '{');
   writeFileSync(
     join(styles, 'my_style.json'),
@@ -353,15 +323,12 @@ it('个人模板目录缺失不创建；三类清单来源不可伪造，单项�
       license: 'https://example.org/license',
     }),
   );
-  writeFileSync(join(recipes, blueprint.id + '.json'), JSON.stringify(blueprint));
   const snapshot = await registry.refresh();
   expect(registry.search({ source: 'user' }).items.map((item) => item.id)).toEqual([
     component.id,
     'my_style',
-    blueprint.id,
   ]);
-  expect(registry.search({ limit: 3 }).items.every((item) => item.userPriority)).toBe(true);
-  expect(registry.resolveBlueprint(blueprint.id)?.source).toBe('user');
+  expect(registry.search({ limit: 2 }).items.every((item) => item.userPriority)).toBe(true);
   expect(registry.resolveStyleKit('my_style')?.source).toBe('user');
   expect(warn).toHaveBeenCalledTimes(8);
   expect(JSON.stringify([snapshot, warn.mock.calls])).not.toContain(root);
@@ -466,11 +433,10 @@ const spec = {
   templateId: 'title',
   version: '1.0.0',
   aspectRatio: '16:9',
-  styleKitId: 'style_warm_film',
   contentHash: 'abc',
 } as const;
 
-it('缩略图同键并发只渲染一次，原子落盘跨实例复用，坏图重建，五个键字段均参与失效', async () => {
+it('缩略图同键并发只渲染一次，原子落盘跨实例复用，坏图重建，四个键字段均参与失效', async () => {
   const renderFrame = vi.fn(async () => png);
   const cache = new TemplateThumbnailCache({ cacheDir, renderFrame });
   expect(await Promise.all([cache.getOrRender(spec), cache.getOrRender(spec)])).toEqual([
@@ -493,7 +459,6 @@ it('缩略图同键并发只渲染一次，原子落盘跨实例复用，坏图�
     { templateId: 'other' },
     { version: '2.0.0' },
     { aspectRatio: '9:16' } as const,
-    { styleKitId: 'style_neon_pulse' },
     { contentHash: 'changed' },
   ]) {
     expect(cache.getCached({ ...spec, ...diff })).toBeUndefined();
@@ -529,17 +494,12 @@ it('未接通、非 PNG、超限及渲染失败不写盘，缓存不能跟随软
   ).toBeUndefined();
 });
 
-it('刷新只挂接已缓存的首帧，个人源码变动或配方风格变化使旧图失效', async () => {
+it('刷新只挂接已缓存的首帧，个人源码变动使旧图失效', async () => {
   const dir = writeComponent(component.id);
   const renderFrame = vi.fn(async () => png);
   const cache = new TemplateThumbnailCache({ cacheDir, renderFrame });
-  // 外部来源的元数据键序可以与契约解析后的快照不同。
-  const { license, ...recipe } = blueprint;
   const registry = new TemplateRegistry({
-    providers: [
-      new UserTemplateCatalogProvider(config),
-      createBuiltinLegacyProvider({ blueprints: [{ ...recipe, license }] }),
-    ],
+    providers: [new UserTemplateCatalogProvider(config)],
     thumbnailCache: cache,
   });
   const first = await registry.refresh();
@@ -547,16 +507,11 @@ it('刷新只挂接已缓存的首帧，个人源码变动或配方风格变化�
   const meta = first.components.find((item) => item.id === component.id);
   if (!meta) throw new Error('个人画件缺失');
   await cache.getOrRender(registry.thumbnailSpec(meta));
-  await cache.getOrRender(registry.thumbnailSpec(blueprint));
   const second = await registry.refresh();
   expect(second.components[0]?.thumbnailDataUrl).toBe(pngUrl);
-  expect(second.blueprints[0]?.thumbnailDataUrl).toBe(pngUrl);
-  expect(
-    cache.getCached(registry.thumbnailSpec({ ...blueprint, defaultStyleKitId: 'other' })),
-  ).toBeUndefined();
   writeFileSync(join(dir, 'scene.ts'), code + '\n');
   expect((await registry.refresh()).components[0]?.thumbnailDataUrl).toBeUndefined();
-  expect(renderFrame).toHaveBeenCalledTimes(2);
+  expect(renderFrame).toHaveBeenCalledOnce();
 });
 
 it('内存命中提升最近使用顺序，第 201 张只淘汰最久未使用的一张', async () => {

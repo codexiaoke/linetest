@@ -79,9 +79,7 @@ export const ResourcePanel = memo(function ResourcePanel({
   const { send, templates } = props;
   const showGallery =
     tab.Panel === ComponentsTab &&
-    (templates.components.length > 0 ||
-      templates.styleKits.length > 0 ||
-      templates.blueprints.length > 0);
+    (templates.components.length > 0 || templates.styleKits.length > 0);
   useEffect(
     () =>
       installWindowFileDrop({

@@ -82,7 +82,7 @@ export function ProjectGallery({
               清空搜索
             </Button>
           ) : (
-            <Button variant="subtle" onClick={() => openDialog('16:9')}>
+            <Button variant="subtle" onClick={() => openDialog('create')}>
               新建作品
             </Button>
           )}

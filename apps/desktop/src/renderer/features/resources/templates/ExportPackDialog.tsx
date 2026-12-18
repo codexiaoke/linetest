@@ -8,7 +8,6 @@ import s from './TemplatePackToolbar.module.css';
 const groups = [
   { key: 'components', label: '我的画件', limit: 64 },
   { key: 'styleKits', label: '我的风格', limit: 32 },
-  { key: 'blueprints', label: '我的配方', limit: 32 },
 ] as const;
 
 /** 不同层级允许同名标识，按组记录取消勾选项，并始终从当前个人目录取导出范围。 */
@@ -68,7 +67,6 @@ export function ExportPackDialog({
             description: text('description') || undefined,
             componentIds: selected('components'),
             styleKitIds: selected('styleKits'),
-            blueprintIds: selected('blueprints'),
           });
           if (saved) close();
         }}

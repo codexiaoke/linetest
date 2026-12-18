@@ -22,14 +22,14 @@ interface Details {
 
 /** 两种模板共用同一组必填字段。宿主返回失败时保留草稿，具体原因由弹窗错误条展示。 */
 export function SaveTemplateDialog({
-  blueprint = false,
+  styleKit = false,
   defaults,
   children,
   save,
   close,
   disabled,
 }: {
-  blueprint?: boolean;
+  styleKit?: boolean;
   defaults: Details;
   children: ReactNode;
   save: (details: Details, fields: FormData) => Promise<boolean>;
@@ -38,7 +38,7 @@ export function SaveTemplateDialog({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const title = blueprint ? '存为旧版配方' : '存为我的画件模板';
+  const title = styleKit ? '存为我的风格包' : '存为我的画件模板';
   return (
     <Dialog
       title={title}
@@ -60,7 +60,7 @@ export function SaveTemplateDialog({
             description = text('description');
           if (!name || !tagline || !description) {
             setError(
-              blueprint ? '请填写配方名称、定位和说明。' : '请填写画件名称、副标题和详细说明。',
+              styleKit ? '请填写风格名称、定位和说明。' : '请填写画件名称、副标题和详细说明。',
             );
             return;
           }
@@ -77,7 +77,7 @@ export function SaveTemplateDialog({
       >
         <fieldset disabled={busy} className={s.form}>
           <FieldLabel>
-            {blueprint ? '配方名称' : '画件名称'}
+            {styleKit ? '风格名称' : '画件名称'}
             <TextField
               name="name"
               required
@@ -86,11 +86,11 @@ export function SaveTemplateDialog({
             />
           </FieldLabel>
           <FieldLabel>
-            {blueprint ? '一句话定位' : '一句话副标题'}
+            {styleKit ? '一句话定位' : '一句话副标题'}
             <TextField name="tagline" required maxLength={80} defaultValue={defaults.tagline} />
           </FieldLabel>
           <FieldLabel>
-            {blueprint ? '配方说明' : '详细说明'}
+            {styleKit ? '风格说明' : '详细说明'}
             <TextArea
               rows={2}
               name="description"

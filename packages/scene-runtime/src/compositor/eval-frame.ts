@@ -7,6 +7,7 @@ import type {
   PreparedWorkScenes,
 } from '../core/frame-types.js';
 import type { CustomSceneSources } from '../custom-scene/custom-scene.js';
+import { computeSubtitleOccupiedBounds } from '../subtitles/bounds.js';
 import { clamp } from '../motion/math-sampling.js';
 import { DEFAULT_SCENE_PACK_REGISTRY, type ScenePackRegistry } from '../packs/scene-packs.js';
 import { evaluateLayer } from './eval-layer.js';
@@ -61,6 +62,14 @@ function computeSubtitleReserveRatio(
     ({ payload }) =>
       payload.kind === 'narration' && Boolean(payload.text.trim() && payload.secondaryText?.trim()),
   );
+  if (prepared.theme.subtitleStyle === 'kinetic_bold') {
+    // 原语已在安全区内排版，只扣字幕行高，避免把画幅底部安全边距重复扣除。
+    const bounds = computeSubtitleOccupiedBounds(viewport, {
+      subtitleStyle: prepared.theme.subtitleStyle,
+      secondaryLines: bilingual ? 2 : 0,
+    });
+    return bounds.heightPx / viewport.heightPx;
+  }
   if (viewport.aspectRatio === '9:16') return bilingual ? 0.075 : 0.065;
   return bilingual ? 0.12 : 0.095;
 }

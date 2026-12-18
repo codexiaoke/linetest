@@ -197,8 +197,8 @@ export type Part =
 export interface FrameElement {
   id: string;
   kind: PrimitiveObject['kind'] | 'subtitle' | 'custom_scene';
-  /** 影院字幕的渐变和描边由 SVG 合成层绘制。 */
-  subtitleStyle?: 'cinema';
+  /** SVG 合成层按样式绘制描边，仅影院字幕叠加渐变。 */
+  subtitleStyle?: 'cinema' | 'kinetic_bold';
   morphId?: string;
   morph?: { stageBox: Box; rotationDegrees: number };
   box: Box;

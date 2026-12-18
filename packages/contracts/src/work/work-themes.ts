@@ -6,8 +6,8 @@ const color = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
 /** 成片底板纹理类型，仅作用于视频画面，与软件界面外观严格隔离。 */
 export const WorkSurfacePatternSchema = z.enum(['dots', 'grid', 'paper', 'blueprint', 'clean']);
 
-/** 成片字幕可用经典底条、紧凑胶囊或带柔和投影与关键词高亮的影院样式。 */
-export const WorkSubtitleStyleSchema = z.enum(['bar', 'pill', 'cinema']);
+/** 成片字幕可用经典底条、紧凑胶囊、影院字幕或随词戳高亮的无底条口播粗字。 */
+export const WorkSubtitleStyleSchema = z.enum(['bar', 'pill', 'cinema', 'kinetic_bold']);
 
 /** 静音排时的阅读语速，单位为字/分钟；未配置时调用方使用 220。 */
 export const SilentReadingCpmSchema = z.number().min(60).max(600);
@@ -32,7 +32,7 @@ export const WorkVisualThemeSchema = z.strictObject({
   presetId: VisualThemePresetIdSchema.optional(),
   surfacePattern: WorkSurfacePatternSchema.optional(),
   subtitleStyle: WorkSubtitleStyleSchema.optional(),
-  /** 影院字幕的行内高亮配色，缺省沿用成片强调色。 */
+  /** 字幕关键词与口播当前词的高亮配色，缺省沿用成片强调色。 */
   subtitleHighlightColor: color.optional(),
 });
 

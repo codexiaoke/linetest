@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { captureFixture, fixture } from '../../../shared/testing';
 import {
   DIRECTOR_STYLE_PRESETS,
+  displayDirectorPrompt,
   getAssetSuggestions,
   getDirectorSuggestions,
   PACKAGE_CAPTURE_PROMPT,
@@ -21,8 +22,8 @@ it('只提供六套成片风格，缺少对应预设的字段不发送', () => {
     },
     {
       label: '口播干货',
-      subtitleStyle: 'cinema',
-      direction: '去掉气口和口误，关键词弹出，要点逐条亮出',
+      subtitleStyle: 'kinetic_bold',
+      direction: '去掉气口和口误，用口播粗字逐词高亮，要点逐条亮出',
     },
     {
       label: '纸稿知识讲解',
@@ -41,10 +42,31 @@ it('只提供六套成片风格，缺少对应预设的字段不发送', () => {
     {
       label: '9:16 竖屏短视频',
       aspectRatio: '9:16',
+      subtitleStyle: 'kinetic_bold',
+      direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字逐词高亮',
+    },
+  ]);
+});
+
+it('口播和竖屏预设升级后仍能识别旧会话的影院字幕前缀', () => {
+  const old = [
+    {
+      label: '口播干货',
+      subtitleStyle: 'cinema',
+      direction: '去掉气口和口误，关键词弹出，要点逐条亮出',
+    },
+    {
+      label: '9:16 竖屏短视频',
+      aspectRatio: '9:16',
       subtitleStyle: 'cinema',
       direction: '按竖屏安全区构图，前三秒用强钩子切入，用影院字幕突出关键词',
     },
-  ]);
+  ];
+  for (const style of old) {
+    expect(displayDirectorPrompt(`[成片风格] ${JSON.stringify(style)}\n\n旧请求`)).toBe(
+      `风格：${style.label}\n\n旧请求`,
+    );
+  }
 });
 
 const { asset: capture } = captureFixture();

@@ -5,19 +5,20 @@ import {
   type PromptReference,
   type VisualThemePresetId,
   type WorkbenchSnapshot,
+  type WorkSubtitleStyle,
 } from '@linetest/contracts';
 import { activeTake } from '../../../shared/model';
 
 interface DirectorStyle {
   label: string;
   visualThemePreset?: VisualThemePresetId;
-  subtitleStyle?: 'cinema';
+  subtitleStyle?: WorkSubtitleStyle;
   bgmPreset?: BgmPresetId;
   aspectRatio?: '9:16';
   direction?: string;
 }
 
-/** 旧版本写入会话的风格字段。保留原始键序，历史消息按完整前缀匹配。 */
+/** 风格随消息写入会话，变更预设时须保留历史前缀。 */
 export const DIRECTOR_STYLE_PRESETS = [
   {
     label: '清新旅行 Vlog',
@@ -31,8 +32,8 @@ export const DIRECTOR_STYLE_PRESETS = [
   },
   {
     label: '口播干货',
-    subtitleStyle: 'cinema',
-    direction: '去掉气口和口误，关键词弹出，要点逐条亮出',
+    subtitleStyle: 'kinetic_bold',
+    direction: '去掉气口和口误，用口播粗字逐词高亮，要点逐条亮出',
   },
   {
     label: '纸稿知识讲解',
@@ -51,16 +52,27 @@ export const DIRECTOR_STYLE_PRESETS = [
   {
     label: '9:16 竖屏短视频',
     aspectRatio: '9:16',
-    subtitleStyle: 'cinema',
-    direction: '按竖屏安全区构图，前三秒用强钩子切入，用影院字幕突出关键词',
+    subtitleStyle: 'kinetic_bold',
+    direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字逐词高亮',
   },
 ] as const satisfies readonly DirectorStyle[];
 
 export type DirectorStylePreset = (typeof DIRECTOR_STYLE_PRESETS)[number];
 
-// 已下架风格只用于识别历史消息的完整前缀。
+// 历史消息按完整前缀匹配，旧版字段和键序必须原样保留。
 const DISPLAY_STYLES = [
   ...DIRECTOR_STYLE_PRESETS,
+  {
+    label: '口播干货',
+    subtitleStyle: 'cinema',
+    direction: '去掉气口和口误，关键词弹出，要点逐条亮出',
+  },
+  {
+    label: '9:16 竖屏短视频',
+    aspectRatio: '9:16',
+    subtitleStyle: 'cinema',
+    direction: '按竖屏安全区构图，前三秒用强钩子切入，用影院字幕突出关键词',
+  },
   {
     label: '工程蓝图拆解',
     visualThemePreset: 'blueprint',

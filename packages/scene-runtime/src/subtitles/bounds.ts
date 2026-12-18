@@ -1,10 +1,10 @@
-import type { WorkVisualTheme } from '@linetest/contracts';
+import { WorkSubtitleStyleSchema, type WorkSubtitleStyle } from '@linetest/contracts';
 import type { FrameViewport } from '../core/geometry-types.js';
 import { safeArea } from '../core/geometry.js';
 import { SUBTITLE_PAGINATION_LIMITS } from './subtitle-pagination.js';
 import type { SubtitleOccupiedBounds, SubtitleOccupiedBoundsOptions } from './types.js';
 
-export type SubtitleStyleKey = NonNullable<WorkVisualTheme['subtitleStyle']>;
+export type SubtitleStyleKey = WorkSubtitleStyle;
 
 /** 字幕排版样式参数表：`evaluateSubtitle` 与 `computeSubtitleOccupiedBounds` 共用唯一事实源。 */
 export const SUBTITLE_STYLE_METRICS: Readonly<
@@ -17,15 +17,29 @@ export const SUBTITLE_STYLE_METRICS: Readonly<
     }
   >
 > = {
+  kinetic_bold: { fontShortSideRatio: 0.052, singleMainHeightMult: 1.5, secondaryFontRatio: 0.68 },
   cinema: { fontShortSideRatio: 0.045, singleMainHeightMult: 1.6, secondaryFontRatio: 0.72 },
   bar: { fontShortSideRatio: 0.045, singleMainHeightMult: 1.6, secondaryFontRatio: 0.72 },
   pill: { fontShortSideRatio: 0.044, singleMainHeightMult: 1.56, secondaryFontRatio: 0.8 },
 };
-export const SUBTITLE_BAND_FONT_CAP_RATIO = 0.14;
+const SUBTITLE_BAND_FONT_CAP_RATIO = 0.14;
 export const SUBTITLE_LINE_STEP_MULT = 1.28;
 export const SUBTITLE_SECONDARY_BASE_MULT = 1.25;
 export const SUBTITLE_SECONDARY_PAD_MULT = 0.04;
-const ALL_SUBTITLE_STYLES: readonly SubtitleStyleKey[] = ['cinema', 'pill', 'bar'];
+
+/** 口播短句用大字，折成两行时收至短边 1080 下的 50px，保留既有模板的双行净空。 */
+export function subtitleBaseFont(
+  style: SubtitleStyleKey,
+  mainLines: number,
+  shortSide: number,
+  bandHeight: number,
+): number {
+  const ratio =
+    style === 'kinetic_bold' && mainLines > 1
+      ? 50 / 1080
+      : SUBTITLE_STYLE_METRICS[style].fontShortSideRatio;
+  return Math.min(shortSide * ratio, bandHeight * SUBTITLE_BAND_FONT_CAP_RATIO);
+}
 
 /**
  * 根据 `scene-runtime` 真实字幕排版规则（`safeArea`、`SUBTITLE_PAGINATION_LIMITS` 最多 2 行与各字幕样式最大字号）
@@ -43,15 +57,12 @@ export function computeSubtitleOccupiedBounds(
   const secondaryLines = Math.max(0, Math.floor(options.secondaryLines ?? 0));
   const styles: readonly SubtitleStyleKey[] = options.subtitleStyle
     ? [options.subtitleStyle]
-    : ALL_SUBTITLE_STYLES;
+    : WorkSubtitleStyleSchema.options;
 
   let maxHeightPx = 0;
   for (const style of styles) {
     const metrics = SUBTITLE_STYLE_METRICS[style];
-    const baseFont = Math.min(
-      shortSide * metrics.fontShortSideRatio,
-      safe.height * SUBTITLE_BAND_FONT_CAP_RATIO,
-    );
+    const baseFont = subtitleBaseFont(style, mainLines, shortSide, safe.height);
     const singleMainHeight = baseFont * metrics.singleMainHeightMult;
     const mainLineStep = baseFont * SUBTITLE_LINE_STEP_MULT;
     const mainHeight = singleMainHeight + (mainLines - 1) * mainLineStep;

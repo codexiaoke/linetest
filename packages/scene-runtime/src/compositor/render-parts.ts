@@ -54,7 +54,12 @@ export function fontName(value: string): string {
   );
 }
 
-function renderText(p: TextPart, theme: FrameTheme, glyphs: string, outline = false): string {
+function renderText(
+  p: TextPart,
+  theme: FrameTheme,
+  glyphs: string,
+  outline?: FrameElement['subtitleStyle'],
+): string {
   const anchor = p.textAnchor ?? 'start';
   let x = p.box.x;
   if (anchor === 'middle') x += p.box.width / 2;
@@ -62,7 +67,7 @@ function renderText(p: TextPart, theme: FrameTheme, glyphs: string, outline = fa
   const family = p.fontFamily ? ` font-family="${FONT_STACKS[p.fontFamily]}"` : '';
   const weight = p.fontWeight ? ` font-weight="${p.fontWeight}"` : '';
   const stroke = outline
-    ? ` stroke="#080b12" stroke-width="${p.fontPx * 0.085}" stroke-linejoin="round" paint-order="stroke fill" style="filter:drop-shadow(0 ${p.fontPx * 0.045}px ${p.fontPx * 0.1}px #080b12)"`
+    ? ` stroke="#080b12" stroke-width="${p.fontPx * (outline === 'kinetic_bold' ? 0.125 : 0.085)}" stroke-linejoin="round" paint-order="stroke fill" style="filter:drop-shadow(0 ${p.fontPx * 0.045}px ${p.fontPx * 0.1}px #080b12)"`
     : '';
   // 中央基线对齐整个行框，为中英文的上伸和下行字形同时预留空间。
   return `<text x="${x}" y="${p.box.y + p.box.height / 2}" dominant-baseline="central" text-anchor="${anchor}" font-size="${p.fontPx}"${family}${weight}${stroke} fill="${escape(p.colorHex ?? theme[p.ink])}" opacity="${p.opacity}" xml:space="preserve">${glyphs}</text>`;
@@ -125,7 +130,7 @@ function renderSubtitleGroup(
   group: readonly TextPart[],
   width: number,
   theme: FrameTheme,
-  opts: { readonly cinema: boolean; readonly secondary: boolean },
+  opts: { readonly outline: FrameElement['subtitleStyle']; readonly secondary: boolean },
 ): string {
   const rows = new Map<number, TextPart[]>();
   for (const part of group) {
@@ -141,7 +146,7 @@ function renderSubtitleGroup(
     const spans = line
       .map((p) => {
         const glow =
-          opts.cinema && p.subtitleHighlight
+          opts.outline === 'cinema' && p.subtitleHighlight
             ? ` color="${escape(p.colorHex ?? theme.accent)}" style="filter:drop-shadow(0 0 ${p.fontPx * 0.12}px currentColor)"`
             : '';
         const soft = opts.secondary && !p.subtitleHighlight ? ' fill-opacity=".86"' : '';
@@ -152,7 +157,7 @@ function renderSubtitleGroup(
       { ...first, textAnchor: 'middle', box: { ...first.box, x: 0, width } },
       theme,
       spans,
-      opts.cinema,
+      opts.outline,
     );
   }
   return content;
@@ -174,7 +179,11 @@ function renderSubtitleContent(
     : band.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');
   for (const secondary of [false, true]) {
     const group = runs.filter((p) => (p.subtitleLine === 'secondary') === secondary);
-    if (group.length) content += renderSubtitleGroup(group, e.width, theme, { cinema, secondary });
+    if (group.length)
+      content += renderSubtitleGroup(group, e.width, theme, {
+        outline: e.subtitleStyle,
+        secondary,
+      });
   }
   return content;
 }

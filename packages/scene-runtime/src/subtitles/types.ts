@@ -36,7 +36,7 @@ export interface PaginateSubtitleInput {
 
 /** 推算字幕占用区边界时的可选约束。 */
 export interface SubtitleOccupiedBoundsOptions {
-  /** 指定单一字幕样式；省略时取所有样式（cinema / pill / bar）中的最大高度占用。 */
+  /** 指定单一字幕样式；省略时取所有样式中的最大高度占用。 */
   readonly subtitleStyle?: WorkVisualTheme['subtitleStyle'];
   /** 主字幕最大行数；缺省按 `SUBTITLE_PAGINATION_LIMITS[aspectRatio].maxLines`（当前为 2 行）。 */
   readonly mainLines?: number;

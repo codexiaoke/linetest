@@ -7,13 +7,12 @@ import { Button, Icon, SegmentedControl, TextArea, isShortcutReserved } from '..
 import s from './WelcomeLaunch.module.css';
 
 /** 当前创建弹窗；画幅值同时指定新建作品表单的初始选项。 */
-export type WelcomeDialog = AspectRatio | 'course' | null;
+export type WelcomeDialog = AspectRatio | 'course' | 'templates' | null;
 
 const STARTER_IDEAS: readonly { readonly label: string; readonly prompt: string }[] = [
   {
-    label: '仿真应用演示',
-    prompt:
-      '做一个 45 秒的手机界面仿真避坑视频：揭秘 App 里 3 个默认开启的隐藏开关，重点按钮推近高亮。',
+    label: 'App 操作演示',
+    prompt: '做一个 45 秒的 App 操作演示，教大家怎么关闭消息通知。每一步都放大显示要点击的按钮。',
   },
   {
     label: '旅行 Vlog',
@@ -29,9 +28,10 @@ const STARTER_IDEAS: readonly { readonly label: string; readonly prompt: string 
   },
 ];
 
-/** 欢迎页 1 步直达创作区：居中悬浮输入卡与灵感起手词，回车即自动落盘作品库并发送首句。 */
+/** 仅空库展示引导和可编辑示例，已有作品时为首屏留出续作空间。 */
 export function WelcomeLaunch({
   send,
+  hasRecent,
   blueprint,
   clearBlueprint,
   inputRef,
@@ -44,6 +44,7 @@ export function WelcomeLaunch({
   projectsDirectory,
 }: {
   send: Send;
+  hasRecent: boolean;
   blueprint: Blueprint | undefined;
   clearBlueprint: () => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -58,12 +59,14 @@ export function WelcomeLaunch({
   const [idea, setIdea] = useState('');
   useLaunchShortcuts(send, aspect, dialog, onDialogChange);
   return (
-    <section className={s.launch} aria-labelledby="welcome-heading">
+    <section className={s.launch} aria-label="新建作品">
       <div className={s.hero}>
-        <div className={s.heroHeader}>
-          <h1 id="welcome-heading">会说话，就会做视频</h1>
-          <p>说出你想做的片子，剪辑、配音、字幕与包装交给 AI 导演。</p>
-        </div>
+        {!hasRecent && (
+          <div className={s.heroHeader}>
+            <h1>会说话，就会做视频</h1>
+            <p>说出你想做的片子，剪辑、配音、字幕与包装交给 AI 导演。</p>
+          </div>
+        )}
         <form
           className={s.heroQuickBox}
           onSubmit={(e) => {
@@ -76,7 +79,7 @@ export function WelcomeLaunch({
               <Button
                 size="xs"
                 variant="subtle"
-                aria-label={'清除配方 ' + blueprint.name}
+                aria-label={'清除模板 ' + blueprint.name}
                 onClick={clearBlueprint}
               >
                 {blueprint.name} ×
@@ -98,8 +101,7 @@ export function WelcomeLaunch({
               }
             }}
             placeholder={
-              blueprint?.examplePrompt ??
-              '想做什么视频？例如：做一个 45 秒的手机界面仿真演示，或者把海边素材剪成 Vlog…'
+              blueprint?.examplePrompt ?? '想做什么视频？比如，把海边拍的素材剪成 30 秒的旅行短片'
             }
           />
           <div className={s.heroQuickFooter}>
@@ -149,22 +151,24 @@ export function WelcomeLaunch({
             </div>
           </div>
         </form>
-        <div className={s.starterRow} aria-label="灵感示例">
-          {STARTER_IDEAS.map((item) => (
-            <Button
-              key={item.label}
-              type="button"
-              className={s.starterChip}
-              onClick={() => {
-                setIdea(item.prompt);
-                inputRef.current?.focus();
-              }}
-            >
-              <Icon icon={SparklesIcon} size={12} />
-              <span>{item.label}</span>
-            </Button>
-          ))}
-        </div>
+        {!hasRecent && (
+          <div className={s.starterRow} aria-label="灵感示例">
+            {STARTER_IDEAS.map((item) => (
+              <Button
+                key={item.label}
+                type="button"
+                className={s.starterChip}
+                onClick={() => {
+                  setIdea(item.prompt);
+                  inputRef.current?.focus();
+                }}
+              >
+                <Icon icon={SparklesIcon} size={12} />
+                <span>{item.label}</span>
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

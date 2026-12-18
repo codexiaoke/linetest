@@ -1,37 +1,14 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { TemplateCatalogSnapshotSchema } from '@linetest/contracts';
+import { templates } from './template-fixture';
 import type { Send } from '../../../shared/model';
 import * as ui from '../../../shared/ui';
 import { BlueprintGallery } from '../BlueprintGallery';
 
 vi.mock('react', { spy: true });
 
-it('配方卡只允许删除个人项，取消不发送，确认后只发配方标识', async () => {
-  const recipe = {
-    id: 'demo',
-    source: 'builtin',
-    version: '1.0.0',
-    license: 'MIT',
-    name: '内置短片',
-    tagline: '展示卖点',
-    description: '产品短片',
-    tags: [],
-    genre: 'general',
-    defaultAspectRatio: '9:16',
-    supportedAspectRatios: ['9:16', '16:9'],
-    defaultStyleKitId: 'style_deep_space',
-    recommendedComponentIds: ['html_bento_showcase'],
-    beats: [{ role: 'hook', label: '开场', targetSeconds: 3, note: '展示产品' }],
-    directorNotes: '近景',
-    examplePrompt: '介绍我的新相机',
-  };
-  const templates = TemplateCatalogSnapshotSchema.parse({
-    components: [],
-    styleKits: [],
-    blueprints: [recipe, { ...recipe, source: 'user', id: 'my_demo', name: '我的短片' }],
-  });
+it('个人模板列表不展示内置项，取消删除不发送，确认后只发配方标识', async () => {
   const send = vi.fn<Send>().mockResolvedValue(true);
   let confirmId: unknown;
   function draw() {
@@ -66,16 +43,41 @@ it('配方卡只允许删除个人项，取消不发送，确认后只发配方�
     };
   }
   const first = draw();
-  expect(first.html).not.toContain('删除 内置短片');
+  expect(first.html).not.toContain('新品登场');
   expect(first.html).not.toContain('确认删除');
-  await first.click('删除 我的短片');
+  expect(first.html).not.toContain('模板题材');
+  await first.click('删除 漫游');
   await draw().click('取消');
   expect(send).not.toHaveBeenCalled();
-  await draw().click('删除 我的短片');
-  await draw().click('确认删除 我的短片');
+  await draw().click('删除 漫游');
+  await draw().click('确认删除 漫游');
   expect(send).toHaveBeenCalledExactlyOnceWith({
     type: 'delete_user_template',
     kind: 'blueprint',
-    id: 'my_demo',
+    id: 'tour',
   });
+});
+
+it('只显示个人模板实际包含的题材，筛选后可见对应的模板', () => {
+  const [builtin] = templates.blueprints;
+  if (!builtin) throw Error('缺少内置模板');
+  const blueprints = [
+    ...templates.blueprints,
+    { ...builtin, source: 'user' as const, id: 'camera', name: '相机' },
+  ];
+  vi.mocked(React.useState).mockImplementationOnce(() => ['product_demo', vi.fn()]);
+  const html = renderToStaticMarkup(
+    <BlueprintGallery
+      templates={{ ...templates, blueprints }}
+      selected={undefined}
+      creating={false}
+      onStart={vi.fn()}
+      onSelect={vi.fn()}
+      send={vi.fn()}
+    />,
+  );
+  expect(html).toContain('旅行 Vlog');
+  expect(html).toContain('产品演示');
+  expect(html).not.toMatch(/资讯观点|新品登场|漫游/);
+  expect(html).toContain('相机');
 });

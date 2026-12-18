@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { findBuiltinStyleKit, type WorkbenchSnapshot } from '@linetest/contracts';
 import { userError, type Send } from '../../shared/model';
-import { Badge, Button, SegmentedControl } from '../../shared/ui';
+import { Button, SegmentedControl } from '../../shared/ui';
 import s from './BlueprintGallery.module.css';
 
 type Catalog = WorkbenchSnapshot['templates'];
 export type Blueprint = Catalog['blueprints'][number];
-type Kit = Catalog['styleKits'][number];
 const genres = [
   { value: 'all', label: '全部' },
   { value: 'general', label: '通用' },
@@ -18,37 +17,17 @@ const genres = [
   { value: 'news', label: '资讯观点' },
 ] as const;
 
-function BlueprintPreview({ item, kit }: { item: Blueprint; kit: Kit | undefined }) {
-  const palette = kit?.palettePreview;
-  return (
-    <div
-      className={s.preview}
-      style={{ backgroundColor: palette?.background, color: palette?.foreground }}
-    >
-      {item.thumbnailDataUrl ? (
-        <img src={item.thumbnailDataUrl} alt={item.name + '首帧'} loading="lazy" />
-      ) : (
-        <div className={s.sample} style={{ backgroundColor: palette?.surface }}>
-          <span style={{ color: palette?.accent }}>{item.beats[0]?.label}</span>
-          <strong>{item.beats[1]?.label ?? item.tagline}</strong>
-          <i style={{ backgroundColor: palette?.accent }} />
-        </div>
-      )}
-      <div className={s.meta}>
-        {item.source === 'user' && <Badge tone="accent">我的</Badge>}
-        <span>{item.beats.length} 拍</span>
-        <span>{item.defaultAspectRatio}</span>
-      </div>
-      <div className={s.beats} aria-hidden="true">
-        {item.beats.map((beat, index) => (
-          <i key={index} style={{ flexGrow: beat.targetSeconds }} title={beat.label} />
-        ))}
-      </div>
-    </div>
-  );
+interface Props {
+  templates: Catalog;
+  send: Send;
+  templateNotice?: string | undefined;
+  selected: Blueprint | undefined;
+  creating: boolean;
+  onSelect: (item: Blueprint) => void;
+  onStart: (item: Blueprint) => void;
 }
 
-/** 配方只提供结构与建议风格，选择时不创建作品，也不替换已输入的主题。 */
+/** 这里只列出用户保存或导入的模板。内置配方仍由宿主为历史作品和导演解析。 */
 export function BlueprintGallery({
   templates,
   send,
@@ -57,21 +36,13 @@ export function BlueprintGallery({
   creating,
   onSelect,
   onStart,
-}: {
-  templates: Catalog;
-  send?: Send;
-  templateNotice?: string | undefined;
-  selected: Blueprint | undefined;
-  creating: boolean;
-  onSelect: (item: Blueprint) => void;
-  onStart: (item: Blueprint) => void;
-}) {
+}: Props) {
   const [genre, setGenre] = useState<(typeof genres)[number]['value']>('all');
   const [confirmId, setConfirmId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function manage(id?: string) {
-    if (!send || busy) return;
+    if (busy) return;
     if (!id) setConfirmId(undefined);
     setBusy(true);
     setError('');
@@ -91,29 +62,35 @@ export function BlueprintGallery({
       setBusy(false);
     }
   }
-  const visible = templates.blueprints.filter((item) => genre === 'all' || item.genre === genre);
+  const personal = templates.blueprints.filter((item) => item.source === 'user');
+  const options = genres.filter(
+    ({ value }) => value === 'all' || personal.some((item) => item.genre === value),
+  );
+  // 删掉某类最后一个模板后不保留失效的筛选条件。
+  const filter = options.some(({ value }) => value === genre) ? genre : 'all';
+  const visible = personal.filter((item) => filter === 'all' || item.genre === filter);
   return (
-    <section aria-label="成片配方" className={s.gallery}>
-      <header>
-        <h2>成片配方</h2>
-        {templates.blueprints.length > 0 && (
+    <div className={s.gallery}>
+      <div className={s.tools}>
+        {options.length > 2 && (
           <SegmentedControl
-            label="配方题材"
-            options={genres}
+            label="模板题材"
+            options={options}
             disabled={busy}
-            value={genre}
+            value={filter}
             onChange={(next) => {
               setGenre(next);
               setConfirmId(undefined);
             }}
           />
         )}
-        {send && (
-          <Button size="xs" variant="subtle" disabled={creating || busy} onClick={() => manage()}>
-            {busy && !confirmId ? '正在导入…' : '导入模板包'}
-          </Button>
+        {personal.length === 0 && (
+          <small>还没有成片模板。你可以导入模板包，或在工作台把作品存为模板。</small>
         )}
-      </header>
+        <Button variant="subtle" disabled={creating || busy} onClick={() => manage()}>
+          {busy && !confirmId ? '正在导入…' : '导入模板包'}
+        </Button>
+      </div>
       {templateNotice && (
         <div className={s.notice} role="status">
           {templateNotice}
@@ -124,9 +101,6 @@ export function BlueprintGallery({
           {error}
         </div>
       )}
-      {templates.blueprints.length > 0 && visible.length === 0 && (
-        <small role="status">这个题材还没有配方</small>
-      )}
       <div className={s.grid}>
         {visible.map((item) => {
           const kit =
@@ -134,14 +108,19 @@ export function BlueprintGallery({
             findBuiltinStyleKit(item.defaultStyleKitId);
           return (
             <article key={item.id} className={s.card} data-selected={item.id === selected?.id}>
-              <BlueprintPreview item={item} kit={kit} />
+              {item.thumbnailDataUrl && (
+                <img className={s.preview} src={item.thumbnailDataUrl} alt="" loading="lazy" />
+              )}
               <div className={s.body}>
                 <h3>{item.name}</h3>
                 <p>{item.tagline}</p>
-                {kit && <small>推荐风格 · {kit.name}</small>}
+                <small>
+                  {item.defaultAspectRatio}
+                  {kit && ' · ' + kit.name}
+                </small>
               </div>
               <footer>
-                {send && item.source === 'user' && confirmId === item.id ? (
+                {confirmId === item.id ? (
                   <>
                     <Button disabled={busy} onClick={() => setConfirmId(undefined)}>
                       取消
@@ -157,34 +136,32 @@ export function BlueprintGallery({
                   </>
                 ) : (
                   <>
-                    {send && item.source === 'user' && (
-                      <Button
-                        size="xs"
-                        className={s.remove}
-                        disabled={creating || busy}
-                        aria-label={'删除 ' + item.name}
-                        onClick={() => setConfirmId(item.id)}
-                      >
-                        删除
-                      </Button>
-                    )}
+                    <Button
+                      size="xs"
+                      className={s.remove}
+                      disabled={creating || busy}
+                      aria-label={'删除 ' + item.name}
+                      onClick={() => setConfirmId(item.id)}
+                    >
+                      删除
+                    </Button>
                     <Button
                       className={s.fill}
-                      aria-label={'填入配方 ' + item.name}
+                      aria-label={'套用模板 ' + item.name}
                       aria-pressed={item.id === selected?.id}
                       disabled={creating || busy}
                       onClick={() => onSelect(item)}
                     >
-                      填入配方
+                      套用模板
                     </Button>
                     <Button
                       className={s.start}
                       variant="subtle"
-                      aria-label={'用这个配方开始 ' + item.name}
+                      aria-label={'用模板新建 ' + item.name}
                       disabled={creating || busy}
                       onClick={() => onStart(item)}
                     >
-                      用这个配方开始
+                      用模板新建
                     </Button>
                   </>
                 )}
@@ -193,6 +170,6 @@ export function BlueprintGallery({
           );
         })}
       </div>
-    </section>
+    </div>
   );
 }

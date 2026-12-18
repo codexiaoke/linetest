@@ -43,8 +43,17 @@
   display: grid;
   min-width: 0;
   gap: 16px;
-  padding-top: 28px;
-  border-top: 1px solid var(--ui-line);
+}
+.container:has(.firstActions) {
+  min-height: 100%;
+  align-content: center;
+  padding-bottom: clamp(48px, 15vh, 160px);
+}
+.firstActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
 .libraryHead {
   display: flex;
@@ -55,12 +64,12 @@
 }
 .libraryHeading {
   display: flex;
-  align-items: baseline;
-  gap: 7px;
+  align-items: center;
+  gap: 10px;
 }
 .libraryTitle {
   margin: 0;
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--ui-text);
 }

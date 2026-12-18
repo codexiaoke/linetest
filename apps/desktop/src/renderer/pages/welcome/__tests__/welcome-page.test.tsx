@@ -2,8 +2,6 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  BUILTIN_STYLE_KITS,
-  TemplateCatalogSnapshotSchema,
   CourseSnapshotSchema,
   DEFAULT_WORK_VISUAL_THEME,
   DesktopRequestSchema,
@@ -14,6 +12,7 @@ import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { RECENT_PROJECTS_PAGE_SIZE, WelcomePage } from '../WelcomePage';
+import { recipe, templates, thumbnailDataUrl } from './template-fixture';
 import css from '../WelcomePage.module.css#source?raw';
 
 vi.mock('react', async (importOriginal) => {
@@ -50,6 +49,7 @@ function renderWelcome(
   const segments = vi.spyOn(ui, 'SegmentedControl');
   const areas = vi.spyOn(ui, 'TextArea');
   const fields = vi.spyOn(ui, 'TextField');
+  const menus = vi.spyOn(ui, 'DropdownMenu');
   try {
     const page = <WelcomePage snapshot={snapshot} send={send} openSettings={openSettings} />;
     const html = renderToStaticMarkup(
@@ -57,6 +57,7 @@ function renderWelcome(
     );
     const renderedButtons = buttons.mock.calls.map(([props]) => props);
     const renderedSegments = segments.mock.calls.map(([props]) => props);
+    const more = menus.mock.calls.find(([props]) => props.label === '更多')?.[0];
     const search = fields.mock.calls.find(([props]) => props['aria-label'] === '搜索最近项目')?.[0];
     return {
       html,
@@ -64,6 +65,8 @@ function renderWelcome(
       input: areas.mock.calls[0]?.[0],
       segment: (label: string) => renderedSegments.find((props) => props.label === label),
       click: async (label: string) => {
+        const item = more?.items.find((item) => item.label === label);
+        if (item) return item.run();
         const button = renderedButtons.find(
           (props) =>
             props['aria-label'] === label ||
@@ -81,6 +84,7 @@ function renderWelcome(
     segments.mockRestore();
     areas.mockRestore();
     fields.mockRestore();
+    menus.mockRestore();
   }
 }
 
@@ -104,15 +108,15 @@ function replay(states: unknown[]) {
 }
 
 function projects(page = 1) {
-  const states = [null, '16:9', false, undefined, '', 'all', undefined, false, '', 'all', '', page];
+  const states = [null, '16:9', false, undefined, '', 'all', '', page];
   return {
     draw(snapshot = populated, bridge?: CoverBridge) {
       replay(states);
       return renderWelcome(snapshot, sender(), vi.fn(), bridge);
     },
-    page: () => states[11],
-    category: () => states[9],
-    query: () => states[10],
+    page: () => states[7],
+    category: () => states[5],
+    query: () => states[6],
   };
 }
 
@@ -123,10 +127,12 @@ describe('首页创作入口', () => {
     const send = sender();
     vi.mocked(React.useState).mockImplementationOnce(() => [null, openDialog]);
     const { html, click } = renderWelcome(populated, send, openSettings);
-    expect(html).toContain('<h1 id="welcome-heading">会说话，就会做视频</h1>');
-    expect(html).toContain('说出你想做的片子，剪辑、配音、字幕与包装交给 AI 导演。');
-    expect(html).toContain('aria-label="灵感示例"');
-    expect(html).toContain('仿真应用演示');
+    expect(html).toContain('最近作品');
+    expect(Array.from(html.matchAll(/<section [^>]*aria-label="([^"]+)"/g), (m) => m[1])).toEqual([
+      '新建作品',
+      '最近项目',
+    ]);
+    expect(html).not.toContain('aria-label="灵感示例"');
     expect(html).toContain('aria-label="描述你想做的视频"');
     expect(html).toContain('aria-label="新建画幅比例"');
     expect(html).toContain('⌘O');
@@ -278,6 +284,14 @@ describe('最近项目画廊', () => {
     expect(draw().html).toContain('二分查找');
   });
 
+  it('移除最后一门课程后，直接显示剩余作品', () => {
+    const { draw } = projects();
+    draw().segment('项目分类')?.onChange('course');
+    const { html } = draw({ ...populated, recentCourses: [] });
+    expect(html).not.toContain('项目分类');
+    expect(html).toContain('二分查找');
+  });
+
   it('按标题或路径同时搜索作品和课程，并可清空无结果搜索', async () => {
     const { draw } = projects();
     const searchFor = (value: string) => {
@@ -333,8 +347,11 @@ describe('最近项目画廊', () => {
 
   it('最近列表为空时提供创作入口', () => {
     const { html } = renderWelcome(fixture('empty'));
-    expect(html).toContain('暂无最近打开的作品或课程');
-    expect(html).toContain('开始创作');
+    expect(html).toContain('aria-label="灵感示例"');
+    expect(html).toContain('App 操作演示');
+    expect(html).not.toMatch(/暂无最近打开|搜索最近项目|最近作品/);
+    expect(html.match(/>开始创作</g)).toHaveLength(1);
+    expect(html).toContain('打开本地作品');
     expect(html).toContain('空白进入');
   });
 
@@ -526,68 +543,47 @@ it('欢迎页样式通过语义变量着色', () => {
   expect(css).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
 });
 
-it('配方按题材筛选，直接开始和填入主题分别携带配方及风格，清除不丢主题', async () => {
-  const recipe = {
-    id: 'demo',
-    source: 'builtin',
-    version: '1.0.0',
-    license: 'MIT',
-    name: '新品登场',
-    tagline: '展示卖点',
-    description: '产品短片',
-    tags: [],
-    genre: 'product_demo',
-    defaultAspectRatio: '9:16',
-    supportedAspectRatios: ['9:16', '16:9'],
-    defaultStyleKitId: 'style_deep_space',
-    recommendedComponentIds: ['html_bento_showcase'],
-    beats: [{ role: 'hook', label: '开场', targetSeconds: 3, note: '展示产品' }],
-    directorNotes: '近景',
-    examplePrompt: '介绍我的新相机',
-  };
-  const thumbnailDataUrl = 'data:image/png;base64,AQID';
-  const templates = TemplateCatalogSnapshotSchema.parse({
-    components: [],
-    styleKits: BUILTIN_STYLE_KITS,
-    blueprints: [
-      recipe,
-      { ...recipe, source: 'user', genre: 'vlog', id: 'tour', name: '漫游', thumbnailDataUrl },
-    ],
-  });
+it('首页不展示模板，更多菜单可导入和使用个人模板，保留画幅、风格和输入', async () => {
   const send = sender();
-  const states = [null, '16:9', false, undefined, '', 'all'];
+  const states = [null, '16:9', false, undefined, ''];
   const draw = () => {
     replay(states);
-    return renderWelcome({ ...populated, templates }, send);
+    return renderWelcome({ ...populated, templates, templateNotice: '导入完成' }, send);
   };
-  const empty = renderWelcome({ ...populated, templateNotice: '导入完成' }, send);
-  expect(empty.html).toMatch(/role="status"[^>]*>导入完成/);
-  await empty.click('导入模板包');
+  for (const snapshot of [fixture('empty'), { ...populated, recentCourses: [] }, populated]) {
+    const { html } = renderWelcome({ ...snapshot, templates });
+    expect(html).not.toMatch(/成片配方|模板题材|新品登场|漫游|导入模板包/);
+    expect(html).toContain('aria-label="更多"');
+  }
+  await draw().click('我的成片模板');
+  const dialog = draw();
+  expect(dialog.html).toContain('role="dialog"');
+  expect(dialog.html).toMatch(/role="status"[^>]*>导入完成/);
+  expect(dialog.html).not.toContain('新品登场');
+  expect(dialog.html).toContain('src="' + thumbnailDataUrl + '"');
+  expect(dialog.html).toContain('深空流光');
+  await dialog.click('导入模板包');
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'import_template_pack' });
   send.mockClear();
-  const all = draw();
-  expect(all.html).toContain('src="' + thumbnailDataUrl + '"');
-  expect(all.html).toContain('我的');
-  expect(all.html).toContain('深空流光');
-  all.segment('配方题材')?.onChange('product_demo');
-  expect(draw().html).not.toContain('漫游');
-  const ids = { blueprintId: recipe.id, styleKitId: recipe.defaultStyleKitId };
+  const ids = { blueprintId: 'tour', styleKitId: recipe.defaultStyleKitId };
   const create = { type: 'create_work', aspectRatio: '9:16', useDefaultLibrary: true, ...ids };
-  await draw().click('用这个配方开始 新品登场');
-  expect(send).toHaveBeenCalledExactlyOnceWith({ ...create, title: recipe.name });
+  await draw().click('用模板新建 漫游');
+  expect(send).toHaveBeenCalledExactlyOnceWith({ ...create, title: '漫游' });
   send.mockClear();
-  await draw().click('填入配方 新品登场');
+  await draw().click('套用模板 漫游');
   const selected = draw();
+  expect(selected.html).not.toContain('role="dialog"');
   expect(selected.input?.placeholder).toBe(recipe.examplePrompt);
   expect(selected.segment('新建画幅比例')?.value).toBe('9:16');
   const text = '我的相机';
   const change = selected.input?.onChange;
   if (!change) throw Error('缺少输入框');
   Reflect.apply(change, undefined, [{ target: { value: text } }]);
-  await draw().click('清除配方 新品登场');
+  await draw().click('清除模板 漫游');
   expect(draw().input?.value).toBe(text);
   expect(draw().input?.placeholder).not.toBe(recipe.examplePrompt);
-  await draw().click('填入配方 新品登场');
+  await draw().click('我的成片模板');
+  await draw().click('套用模板 漫游');
   expect(send).not.toHaveBeenCalled();
   const enter = draw().input?.onKeyDown;
   if (!enter) throw Error('缺少回车事件');

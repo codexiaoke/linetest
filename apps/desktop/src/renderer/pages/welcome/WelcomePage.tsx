@@ -13,6 +13,7 @@ import {
   deriveWorkTitle,
 } from '../../shared/ui';
 import { BlueprintGallery, type Blueprint } from './BlueprintGallery';
+import { ProjectActions } from './GalleryHeader';
 import { ProjectGallery, RECENT_PROJECTS_PAGE_SIZE } from './ProjectGallery';
 import { WelcomeLaunch, type WelcomeDialog } from './WelcomeLaunch';
 import s from './WelcomePage.module.css';
@@ -29,7 +30,10 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
   const [creating, setCreating] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const selected = snapshot.templates.blueprints.find((item) => item.id === selectedId);
+  const selected = snapshot.templates.blueprints.find(
+    (item) => item.source === 'user' && item.id === selectedId,
+  );
+  const hasRecent = snapshot.recentWorks.length > 0 || snapshot.recentCourses.length > 0;
   const close = () => setDialog(null);
 
   async function start(prompt: string, blueprint?: Blueprint, ratio = aspect) {
@@ -52,6 +56,7 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
   return (
     <>
       <WelcomeLaunch
+        hasRecent={hasRecent}
         send={send}
         aspect={aspect}
         onAspectChange={setAspect}
@@ -64,27 +69,38 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
         onDialogChange={setDialog}
         projectsDirectory={snapshot.projectsDirectory}
       />
-      <BlueprintGallery
-        send={send}
-        templateNotice={snapshot.templateNotice}
-        templates={snapshot.templates}
-        selected={selected}
-        creating={creating}
-        onSelect={(item) => {
-          setSelectedId(item.id);
-          setAspect(item.defaultAspectRatio);
-          inputRef.current?.focus();
-        }}
-        onStart={(item) => start('', item, item.defaultAspectRatio)}
-      />
-      <ProjectGallery
-        recentWorks={snapshot.recentWorks}
-        recentCourses={snapshot.recentCourses}
-        coverRevision={snapshot.coverRevision}
-        send={send}
-        openDialog={setDialog}
-      />
-      {dialog === 'course' ? (
+      {hasRecent ? (
+        <ProjectGallery
+          recentWorks={snapshot.recentWorks}
+          recentCourses={snapshot.recentCourses}
+          coverRevision={snapshot.coverRevision}
+          send={send}
+          openDialog={setDialog}
+        />
+      ) : (
+        <div className={s.firstActions}>
+          <ProjectActions send={send} openDialog={setDialog} />
+        </div>
+      )}
+      {dialog === 'templates' ? (
+        <Dialog title="我的成片模板" size="wide" close={close}>
+          <BlueprintGallery
+            send={send}
+            templateNotice={snapshot.templateNotice}
+            templates={snapshot.templates}
+            selected={selected}
+            creating={creating}
+            onSelect={(item) => {
+              setSelectedId(item.id);
+              setAspect(item.defaultAspectRatio);
+              close();
+              // 弹窗卸载时先解除背景的 inert 并恢复菜单焦点，再让用户继续输入。
+              queueMicrotask(() => inputRef.current?.focus());
+            }}
+            onStart={(item) => start('', item, item.defaultAspectRatio)}
+          />
+        </Dialog>
+      ) : dialog === 'course' ? (
         <CreateCourseDialog send={send} close={close} />
       ) : dialog ? (
         <Dialog title="新建作品" close={close}>

@@ -40,17 +40,17 @@ function markup(
     </WorkbenchRoot>,
   );
 }
-it('空态首页提供一步新建入口、打开已有作品与最近作品空态', () => {
+it('空态首页提供一步新建入口和打开已有作品，不显示空列表', () => {
   const html = markup('empty');
   for (const text of [
     '会说话，就会做视频',
     '开始创作',
     '打开本地作品',
-    '暂无最近打开的作品或课程',
     'aria-keyshortcuts="Meta+N Control+N"',
     '⌘O',
   ])
     expect(html).toContain(text);
+  expect(html).not.toContain('aria-label="最近项目"');
   expect(html).not.toContain('name="directory"');
   expect(html).not.toContain('data-scene-canvas');
   expect(html).not.toContain('aria-label="AI 导演"');

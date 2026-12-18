@@ -64,7 +64,7 @@
 
 - `clipIds` 查片段详情、当前候选、定稿锁与词戳。`path` 读指定作品画面源码。
 - `skill: "explainer"` 读技能正文，`skill: { name: "packaging", file: "templates.md" }` 读该技能下的参考文件。
-- `templateQuery` 检索可选画件、风格包与成片配方，`templateId` 核对详情。只有用户明确指定、选中画廊或风格芯片、或作品指定 `templateContext` 时才遵循相应选项。其他创作无需先查模板。
+- `templateQuery` 检索可选画件、风格包与成片配方，`templateId` 核对详情。只有用户明确指定、选中个人成片模板或风格芯片、或作品指定 `templateContext` 时才遵循相应选项。其他创作无需先查模板。
 
 **`inspect_media`** 以 `assetId` 查素材详情。分析缓存与导演视图的对应关系如下。
 

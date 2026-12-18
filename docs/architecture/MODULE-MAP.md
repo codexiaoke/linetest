@@ -108,7 +108,7 @@ linetest/
 | `preload/` | `contextIsolation: true` 窄桥，全部入参/出参经 `@linetest/contracts` 校验 |
 | `acp-bridge/` | 随包极薄 `stdio` MCP 工具桥（由 `ELECTRON_RUN_AS_NODE=1` 拉起并经 UDS/Pipe 连回主进程） |
 | `offscreen/` | 隐藏离屏窗口渲染入口：两阶段 `paint` 同步、自定义画布缓存、RTen 构图 WASM 推理与 WebCodecs 编码 |
-| `renderer/` | 四层 FSD 界面：`app/`（片场开机自检 `preflight/`、路由与壳）、`pages/`（`welcome` 含配方画廊 / `workbench` 含个人模板沉淀弹窗 / `settings` 含本机语音模型库与体检重跑 / `capture-hud`）、`features/`（6 个零互引功能域，含 `resources/templates/` `.ltpack` 管理）、`shared/`（自研 `ui/` 控件、样式 Token、快照订阅） |
+| `renderer/` | 四层 FSD 界面：`app/`（片场开机自检 `preflight/`、路由与壳）、`pages/`（`welcome` 含最近作品与个人成片模板弹窗 / `workbench` 含个人模板沉淀弹窗 / `settings` 含本机语音模型库与体检重跑 / `capture-hud`）、`features/`（6 个零互引功能域，含 `resources/templates/` `.ltpack` 管理）、`shared/`（自研 `ui/` 控件、样式 Token、快照订阅） |
 
 ---
 

@@ -4,15 +4,13 @@ import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
   Film01Icon,
-  Layers01Icon,
-  PlusSignIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
 import { GalleryHeader } from './GalleryHeader';
 import { ProjectCard } from './ProjectCard';
-import { FILTER_LABELS, toRecentProject, type ProjectFilter } from './recent-projects';
+import { toRecentProject, type ProjectFilter } from './recent-projects';
 import type { WelcomeDialog } from './WelcomeLaunch';
 import s from './WelcomePage.module.css';
 
@@ -58,43 +56,6 @@ function GalleryPagination({
   );
 }
 
-function GalleryEmpty({
-  search,
-  category,
-  isCourseFilter,
-  onClearSearch,
-  openDialog,
-}: {
-  search: string;
-  category: ProjectFilter;
-  isCourseFilter: boolean;
-  onClearSearch: () => void;
-  openDialog: (dialog: WelcomeDialog) => void;
-}) {
-  const icon = search ? Search01Icon : isCourseFilter ? Layers01Icon : Film01Icon;
-  const heading = search
-    ? '没有匹配的项目'
-    : '暂无最近打开的' + (category === 'all' ? '作品或课程' : FILTER_LABELS[category]);
-  return (
-    <div className={s.empty}>
-      <span className={s.emptyIcon} aria-hidden="true">
-        <Icon icon={icon} size={22} />
-      </span>
-      <strong>{heading}</strong>
-      {search ? (
-        <Button variant="subtle" onClick={onClearSearch}>
-          清空搜索
-        </Button>
-      ) : (
-        <Button variant="primary" onClick={() => openDialog(isCourseFilter ? 'course' : '16:9')}>
-          <Icon icon={PlusSignIcon} size={14} />
-          {isCourseFilter ? '新建系列课程' : '开始创作'}
-        </Button>
-      )}
-    </div>
-  );
-}
-
 /** 最近打开的单集作品与系列课程分页画廊。 */
 export function ProjectGallery({
   recentWorks,
@@ -110,6 +71,9 @@ export function ProjectGallery({
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const search = query.trim().toLowerCase();
+  const hasCourses = recentCourses.length > 0;
+  // 最后一门课程移除后分类控件随之消失，列表也要立即回到全部作品。
+  const effectiveCategory = hasCourses ? category : 'all';
   const projects = [
     ...recentWorks.map((item) => toRecentProject(item, 'work')),
     ...recentCourses.map((item) => toRecentProject(item, 'course')),
@@ -117,7 +81,7 @@ export function ProjectGallery({
   const visibleProjects = projects
     .filter(
       (item) =>
-        (category === 'all' || item.kind === category) &&
+        (effectiveCategory === 'all' || item.kind === effectiveCategory) &&
         (!search ||
           item.title.toLowerCase().includes(search) ||
           item.path.toLowerCase().includes(search)),
@@ -146,8 +110,6 @@ export function ProjectGallery({
   };
 
   const now = new Date();
-  const hasCourses = recentCourses.length > 0;
-  const effectiveCategory: ProjectFilter = hasCourses ? category : 'all';
   const counts = { all: projects.length, work: recentWorks.length, course: recentCourses.length };
 
   return (
@@ -185,13 +147,21 @@ export function ProjectGallery({
           )}
         </>
       ) : (
-        <GalleryEmpty
-          search={search}
-          category={category}
-          isCourseFilter={effectiveCategory === 'course'}
-          onClearSearch={() => updateQuery('')}
-          openDialog={openDialog}
-        />
+        <div className={s.empty}>
+          <span className={s.emptyIcon} aria-hidden="true">
+            <Icon icon={search ? Search01Icon : Film01Icon} size={22} />
+          </span>
+          <strong>{search ? '没有匹配的项目' : '暂无最近打开的单集作品'}</strong>
+          {search ? (
+            <Button variant="subtle" onClick={() => updateQuery('')}>
+              清空搜索
+            </Button>
+          ) : (
+            <Button variant="subtle" onClick={() => openDialog('16:9')}>
+              新建作品
+            </Button>
+          )}
+        </div>
       )}
     </section>
   );

@@ -34,7 +34,7 @@ Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 
 
 当前桌面界面为简体中文。安装后可以直接用下面的[四张图试剪](#动手剪一条)。
 
-| 平台                   | Linetest 0.5.1 测试版                   |
+| 平台                   | Linetest 0.6.0 测试版                   |
 | ---------------------- | --------------------------------------- |
 | macOS 13+ · Apple 芯片 | [下载 DMG][mac]                         |
 | Windows 10/11 · x64    | [下载安装程序][win] · [免安装 ZIP][zip] |
@@ -111,6 +111,6 @@ Linetest 的自研代码、导演技能、模板及配套文档采用 [MIT 许�
 [第三方依赖](docs/architecture/OVERVIEW.md#第三方依赖与开源协议边界)、[随包模型](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt)和素材遵循各自的许可。发布成片前，请核对素材、音乐和配音的授权范围。MIT 许可不授予 Linetest 名称或标志的商标权。
 
 [latest]: https://github.com/codexiaoke/linetest/releases/latest
-[mac]: https://github.com/codexiaoke/linetest/releases/download/v0.5.1/Linetest-0.5.1-arm64.dmg
-[win]: https://github.com/codexiaoke/linetest/releases/download/v0.5.1/Linetest-0.5.1-win-x64.exe
-[zip]: https://github.com/codexiaoke/linetest/releases/download/v0.5.1/Linetest-0.5.1-win-x64.zip
+[mac]: https://github.com/codexiaoke/linetest/releases/download/v0.6.0/Linetest-0.6.0-arm64.dmg
+[win]: https://github.com/codexiaoke/linetest/releases/download/v0.6.0/Linetest-0.6.0-win-x64.exe
+[zip]: https://github.com/codexiaoke/linetest/releases/download/v0.6.0/Linetest-0.6.0-win-x64.zip

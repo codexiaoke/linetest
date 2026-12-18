@@ -19,10 +19,19 @@ import {
 /** 仅高层操作需要在同一工作草稿中按序展开。 */
 export type TimelineOp = NonNullable<VideoToolInput<'edit_timeline'>['ops']>[number];
 
+/** 画面先入草稿，抽取成功才按同一对区间生成旁白，避免无声视频留下空轨。 */
+export interface SyncVoicePlacement {
+  range: TickRange;
+  sourceRange: TickRange;
+  title: string;
+  gainDb: number | undefined;
+}
+
 /** 只为后续操作推演位置，绝不以草稿代替编辑器提交。正式制卡仍逐条校验权限、锁和媒体。 */
 export class EditDraft {
   readonly commands: ProposedCommand[] = [];
   readonly audioDrafts = new Map<string, Buffer>();
+  readonly videoAudio = new Map<string, { enhanced: boolean; sync?: SyncVoicePlacement }>();
   readonly disabledZooms = new Set<string>();
   constructor(public work: WorkDocument) {}
 

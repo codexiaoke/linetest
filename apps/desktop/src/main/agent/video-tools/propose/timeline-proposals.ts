@@ -147,11 +147,7 @@ export async function editTimelineTool(ctx: ToolContext, input: Input) {
   }
   if (!commands.length) throw new Error('没有可应用的时间轴修改，请检查所选目标和定稿锁');
   const proposal = EditProposalSchema.parse({ summary, commands });
-  const result = await proposeMediaPlacement(ctx, proposal, {
-    supersedesCardId,
-    disabledZooms: draft.disabledZooms,
-    audioDrafts: draft.audioDrafts,
-  });
+  const result = await proposeMediaPlacement(ctx, proposal, draft, supersedesCardId);
   return editReceipt(input, result, proposal.commands);
 }
 

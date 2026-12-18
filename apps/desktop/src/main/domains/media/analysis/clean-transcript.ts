@@ -1,4 +1,5 @@
 import {
+  TICKS_PER_SECOND,
   normalizeTranscriptText,
   type AssetUnderstanding,
   type CleanTranscriptSegment,
@@ -79,8 +80,44 @@ function splitSentence(segment: RecognitionSegment, next: RecognitionWord | unde
   return kept;
 }
 
-function wholeSentence(segment: RecognitionSegment, next?: RecognitionWord) {
+function cleanSentence(segment: RecognitionSegment, following?: RecognitionSegment) {
+  // 短感叹可独立成句，不能把整句当成下一句开头的重复词。句内去重照常执行。
+  const standalone =
+    segment.words.length <= 1 && Array.from(normalizeTranscriptText(segment.text)).length < 4;
+  const next = standalone ? undefined : (following?.words[0] ?? following);
+  if (segment.words.length) return splitSentence(segment, next);
   return isDiscarded(segment, next) ? [] : [segment];
+}
+
+/** Dice 按相邻字符对的出现次数配对，避免反复出现的同一词把相似度抬高。 */
+function bigramDice(left: string[], right: string[]) {
+  const counts = new Map<string, number>();
+  for (let i = 1; i < left.length; i++) {
+    const pair = left.slice(i - 1, i + 1).join('');
+    counts.set(pair, (counts.get(pair) ?? 0) + 1);
+  }
+  let matches = 0;
+  for (let i = 1; i < right.length; i++) {
+    const pair = right.slice(i - 1, i + 1).join('');
+    const remaining = counts.get(pair);
+    if (!remaining) continue;
+    counts.set(pair, remaining - 1);
+    matches++;
+  }
+  return (2 * matches) / (left.length + right.length - 2);
+}
+
+function isRetake(prev: CleanTranscriptSegment, next?: CleanTranscriptSegment) {
+  if (!next || next.startTick - prev.endTick > 6 * TICKS_PER_SECOND) return false;
+  const left = Array.from(normalizeTranscriptText(prev.text));
+  if (left.length < 4) return false;
+  const right = Array.from(normalizeTranscriptText(next.text));
+  if (right.length >= left.length + 2) {
+    let prefix = 0;
+    while (prefix < left.length && left[prefix] === right[prefix]) prefix++;
+    if (prefix >= 4 && prefix >= left.length * 0.75) return true;
+  }
+  return left.length >= 5 && right.length >= left.length * 0.9 && bigramDice(left, right) >= 0.72;
 }
 
 /** 只派生推荐区间。源转写和词戳供后续精剪，不能因自动清理而丢失。 */
@@ -91,11 +128,7 @@ export function withCleanSegments(result: AssetUnderstanding): AssetUnderstandin
   const cleanSegments: CleanTranscriptSegment[] = [];
   let cursor = 0;
   for (const [i, segment] of segments.entries()) {
-    const following = segments[i + 1];
-    const next = following?.words[0] ?? following;
-    const pieces = segment.words.length
-      ? splitSentence(segment, next)
-      : wholeSentence(segment, next);
+    const pieces = cleanSentence(segment, segments[i + 1]);
     for (const piece of pieces) {
       while ((silences[cursor]?.endTick ?? Infinity) <= piece.startTick) cursor++;
       let end = cursor;
@@ -105,8 +138,7 @@ export function withCleanSegments(result: AssetUnderstanding): AssetUnderstandin
     }
   }
   // 视频画面可能早于音轨结束。不能让越界的推荐句段阻止原始转写发布。
-  return {
-    ...result,
-    cleanSegments: cleanSegments.filter((s) => s.endTick <= (result.durationTicks ?? Infinity)),
-  };
+  const valid = cleanSegments.filter((s) => s.endTick <= (result.durationTicks ?? Infinity));
+  // 在同一份有效句段上比较相邻两句，连续重录时前几遍依次淘汰。
+  return { ...result, cleanSegments: valid.filter((s, i) => !isRetake(s, valid[i + 1])) };
 }

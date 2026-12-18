@@ -119,7 +119,17 @@ function cleanSoundCue(value: unknown) {
   return cue;
 }
 
+function cleanPlacement(value: PlainRecord) {
+  const next = { ...value };
+  const sync = value.sync_voice ?? value.extractVoice ?? value.detachAudio;
+  const enhance = value.enhance_voice ?? value.enhanceAudio ?? value.denoiseVoice;
+  if (next.syncVoice === undefined && typeof sync === 'boolean') next.syncVoice = sync;
+  if (next.enhanceVoice === undefined && typeof enhance === 'boolean') next.enhanceVoice = enhance;
+  return atTime(next);
+}
+
 function cleanOperation(value: unknown) {
+  if (isPlainRecord(value) && value.op === 'place_media') return cleanPlacement(value);
   if (!isPlainRecord(value) || value.op !== 'set_audio') return atTime(value);
   const next = { ...value };
   if (next.bgm !== undefined) next.bgm = cleanBgm(next.bgm);

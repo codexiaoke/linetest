@@ -11,7 +11,7 @@ import type { AssetRecord, EditProposal, Take, WorkDocument } from '@linetest/co
 import { workPath } from '../../../infra/acp-policy.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { narrationPcm } from '../../../infra/media/wav.js';
-import { MAX_VOICE_BYTES, prepareVoiceExtract } from '../../speech/index.js';
+import { MAX_VOICE_BYTES, prepareVoiceExtract, voiceExtractId } from '../../speech/index.js';
 import {
   audioPackageDraftId,
   cardAudioIds,
@@ -60,19 +60,15 @@ export function readExtractFile(
   }
 }
 
-function findTrackedVideoVoice(work: WorkDocument, videoId: string): AssetRecord | undefined {
-  for (const track of work.tracks) {
-    for (const clip of track.clips) {
-      const matched = clip.takes.find(
-        ({ payload }) =>
-          payload.kind === 'media' &&
-          payload.assetId === videoId &&
-          payload.sourceAudio?.mode === 'on',
-      );
-      if (matched?.payload.kind !== 'media' || matched.payload.sourceAudio?.mode !== 'on') continue;
-      const sourceAudio = matched.payload.sourceAudio;
-      const asset = work.assets.find((a) => a.id === sourceAudio.assetId);
-      if (asset) return asset;
+function findTrackedVideoVoice(work: WorkDocument, videoId: string, enhanced: boolean) {
+  for (const clip of work.tracks.flatMap((track) => track.clips)) {
+    for (const { payload } of clip.takes) {
+      if (payload.kind !== 'media' || payload.assetId !== videoId) continue;
+      const audio = payload.sourceAudio;
+      if (audio?.mode !== 'on') continue;
+      // 非宿主派生的同指纹登记无法从 ID 判别版本，重新抽取后仍可按内容去重。
+      const asset = work.assets.find((a) => a.id === audio.assetId);
+      if (asset && asset.id === voiceExtractId(asset.sha256, enhanced)) return asset;
     }
   }
   return undefined;
@@ -82,11 +78,15 @@ function matchPendingCardVoice(
   repo: WorkRepository,
   card: ReturnType<WorkRepository['index']['pendingCards']>[number],
   videoSha256: string,
+  enhanced: boolean,
 ) {
   if (card.status !== 'pending' || card.planError) return undefined;
   const conditions = repo.index.cardConditions(card.cardId);
+  if (!conditions) return;
   const match =
-    conditions?.videoVoices?.find((v) => v.videoSha256 === videoSha256) ?? conditions?.talkingHead;
+    conditions.videoVoices?.find(
+      (v) => v.videoSha256 === videoSha256 && Boolean(v.enhanced) === enhanced,
+    ) ?? (enhanced ? undefined : conditions.talkingHead);
   if (match?.videoSha256 !== videoSha256) return undefined;
   const asset = repo.work.assets.find((a) => a.sha256 === match.voice.sha256);
   if (asset?.kind === 'audio' && asset.location.kind === 'archived') return { asset };
@@ -97,11 +97,11 @@ function matchPendingCardVoice(
 }
 
 /** 跨卡复用已经抽过的原声。待审文件只在宿主内核验后复制给独立的新卡，不共享草稿 ID。 */
-export function reusableVideoVoice(repo: WorkRepository, video: AssetRecord) {
-  const tracked = findTrackedVideoVoice(repo.work, video.id);
+export function reusableVideoVoice(repo: WorkRepository, video: AssetRecord, enhanced = false) {
+  const tracked = findTrackedVideoVoice(repo.work, video.id, enhanced);
   if (tracked) return { asset: tracked };
   for (const card of repo.index.pendingCards()) {
-    const matched = matchPendingCardVoice(repo, card, video.sha256);
+    const matched = matchPendingCardVoice(repo, card, video.sha256, enhanced);
     if (matched) return matched;
   }
   return undefined;
@@ -115,12 +115,14 @@ interface ResolveVoiceOptions {
 function stagePendingVoiceExtract(
   directory: string,
   work: WorkDocument,
-  draft: AssetRecord,
+  cut: VideoVoice,
   pendingPath: string,
 ): { asset: AssetRecord; bytes?: Buffer | undefined } {
+  const { voice: draft } = cut;
   const bytes = readExtractFile(directory, pendingPath, draft.sha256);
   return prepareVoiceExtract(work, {
     bytes,
+    ...(cut.enhanced && { enhanced: true }),
     sha256: draft.sha256,
     durationTicks: narrationPcm(bytes).durationTicks,
   });
@@ -152,7 +154,7 @@ function resolveVideoVoice(
   if (asset && options.staged.has(asset.id)) return asset;
   const pending = voiceExtractDraftId.test(draft.id) ? pendingAudioPath(draft.id) : undefined;
   if (options.accepting && pending) {
-    const prepared = stagePendingVoiceExtract(repo.directory, work, draft, pending);
+    const prepared = stagePendingVoiceExtract(repo.directory, work, cut, pending);
     asset = prepared.asset;
     if (prepared.bytes) options.staged.set(asset.id, prepared.bytes);
   }
@@ -252,14 +254,18 @@ function resolvePackageAudioAsset(
   return assetId;
 }
 
-function bindVideoVoiceTake(
-  take: Take,
-  voices: ReadonlyMap<string, { draftId: string; assetId: string }>,
-): Take {
+// 同一原片可同时用原声和美化版，不同原片也可能共用同一份 WAV。
+type VoiceBindings = Map<string, { assetId: string; videoIds: Set<string> }>;
+
+function bindVideoVoiceTake(take: Take, voices: VoiceBindings): Take {
   const { payload } = take;
+  if (payload.kind === 'narration' && payload.assetId) {
+    const voice = voices.get(payload.assetId);
+    return voice ? { ...take, payload: { ...payload, assetId: voice.assetId } } : take;
+  }
   if (payload.kind !== 'media' || payload.sourceAudio?.mode !== 'on') return take;
-  const voice = voices.get(payload.assetId);
-  if (!voice || voice.draftId !== payload.sourceAudio.assetId) throw new Error('原声与视频不匹配');
+  const voice = voices.get(payload.sourceAudio.assetId);
+  if (!voice?.videoIds.has(payload.assetId)) throw new Error('原声与视频不匹配');
   return {
     ...take,
     payload: { ...payload, sourceAudio: { mode: 'on', assetId: voice.assetId } },
@@ -285,11 +291,16 @@ export function prepareAudio(
     return { work, proposal, clips, staged };
   const assets = [...work.assets];
   // 分镜卡可同时引用多个视频、底乐。先投影原声，再在同一份登记表中处理底乐。
-  const voices = new Map<string, { draftId: string; assetId: string }>();
+  const voices: VoiceBindings = new Map();
   for (const source of conditions.videoVoices ?? []) {
     const voice = resolveVideoVoice(repo, { ...work, assets }, source, { accepting, staged });
     if (!assets.includes(voice)) assets.push(voice);
-    voices.set(source.videoId, { draftId: source.voice.id, assetId: voice.id });
+    const binding = voices.get(source.voice.id) ?? {
+      assetId: voice.id,
+      videoIds: new Set<string>(),
+    };
+    binding.videoIds.add(source.videoId);
+    voices.set(source.voice.id, binding);
   }
   const pkgState: PackageAudioState = {
     directory: repo.directory,
@@ -302,8 +313,11 @@ export function prepareAudio(
       return { ...command, take: bindVideoVoiceTake(command.take, voices) };
     if (command.type !== 'add_clip') return command;
     const takes = command.clip.takes.map((take) => {
-      if (take.payload.kind !== 'media') return take;
-      const draftId = take.payload.assetId;
+      const { payload } = take;
+      if (payload.kind === 'narration' && payload.assetId && voices.has(payload.assetId))
+        clips.add(command.clip.id);
+      if (payload.kind !== 'media') return bindVideoVoiceTake(take, voices);
+      const draftId = payload.assetId;
       const digest = audioPackageDraftId.exec(draftId)?.[1];
       const path = pendingAudioPath(draftId);
       if (!digest || !path) return bindVideoVoiceTake(take, voices);

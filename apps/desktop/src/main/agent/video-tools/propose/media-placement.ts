@@ -7,6 +7,7 @@ import type {
 } from '@linetest/contracts';
 import { clickZooms, registeredCaptureEvents } from '../../../domains/capture/index.js';
 import type { ToolContext } from '../tool-context.js';
+import type { EditDraft } from './edit-draft.js';
 import { proposeMediaEdit } from './video-original-audio.js';
 
 /** 与画面求值共用左闭右开的原片取段语义。隐式窗口经裁切后仍从原来的播放原点换算。 */
@@ -95,14 +96,11 @@ function extractVisualVideoTarget(
 export async function proposeMediaPlacement(
   ctx: ToolContext,
   proposal: EditProposal,
-  options: {
-    disabledZooms: ReadonlySet<string>;
-    supersedesCardId?: string | undefined;
-    audioDrafts?: Map<string, Buffer>;
-  },
+  draft: EditDraft,
+  supersedesCardId?: string,
 ) {
   const { work, editor } = ctx;
-  const zoomState = collectZoomExclusions(proposal, options.disabledZooms);
+  const zoomState = collectZoomExclusions(proposal, draft.disabledZooms);
   const byAsset = new Map<string, CaptureClick[]>();
   let autoZoomClicks = 0;
   let existingClip = false;
@@ -127,12 +125,7 @@ export async function proposeMediaPlacement(
     autoZoomClicks += zooms.length;
   }
   if (editor.repo.work !== ctx.base.accepted) throw new Error('读取点击记录期间作品已变化，请重试');
-  const placement = await proposeMediaEdit(
-    ctx,
-    proposal,
-    options.supersedesCardId,
-    options.audioDrafts,
-  );
+  const placement = await proposeMediaEdit(ctx, proposal, supersedesCardId, draft);
   return {
     ...placement,
     ...(hasVideo && { autoZoomClicks }),

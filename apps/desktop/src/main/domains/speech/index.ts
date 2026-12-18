@@ -21,6 +21,7 @@ export {
   VideoWithoutAudioError,
   extractVideoVoice,
   prepareVoiceExtract,
+  voiceExtractId,
   type ExtractVideoVoiceOptions,
 } from './recognition/voice-extract.js';
 export { cleanVoiceRecordings, prepareVoiceInput } from './recognition/voice-input.js';

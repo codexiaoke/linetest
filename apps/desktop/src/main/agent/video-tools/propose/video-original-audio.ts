@@ -9,6 +9,8 @@ import {
 import type { VideoVoice } from '../../../domains/work/index.js';
 import { awaitWithAbort } from '../../../infra/abort.js';
 import type { ToolContext } from '../tool-context.js';
+import { EditDraft, type SyncVoicePlacement } from './edit-draft.js';
+import { appendSyncedVoice } from './sync-video-voice.js';
 
 const KNOWN_AUDIO_ERRORS = new Set([
   '作品媒体会话未就绪',
@@ -38,27 +40,28 @@ function audioWarning(error: unknown) {
   return '原声没有保留：' + reason;
 }
 
-// 同一作品快照中的原片登记已按内容去重。并发请求可以共享抽取任务，
+// 同一作品快照中的原片登记已按内容去重。只有同版本的并发请求可以共享抽取任务，
 // 最后一位等待者离开即移除引用，不跨作品缓存 WAV 字节。
-const extracting = new WeakMap<
-  AssetRecord,
-  {
-    id: string;
-    result: Promise<Awaited<ReturnType<typeof extractVideoVoice>> | undefined>;
-    users: number;
-  }
->();
+interface Extraction {
+  id: string;
+  result: Promise<Awaited<ReturnType<typeof extractVideoVoice>> | undefined>;
+  users: number;
+}
+const originalTasks = new WeakMap<AssetRecord, Extraction>();
+const enhancedTasks = new WeakMap<AssetRecord, Extraction>();
 
 async function prepareVoice(
   ctx: ToolContext,
   video: AssetRecord,
+  enhanced: boolean,
 ): Promise<ReturnType<typeof prepareVoiceExtract>> {
   const { editor, services, work, queue, request } = ctx;
-  const known = editor.reusableVideoVoice(video);
+  const known = editor.reusableVideoVoice(video, enhanced);
   if (known) return known;
   const { mediaSession, ffmpegPath } = services;
   if (!mediaSession) throw new Error('作品媒体会话未就绪');
   request.throwIfAborted();
+  const extracting = enhanced ? enhancedTasks : originalTasks;
   let task = extracting.get(video);
   if (!task) {
     const job = queue.enqueue({ kind: 'prepare', title: '抽取视频原声' }, async (signal) => {
@@ -67,6 +70,7 @@ async function prepareVoice(
           host: { directory: editor.repo.directory, mediaSession },
           work,
           videoId: video.id,
+          enhance: enhanced,
           signal,
           preferredFfmpeg: ffmpegPath,
         });
@@ -92,19 +96,37 @@ async function prepareVoice(
   }
 }
 
-function collectVisualPayloadsByVideo(proposal: EditProposal): Map<string, MediaPayload[]> {
-  const byVideo = new Map<string, MediaPayload[]>();
+interface VideoAudioGroup {
+  assetId: string;
+  enhanced: boolean;
+  payloads: MediaPayload[];
+  sync: SyncVoicePlacement[];
+}
+
+function collectVideoAudio(proposal: EditProposal, draft: EditDraft) {
+  const groups = new Map<string, VideoAudioGroup>();
   for (const command of proposal.commands) {
     if (command.type !== 'add_clip' && command.type !== 'add_take') continue;
     const takes = command.type === 'add_clip' ? command.clip.takes : [command.take];
+    const options = command.type === 'add_clip' ? draft.videoAudio.get(command.clip.id) : undefined;
+    const enhanced = options?.enhanced ?? false;
     for (const { payload } of takes) {
       if (payload.kind !== 'media' || payload.stream !== 'visual') continue;
-      const group = byVideo.get(payload.assetId) ?? [];
-      group.push(payload);
-      byVideo.set(payload.assetId, group);
+      const { assetId } = payload;
+      const key = `${enhanced}:${assetId}`;
+      const group: VideoAudioGroup = groups.get(key) ?? {
+        assetId,
+        enhanced,
+        payloads: [],
+        sync: [],
+      };
+      // 同步旁白的画面必须始终静音，不能再进入原声回填或清除分支。
+      if (options?.sync) group.sync.push(options.sync);
+      else group.payloads.push(payload);
+      groups.set(key, group);
     }
   }
-  return byVideo;
+  return groups.values();
 }
 
 async function verifyVideoHasAudioTrack(ctx: ToolContext, video: AssetRecord): Promise<void> {
@@ -126,19 +148,46 @@ async function verifyVideoHasAudioTrack(ctx: ToolContext, video: AssetRecord): P
 
 interface BindVideoAudioState {
   readonly batchId: string;
+  readonly voices: EditDraft;
   readonly audioDrafts: Map<string, Buffer>;
   readonly videoVoices: VideoVoice[];
   readonly warnings: { assetId: string; message: string }[];
 }
 
+async function extractGroupAudio(
+  ctx: ToolContext,
+  video: AssetRecord,
+  group: VideoAudioGroup,
+  state: BindVideoAudioState,
+) {
+  try {
+    if (!group.payloads.some((p) => p.sourceAudio?.mode !== 'off') && !group.sync.length) {
+      // 关闭原声时仍要区分无音轨素材。已有分析结果时不再读原片。
+      await verifyVideoHasAudioTrack(ctx, video);
+      return;
+    }
+    const analysis = ctx.services.analysis?.understanding(video.id);
+    if (analysis?.sha256 === video.sha256 && !analysis.audio.hasAudio) {
+      throw new VideoWithoutAudioError();
+    }
+    return await prepareVoice(ctx, video, group.enhanced);
+  } catch (error) {
+    ctx.request.throwIfAborted();
+    if (error instanceof VideoWithoutAudioError) {
+      for (const payload of group.payloads) delete payload.sourceAudio;
+    }
+    state.warnings.push({ assetId: video.id, message: audioWarning(error) });
+  }
+}
+
 async function bindVideoOriginalAudio(
   ctx: ToolContext,
   video: AssetRecord,
-  payloads: readonly MediaPayload[],
+  group: VideoAudioGroup,
   state: BindVideoAudioState,
 ) {
   ctx.base.assertCanGenerate();
-  const analysis = ctx.services.analysis?.understanding(video.id);
+  const { payloads, enhanced, sync } = group;
   const requested = payloads.filter((p) => p.sourceAudio?.mode !== 'off');
   const audible = requested.filter(
     (p) =>
@@ -150,54 +199,53 @@ async function bindVideoOriginalAudio(
   );
   if (requested.length !== audible.length) {
     state.warnings.push({ assetId: video.id, message: '变速、倒放、循环或定格片段不播放原声' });
-    if (!audible.length) return;
+    if (!audible.length && !sync.length) return;
   }
-  try {
-    if (analysis?.sha256 === video.sha256 && !analysis.audio.hasAudio) {
-      throw new VideoWithoutAudioError();
-    }
-    if (!audible.length) {
-      // 关闭原声时仍要区分无音轨素材。已有分析结果时不再读原片。
-      await verifyVideoHasAudioTrack(ctx, video);
-      return;
-    }
-    const prepared = await prepareVoice(ctx, video);
-    const voice = prepared.bytes
-      ? { ...prepared.asset, id: `voice-extract-draft-${state.batchId}-${prepared.asset.sha256}` }
-      : prepared.asset;
-    if (prepared.bytes) state.audioDrafts.set(voice.id, prepared.bytes);
-    state.videoVoices.push({ videoId: video.id, videoSha256: video.sha256, voice });
-    for (const payload of audible) payload.sourceAudio = { mode: 'on', assetId: voice.id };
-  } catch (error) {
-    ctx.request.throwIfAborted();
-    if (error instanceof VideoWithoutAudioError) {
-      for (const payload of payloads) delete payload.sourceAudio;
-    }
-    state.warnings.push({ assetId: video.id, message: audioWarning(error) });
-  }
+  const prepared = await extractGroupAudio(ctx, video, group, state);
+  if (!prepared) return;
+  const voice = prepared.bytes
+    ? { ...prepared.asset, id: `voice-extract-draft-${state.batchId}-${prepared.asset.sha256}` }
+    : prepared.asset;
+  if (prepared.bytes) state.audioDrafts.set(voice.id, prepared.bytes);
+  state.videoVoices.push({
+    videoId: video.id,
+    videoSha256: video.sha256,
+    voice,
+    ...(enhanced && { enhanced }),
+  });
+  for (const payload of audible) payload.sourceAudio = { mode: 'on', assetId: voice.id };
+  if (!sync.length) return;
+  const analysis = ctx.services.analysis?.understanding(video.id);
+  const segments =
+    analysis?.sha256 === video.sha256 && analysis.transcript.status === 'done'
+      ? analysis.transcript.result.segments
+      : [];
+  for (const placement of sync) appendSyncedVoice(state.voices, placement, voice, segments);
 }
 
 /** 高层排片与底层提案共用原声绑定。作品已按原片指纹去重，
- * 同张卡每个视频最多抽一次，音轨内容相同的不同视频再按 WAV 指纹共用一份暂存。 */
+ * 同张卡每个视频的每个版本最多抽一次，相同音轨再按 WAV 指纹共用一份暂存。 */
 export async function proposeMediaEdit(
   ctx: ToolContext,
   proposal: EditProposal,
   supersedesCardId?: string,
-  audioDrafts = new Map<string, Buffer>(),
+  draft = new EditDraft(ctx.work),
 ) {
   const { editor, work, request } = ctx;
   if (supersedesCardId) editor.resolveOpenCard(supersedesCardId, 'supersede');
-  const byVideo = collectVisualPayloadsByVideo(proposal);
+  const { audioDrafts } = draft;
   const state: BindVideoAudioState = {
     batchId: randomUUID(),
+    voices: new EditDraft(draft.work),
     audioDrafts,
     videoVoices: [],
     warnings: [],
   };
-  for (const [assetId, payloads] of byVideo) {
-    const video = work.assets.find((a) => a.id === assetId);
-    if (video?.kind === 'video') await bindVideoOriginalAudio(ctx, video, payloads, state);
+  for (const group of collectVideoAudio(proposal, draft)) {
+    const video = work.assets.find((a) => a.id === group.assetId);
+    if (video?.kind === 'video') await bindVideoOriginalAudio(ctx, video, group, state);
   }
+  proposal.commands.push(...state.voices.commands);
   request.throwIfAborted();
   if (editor.repo.work !== ctx.base.accepted) throw new Error('抽取原声期间作品已变化，请重试');
   const { card } = ctx.proposeEdit(proposal, supersedesCardId, {

@@ -295,6 +295,28 @@ it('可看图时拼图和逐帧图的 MCP 回包保持原字节和字段顺序',
   }
 });
 
+it('视频原声简写仅用于放置素材，桥和宿主重复解析保持正式布尔值', () => {
+  const media = { op: 'place_media', assetId: 'v' };
+  const result = parseVideoToolInput('edit_timeline', {
+    ops: [
+      { ...media, startSec: 1, sync_voice: true, enhance_voice: true },
+      { ...media, extractVoice: true, enhanceAudio: true, enhanceVoice: false },
+      { ...media, detachAudio: true, syncVoice: false, denoiseVoice: true },
+      { op: 'update_clip', clipId: 'c', sync_voice: true, enhanceVoice: true },
+    ],
+  });
+  expect(result.ops).toEqual([
+    { ...media, track: 'main', atSec: 1, syncVoice: true, enhanceVoice: true },
+    { ...media, track: 'main', syncVoice: true, enhanceVoice: false },
+    { ...media, track: 'main', syncVoice: false, enhanceVoice: true },
+    { op: 'update_clip', clipId: 'c' },
+  ]);
+  expect(parseVideoToolInput('edit_timeline', result)).toEqual(result);
+  expect(() =>
+    parseVideoToolInput('edit_timeline', { ...media, syncVoice: 'true', sync_voice: true }),
+  ).toThrow(/syncVoice/);
+});
+
 it('素材、画面与时间轴的秒数别名在重复校验时不改变，非法值不被覆盖', () => {
   const media = { assetId: 'a', framesAtSec: [1.25] };
   expect(parseVideoToolInput('inspect_media', { assetId: 'a', frameAtSec: 1.25 })).toMatchObject(

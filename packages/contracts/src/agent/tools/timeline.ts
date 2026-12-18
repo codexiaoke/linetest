@@ -121,6 +121,8 @@ export const TimelineOpSchema = z.discriminatedUnion('op', [
     op: z.literal('place_media'),
     assetId: IdSchema,
     ...placement,
+    syncVoice: z.boolean().optional().describe('原速视频静音，原声与转写词戳同步放到旁白轨'),
+    enhanceVoice: z.boolean().optional().describe('保留或分离视频原声时降噪、压缩人声'),
     track: nonblank.default('main'),
     transform: transform.optional(),
     zoom: SmartZoomInputSchema.optional(),

@@ -183,23 +183,31 @@ function decorate(ctx: ToolContext, draft: EditDraft, clip: Clip, op: MediaOp) {
       boxes.map((region) => ({ id: randomUUID(), kind: 'privacy', range, region, mode: 'blur' })),
     );
   }
-  if (audioGainDb !== undefined)
+  if (audioGainDb !== undefined && !(op.op === 'place_media' && op.syncVoice))
     replaceEffects(draft, clip, 'gain', [
       { id: randomUUID(), kind: 'gain', range, gainDb: audioGainDb },
     ]);
   transitionIn(draft, clip.id, op.transitionIn);
 }
 
-/** 先确定素材取段与实际播放时长，再按投影落轨、补齐修饰和转场。 */
-export function placeMedia(ctx: ToolContext, draft: EditDraft, op: Place) {
-  const asset = assetFor(ctx, op.assetId);
-  const image = asset.kind === 'image';
-  const { duration, payload } = image
+function placementMedia(
+  asset: AssetRecord,
+  op: Place,
+): { payload: MediaPayload; duration: number } {
+  if (op.syncVoice && (asset.kind !== 'video' || playbackSpeed(op) !== 1))
+    throw new Error('syncVoice 仅支持原速视频，请使用视频素材并将 speed 设为 1');
+  return asset.kind === 'image'
     ? {
         duration: secToTicks(op.durationSec ?? 4),
         payload: { kind: 'media', assetId: asset.id, stream: 'visual' },
       }
-    : timedMedia(asset, op);
+    : timedMedia(asset, op.syncVoice ? { ...op, keepAudio: false } : op);
+}
+
+/** 先确定素材取段与实际播放时长，再按投影落轨、补齐修饰和转场。 */
+export function placeMedia(ctx: ToolContext, draft: EditDraft, op: Place) {
+  const asset = assetFor(ctx, op.assetId);
+  const { duration, payload } = placementMedia(asset, op);
   const { trackId, range } = draft.place(
     asset.kind === 'audio' && op.track === 'main' ? 'audio' : op.track,
     op.atSec,
@@ -217,11 +225,17 @@ export function placeMedia(ctx: ToolContext, draft: EditDraft, op: Place) {
     takes: [{ id: 'original', label: title, payload }],
   });
   draft.add({ type: 'add_clip', trackId, clip });
+  if (op.syncVoice && payload.sourceRange) {
+    draft.videoAudio.set(clip.id, {
+      enhanced: Boolean(op.enhanceVoice),
+      sync: { range, sourceRange: payload.sourceRange, title: clip.title, gainDb: op.audioGainDb },
+    });
+  } else if (op.enhanceVoice) draft.videoAudio.set(clip.id, { enhanced: true });
   decorate(
     ctx,
     draft,
     clip,
-    image && op.zoom === undefined ? { ...op, zoom: { mode: 'ken_burns' } } : op,
+    asset.kind === 'image' && op.zoom === undefined ? { ...op, zoom: { mode: 'ken_burns' } } : op,
   );
 }
 

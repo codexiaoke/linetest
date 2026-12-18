@@ -78,8 +78,9 @@ function setup(audioInputs: string[] = monoInput(24_000)) {
     broadcast: () => {},
     ffmpegPath: () => testFfmpeg,
   });
-  const extract = () =>
+  const extract = (enhance?: boolean) =>
     extractVideoVoice({
+      enhance,
       host: { directory: repo.directory, mediaSession: session },
       work: repo.work,
       videoId: 'v',
@@ -152,6 +153,45 @@ it.skipIf(!testFfmpeg)(
     }
   },
 );
+
+it.skipIf(!testFfmpeg)('美化保留 PCM16 采样数与原片时钟，原声和美化版各自按指纹归档', async () => {
+  const f = setup();
+  try {
+    const raw = await f.extract(false);
+    const enhanced = await f.extract(true);
+    expect((await f.extract()).sha256).toBe(raw.sha256);
+    expect(narrationPcm(enhanced.bytes)).toMatchObject({
+      sampleRate: 48_000,
+      channels: 1,
+      bits: 16,
+      frames: 96_000,
+    });
+    expect(enhanced.durationTicks).toBe(raw.durationTicks);
+    expect(enhanced.sha256).toBe(sha256(enhanced.bytes));
+    expect(enhanced.sha256).not.toBe(raw.sha256);
+    expect((await f.extract(true)).sha256).toBe(enhanced.sha256);
+    const original = archiveVoiceExtract(f.editor, raw);
+    const processed = archiveVoiceExtract(f.editor, enhanced);
+    expect(processed.location.path).not.toBe(original.location.path);
+    expect(f.repo.work.assets).toHaveLength(3);
+  } finally {
+    f.close();
+  }
+});
+
+it.skipIf(!testFfmpeg)('美化不推迟原片脉冲，靠近片尾的声音也不能被降噪窗口截掉', async () => {
+  const f = setup(['-f', 'lavfi', '-i', "aevalsrc='0.4*eq(n,4800)-0.3*eq(n,95988)':s=48000:d=2"]);
+  try {
+    for (const enhance of [false, true]) {
+      const pcm = narrationPcm((await f.extract(enhance)).bytes);
+      expect(pcm.frames).toBe(96_000);
+      expect(pcm.samples.readInt16LE(4800 * pcm.blockAlign)).toBeGreaterThan(1000);
+      expect(pcm.samples.readInt16LE(95988 * pcm.blockAlign)).toBeLessThan(-1000);
+    }
+  } finally {
+    f.close();
+  }
+});
 
 it.skipIf(!testFfmpeg)('无音轨视频返回明确错误', async () => {
   const f = setup([]);
@@ -324,6 +364,12 @@ it.skipIf(!testFfmpeg).each([
     const pcm = narrationPcm((await f.extract()).bytes);
     expect(pcm.channels).toBe(2);
     expect([pcm.samples.readInt16LE(0), pcm.samples.readInt16LE(2)]).toEqual([left, right]);
+    expect(narrationPcm((await f.extract(true)).bytes)).toMatchObject({
+      channels: 2,
+      frames: pcm.frames,
+      sampleRate: 48_000,
+      bits: 16,
+    });
   } finally {
     f.close();
   }

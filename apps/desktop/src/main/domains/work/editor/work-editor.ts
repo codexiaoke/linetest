@@ -212,8 +212,9 @@ export class WorkEditor {
     return readExtractFile(this.repo.directory, path, id.slice(-64));
   }
 
-  reusableVideoVoice(video: AssetRecord) {
-    return reusableVideoVoice(this.repo, video);
+  /** 不同处理版本仅在 WAV 指纹相同时共用归档。 */
+  reusableVideoVoice(video: AssetRecord, enhanced = false) {
+    return reusableVideoVoice(this.repo, video, enhanced);
   }
 
   proposalBase(options?: {

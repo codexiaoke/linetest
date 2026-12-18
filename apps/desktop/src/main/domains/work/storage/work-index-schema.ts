@@ -78,6 +78,8 @@ export function cardAudioIds({ commands }: Pick<EditProposal, 'commands'>) {
 const videoVoiceSchema = z.strictObject({
   videoId: z.string(),
   videoSha256: z.hash('sha256'),
+  /** 旧卡只含原声，缺省视为未美化。 */
+  enhanced: z.boolean().optional(),
   voice: AssetRecordSchema,
 });
 export type VideoVoice = z.infer<typeof videoVoiceSchema>;

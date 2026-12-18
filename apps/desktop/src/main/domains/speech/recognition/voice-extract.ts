@@ -45,6 +45,28 @@ export interface ExtractVideoVoiceOptions {
   videoId: string;
   signal: AbortSignal;
   preferredFfmpeg?: string | undefined;
+  /** 只在明确选择口播美化时改变音色，默认保留原片的电平与声道。 */
+  enhance?: boolean | undefined;
+}
+
+function voiceFilters(channels: number, enhance = false) {
+  // 先对齐视频零点、完成扬声器下混，再在统一的采样率下处理人声。
+  const filters = [`aresample=${AUDIO_MIX_SAMPLE_RATE}:async=1:first_pts=0`];
+  if (channels > 2) filters.push(STEREO_MIX_FILTER);
+  if (enhance) {
+    // afftdn 在 48 kHz 下延迟 1200 个采样（25ms），输出长度却不变。
+    // 先补足尾音，再裁掉开头的延迟，避免字幕错位或跳剪截断末字。
+    const delaySamples = AUDIO_MIX_SAMPLE_RATE * 0.025;
+    filters.push(
+      `apad=pad_len=${delaySamples}`,
+      'highpass=f=80',
+      'afftdn=nf=-25',
+      'acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120',
+      `atrim=start_sample=${delaySamples}`,
+      'asetpts=PTS-STARTPTS',
+    );
+  }
+  return filters.join(',');
 }
 
 /** 只接受作品内登记的视频 ID。FFmpeg 直接读原件，读取前后由媒体会话核验身份。
@@ -88,13 +110,12 @@ export async function extractVideoVoice(options: ExtractVideoVoiceOptions) {
         if (count) channels = Number(count[1]);
       });
       if (!channels) throw new Error('无法识别视频原声音轨的声道数');
-      const resample = `aresample=${AUDIO_MIX_SAMPLE_RATE}:async=1:first_pts=0`;
       await runAudio([
         '-map_metadata',
         '-1',
         // 以视频时间零点对齐首样本，音轨晚入时保留前导静音。
         '-af',
-        channels > 2 ? resample + ',' + STEREO_MIX_FILTER : resample,
+        voiceFilters(channels, options.enhance),
         '-c:a',
         'pcm_s16le',
         '-fflags',
@@ -109,7 +130,12 @@ export async function extractVideoVoice(options: ExtractVideoVoiceOptions) {
         throw new Error('抽取的原声超过 512 MiB，请缩短视频后再试');
       const durationTicks = wavFileDuration(wav);
       const bytes = await readFile(wav, { signal });
-      return { bytes, durationTicks, sha256: sha256(bytes) };
+      return {
+        bytes,
+        durationTicks,
+        sha256: sha256(bytes),
+        ...(options.enhance && { enhanced: true }),
+      };
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
@@ -117,6 +143,11 @@ export async function extractVideoVoice(options: ExtractVideoVoiceOptions) {
 }
 
 type ExtractedVoice = Awaited<ReturnType<typeof extractVideoVoice>>;
+
+/** 接受后不再保留修改卡条件，登记 ID 区分美化版本，文件路径仍只由内容指纹决定。 */
+export function voiceExtractId(digest: string, enhanced = false) {
+  return (enhanced ? 'voice-ext-enhanced-' : 'voice-ext-') + digest.slice(0, 12);
+}
 
 /** 供提案制卡：同指纹归档直接返回原登记，新资产只返回待暂存字节，不写正式目录。 */
 export function prepareVoiceExtract(
@@ -130,7 +161,7 @@ export function prepareVoiceExtract(
     return { asset: existing };
   }
   const suffix = voice.sha256.slice(0, 12);
-  const id = 'voice-ext-' + suffix;
+  const id = voiceExtractId(voice.sha256, voice.enhanced);
   const path = VOICE_EXTRACT_PREFIX + suffix + '.wav';
   if (
     work.assets.some(

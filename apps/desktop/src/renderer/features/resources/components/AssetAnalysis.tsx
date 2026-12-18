@@ -152,7 +152,12 @@ function AssetDetailContent({
       {status === 'no_audio' && <p>无声音</p>}
       {status === 'not_applicable' && <p>口播录音沿用原有对齐流程，不在此转写</p>}
       {transcript.status === 'done' && (
-        <TranscriptLines asset={asset} lines={transcript.segments} />
+        <TranscriptLines
+          asset={asset}
+          lines={transcript.segments}
+          cleanSegments={detail.cleanSegments}
+          reviewable
+        />
       )}
     </>
   );

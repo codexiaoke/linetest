@@ -154,7 +154,7 @@ it('转写失败、无声音、录音及补转写状态各自展示原因，补�
   expect(html).toContain(line.text);
 });
 
-it.each([video, audio])('视听素材按句展示原片时间与引用，不提供入轨或精剪', (asset) => {
+it.each([video, audio])('视听素材按句展示原片时间与引用，精剪只填草稿，不直接入轨', (asset) => {
   const props = resourceProps();
   vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({
     detail: asset.kind === 'audio' ? { ...detail, shots: [] } : detail,
@@ -180,6 +180,39 @@ it.each([video, audio])('视听素材按句展示原片时间与引用，不提�
   const locked = renderActions(<AssetAnalysisDetail {...preview} asset={asset} analysis={done} />);
   expect(() => locked.click('插入到时间轴')).toThrow('无法点击');
   expect(preview.send).not.toHaveBeenCalled();
+});
+
+it.each([video, audio])('素材详情透传删留建议，只把该素材与精剪草稿交给导演', (asset) => {
+  const props = resourceProps();
+  const api = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const filler = { startTick: 0, endTick: 30000, text: '嗯' };
+  vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({
+    detail: {
+      shots: [],
+      transcript: { status: 'done', segments: [filler, line] },
+      cleanSegments: [line],
+    },
+  });
+  const { html, click } = renderActions(
+    <DirectorComposerContext value={api}>
+      <AssetAnalysisDetail {...props} asset={asset} analysis={{ ...done, segmentCount: 2 }} />
+    </DirectorComposerContext>,
+  );
+  expect(html).toContain('保留 1 / 2 句');
+  expect(html).toContain('系统建议剔除 1 句');
+  expect(api.addReference).not.toHaveBeenCalled();
+  expect(api.suggest).not.toHaveBeenCalled();
+  click('交给导演精剪');
+  expect(api.addReference).toHaveBeenCalledExactlyOnceWith({
+    kind: 'asset',
+    assetId: asset.id,
+    label: asset.kind === 'audio' ? '采访.wav' : '采访.webm',
+  });
+  expect(api.suggest).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('剔除第 1 句“嗯”'));
+  expect(api.addReference).toHaveBeenCalledBefore(api.suggest);
+  expect(api.suggest.mock.calls[0]?.[0]).not.toContain('/synthetic/');
+  expect(api.suggest.mock.calls[0]?.[0].includes('syncVoice')).toBe(asset.kind === 'video');
+  expect(props.send).not.toHaveBeenCalled();
 });
 
 it.each(['dark', 'light'])('%s 主题镜头有问题才显示角标，合并可访问名称和悬停说明', (theme) => {
@@ -244,7 +277,7 @@ it('搜索跨视频和音频分组，归一化匹配，覆盖率排除跳过项�
   }
   expect(html.split(line.text)).toHaveLength(3);
   expect(html.match(/引用台词 第 1 句/g)).toHaveLength(2);
-  expect(html).not.toContain('插入到时间轴');
+  expect(html).not.toMatch(/插入到时间轴|交给导演精剪|按建议|保留第/);
   expect(props.send).not.toHaveBeenCalled();
 });
 

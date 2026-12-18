@@ -66,8 +66,16 @@ export const templateAppHandlers = {
     await ensureTemplatesLoaded(ctx);
     return exportPersonalTemplates(ctx, req);
   },
-  async refresh_template_catalog(ctx: WorkbenchHostContext) {
+  async refresh_template_catalog(
+    ctx: WorkbenchHostContext,
+    req: Extract<HostRequest, { type: 'refresh_template_catalog' }>,
+  ) {
     ctx.creativeGuides.refresh();
+    // 展开个人模板时只重读指导文件，不触发旧版配方和画件缩略图的离屏渲染。
+    if (req.guidesOnly) {
+      ctx.broadcast();
+      return;
+    }
     await ctx.refreshTemplates();
     void warmTemplateThumbnails(ctx).catch(() => console.warn('模板缩略图刷新失败'));
   },

@@ -165,7 +165,7 @@ async function openCourseAtDirectory(
     await detachCurrentWork(ctx, park);
     ctx.writeConfig({
       ...ctx.preferences,
-      // 最近课程不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
+      // 最近课程不设条数上限，按路径去重并置顶，欢迎页按可见范围加载封面。
       recentCourses: [
         {
           path: opened.courseDirectory,

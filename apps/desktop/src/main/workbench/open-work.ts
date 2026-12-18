@@ -56,7 +56,7 @@ function buildWorkEditor(
 export function recordRecentWork(ctx: WorkbenchHostContext, repo: WorkRepository): void {
   ctx.writeConfig({
     ...ctx.preferences,
-    // 最近作品不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
+    // 最近作品不设条数上限，按路径去重并置顶，欢迎页按可见范围加载封面。
     recentWorks: [
       {
         path: repo.directory,

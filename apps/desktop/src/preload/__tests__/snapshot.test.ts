@@ -10,7 +10,9 @@ afterEach(() => {
 });
 
 async function subscribe() {
-  const ipcRenderer = new EventEmitter();
+  const ipcRenderer = Object.assign(new EventEmitter(), {
+    invoke: vi.fn().mockResolvedValue(undefined),
+  });
   const exposeInMainWorld = vi.fn<(key: string, api: DesktopBridgeApi) => void>();
   vi.doMock('electron', () => ({ ipcRenderer, contextBridge: { exposeInMainWorld } }));
   await import('../index.js');
@@ -32,7 +34,7 @@ async function subscribe() {
         session: { connection: { status: 'disconnected' }, configOptions: [], messages: [] },
       },
     );
-  return { listener, send, off };
+  return { listener, send, off, bridge };
 }
 
 it('跨任务连续推送只校验和交付最后一份，持续推送不会推迟原定交付', async () => {
@@ -60,4 +62,18 @@ it('注销时清空待校验快照，后续推送也不再接收', async () => {
   vi.runAllTimers();
   expect(parse).not.toHaveBeenCalled();
   expect(listener).not.toHaveBeenCalled();
+});
+
+it('个人模板目录变化在选择器继续前交付最新快照，原有帧计时器不会重复交付', async () => {
+  const { listener, send, off, bridge } = await subscribe();
+  send(1);
+  send(2);
+  await bridge.dispatch({ type: 'refresh_template_catalog', guidesOnly: true });
+  expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ undoCount: 2 }));
+  vi.advanceTimersByTime(16);
+  expect(listener).toHaveBeenCalledOnce();
+  send(3);
+  off();
+  await bridge.dispatch({ type: 'refresh_template_catalog', guidesOnly: true });
+  expect(listener).toHaveBeenCalledOnce();
 });

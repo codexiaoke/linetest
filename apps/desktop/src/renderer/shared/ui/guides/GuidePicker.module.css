@@ -4,12 +4,13 @@
   max-width: 100%;
 }
 button.trigger {
-  width: 100%;
-  height: 36px;
-  padding-inline: 11px;
-  gap: 8px;
+  height: 34px;
+  max-width: min(40%, 190px);
+  padding-inline: 10px;
+  gap: 7px;
+  font-size: 13px;
   background: var(--ui-raised);
-  border-color: var(--ui-border);
+  color: var(--ui-text);
 }
 .trigger span,
 .compact span,
@@ -18,13 +19,13 @@ button.trigger {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.trigger span {
-  flex: 1;
-  text-align: left;
-}
 button.compact {
   color: var(--ui-muted);
   padding-inline: 6px;
+}
+.picker[popover] {
+  width: min(360px, 90vw);
+  padding: 16px;
 }
 .stack,
 .group,
@@ -35,20 +36,18 @@ button.compact {
   font-size: 13px;
   line-height: 1.55;
 }
-.stack textarea {
-  line-height: 1.65;
-}
 .stack small {
   color: var(--ui-muted);
   font-size: 12px;
 }
 .group {
-  gap: 10px;
+  gap: 6px;
 }
 .actions,
 .item,
 .summary,
-.thumb {
+.thumb,
+.hints {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -57,11 +56,14 @@ button.compact {
   margin-inline-start: auto;
 }
 .item {
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-raised);
+  padding: 8px;
+  margin-inline: -6px;
+  border-radius: 10px;
   align-items: flex-start;
+}
+.item:hover,
+.item:focus-within {
+  background: var(--ui-raised);
 }
 .content,
 .meta {
@@ -89,11 +91,51 @@ button.compact {
 }
 .thumb {
   justify-content: center;
-  width: 64px;
-  height: 36px;
+  width: 52px;
+  height: 34px;
   object-fit: cover;
   border-radius: 6px;
-  background: var(--ui-tint);
-  color: var(--ui-accent);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
   flex: none;
+}
+.prompt label {
+  gap: 12px;
+  font-size: 13px;
+}
+.prompt textarea,
+.prompt textarea:focus-visible {
+  field-sizing: content;
+  resize: none;
+  min-height: 136px;
+  max-height: 32vh;
+  line-height: 1.7;
+  font-size: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--ui-raised);
+  border-color: transparent;
+  box-shadow: none;
+}
+.prompt textarea:focus-visible {
+  border-color: var(--ui-accent-border);
+}
+.hints {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.hints button {
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  border-radius: 7px;
+  padding-inline: 10px;
+}
+.stack > .actions > button[data-size='md'] {
+  height: 36px;
+  padding-inline: 16px;
+  font-size: 13px;
+}
+.stack button[aria-controls] {
+  font-size: 12px;
 }

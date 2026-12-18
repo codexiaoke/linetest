@@ -2,7 +2,7 @@ import type { ToolbarSnapshot } from './useToolbarSnapshot';
 import { RecordingBar } from '../../../features/capture';
 import type { Send, WorkView } from '../../../shared/model';
 import type { EditorSession } from '../../../shared/state';
-import { CreateWorkForm, Dialog } from '../../../shared/ui';
+import { CreateWorkForm } from '../../../shared/ui';
 import { CaptureDialog } from '../CaptureDialog';
 import { ExportDialog } from '../ExportDialog';
 import { JobsDrawer } from '../JobsDrawer';
@@ -47,14 +47,12 @@ export function ToolbarDialogs({
     <>
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
       {panel === 'create' && (
-        <Dialog close={close} title="新建作品">
-          <CreateWorkForm
-            snapshot={snapshot}
-            send={send}
-            done={close}
-            projectsDirectory={snapshot.projectsDirectory}
-          />
-        </Dialog>
+        <CreateWorkForm
+          snapshot={snapshot}
+          send={send}
+          done={close}
+          projectsDirectory={snapshot.projectsDirectory}
+        />
       )}
       {panel === 'save_blueprint' && base && (
         <SaveBlueprintDialog view={view} send={send} close={close} />

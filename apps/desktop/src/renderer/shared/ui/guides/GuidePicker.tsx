@@ -1,16 +1,18 @@
-import { useState } from 'react';
+import { useId, useLayoutEffect, useState } from 'react';
+import { usePopup } from '../usePopup';
+import popup from '../Popup.module.css';
 import { ArrowDown01Icon, Film01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import { sameCreativeGuide, type LibraryGuide, type WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../model/workbench-view';
 import { Button } from '../controls/Button';
 import { Dialog } from '../overlays/Dialog';
 import { Icon } from '../primitives/Icon';
-import { GuideEditor } from './GuideEditor';
+import { GuidePanel, guidePanelTitle, type Panel } from './GuidePanel';
 import s from './GuidePicker.module.css';
 
 type Legacy = WorkbenchSnapshot['templates']['blueprints'][number];
 export type TemplateChoice = LibraryGuide | Legacy;
-type Panel = 'list' | 'new' | { edit: LibraryGuide } | { remove: LibraryGuide };
+
 type Props = {
   guides: readonly LibraryGuide[];
   legacy?: readonly Legacy[] | undefined;
@@ -18,6 +20,7 @@ type Props = {
   send: Send;
   choose: (item?: TemplateChoice) => Promise<boolean>;
   compact?: boolean;
+  show: (panel: Panel) => void;
   disabled?: boolean;
   missingId?: string | undefined;
 };
@@ -93,6 +96,7 @@ function GuideList({
 }) {
   const { guides, active, missingId, compact } = options;
   const { personal, attached, matching, detached } = guideOptions(options);
+  const otherGuides = guides.filter((guide) => guide !== matching);
   const manage = {
     edit: (edit: LibraryGuide) => show({ edit }),
     remove: (remove: LibraryGuide) => show({ remove }),
@@ -119,29 +123,16 @@ function GuideList({
       )}
       <section className={s.group}>
         <div className={s.actions}>
-          <strong>我的模板</strong>
-          <Button
-            size="xs"
-            title="重新读取本机模板"
-            onClick={() => options.send({ type: 'refresh_template_catalog' })}
-          >
-            刷新
-          </Button>
-          <Button
-            variant={guides.length ? 'subtle' : 'primary'}
-            className={s.right}
-            onClick={() => show('new')}
-          >
+          {!!otherGuides.length && <strong>我的模板</strong>}
+          <Button className={otherGuides.length ? s.right : undefined} onClick={() => show('new')}>
             <Icon icon={PlusSignIcon} size={14} />
             写个模板
           </Button>
         </div>
-        {!guides.length && <small>把常用的剪辑习惯写下来，下次做视频就能直接用。</small>}
-        {guides
-          .filter((guide) => guide !== matching)
-          .map((guide) => (
-            <GuideRow key={guide.id} guide={guide} {...manage} choose={() => select(guide)} />
-          ))}
+
+        {otherGuides.map((guide) => (
+          <GuideRow key={guide.id} guide={guide} {...manage} choose={() => select(guide)} />
+        ))}
       </section>
       {!!personal.length && (
         <section className={s.group}>
@@ -151,74 +142,76 @@ function GuideList({
           ))}
         </section>
       )}
-      <small>
-        {compact
-          ? '从下一轮对话开始参考，已有画面和声音保持不变。'
-          : '模板只提供创作建议，你可以随时更换或移除。'}
-      </small>
+      {compact && <small>从下一轮对话开始参考，已有画面和声音保持不变。</small>}
     </div>
   );
 }
 
-function panelDetails(panel?: Panel) {
-  const remove = typeof panel === 'object' && 'remove' in panel ? panel.remove : undefined;
-  const edit = typeof panel === 'object' && 'edit' in panel ? panel.edit : undefined;
-  const title = remove
-    ? '从模板库删除'
-    : edit
-      ? '编辑模板'
-      : panel === 'new'
-        ? '写个模板'
-        : '创作模板';
-  return { remove, edit, title };
-}
-
-/** 新建时暂存选择，工作台中由宿主保存；选择器关闭或取消不会改动作品。 */
+/** 只在有可选项时展开轻量浮层。新建和工作台复用同一触发器，各自负责编辑视图。 */
 export function GuidePicker(options: Props) {
-  const [panel, show] = useState<Panel>();
-  const { send, active, compact, missingId, disabled } = options;
+  const { trigger, panel, open, setOpen } = usePopup();
+  const id = useId();
+  const { active, compact, missingId, disabled, guides, send, show } = options;
   const name = active?.name ?? (missingId ? '旧版模板' : undefined);
-  async function select(item?: TemplateChoice) {
-    if (await options.choose(item)) show(undefined);
+  const { attached, personal } = guideOptions(options);
+  const empty = !attached && !guides.length && !personal.length;
+  // 重读后再决定是否跳过列表，否则首次手写的模板要等到第二次打开才能选到。
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (empty) {
+      setOpen(false);
+      show('new');
+    } else {
+      panel.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus();
+    }
+  }, [open, panel, empty, setOpen, show]);
+
+  async function toggle() {
+    if (open) return setOpen(false);
+    if (!empty) setOpen(true);
+    const refreshed = await send({ type: 'refresh_template_catalog', guidesOnly: true });
+    if (empty && refreshed && trigger.current === document.activeElement) setOpen(true);
   }
-  const { remove, edit, title } = panelDetails(panel);
-  async function confirmRemove(item: LibraryGuide) {
-    if (!(await send({ type: 'delete_creative_guide', id: item.id }))) return;
-    if (!compact && active && 'body' in active && active.id === item.id) await options.choose();
-    show('list');
+  function close() {
+    setOpen(false);
+    trigger.current?.focus();
   }
   return (
     <>
       <Button
+        ref={trigger}
         className={compact ? s.compact : s.trigger}
-        onClick={() => show('list')}
+        onClick={toggle}
         disabled={disabled}
-        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
         aria-label={'创作模板，' + (name ?? '不使用')}
-        title={name ?? '选择创作模板'}
+        title={name ?? (empty ? '写个模板' : '选择创作模板')}
       >
-        <Icon icon={Film01Icon} size={14} />
-        <span>{name ?? (compact ? '创作模板' : '不使用模板')}</span>
-        <Icon icon={ArrowDown01Icon} size={13} />
+        <Icon icon={Film01Icon} size={15} />
+        <span>{name ?? '创作模板'}</span>
+        {!empty && <Icon icon={ArrowDown01Icon} size={13} />}
       </Button>
-      {panel && (
-        <Dialog title={title} size="medium" close={() => show(undefined)}>
-          {remove ? (
-            <div className={s.stack}>
-              <p>删除「{remove.name}」？已使用它的作品会保留原有内容。</p>
-              <div className={s.actions}>
-                <Button onClick={() => show('list')}>取消</Button>
-                <Button variant="danger" className={s.right} onClick={() => confirmRemove(remove)}>
-                  确认删除
-                </Button>
-              </div>
-            </div>
-          ) : panel === 'list' ? (
-            <GuideList options={options} select={select} show={show} />
-          ) : (
-            <GuideEditor item={edit} send={send} back={() => show('list')} choose={select} />
-          )}
-        </Dialog>
+      {open && !empty && (
+        <div
+          ref={panel}
+          id={id}
+          popover="manual"
+          role="group"
+          aria-label="创作模板"
+          className={popup.popup + ' ' + s.picker}
+        >
+          <GuideList
+            options={options}
+            select={async (item) => {
+              if (await options.choose(item)) close();
+            }}
+            show={(next) => {
+              close();
+              options.show(next);
+            }}
+          />
+        </div>
       )}
     </>
   );
@@ -226,20 +219,32 @@ export function GuidePicker(options: Props) {
 
 /** 正式作品里的快照优先于库里的同名版本，旧配方即便丢失也可解除。 */
 export function WorkGuidePicker({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
+  const [panel, show] = useState<Panel>();
   const { view, creativeGuides, templates } = snapshot;
   if (view.status === 'empty') return null;
   const context = view.work.templateContext;
   const active =
     context?.guide ?? templates.blueprints.find((item) => item.id === context?.blueprintId);
+  const close = () => show(undefined);
+  const choose = (item?: TemplateChoice) =>
+    send({ type: 'set_creative_guide', id: item?.id ?? null });
   return (
-    <GuidePicker
-      compact
-      active={active}
-      missingId={active ? undefined : context?.blueprintId}
-      guides={creativeGuides}
-      send={send}
-      disabled={view.status !== 'base'}
-      choose={(item) => send({ type: 'set_creative_guide', id: item?.id ?? null })}
-    />
+    <>
+      <GuidePicker
+        compact
+        active={active}
+        missingId={active ? undefined : context?.blueprintId}
+        guides={creativeGuides}
+        send={send}
+        disabled={view.status !== 'base'}
+        choose={choose}
+        show={show}
+      />
+      {panel && (
+        <Dialog title={guidePanelTitle(panel)} size="creation" close={close}>
+          <GuidePanel panel={panel} send={send} back={close} choose={choose} manage />
+        </Dialog>
+      )}
+    </>
   );
 }

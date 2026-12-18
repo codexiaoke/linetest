@@ -11,7 +11,7 @@ import type { Send } from '../../../shared/model';
 import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
-import { RECENT_PROJECTS_PAGE_SIZE, WelcomePage } from '../WelcomePage';
+import { WelcomePage } from '../WelcomePage';
 import { recipe, templates, thumbnailDataUrl } from './template-fixture';
 import css from '../WelcomePage.module.css#source?raw';
 
@@ -57,15 +57,18 @@ function renderWelcome(
     );
     const renderedButtons = buttons.mock.calls.map(([props]) => props);
     const renderedSegments = segments.mock.calls.map(([props]) => props);
-    const more = menus.mock.calls.find(([props]) => props.label === '更多')?.[0];
+    const actions = menus.mock.calls.map(([props]) => props);
     const search = fields.mock.calls.find(([props]) => props['aria-label'] === '搜索最近项目')?.[0];
     return {
       html,
       search,
       input: areas.mock.calls[0]?.[0],
       segment: (label: string) => renderedSegments.find((props) => props.label === label),
-      click: async (label: string) => {
-        const item = more?.items.find((item) => item.label === label);
+      actions,
+      click: async (label: string, menu = '更多') => {
+        const item = actions
+          .find((p) => p.label === menu)
+          ?.items.find((item) => item.label === label);
         if (item) return item.run();
         const button = renderedButtons.find(
           (props) =>
@@ -107,16 +110,13 @@ function replay(states: unknown[]) {
   });
 }
 
-function projects(page = 1) {
-  const states = [null, false, undefined, 'all', '', page];
+function projects() {
+  const states = [null, false, undefined, 'all', '', false];
   return {
     draw(snapshot = populated, bridge?: CoverBridge) {
       replay(states);
       return renderWelcome(snapshot, sender(), vi.fn(), bridge);
     },
-    page: () => states[5],
-    category: () => states[3],
-    query: () => states[4],
   };
 }
 
@@ -134,7 +134,7 @@ describe('首页创作入口', () => {
     expect(html).not.toContain('aria-label="灵感示例"');
     expect(html).not.toContain('<textarea');
     expect(html).toContain('新建作品');
-    expect(html).toContain('⌘O');
+    expect(html).toContain('aria-keyshortcuts="Meta+O Control+O"');
     expect(html).not.toContain('role="dialog"');
 
     await click('新建作品');
@@ -166,8 +166,8 @@ describe('首页创作入口', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('name="title"');
     expect(html).toContain('name="directory"');
-    expect(html).toContain('开始创作');
-    expect(html).toContain('aria-pressed="true">' + ratio + (ratio === '16:9' ? ' 横屏' : ' 竖屏'));
+    expect(html).toContain('空白创建');
+    expect(html).toContain(ratio + '" aria-pressed="true"');
   });
 
   it('新建系列课程入口渲染现有课程表单', () => {
@@ -180,7 +180,7 @@ describe('首页创作入口', () => {
 
   it('仍可从其他入口使用共用表单，其初始画幅为横屏', () => {
     const html = renderToStaticMarkup(<ui.CreateWorkForm send={sender()} />);
-    expect(html).toContain('aria-pressed="true">16:9 横屏</button>');
+    expect(html).toContain('横屏 · 16:9" aria-pressed="true"');
   });
 
   it('在欢迎页响应 ⌘N 和 ⌘O，并在离开后移除监听', () => {
@@ -251,8 +251,9 @@ describe('最近项目画廊', () => {
 
     await click(workPath);
     await click(coursePath);
-    await click('从最近作品移除 二分查找');
-    await click('从最近课程移除 缓存原理课');
+    expect(html).not.toContain('从最近列表移除');
+    await click('从最近列表移除', '更多操作 二分查找');
+    await click('从最近列表移除', '更多操作 缓存原理课');
     expect(send.mock.calls.map(([request]) => request)).toEqual([
       { type: 'open_work', directory: workPath },
       { type: 'open_course', directory: coursePath },
@@ -289,6 +290,8 @@ describe('最近项目画廊', () => {
 
   it('按标题或路径同时搜索作品和课程，并可清空无结果搜索', async () => {
     const { draw } = projects();
+    expect(draw().search).toBeUndefined();
+    await draw().click('搜索最近项目');
     const searchFor = (value: string) => {
       const onChange = draw().search?.onChange;
       if (!onChange) throw Error('未找到搜索框');
@@ -307,7 +310,7 @@ describe('最近项目画廊', () => {
     expect(draw().html).toContain('二分查找');
   });
 
-  it('临时目录中的项目卡片展示「临时位置」徽标及悬停提示，普通目录卡片不显示', () => {
+  it('临时目录中的项目卡片展示「临时存放」徽标及悬停提示，普通目录卡片不显示', () => {
     const snapshot: WorkbenchSnapshot = {
       ...fixture('empty'),
       recentWorks: [
@@ -333,11 +336,15 @@ describe('最近项目画廊', () => {
     const tempCourseCard = cards.find((chunk) => chunk.includes('临时课程'));
 
     expect(normalCard).toBeDefined();
-    expect(normalCard).not.toContain('临时位置');
-    expect(tempWorkCard).toContain('临时位置');
-    expect(tempWorkCard).toContain('title="系统可能自动清理此目录，建议把作品文件夹移到作品库"');
-    expect(tempCourseCard).toContain('临时位置');
-    expect(tempCourseCard).toContain('title="系统可能自动清理此目录，建议把作品文件夹移到作品库"');
+    expect(normalCard).not.toContain('临时存放');
+    expect(tempWorkCard).toContain('临时存放');
+    expect(tempWorkCard).toContain(
+      'title="还没存进作品库。系统可能清理临时文件，请将整个文件夹移到作品库。"',
+    );
+    expect(tempCourseCard).toContain('临时存放');
+    expect(tempCourseCard).toContain(
+      'title="还没存进作品库。系统可能清理临时文件，请将整个文件夹移到作品库。"',
+    );
   });
 
   it('最近列表为空时提供创作入口', () => {
@@ -350,121 +357,40 @@ describe('最近项目画廊', () => {
     expect(html).toContain('新建作品');
   });
 
-  it('25 个条目按 12 条分页展示，翻页显示剩余条目，仅当前页触发封面读取且分类计数保持总数', async () => {
-    expect(RECENT_PROJECTS_PAGE_SIZE).toBe(12);
+  it('连续展示全部作品，跨原来的分页边界排序，分类和搜索仍覆盖所有记录', async () => {
     const many = manyProjects(20, 5, '合成项目');
-    const bridge = new CoverBridge({ readProjectCover: async () => null });
-    const peekSpy = vi.spyOn(bridge, 'peek');
     const gallery = projects();
-    const draw = () => {
-      peekSpy.mockClear();
-      return gallery.draw(many, bridge);
-    };
-    const cardTitles = (html: string) =>
-      Array.from(html.matchAll(/<strong>(合成项目 \d{2})<\/strong>/g), (match) => match[1]);
-
-    try {
-      const page1 = draw();
-      expect(page1.html).toContain('aria-label="最近项目分页"');
-      expect(page1.html).toContain('第 <strong>1</strong> / 3 页');
-      expect(page1.html).toMatch(/全部 <span>25<\/span>/);
-      expect(page1.html).toMatch(/单集作品 <span>20<\/span>/);
-      expect(page1.html).toMatch(/系列课程 <span>5<\/span>/);
-      expect(cardTitles(page1.html)).toEqual(
-        Array.from({ length: 12 }, (_, i) => `合成项目 ${String(i + 1).padStart(2, '0')}`),
-      );
-      expect(peekSpy).toHaveBeenCalledTimes(12);
-      await expect(page1.click('上一页')).rejects.toThrow('无法点击：上一页');
-
-      await page1.click('下一页');
-      expect(gallery.page()).toBe(2);
-      const page2 = draw();
-      expect(page2.html).toContain('第 <strong>2</strong> / 3 页');
-      expect(cardTitles(page2.html)).toEqual(
-        Array.from({ length: 12 }, (_, i) => `合成项目 ${String(i + 13).padStart(2, '0')}`),
-      );
-      expect(peekSpy).toHaveBeenCalledTimes(12);
-
-      await page2.click('下一页');
-      expect(gallery.page()).toBe(3);
-      const page3 = draw();
-      expect(page3.html).toContain('第 <strong>3</strong> / 3 页');
-      expect(cardTitles(page3.html)).toEqual(['合成项目 25']);
-      expect(peekSpy).toHaveBeenCalledTimes(1);
-      await expect(page3.click('下一页')).rejects.toThrow('无法点击：下一页');
-
-      await page3.click('上一页');
-      expect(gallery.page()).toBe(2);
-    } finally {
-      bridge.dispose();
-    }
-  });
-
-  it('条目不足两页时不渲染分页控件', () => {
-    expect(renderWelcome(populated).html).not.toContain('aria-label="最近项目分页"');
-    const { html } = renderWelcome(manyProjects(RECENT_PROJECTS_PAGE_SIZE, 0, '单页作品'));
-    expect(html).not.toContain('aria-label="最近项目分页"');
-    expect(html).toContain('单页作品 12');
-  });
-
-  it('切换分类或修改搜索词时自动回到第 1 页', async () => {
-    const many = manyProjects(15, 2, '作品');
-    const gallery = projects(2);
     const draw = () => gallery.draw(many);
-    const initial = draw();
-    expect(initial.html).toContain('第 <strong>2</strong> / 2 页');
-    initial.segment('项目分类')?.onChange('work');
-    expect(gallery.category()).toBe('work');
-    expect(gallery.page()).toBe(1);
-    expect(draw().html).toContain('第 <strong>1</strong> / 2 页');
-
-    // 先翻到第 2 页，再输入搜索词应回到第 1 页。
-    await draw().click('下一页');
-    expect(gallery.page()).toBe(2);
+    const all = draw();
+    expect(all.html).not.toContain('最近项目分页');
+    expect(all.html).toMatch(/全部 <span>25<\/span>/);
+    expect(all.html).toMatch(/系列课程 <span>5<\/span>/);
+    expect(
+      Array.from(all.html.matchAll(/<strong>(合成项目 \d{2})<\/strong>/g), (match) => match[1]),
+    ).toEqual(Array.from({ length: 25 }, (_, i) => '合成项目 ' + String(i + 1).padStart(2, '0')));
+    all.segment('项目分类')?.onChange('course');
+    expect(draw().html).not.toContain('合成项目 20');
+    await draw().click('搜索最近项目');
     const onChange = draw().search?.onChange;
     if (!onChange) throw Error('未找到搜索框');
-    Reflect.apply(onChange, undefined, [{ target: { value: '作品' } }]);
-    expect(gallery.query()).toBe('作品');
-    expect(gallery.page()).toBe(1);
-    expect(draw().html).toContain('第 <strong>1</strong> / 2 页');
+    Reflect.apply(onChange, undefined, [{ target: { value: '25' } }]);
+    expect(draw().html).toContain('合成项目 25');
+    expect(draw().html).not.toContain('合成项目 24');
   });
 
-  it('删除条目导致当前页超出总页数时，自动夹回最后一页并同步页码', () => {
-    const makeSnapshot = (count: number) => manyProjects(count, 0, '夹紧作品');
-    const gallery = projects(3);
-    vi.stubGlobal('window', new EventTarget());
-    const effects: Array<() => void> = [];
-    vi.mocked(React.useEffect).mockImplementation((setup) => {
-      effects.push(() => {
-        const cleanup = setup();
-        if (cleanup) cleanup();
-      });
-    });
-
-    const draw = (snapshot: WorkbenchSnapshot) => {
-      effects.length = 0;
-      return gallery.draw(snapshot);
+  it('截断的旧指令只精简卡片标题，保留原路径，不显示重复横屏标记', async () => {
+    const original = {
+      title: '创作一个以「协和逐日」为主题的电影级',
+      path: workPath,
+      aspectRatio: '16:9' as const,
     };
-    const cardTitles = (html: string) =>
-      Array.from(html.matchAll(/<strong>(夹紧作品 \d{2})<\/strong>/g), (match) => match[1]);
-
-    // 原先停在第 3 页（25 条），删掉最后 1 条后仅剩 24 条（共 2 页），立即渲染第 2 页并同步页码为 2。
-    const shrunkToTwoPages = draw(makeSnapshot(24));
-    expect(shrunkToTwoPages.html).toContain('第 <strong>2</strong> / 2 页');
-    expect(cardTitles(shrunkToTwoPages.html)).toEqual(
-      Array.from({ length: 12 }, (_, i) => `夹紧作品 ${String(i + 13).padStart(2, '0')}`),
-    );
-    effects.forEach((run) => run());
-    expect(gallery.page()).toBe(2);
-
-    // 继续删到只剩 12 条（共 1 页），夹回第 1 页并隐藏分页控件。
-    const shrunkToOnePage = draw(makeSnapshot(12));
-    expect(shrunkToOnePage.html).not.toContain('aria-label="最近项目分页"');
-    expect(cardTitles(shrunkToOnePage.html)).toEqual(
-      Array.from({ length: 12 }, (_, i) => `夹紧作品 ${String(i + 1).padStart(2, '0')}`),
-    );
-    effects.forEach((run) => run());
-    expect(gallery.page()).toBe(1);
+    const send = sender();
+    const { html, click } = renderWelcome({ ...fixture('empty'), recentWorks: [original] }, send);
+    expect(html).toContain('<strong>协和逐日</strong>');
+    expect(html).not.toContain('16:9 横屏');
+    expect(original.title).toBe('创作一个以「协和逐日」为主题的电影级');
+    await click(workPath);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'open_work', directory: workPath });
   });
 });
 
@@ -497,7 +423,12 @@ it('展示作品封面与竖屏模糊底板，支持自定义封面和恢复默�
   const bridge = new CoverBridge({
     readProjectCover: async (kind, directory) => {
       if (kind === 'work' && directory === workPath)
-        return { mimeType: 'image/png', bytes: new Uint8Array([1, 2, 3]), source: 'custom' };
+        return {
+          mimeType: 'image/png',
+          bytes: new Uint8Array([1, 2, 3]),
+          source: 'custom',
+          durationTicks: 74 * 60000,
+        };
       if (kind === 'work' && directory === '/tmp/cache-debug')
         return { mimeType: 'image/jpeg', bytes: new Uint8Array([4, 5, 6]), source: 'first_frame' };
       return null;
@@ -511,17 +442,18 @@ it('展示作品封面与竖屏模糊底板，支持自定义封面和恢复默�
   try {
     await bridge.read('work', workPath, 0);
     await bridge.read('work', '/tmp/cache-debug', 0);
-    const { html, click } = renderWelcome(populated, send, vi.fn(), bridge);
+    const { html, click, actions } = renderWelcome(populated, send, vi.fn(), bridge);
     expect(html).toContain('data-cover-source="custom"');
     expect(html).toContain('data-cover-source="first_frame"');
     expect(html).toContain('data-portrait="true"');
     expect(html).toContain('src="blob:cover-1"');
     expect(html).toContain('src="blob:cover-2"');
-    expect(html).toContain('aria-label="恢复默认首帧 二分查找"');
-    expect(html).not.toContain('aria-label="恢复默认首帧 请求排查"');
-
-    await click('自定义封面 二分查找');
-    await click('恢复默认首帧 二分查找');
+    expect(html).toContain('1:14');
+    expect(
+      actions.find((p) => p.label === '更多操作 请求排查')?.items.map((i) => i.label),
+    ).not.toContain('恢复默认首帧');
+    await click('更换封面', '更多操作 二分查找');
+    await click('恢复默认首帧', '更多操作 二分查找');
     expect(send.mock.calls.map(([request]) => request)).toEqual([
       { type: 'set_project_cover', kind: 'work', directory: workPath },
       { type: 'clear_project_cover', kind: 'work', directory: workPath },
@@ -570,6 +502,6 @@ it('首页不展示模板，更多菜单可导入和使用个人模板，保留�
   expect(selected.html).toContain('role="dialog"');
   expect(selected.html).toContain(recipe.examplePrompt);
   expect(selected.html).toContain('创作模板，漫游');
-  expect(selected.html).toContain('aria-pressed="true">9:16 竖屏');
+  expect(selected.html).toContain('竖屏 · 9:16" aria-pressed="true"');
   expect(send).not.toHaveBeenCalled();
 });

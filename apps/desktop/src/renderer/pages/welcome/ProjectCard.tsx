@@ -1,69 +1,97 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isTemporaryProjectPath } from '@linetest/contracts';
-import { Cancel01Icon, Image01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
-import type { Send } from '../../shared/model';
-import { useProjectCover } from '../../shared/state';
-import { Button, Icon } from '../../shared/ui';
-import { FILTER_LABELS, formatRelativeTime, type RecentProject } from './recent-projects';
+import { Cancel01Icon, FolderOpenIcon, Image01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { assetDuration, type Send } from '../../shared/model';
+import { useProjectCover, type LoadedProjectCover } from '../../shared/state';
+import { Button, DropdownMenu, Icon, recentWorkTitle } from '../../shared/ui';
+import { formatRelativeTime, type RecentProject } from './recent-projects';
 import s from './ProjectCard.module.css';
 
-function aspectLabel(aspectRatio: RecentProject['aspectRatio']): string | undefined {
-  if (aspectRatio === '9:16') return '9:16 竖屏';
-  if (aspectRatio === '16:9') return '16:9 横屏';
-  return undefined;
+/** 最近列表没有数量上限，接近视口才申请封面，避免启动时排队渲染整座作品库。 */
+function useVisibleCover(item: RecentProject, revision: number) {
+  const ref = useRef<HTMLLIElement>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (visible || !ref.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setVisible(true);
+      },
+      { rootMargin: '240px' },
+    );
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  const cover = useProjectCover(item.kind, visible ? item.path : undefined, revision);
+  return { ref, cover };
 }
 
-function buildCardMetaText(item: RecentProject, showKindLabel: boolean): string {
-  const isCourse = item.kind === 'course';
-  const kindText = isCourse ? '系列课' : showKindLabel ? FILTER_LABELS[item.kind] : undefined;
-  const ratioText = isCourse ? undefined : aspectLabel(item.aspectRatio);
-  const parts = [kindText, ratioText].filter(Boolean);
-  return parts.join(' · ') || '作品';
+/** 只检测自动首帧的纯黑淡入。自定义封面始终尊重用户选择。 */
+function blackFrame(image: HTMLImageElement, source: LoadedProjectCover['source']) {
+  if (source === 'custom') return false;
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 18;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return ctx
+    .getImageData(0, 0, canvas.width, canvas.height)
+    .data.every((channel, i) => i % 4 === 3 || channel < 12);
+}
+
+function isPortraitWork(item: RecentProject) {
+  return item.kind === 'work' && item.aspectRatio === '9:16';
 }
 
 function ProjectCover({
   item,
   cover,
-  isPortraitCover,
-  onImageOrientation,
+  title,
 }: {
   item: RecentProject;
-  cover: ReturnType<typeof useProjectCover>;
-  isPortraitCover: boolean;
-  onImageOrientation: (url: string, portrait: boolean) => void;
+  cover: LoadedProjectCover | null;
+  title: string;
 }) {
+  const [image, setImage] = useState<{ url: string; portrait: boolean; blank: boolean }>();
+  const vertical = isPortraitWork(item);
+  const loaded = image?.url === cover?.url ? image : undefined;
+  const portrait = loaded?.portrait ?? vertical;
   return (
     <span
       className={s.cover}
       data-kind={item.kind}
       data-aspect={item.aspectRatio}
       data-cover-source={cover?.source}
-      data-portrait={cover && isPortraitCover ? 'true' : undefined}
+      data-portrait={cover && portrait ? 'true' : undefined}
+      aria-hidden="true"
     >
-      {cover ? (
+      {cover && !loaded?.blank ? (
         <>
-          {isPortraitCover && (
-            <img className={s.coverBackdrop} src={cover.url} alt="" aria-hidden="true" />
-          )}
+          {portrait && <img className={s.coverBackdrop} src={cover.url} alt="" />}
           <img
-            className={isPortraitCover ? s.coverImagePortrait : s.coverImage}
+            className={portrait ? s.coverImagePortrait : s.coverImage}
             src={cover.url}
             alt=""
             draggable={false}
-            onLoad={(event) => {
-              const img = event.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                onImageOrientation(cover.url, img.naturalHeight > img.naturalWidth);
-              }
-            }}
+            onError={() => setImage({ url: cover.url, portrait, blank: true })}
+            onLoad={({ currentTarget: img }) =>
+              setImage({
+                url: cover.url,
+                portrait: img.naturalHeight > img.naturalWidth,
+                blank: blackFrame(img, cover.source),
+              })
+            }
           />
         </>
       ) : (
-        <span className={s.coverArt} aria-hidden="true">
-          <span className={s.coverFrame}>
-            <span />
-          </span>
-          <span className={s.coverTrack} />
+        <span className={s.coverFrame}>
+          <span>{title}</span>
+        </span>
+      )}
+      {vertical && (
+        <span className={s.vertical} title="竖屏 9:16">
+          9:16
         </span>
       )}
     </span>
@@ -72,120 +100,99 @@ function ProjectCover({
 
 function ProjectCardActions({
   item,
-  isCustomCover,
+  custom,
   send,
 }: {
   item: RecentProject;
-  isCustomCover: boolean;
+  custom: boolean;
   send: Send;
 }) {
-  const isCourse = item.kind === 'course';
+  const { kind, path: directory } = item;
   return (
     <div className={s.cardActions}>
-      <Button
-        className={s.cardAction}
-        iconOnly
-        aria-label={`自定义封面 ${item.title}`}
-        title={isCustomCover ? '更换自定义封面' : '自定义封面'}
-        onClick={() =>
-          void send({ type: 'set_project_cover', kind: item.kind, directory: item.path })
-        }
-      >
-        <Icon icon={Image01Icon} size={14} />
-      </Button>
-      {isCustomCover && (
-        <Button
-          className={s.cardAction}
-          iconOnly
-          aria-label={`恢复默认首帧 ${item.title}`}
-          title="恢复默认第一帧封面"
-          onClick={() =>
-            void send({ type: 'clear_project_cover', kind: item.kind, directory: item.path })
-          }
-        >
-          <Icon icon={RefreshIcon} size={14} />
-        </Button>
-      )}
-      <Button
-        className={s.remove}
-        iconOnly
-        aria-label={`从最近${isCourse ? '课程' : '作品'}移除 ${item.title}`}
-        title="从最近列表移除（保留磁盘文件）"
-        onClick={() =>
-          void send({
-            type: isCourse ? 'remove_recent_course' : 'remove_recent_work',
-            path: item.path,
-          })
-        }
-      >
-        <Icon icon={Cancel01Icon} size={14} />
-      </Button>
+      <DropdownMenu
+        label={'更多操作 ' + item.title}
+        items={[
+          {
+            label: custom ? '更换封面' : '自定义封面',
+            icon: Image01Icon,
+            run: () => void send({ type: 'set_project_cover', kind, directory }),
+          },
+          ...(custom
+            ? [
+                {
+                  label: '恢复默认首帧',
+                  icon: RefreshIcon,
+                  run: () => void send({ type: 'clear_project_cover', kind, directory }),
+                },
+              ]
+            : []),
+          {
+            label: '从最近列表移除',
+            detail: '保留文件',
+            groupStart: true,
+            icon: Cancel01Icon,
+            run: () =>
+              void send({
+                type: kind === 'course' ? 'remove_recent_course' : 'remove_recent_work',
+                path: directory,
+              }),
+          },
+        ]}
+      />
     </div>
   );
 }
 
-/** 最近作品或课程的单张卡片，支持封面预览、竖屏模糊衬底与快捷操作。 */
+/** 仅调整显示名，查找、打开、自定义封面和移除始终使用原始路径。 */
 export function ProjectCard({
   item,
   now,
   send,
   coverRevision,
-  showKindLabel,
 }: {
   item: RecentProject;
   now: Date;
   send: Send;
   coverRevision: number;
-  showKindLabel: boolean;
 }) {
   const isCourse = item.kind === 'course';
+  const title = isCourse ? item.title : recentWorkTitle(item.title);
   const when = formatRelativeTime(item.accessedAtMs, now);
-  const cover = useProjectCover(item.kind, item.path, coverRevision);
-  const [loadedOrientation, setLoadedOrientation] = useState<{
-    url: string;
-    portrait: boolean;
-  }>();
-  const isPortraitCover =
-    cover && loadedOrientation?.url === cover.url
-      ? loadedOrientation.portrait
-      : item.aspectRatio === '9:16' && !isCourse;
-  const isCustomCover = cover?.source === 'custom';
-  const isTemporary = isTemporaryProjectPath(item.path);
-
+  const { ref, cover } = useVisibleCover(item, coverRevision);
+  const duration =
+    !isCourse && cover?.durationTicks ? assetDuration(cover.durationTicks) : undefined;
   return (
-    <li className={s.card}>
+    <li ref={ref} className={s.card}>
       <Button
         className={s.cardOpen}
         title={item.path}
+        aria-description={isPortraitWork(item) ? '竖屏 9:16' : undefined}
         onClick={() =>
           void send({ type: isCourse ? 'open_course' : 'open_work', directory: item.path })
         }
       >
-        <ProjectCover
-          item={item}
-          cover={cover}
-          isPortraitCover={isPortraitCover}
-          onImageOrientation={(url, portrait) => setLoadedOrientation({ url, portrait })}
-        />
+        <ProjectCover item={item} cover={cover} title={title} />
         <span className={s.cardMeta}>
-          <span className={s.cardTitleRow}>
-            <strong>{item.title}</strong>
-            {isTemporary ? (
-              <span
-                className={s.tempBadge}
-                title="系统可能自动清理此目录，建议把作品文件夹移到作品库"
-              >
-                临时位置
-              </span>
-            ) : null}
-          </span>
+          <strong>{title}</strong>
           <span className={s.cardDetails}>
-            <span>{buildCardMetaText(item, showKindLabel)}</span>
-            {when ? <time dateTime={item.updatedAt}>{when}</time> : null}
+            {isCourse && <span>系列课</span>}
+            {duration && <span>{duration}</span>}
+            {when && <time dateTime={item.updatedAt}>{when}</time>}
+
+            {isTemporaryProjectPath(item.path) && (
+              <span
+                className={s.temporary}
+                title="还没存进作品库。系统可能清理临时文件，请将整个文件夹移到作品库。"
+              >
+                <Icon icon={FolderOpenIcon} size={13} />
+                临时存放
+              </span>
+            )}
           </span>
         </span>
       </Button>
-      <ProjectCardActions item={item} isCustomCover={isCustomCover} send={send} />
+      <ProjectCardActions item={item} custom={cover?.source === 'custom'} send={send} />
     </li>
   );
 }

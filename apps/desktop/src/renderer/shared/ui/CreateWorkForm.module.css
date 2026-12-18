@@ -1,30 +1,113 @@
-form.create {
-  gap: 16px;
+.create:not([hidden]),
+.advanced:not([hidden]) {
+  display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
 }
-form.create > :is(label, div) {
-  gap: 7px;
+.create .idea,
+.create .idea:focus-visible {
+  field-sizing: content;
+  resize: none;
+  min-height: 134px;
+  max-height: 32vh;
+  border-radius: 12px;
+  padding: 15px 16px;
+  background: var(--ui-raised);
+  border-color: transparent;
+  box-shadow: none;
+  line-height: 1.7;
+  font-size: 15px;
 }
-.create input,
-.create textarea {
-  padding: 9px 11px;
-  font-size: 13px;
-  line-height: 1.5;
+.create .idea:focus-visible {
+  border-color: var(--ui-accent-border);
 }
-.create [role='group'] {
+.options,
+.footer,
+.footer > span {
   display: flex;
-  width: 100%;
+  align-items: center;
+  gap: 10px;
 }
-.create [role='group'] button {
-  flex: 1;
-  min-height: 32px;
+.options {
+  flex-wrap: wrap;
 }
-.create button[type='submit'] {
+.options [role='group']:not([popover]) {
+  gap: 2px;
+  height: 34px;
+  padding: 3px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--ui-raised);
+}
+.options [role='group']:not([popover]) button {
+  font-size: 12px;
+  gap: 7px;
+  padding-inline: 10px;
+}
+.options [role='group'] button[aria-pressed='true'] {
+  color: var(--ui-text);
+  background: color-mix(in srgb, var(--ui-text) 12%, var(--ui-raised));
+  box-shadow: none;
+}
+.landscape,
+.portrait {
+  border: 1.4px solid currentColor;
+  border-radius: 2px;
+  display: inline-block;
+  width: 16px;
+  height: 10px;
+}
+.portrait {
+  width: 10px;
+  height: 16px;
+}
+.options .settings {
+  gap: 6px;
+  margin-left: auto;
+  color: var(--ui-muted);
+  font-size: 12px;
+  padding-inline: 6px;
+  height: 32px;
+}
+.settings[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.advanced {
+  padding: 10px 0 0;
+}
+.advanced label {
+  font-size: 12px;
+  gap: 6px;
+}
+.advanced input {
+  padding: 9px 12px;
+  font-size: 13px;
+}
+.advanced > button {
+  justify-self: start;
+  margin: -8px 0 0;
+  color: var(--ui-muted);
+}
+.footer {
+  justify-content: space-between;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.footer > span {
+  font-size: 12px;
+  color: var(--ui-muted);
+  gap: 6px;
+}
+.footer button[type='submit'] {
   height: 38px;
   border-radius: 10px;
-  font-size: 14px;
+  font-size: 13px;
+  gap: 12px;
+  padding-inline: 16px;
 }
-.path {
-  overflow-wrap: anywhere;
-  color: var(--ui-muted);
+.footer kbd {
+  font-weight: 500;
+  font-family: inherit;
+  font-size: 12px;
+  opacity: 0.65;
 }

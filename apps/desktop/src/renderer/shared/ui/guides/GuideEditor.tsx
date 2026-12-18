@@ -91,11 +91,13 @@ export function GuideEditor({
   send,
   back,
   choose,
+  manage,
 }: {
+  manage: boolean;
   item: LibraryGuide | undefined;
   send: Send;
   back: () => void;
-  choose: (item: LibraryGuide) => Promise<void>;
+  choose: (item: LibraryGuide) => Promise<boolean>;
 }) {
   const [body, setBody] = useState(item?.body ?? '');
   const [name, setName] = useState(item?.name ?? '');
@@ -119,25 +121,15 @@ export function GuideEditor({
     setBusy(true);
     try {
       if (!(await send({ type: 'save_creative_guide', guide, create: !item }))) return;
-      back();
       if (use) await choose(guide);
+      back();
     } finally {
       setBusy(false);
     }
   }
   return (
     <div className={s.stack}>
-      <FieldLabel>
-        想让导演怎么拍、怎么剪？
-        <TextArea
-          autoFocus
-          rows={6}
-          value={body}
-          maxLength={4000}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder="比如，多用缓慢推进的镜头，保留环境声，旁白像朋友聊天。"
-        />
-      </FieldLabel>
+      <GuidePrompt value={body} change={setBody} />
       <Disclosure title="名称、简介和封面（选填）" defaultOpen={!!item}>
         <div className={s.stack}>
           <FieldLabel>
@@ -165,10 +157,13 @@ export function GuideEditor({
         <Button onClick={back} disabled={busy}>
           返回
         </Button>
-        <Button className={s.right} onClick={() => save(false)} disabled={busy || !body.trim()}>
-          仅保存
-        </Button>
+        {manage && (
+          <Button className={s.right} onClick={() => save(false)} disabled={busy || !body.trim()}>
+            仅保存
+          </Button>
+        )}
         <Button
+          className={manage ? undefined : s.right}
           size="md"
           variant="primary"
           onClick={() => save(true)}
@@ -176,6 +171,47 @@ export function GuideEditor({
         >
           保存并使用
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 提示仅在光标处插入可修改的文字，不给模板增加结构或必填字段。 */
+function GuidePrompt({ value, change }: { value: string; change: (text: string) => void }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  function insert(topic: string) {
+    const field = input.current;
+    if (!field) return;
+    const start = field.selectionStart;
+    const prefix = value.slice(0, start);
+    const hint = (prefix && !prefix.endsWith('\n') ? '\n' : '') + topic + '：';
+    const next = prefix + hint + value.slice(field.selectionEnd);
+    if (next.length > field.maxLength) return;
+    change(next);
+    field.focus();
+    const caret = start + hint.length;
+    requestAnimationFrame(() => field.setSelectionRange(caret, caret));
+  }
+  return (
+    <div className={s.prompt}>
+      <FieldLabel>
+        想让导演怎么拍、怎么剪？
+        <TextArea
+          ref={input}
+          autoFocus
+          rows={4}
+          value={value}
+          maxLength={4000}
+          onChange={(e) => change(e.target.value)}
+          placeholder="比如，多用缓慢推进的镜头，保留环境声，旁白像朋友聊天。"
+        />
+      </FieldLabel>
+      <div className={s.hints} role="group" aria-label="写作提示">
+        {['节奏', '镜头', '旁白语气', '音乐', '字幕'].map((topic) => (
+          <Button key={topic} onClick={() => insert(topic)}>
+            {topic}
+          </Button>
+        ))}
       </div>
     </div>
   );

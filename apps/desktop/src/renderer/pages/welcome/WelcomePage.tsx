@@ -6,11 +6,9 @@ import type { Send } from '../../shared/model';
 import { BrandLogo, Button, Icon, CreateWorkForm, Dialog } from '../../shared/ui';
 import { BlueprintGallery, type Blueprint } from './BlueprintGallery';
 import { ProjectActions } from './GalleryHeader';
-import { ProjectGallery, RECENT_PROJECTS_PAGE_SIZE } from './ProjectGallery';
+import { ProjectGallery } from './ProjectGallery';
 import { useLaunchShortcuts, type WelcomeDialog } from './useLaunchShortcuts';
 import s from './WelcomePage.module.css';
-
-export { RECENT_PROJECTS_PAGE_SIZE };
 
 function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
   const [dialog, setDialog] = useState<WelcomeDialog>(null);
@@ -56,7 +54,7 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
           <h1>会说话，就会做视频</h1>
           <p>新建一个作品，告诉 AI 导演你想怎么剪。</p>
           <div className={s.firstActions}>
-            <ProjectActions send={send} openDialog={setDialog} />
+            <ProjectActions showLabel send={send} openDialog={setDialog} />
           </div>
         </div>
       )}
@@ -78,16 +76,14 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
       ) : dialog === 'course' ? (
         <CreateCourseDialog send={send} close={close} />
       ) : dialog ? (
-        <Dialog title="新建作品" close={close}>
-          <CreateWorkForm
-            send={send}
-            snapshot={snapshot}
-            initialTemplate={selected}
-            done={close}
-            defaultAspectRatio={dialog}
-            projectsDirectory={snapshot.projectsDirectory}
-          />
-        </Dialog>
+        <CreateWorkForm
+          send={send}
+          snapshot={snapshot}
+          initialTemplate={selected}
+          done={close}
+          defaultAspectRatio={dialog}
+          projectsDirectory={snapshot.projectsDirectory}
+        />
       ) : null}
     </>
   );
@@ -104,7 +100,7 @@ export function WelcomePage({
   openSettings: () => void;
 }) {
   return (
-    <div className={s.welcome}>
+    <div className={s.welcome} data-creation="">
       <header className={s.header}>
         <BrandLogo />
         <div className={s.headerActions}>

@@ -1,10 +1,12 @@
-import { isValidElement, type ComponentProps, type ReactElement } from 'react';
+import { createRef, isValidElement, type ComponentProps, type ReactElement } from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Send } from '../../model';
 import { createEmptyTemplateCatalogSnapshot, type LibraryGuide } from '@linetest/contracts';
-import { CreateWorkForm } from '..';
+import { CreateWorkForm, deriveWorkTitle, recentWorkTitle } from '..';
+import * as popup from '../usePopup';
+import { GuidePanel } from '../guides/GuidePanel';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
@@ -49,12 +51,15 @@ function submit(
 
 it('默认不使用模板，标题、想法与自定义保存目录均为可选', () => {
   const html = renderToStaticMarkup(<CreateWorkForm send={vi.fn<Send>()} />);
-  expect(html).toContain('想做什么样的视频？（可选）<textarea');
-  expect(html).toContain('placeholder="比如，把海边拍的素材剪成 30 秒 Vlog，配轻快的音乐"');
+  expect(html).toContain('aria-label="想做什么样的视频？"');
+  expect(html.indexOf('name="prompt"')).toBeLessThan(html.indexOf('作品名称'));
+  expect(html).toMatch(/<textarea[^>]*autoFocus/i);
+  expect(html).toContain('更多设置');
+  expect(html).toContain('placeholder="想做什么样的视频？比如，把海边的素材剪成 30 秒旅行短片。"');
   expect(html).toContain('作品名称');
   expect(html).toContain('创作模板，不使用');
-  expect(html).toContain('保存到默认作品库');
-  expect(html).toContain('开始创作');
+  expect(html).toContain('默认作品库');
+  expect(html).toContain('空白创建');
   expect(html).not.toMatch(/<textarea[^>]*required/);
   expect(html).not.toMatch(/name="title"[^>]*required/);
 });
@@ -117,4 +122,64 @@ it('新建只提交模板 ID，首句独立发送，模板里的竖屏建议不�
     [{ ...create, guideId: guide.id }],
     [{ type: 'send_prompt', text: '只参考运镜' }],
   ]);
+});
+
+it('自动取名优先保留显式片名和手写名字，兼容旧版截断的首句', () => {
+  expect(deriveWorkTitle('', '帮我做一个《海边的周末》，配轻快的音乐')).toBe('海边的周末');
+  expect(deriveWorkTitle('', '创作一个以「协和逐日」为主题的电影级短片')).toBe('协和逐日');
+  expect(deriveWorkTitle('自定义的长标题', '写一条《短片》')).toBe('自定义的长标题');
+  expect(deriveWorkTitle('', '做一个云南旅行短片，节奏放慢')).toBe('云南旅行短片');
+  expect(deriveWorkTitle('', '  ')).toBe('未命名作品');
+  expect(recentWorkTitle('做一个《Agent多轮任务怎么处理')).toBe('Agent多轮任务怎么处理');
+  expect(recentWorkTitle('做一个好人')).toBe('做一个好人');
+});
+
+it('已有模板在新建窗口内展开，选中唯一模板后没有空的个人分区', () => {
+  vi.spyOn(popup, 'usePopup').mockReturnValue({
+    open: true,
+    setOpen: vi.fn(),
+    trigger: createRef<HTMLButtonElement>(),
+    panel: createRef<HTMLDivElement>(),
+  });
+  const guide = {
+    id: 'slow',
+    name: '周末慢镜头',
+    description: '保留环境声',
+    body: '多用缓慢推进的镜头。',
+  };
+  const snapshot = { creativeGuides: [guide], templates: createEmptyTemplateCatalogSnapshot() };
+  const render = (selected?: LibraryGuide) =>
+    renderToStaticMarkup(
+      <CreateWorkForm send={vi.fn<Send>()} snapshot={snapshot} initialTemplate={selected} />,
+    );
+  const menu = render();
+  expect(menu.match(/role="dialog"/g)).toHaveLength(1);
+  expect(menu).toContain('popover="manual"');
+  expect(menu).toContain('使用 周末慢镜头');
+  expect(menu).not.toContain('刷新');
+  const selected = render(guide);
+  expect(selected).toContain('当前使用');
+  expect(selected).toContain('移除模板');
+  expect(selected).not.toContain('我的模板');
+  expect(selected).toContain('写个模板');
+});
+
+it('模板编辑复用父窗口，提示可跳过，仅工作台提供独立保存', () => {
+  const render = (manage: boolean) =>
+    renderToStaticMarkup(
+      <GuidePanel
+        panel="new"
+        send={vi.fn<Send>()}
+        choose={vi.fn()}
+        back={vi.fn()}
+        manage={manage}
+      />,
+    );
+  const creation = render(false);
+  expect(creation).not.toContain('role="dialog"');
+  expect(creation).toContain('保存并使用');
+  expect(creation).toContain('返回');
+  expect(creation).toContain('写作提示');
+  expect(creation).not.toContain('仅保存');
+  expect(render(true)).toContain('仅保存');
 });

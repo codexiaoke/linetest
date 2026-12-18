@@ -44,7 +44,10 @@ export const TEMPLATE_REQUESTS = [
     mediaClipIds: z.array(IdSchema).min(1).max(2).optional(),
     props: z.record(z.string(), z.json()).optional(),
   }),
-  z.strictObject({ type: z.literal('refresh_template_catalog') }),
+  z.strictObject({
+    type: z.literal('refresh_template_catalog'),
+    guidesOnly: z.boolean().optional(),
+  }),
   z.strictObject({
     type: z.literal('save_clip_as_component_template'),
     ...personalTemplate,

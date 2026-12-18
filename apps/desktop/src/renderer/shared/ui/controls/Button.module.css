@@ -60,11 +60,11 @@
   color: var(--ui-danger);
 }
 .button[data-variant='primary'] {
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
+  background: var(--ui-primary, var(--ui-accent));
+  color: var(--ui-on-primary, var(--ui-on-accent));
   font-weight: 650;
 }
 .button[data-variant='primary']:hover:enabled {
-  background: var(--ui-accent-hover);
-  color: var(--ui-on-accent);
+  background: var(--ui-primary-hover, var(--ui-accent-hover));
+  color: var(--ui-on-primary, var(--ui-on-accent));
 }

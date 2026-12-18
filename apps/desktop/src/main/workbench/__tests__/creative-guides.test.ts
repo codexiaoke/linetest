@@ -167,7 +167,7 @@ it('支持手写 SKILL.md，拒绝越界和读取时被替换的文件，不创�
     const file = join(dir, 'SKILL.md');
     const text = '---\nname: vlog\ndescription: 旅行手记\n---\n# 慢镜头\n\n' + guide.body;
     writeFileSync(file, text);
-    await host.dispatch(refresh);
+    await host.dispatch({ ...refresh, guidesOnly: true });
     expect(host.getSnapshot().creativeGuides).toEqual([guide]);
     writeFileSync(file, text + '!');
     await expect(host.dispatch(select('vlog'))).rejects.toThrow('模板已变更');

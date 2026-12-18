@@ -156,6 +156,8 @@ export const ProjectCoverSchema = z.strictObject({
   mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
   bytes: z.instanceof(Uint8Array),
   source: z.enum(['custom', 'first_frame']),
+  /** 只在能读到单集作品的正式时间轴时提供，课程不借用首集时长。 */
+  durationTicks: TickSchema.nonnegative().optional(),
 });
 export type ProjectCover = z.infer<typeof ProjectCoverSchema>;
 

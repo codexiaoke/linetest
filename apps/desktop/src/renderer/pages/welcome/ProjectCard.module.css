@@ -1,227 +1,176 @@
 .card {
   position: relative;
   min-width: 0;
-  border-radius: 12px;
 }
-.card:hover .cover,
-.card:focus-within .cover {
-  outline: 2px solid var(--ui-accent-border);
-  outline-offset: 2px;
-}
-.card .cardOpen {
+.card .cardOpen,
+.card .cardOpen:hover:enabled {
   display: grid;
-  justify-content: stretch;
-  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   width: 100%;
   height: 100%;
   padding: 0;
+  gap: 12px;
   border: 0;
-  border-radius: inherit;
+  border-radius: var(--ui-radius-card);
   text-align: left;
   background: transparent;
 }
-.card .cardOpen:hover:enabled {
-  background: transparent;
-}
 .cardOpen:focus-visible {
-  outline-offset: -2px;
+  outline-offset: 4px;
 }
 .cover {
   position: relative;
   display: grid;
   place-items: center;
+  width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 12px;
-  border: 1px solid var(--ui-line);
-  background:
-    radial-gradient(ellipse at 68% 18%, var(--ui-tint), transparent 65%),
-    linear-gradient(145deg, var(--ui-raised), var(--ui-monitor));
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-raised);
+  container-type: inline-size;
+  isolation: isolate;
 }
-.cover[data-kind='course'] {
-  background: linear-gradient(
-    145deg,
-    var(--ui-monitor),
-    color-mix(in srgb, var(--ui-overlay) 23%, var(--ui-raised))
-  );
-}
-.coverImage {
+.cover::after {
+  content: '';
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.coverBackdrop {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  filter: blur(18px) saturate(1.1);
-  transform: scale(1.18);
-  opacity: 0.52;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--ui-line);
   pointer-events: none;
+  transition: box-shadow var(--ui-transition);
 }
+.card:hover .cover::after {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-text) 22%, transparent);
+}
+.coverImage,
+.coverBackdrop,
 .coverImagePortrait {
   position: absolute;
-  inset-block: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1;
+  inset: 0;
+  width: 100%;
   height: 100%;
-  max-width: 100%;
-  width: auto;
-  object-fit: contain;
-  display: block;
-  box-shadow: var(--ui-hud-shadow);
+  object-fit: cover;
 }
-.coverArt {
-  display: grid;
-  justify-items: center;
-  width: 62%;
-  gap: 9px;
+.coverBackdrop {
+  filter: blur(18px);
+  transform: scale(1.18);
+  opacity: 0.52;
+}
+.coverImagePortrait {
+  object-fit: contain;
 }
 .coverFrame {
-  position: relative;
-  display: grid;
-  width: 100%;
-  max-width: 195px;
-  aspect-ratio: 16 / 9;
-  padding: 5px;
-  border: 1px solid var(--ui-border);
-  border-radius: 9px;
-  background: var(--ui-panel);
-  box-shadow: var(--ui-hud-shadow);
-}
-.coverFrame > span {
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  width: 78%;
+  aspect-ratio: 16 / 9;
+  --corner: linear-gradient(color-mix(in srgb, var(--ui-muted) 52%, transparent) 0 0);
   background:
-    radial-gradient(
-      circle at 65% 35%,
-      color-mix(in srgb, var(--ui-accent) 60%, transparent),
-      transparent 43%
-    ),
-    linear-gradient(
-      145deg,
-      var(--ui-monitor) 16%,
-      color-mix(in srgb, var(--ui-overlay) 48%, var(--ui-raised))
-    );
+    var(--corner) left top,
+    var(--corner) left bottom,
+    var(--corner) right top,
+    var(--corner) right bottom,
+    var(--corner) left top,
+    var(--corner) left bottom,
+    var(--corner) right top,
+    var(--corner) right bottom;
+  background-size:
+    10px 1px,
+    10px 1px,
+    10px 1px,
+    10px 1px,
+    1px 10px,
+    1px 10px,
+    1px 10px,
+    1px 10px;
+  background-repeat: no-repeat;
+  padding: 4%;
+  color: color-mix(in srgb, var(--ui-text) 76%, var(--ui-raised));
 }
-.cover[data-aspect='9:16']:not([data-kind='course']) .coverFrame {
-  width: auto;
-  height: clamp(76px, 8.1vw, 94px);
+.cover[data-aspect='9:16'][data-kind='work'] .coverFrame {
+  width: 25%;
   aspect-ratio: 9 / 16;
+  padding: 2%;
 }
-.cover[data-kind='course'] .coverFrame {
-  width: 72%;
-  aspect-ratio: 1.85;
-  transform: translate(-5px, -3px);
-  box-shadow:
-    4px 4px 0 -1px var(--ui-raised),
-    5px 5px 0 -1px var(--ui-border),
-    8px 8px 0 -1px var(--ui-raised),
-    9px 9px 0 -1px var(--ui-border),
-    var(--ui-hud-shadow);
+.coverFrame span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  white-space: normal;
+  font-size: clamp(13px, 5.6cqw, 22px);
+  font-weight: 500;
+  text-align: center;
+  line-height: 1.45;
 }
-.coverTrack {
-  border-radius: 999px;
-  width: 100%;
-  height: 4px;
-  background: linear-gradient(
-    90deg,
-    var(--ui-accent) 50%,
-    var(--ui-overlay) 50% 82%,
-    var(--ui-main-track) 82%
-  );
+.vertical {
+  position: absolute;
+  bottom: 9px;
+  left: 10px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ui-background) 86%, transparent);
+  font-size: 10px;
+  font-weight: 500;
 }
 .cardMeta {
   display: grid;
-  gap: 7px;
   min-width: 0;
-  padding: 10px 2px 0;
-}
-.cardTitleRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
+  align-content: start;
+  gap: 5px;
+  padding: 0 2px;
 }
 .cardMeta strong {
-  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: 14px;
-  font-weight: 580;
+  font-weight: 500;
+  line-height: 1.4;
 }
-.tempBadge {
-  flex: none;
-  padding: 1px 6px;
-  border: 1px solid color-mix(in srgb, var(--ui-warning) 36%, var(--ui-line));
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ui-warning) 12%, var(--ui-panel));
-  color: var(--ui-warning);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-.cardDetails {
+.cardDetails,
+.temporary {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 5px;
   color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.cardDetails span + time::before {
+  content: '·';
+  margin-right: 5px;
+}
+.temporary {
+  margin-left: auto;
   font-size: 11px;
 }
 .cardActions {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  right: 10px;
+  top: 10px;
 }
-.card .cardAction,
-.card .remove {
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--ui-border);
+.cardActions > button[data-icon-only] {
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--ui-panel) 86%, transparent);
-  backdrop-filter: blur(8px);
-}
-.card .cardAction:hover:enabled {
-  color: var(--ui-accent);
-  border-color: var(--ui-accent-border);
-  background: var(--ui-raised);
-}
-.card .remove:hover:enabled {
-  color: var(--ui-danger);
-  background: var(--ui-raised);
+  color: var(--ui-text);
+  background: color-mix(in srgb, var(--ui-panel) 88%, transparent);
+  box-shadow: var(--ui-hud-shadow);
 }
 @media (hover: hover) {
-  .cardActions {
+  .cardActions:not(:focus-within) > button:not([aria-expanded='true']) {
     opacity: 0;
-    transition: opacity 160ms ease;
+    transition: opacity var(--ui-transition);
   }
-  .card:hover .cardActions,
-  .card:focus-within .cardActions {
+  .card:hover .cardActions > button:not([aria-expanded='true']) {
     opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .card,
-  .cardActions {
-    transition: none;
-  }
-  .card:hover,
-  .card:focus-within {
-    transform: none;
   }
 }

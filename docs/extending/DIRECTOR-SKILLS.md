@@ -29,7 +29,7 @@ skills/linetest-director/
 
 ### 只给指定作品使用的创作模板
 
-在「新建作品 → 创作模板 → 写个模板」中写一句话就能保存。也可以手写 `<configDir>/templates/guides/travel/SKILL.md`，然后在模板选择器点击「刷新」。
+在「新建作品 → 创作模板」中写一句话就能保存并使用。已有模板时选择「写个模板」。也可以手写 `<configDir>/templates/guides/travel/SKILL.md`，模板选择器会自动重读本机目录。
 
 ```markdown
 ---

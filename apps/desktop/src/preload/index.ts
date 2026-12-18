@@ -32,6 +32,9 @@ function parseWav(raw: unknown) {
   return { mimeType, bytes };
 }
 
+// 主进程在模板请求返回前已广播新目录。此时要交付尚在合帧的快照，避免首次打开误判为空库。
+const flushPendingSnapshots = new Set<() => void>();
+
 const bridge: DesktopBridgeApi = {
   getPathForFile(file) {
     return webUtils.getPathForFile(file);
@@ -176,13 +179,23 @@ const bridge: DesktopBridgeApi = {
     return WorkbenchSnapshotSchema.parse(value);
   },
   async dispatch(request) {
-    await ipcRenderer.invoke('workbench:dispatch', DesktopRequestSchema.parse(request));
+    const input = DesktopRequestSchema.parse(request);
+    await ipcRenderer.invoke('workbench:dispatch', input);
+    if (
+      (input.type === 'refresh_template_catalog' && input.guidesOnly) ||
+      input.type === 'save_creative_guide' ||
+      input.type === 'delete_creative_guide'
+    ) {
+      for (const flush of flushPendingSnapshots) flush();
+    }
   },
   subscribeSnapshot(listener) {
     // IPC 可能分属不同任务，用一个帧间隔合并；窗口隐藏时也要继续交付录制状态。
     let latest: unknown;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const flush = () => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
       timer = undefined;
       const value = latest;
       latest = undefined;
@@ -192,8 +205,10 @@ const bridge: DesktopBridgeApi = {
       latest = value;
       timer ??= setTimeout(flush, 16);
     };
+    flushPendingSnapshots.add(flush);
     ipcRenderer.on('workbench:changed', receive);
     return () => {
+      flushPendingSnapshots.delete(flush);
       ipcRenderer.off('workbench:changed', receive);
       clearTimeout(timer);
       latest = undefined;

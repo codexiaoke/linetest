@@ -87,3 +87,26 @@ iframe[data-scene-canvas] {
   color-scheme: normal;
   border: 0;
 }
+
+/* 作品库与创作窗口采用中性明暗层级，编辑器的轨道、状态和成片颜色保持独立。 */
+[data-creation] {
+  --ui-background: #111110;
+  --ui-panel: #1c1c1a;
+  --ui-raised: #272725;
+  --ui-hover: #30302e;
+  --ui-text: #f5f3ed;
+  --ui-muted: #a5a49e;
+  --ui-primary: var(--ui-text);
+  --ui-on-primary: var(--ui-background);
+  --ui-primary-hover: color-mix(in srgb, var(--ui-text) 88%, var(--ui-background));
+  --ui-backdrop: rgba(8, 8, 7, 0.48);
+}
+[data-theme='light'] [data-creation] {
+  --ui-background: #f7f7f4;
+  --ui-panel: #ffffff;
+  --ui-raised: #f1f1ee;
+  --ui-hover: #e8e8e4;
+  --ui-text: #22221f;
+  --ui-muted: #686861;
+  --ui-backdrop: rgba(22, 22, 19, 0.22);
+}

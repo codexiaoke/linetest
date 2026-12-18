@@ -7,6 +7,7 @@ type CoverApi = Pick<DesktopBridgeApi, 'readProjectCover'>;
 export interface LoadedProjectCover {
   readonly url: string;
   readonly source: ProjectCover['source'];
+  readonly durationTicks?: number | undefined;
 }
 
 function coverKey(kind: ProjectCoverKind, directory: string): string {
@@ -68,7 +69,11 @@ export class CoverBridge {
         let next: LoadedProjectCover | null = null;
         if (raw) {
           const blob = new Blob([new Uint8Array(raw.bytes)], { type: raw.mimeType });
-          next = { url: URL.createObjectURL(blob), source: raw.source };
+          next = {
+            url: URL.createObjectURL(blob),
+            source: raw.source,
+            durationTicks: raw.durationTicks,
+          };
         }
         if (previous?.value?.url) URL.revokeObjectURL(previous.value.url);
         this.entries.set(key, { revision, value: next });

@@ -8,7 +8,7 @@ import {
   type ProjectCoverKind,
   type WorkDocument,
 } from '@linetest/contracts';
-import { resolveTimeline } from '@linetest/core';
+import { resolveTimeline, timelineDuration } from '@linetest/core';
 import { workPath } from '../../../infra/acp-policy.js';
 import { writeFileAtomic } from '../../../infra/atomic-fs.js';
 import type { FrameInspectorPort } from '../../../infra/ports.js';
@@ -41,9 +41,11 @@ const AutoCoverMetaSchema = z.strictObject({
 });
 
 /** 选出默认封面帧：无画面/字幕片段时返回 null；优先第 0 帧，若第 0 帧留空则取首个非音频片段起始帧。 */
-export function pickDefaultCoverFrame(work: WorkDocument): number | null {
+export function pickDefaultCoverFrame(
+  work: WorkDocument,
+  timeline = resolveTimeline(work),
+): number | null {
   const trackKinds = new Map(work.tracks.map((track) => [track.id, track.kind] as const));
-  const timeline = resolveTimeline(work);
   const visualClips = timeline.clips.filter(
     (clip) => trackKinds.get(clip.trackId) !== 'audio' && clip.endFrame > clip.startFrame,
   );
@@ -169,9 +171,8 @@ export class ProjectCoverService {
   /** 读取单集作品或系列课程封面：自定义优先，缺省取首帧并缓存；空项目或缺失目录返回 null。 */
   async readCover(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null> {
     const custom = this.readCustomCover(kind, directory);
-    if (custom) return custom;
-    if (kind === 'course') return this.readCourseDefaultCover(directory);
-    return this.readWorkFirstFrameCover(directory);
+    if (kind === 'course') return custom ?? this.readCourseDefaultCover(directory);
+    return this.readWorkCover(directory, custom);
   }
 
   private async readCourseDefaultCover(courseDir: string): Promise<ProjectCover | null> {
@@ -202,28 +203,39 @@ export class ProjectCoverService {
     for (const episodeDir of episodeDirs) {
       if (this.options.signal.aborted) return null;
       const cover = await this.readCover('work', episodeDir);
-      if (cover) return { ...cover, source: 'first_frame' };
+      if (cover) return { bytes: cover.bytes, mimeType: cover.mimeType, source: 'first_frame' };
     }
     return null;
   }
 
-  private async readWorkFirstFrameCover(directory: string): Promise<ProjectCover | null> {
-    let root: string;
-    let manifestBytes: Buffer;
-    let work: WorkDocument;
+  /** 封面与时长共用一次清单解析。清单损坏时，用户指定的图片仍可用。 */
+  private async readWorkCover(
+    directory: string,
+    custom?: ProjectCover,
+  ): Promise<ProjectCover | null> {
     try {
-      root = realpathSync.native(directory);
+      const root = realpathSync.native(directory);
       const raw = readManagedFile(workPath(root, 'linetest.json'));
-      if (!raw) return null;
-      manifestBytes = raw;
-      work = WorkDocumentSchema.parse(JSON.parse(raw.toString('utf8')));
+      if (!raw) return custom ?? null;
+      const work = WorkDocumentSchema.parse(JSON.parse(raw.toString('utf8')));
+      const timeline = resolveTimeline(work);
+      const durationTicks = timelineDuration(timeline);
+      if (custom) return { ...custom, durationTicks };
+      const frame = pickDefaultCoverFrame(work, timeline);
+      if (frame === null) return null;
+      const cover = await this.firstFrame(root, raw, work, frame);
+      return cover && { ...cover, durationTicks };
     } catch {
-      return null;
+      return custom ?? null;
     }
+  }
 
-    const frameIndex = pickDefaultCoverFrame(work);
-    if (frameIndex === null) return null;
-
+  private async firstFrame(
+    root: string,
+    manifestBytes: Buffer,
+    work: WorkDocument,
+    frameIndex: number,
+  ) {
     const fingerprint = computeCoverFingerprint(root, manifestBytes, work, frameIndex);
     const cached = this.readCachedAutoCover(root, fingerprint);
     if (cached) return cached;

@@ -1,3 +1,5 @@
+import { useRef, useState } from 'react';
+import { isMacPlatform } from '../../shared/model';
 import {
   Film01Icon,
   FolderOpenIcon,
@@ -31,6 +33,8 @@ export function GalleryHeader({
   onQueryChange: (next: string) => void;
   openDialog: (dialog: WelcomeDialog) => void;
 }) {
+  const [searching, setSearching] = useState(false);
+  const reveal = useRef<HTMLButtonElement>(null);
   return (
     <div className={s.libraryHead}>
       <div className={s.libraryHeading}>
@@ -55,17 +59,38 @@ export function GalleryHeader({
         )}
       </div>
       <div className={s.libraryControls}>
-        <div className={s.searchBox}>
-          <Icon icon={Search01Icon} size={14} />
-          <TextField
-            type="search"
+        {searching || query ? (
+          <div className={s.searchBox}>
+            <Icon icon={Search01Icon} size={14} />
+            <TextField
+              autoFocus
+              type="search"
+              onBlur={() => setSearching(false)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                onQueryChange('');
+                setSearching(false);
+                requestAnimationFrame(() => reveal.current?.focus());
+              }}
+              aria-label="搜索最近项目"
+              value={query}
+              onChange={(event) => onQueryChange(event.target.value)}
+              spellCheck={false}
+              placeholder="搜索标题或路径"
+            />
+          </div>
+        ) : (
+          <Button
+            ref={reveal}
+            iconOnly
+            title="搜索最近项目"
             aria-label="搜索最近项目"
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            spellCheck={false}
-            placeholder="搜索标题或路径"
-          />
-        </div>
+            onClick={() => setSearching(true)}
+          >
+            <Icon icon={Search01Icon} size={17} />
+          </Button>
+        )}
         <ProjectActions send={send} openDialog={openDialog} />
       </div>
     </div>
@@ -74,27 +99,25 @@ export function GalleryHeader({
 
 /** 没有历史记录时也要能打开本地作品、系列课程和个人模板。 */
 export function ProjectActions({
+  showLabel = false,
   send,
   openDialog,
 }: {
+  showLabel?: boolean;
   send: Send;
   openDialog: (dialog: WelcomeDialog) => void;
 }) {
   return (
     <>
       <Button
-        className={s.libraryAction}
-        size="sm"
-        variant="subtle"
-        title="打开已有作品目录"
+        iconOnly={!showLabel}
+        aria-label="打开本地作品"
+        title={isMacPlatform() ? '打开本地作品 (⌘O)' : '打开本地作品 (Ctrl+O)'}
         aria-keyshortcuts="Meta+O Control+O"
         onClick={() => void send({ type: 'open_work' })}
       >
-        <Icon icon={FolderOpenIcon} size={14} />
-        打开本地作品
-        <kbd className={s.shortcut} aria-hidden="true">
-          ⌘O
-        </kbd>
+        <Icon icon={FolderOpenIcon} size={17} />
+        {showLabel && '打开本地作品'}
       </Button>
       <Button
         className={s.createButton}

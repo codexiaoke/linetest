@@ -27,7 +27,7 @@
 | `readAssetUnderstanding(assetId, includeKeyframes?)`              | `workbench:asset-understanding`                                         | 读取素材理解详情（图片与逐镜构图、可用区间、画质、转写、干净句段、场记与关键帧，不含敏感系统路径） |
 | `readVideoProxyIndex(assetId)`                                    | `workbench:video-proxy-index`                                           | 读取 720p 短 GOP 代理的源帧映射索引                                                                |
 | `reportProxyDecodeFailure(report)`                                | `workbench:report-proxy-decode-failure`                                 | 上报渲染层代理视频解码失败，触发主进程哈希校验与自愈或回退原件                                     |
-| `readProjectCover(kind, directory)`                               | `workbench:project-cover`                                               | 读取首页最近作品/课程封面缩略图                                                                    |
+| `readProjectCover(kind, directory)`                               | `workbench:project-cover`                                               | 读取作品或课程封面，单集可附带正式时间轴的 `durationTicks`                                                                    |
 | `listCaptureWindows()` / `readCaptureEvents(assetId)`             | `workbench:capture-windows` / `workbench:capture-events`                | 枚举可录制单窗口及读取归档录屏的点击事件旁车                                                       |
 | `readCustomScene(scenePath)` / `readCustomSceneSource(scenePath)` | `workbench:custom-scene` / `workbench:custom-scene-source`              | 读取编译后或源码态自定义画面                                                                       |
 | `readHtmlLayout(request)`                                         | `workbench:custom-scene`                                                | 按布局摘要读取 `html` 运行时离屏元素坐标测量结果                                                   |
@@ -65,7 +65,7 @@
 - `clipIds` 查片段详情、当前候选、定稿锁与词戳。`path` 读指定作品画面源码。
 - `skill: "explainer"` 读技能正文，`skill: { name: "packaging", file: "templates.md" }` 读该技能下的参考文件。
 - `templateQuery` 检索可选画件、风格包与旧配方，`templateId` 核对详情。当前创作模板文字由空参返回的 `outline.templateContext.guide` 提供。两种导演每轮只收到选中版本的摘要标识，正文按需读取。没有当前标记时停用历史指导，模板不能授予权限或改变工具边界。
-- 桌面端用 `save_creative_guide`、`delete_creative_guide` 管理个人库，`refresh_template_catalog` 也会重读手写模板。快照的 `creativeGuides` 附带本机缩略图。`create_work.guideId` 和 `set_creative_guide.id` 由宿主按 ID 解析并保存文字副本。传 `id: null` 解除创作模板或旧配方，保留风格包。副本与本机库不匹配时，`guideRequiresApproval` 提示逐项确认。
+- 桌面端用 `save_creative_guide`、`delete_creative_guide` 管理个人库，`refresh_template_catalog` 也会重读手写模板。选择器传 `guidesOnly: true` 时只重读个人创作模板，跳过画件和旧版配方的缩略图预热。快照的 `creativeGuides` 附带本机缩略图。`create_work.guideId` 和 `set_creative_guide.id` 由宿主按 ID 解析并保存文字副本。传 `id: null` 解除创作模板或旧配方，保留风格包。副本与本机库不匹配时，`guideRequiresApproval` 提示逐项确认。
 
 **`inspect_media`** 以 `assetId` 查素材详情。分析缓存与导演视图的对应关系如下。
 

@@ -123,6 +123,7 @@ describe('ProjectCoverService', () => {
     const service = new ProjectCoverService({ frames, signal: new AbortController().signal });
 
     const first = await service.readCover('work', workDir);
+    expect(first?.durationTicks).toBe(120_000);
     expect(first?.source).toBe('first_frame');
     expect(first?.mimeType).toBe('image/png');
     expect(first ? Buffer.from(first.bytes) : undefined).toEqual(TINY_PNG);
@@ -130,6 +131,7 @@ describe('ProjectCoverService', () => {
 
     // 再次读取命中 .linetest 缓存，不重复触发离屏渲染。
     const cached = await service.readCover('work', workDir);
+    expect(cached?.durationTicks).toBe(120_000);
     expect(cached?.source).toBe('first_frame');
     expect(frames.inspect).toHaveBeenCalledTimes(1);
 
@@ -166,6 +168,7 @@ describe('ProjectCoverService', () => {
     expect(service.hasCustomCover('work', workDir)).toBe(true);
     expect(existsSync(join(workDir, 'assets/cover.png'))).toBe(true);
     const customPng = await service.readCover('work', workDir);
+    expect(customPng?.durationTicks).toBe(120_000);
     expect(customPng?.source).toBe('custom');
     expect(customPng?.mimeType).toBe('image/png');
     expect(frames.inspect).not.toHaveBeenCalled();
@@ -218,6 +221,7 @@ describe('ProjectCoverService', () => {
     const frames = mockFrames();
     const service = new ProjectCoverService({ frames, signal: new AbortController().signal });
     const inherited = await service.readCover('course', courseDir);
+    expect(inherited?.durationTicks).toBeUndefined();
     expect(inherited?.source).toBe('first_frame');
     expect(frames.inspect).toHaveBeenCalledTimes(1);
 

@@ -243,13 +243,12 @@ export async function resolvePortraitMatteFrame(input: PortraitMatteFrameInput) 
     throw new Error('人像抠像素材指纹或帧号无效');
   }
   const variant = resolvePortraitMatteVariant(asset.kind, input.quality);
-  const relative = join(
-    '.linetest',
-    'cache',
-    'mattes',
-    [asset.sha256, variant, mode].join('-'),
-    frame + '.png',
-  );
+  // 高速视频抠像启用 RGB 导向滤波细化后升级缓存键，自动失效旧版模糊缓存而不影响 MODNet 缓存。
+  const cacheDir =
+    variant === 'pphumanseg'
+      ? [asset.sha256, variant, mode, 'gf1'].join('-')
+      : [asset.sha256, variant, mode].join('-');
+  const relative = join('.linetest', 'cache', 'mattes', cacheDir, frame + '.png');
   const rate =
     asset.kind === 'video' && input.fps ? input.fps.numerator + '/' + input.fps.denominator : '';
   const key = directory && workPath(directory, relative) + '\0' + rate;

@@ -1,4 +1,5 @@
 import { Model, Tensor, initSync } from '../../resources/composition/rten.js';
+import { refineFastMatteAlpha } from './portrait-matte-refine.js';
 import type { PortraitMatteModel, PortraitMatteInput } from './protocol.js';
 
 type Variant = PortraitMatteModel['variant'];
@@ -49,18 +50,6 @@ function inputPixels(bitmap: ImageBitmap, width: number, height: number) {
   return Tensor.floatTensor(Uint32Array.of(1, 3, height, width), rgb);
 }
 
-// 两遍 [1, 2, 1] 可分离滤波，边界复制最外像素，不跨行、不借用相邻视频帧。
-function smooth(values: Float32Array, stride: number, span: number) {
-  const result = new Float32Array(values.length);
-  for (let i = 0; i < values.length; i++) {
-    const pos = Math.floor(i / stride) % span;
-    const a = values[pos === 0 ? i : i - stride] ?? 0;
-    const b = values[pos === span - 1 ? i : i + stride] ?? 0;
-    result[i] = (a + 2 * (values[i] ?? 0) + b) / 4;
-  }
-  return result;
-}
-
 function segmentationAlpha(data: Float32Array, width: number, height: number) {
   const alpha = new Float32Array(width * height);
   for (let i = 0; i < alpha.length; i++) {
@@ -70,7 +59,8 @@ function segmentationAlpha(data: Float32Array, width: number, height: number) {
     const eFg = Math.exp(fg - max);
     alpha[i] = eFg / (eFg + Math.exp(bg - max));
   }
-  return smooth(smooth(alpha, 1, width), width, height);
+  // 保留 192×192 原始锐利前景概率，后续统一交由全分辨率 RGB 导向滤波贴合真实发丝轮廓。
+  return alpha;
 }
 
 function infer(bitmap: ImageBitmap, model: Model, variant: Variant) {
@@ -101,8 +91,36 @@ function clamp(value: number) {
   return Math.max(0, Math.min(1, value));
 }
 
-// 在浮点概率图上按半像素中心双线性采样，避免缩放前量化或 GPU 插值引入边缘差异。
-function composite(
+function writePixelAlpha(
+  data: Uint8ClampedArray,
+  offset: number,
+  value: number,
+  mode: PortraitMatteInput['mode'],
+) {
+  if (mode === 'mask') {
+    data[offset] = data[offset + 1] = data[offset + 2] = value;
+    data[offset + 3] = 255;
+    return;
+  }
+  // 完全透明像素清零色值，减小透明 PNG 体积并防止缩放插值带出背景残色。
+  if (value === 0) data[offset] = data[offset + 1] = data[offset + 2] = 0;
+  data[offset + 3] = value;
+}
+
+function writeAlphaToImage(
+  image: ImageData,
+  alpha: Float32Array,
+  mode: PortraitMatteInput['mode'],
+) {
+  const { data } = image;
+  for (let p = 0; p < alpha.length; p++) {
+    const value = Math.round(clamp(alpha[p] ?? 0) * 255);
+    writePixelAlpha(data, p * 4, value, mode);
+  }
+}
+
+// 在浮点概率图上按半像素中心双线性采样，供高分辨率 MODNet 保留原始发丝过渡。
+function compositeBilinear(
   image: ImageData,
   map: ReturnType<typeof infer>,
   mode: PortraitMatteInput['mode'],
@@ -122,9 +140,7 @@ function composite(
       const a = (alpha[top + left] ?? 0) * (1 - dx) + (alpha[top + right] ?? 0) * dx;
       const b = (alpha[bottom + left] ?? 0) * (1 - dx) + (alpha[bottom + right] ?? 0) * dx;
       const value = Math.round(clamp(a * (1 - dy) + b * dy) * 255);
-      const i = (y * width + x) * 4;
-      if (mode === 'mask') data[i] = data[i + 1] = data[i + 2] = value;
-      data[i + 3] = mode === 'mask' ? 255 : value;
+      writePixelAlpha(data, (y * width + x) * 4, value, mode);
     }
   }
 }
@@ -141,7 +157,20 @@ export async function computePortraitMatte(input: PortraitMatteInput) {
     const ctx = canvasContext(widthPx, heightPx);
     ctx.drawImage(bitmap, 0, 0);
     const image = ctx.getImageData(0, 0, widthPx, heightPx);
-    composite(image, infer(bitmap, model, variant), input.mode);
+    const map = infer(bitmap, model, variant);
+    if (variant === 'pphumanseg') {
+      const refined = refineFastMatteAlpha({
+        rgba: image.data,
+        width: widthPx,
+        height: heightPx,
+        coarseAlpha: map.alpha,
+        coarseWidth: map.width,
+        coarseHeight: map.height,
+      });
+      writeAlphaToImage(image, refined, input.mode);
+    } else {
+      compositeBilinear(image, map, input.mode);
+    }
     ctx.putImageData(image, 0, 0);
     const png = await ctx.canvas.convertToBlob({ type: 'image/png' });
     return { pngBytes: new Uint8Array(await png.arrayBuffer()), widthPx, heightPx };

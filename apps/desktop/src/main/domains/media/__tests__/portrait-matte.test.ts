@@ -281,7 +281,7 @@ it('真实工作台只读接口拒绝未登记素材与被改写的静态图，�
       location: { kind: 'archived', path: 'assets/video.mp4' },
     };
     applyFixture(host, { type: 'register_asset', asset: video });
-    const path = fileFor(root, video.sha256 + '-pphumanseg-foreground', 7);
+    const path = fileFor(root, video.sha256 + '-pphumanseg-foreground-gf1', 7);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, png);
     expect(await host.readAssetMatte({ ...request, assetId: video.id })).toEqual(result);

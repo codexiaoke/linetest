@@ -85,6 +85,8 @@ export interface HostOptions {
   updateService?: UpdateService;
   updateFetch?: typeof fetch;
   builtinSkillsDir?: string;
+  /** 内置创作模板只供用户主动选择，不加入导演系统技能。 */
+  builtinGuidesDir?: string;
   skillsLoader?: DirectorSkillsLoader;
   openExternalUrl?: (url: string) => Promise<void>;
   openPathInExplorer?: (path: string) => Promise<void>;

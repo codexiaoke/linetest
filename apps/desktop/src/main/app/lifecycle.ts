@@ -104,6 +104,9 @@ export function createWorkbenchController(input: {
     ...(app.isPackaged && {
       builtinSkillsDir: join(process.resourcesPath, 'skills', 'linetest-director'),
     }),
+    builtinGuidesDir: app.isPackaged
+      ? join(process.resourcesPath, 'guides')
+      : join(desktopPackageRoot(), 'resources', 'guides'),
     appVersion: app.getVersion?.() || '0.1.0',
     enableAutoUpdateCheck: true,
     enableStartupPreflight: true,

@@ -123,6 +123,11 @@ button.choice {
   min-height: 230px;
   object-fit: contain;
 }
+@media (width > 800px) {
+  .stage[data-portrait='true'] {
+    width: min(42%, 36vh);
+  }
+}
 @media (max-width: 800px) {
   .detail {
     flex-direction: column;

@@ -26,7 +26,7 @@ const personalTemplate = {
 export const TEMPLATE_REQUESTS = [
   z.strictObject({
     type: z.literal('save_creative_guide'),
-    guide: LibraryGuideSchema.omit({ previewRevision: true }),
+    guide: LibraryGuideSchema.omit({ previewRevision: true, builtin: true }),
     // 省略保留已有预览，null 显式移除，只有选择新文件时才传字节。
     preview: z
       .instanceof(Uint8Array)

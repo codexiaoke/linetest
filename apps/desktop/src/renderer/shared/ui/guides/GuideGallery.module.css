@@ -47,7 +47,7 @@ button.card[data-size] {
   --tint: var(--ui-overlay);
   position: relative;
   isolation: isolate;
-  grid-area: span 2 / span 2;
+  grid-area: var(--landscape-area, span 2 / span 2);
   white-space: normal;
   text-align: left;
   padding: 0;
@@ -79,7 +79,20 @@ button.card[data-tint='4'] {
   --tint: var(--ui-main-track);
 }
 button.card[data-portrait='true'] {
-  grid-area: span 3 / span 1;
+  grid-area: var(--portrait-area, span 3 / span 1);
+}
+/* 两横两竖时，左侧叠放的两张横片与右侧竖片等高，给片内文字留足位置。 */
+@container (width >= 720px) {
+  .grid:has(> :nth-child(4):last-child):has(> :nth-child(2 of [data-portrait='false'])):has(
+      > :nth-child(2 of [data-portrait='true'])
+    ) {
+    grid-template-columns: 1.54fr 1fr 1fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    aspect-ratio: 2.04;
+
+    --landscape-area: auto / 1;
+    --portrait-area: span 2 / auto;
+  }
 }
 .card img,
 .card video {
@@ -120,7 +133,8 @@ button.card[data-portrait='true'] {
 }
 .card[data-media='true'] .caption {
   align-self: flex-end;
-  padding: 46px 16px 15px;
+  transition: opacity var(--ui-transition);
+  padding: 42px 16px 13px;
   background: linear-gradient(
     transparent,
     color-mix(in srgb, var(--ui-media-shade) 66%, transparent) 65%,
@@ -128,13 +142,17 @@ button.card[data-portrait='true'] {
   );
   color: var(--ui-media-text);
 }
+/* 播放时让出底部的字幕和图解，移开后恢复封面信息。 */
+.card:has(video[autoplay]) .caption {
+  opacity: 0;
+}
 .card[data-media='true'] strong {
   font-size: 16px;
   letter-spacing: -0.01em;
   line-height: 1.4;
 }
 .card[data-media='true'][data-portrait='true'] strong {
-  font-size: 14px;
+  font-size: clamp(14px, 1.5cqw, 16px);
 }
 .card:is(:hover, :focus-visible) {
   transform: translateY(-3px);

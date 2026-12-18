@@ -34,6 +34,8 @@ export function isMp4Header(bytes: Uint8Array) {
 
 /** 封面和预览只属于本机模板库，不接受磁盘路径和外部地址。 */
 export const LibraryGuideSchema = CreativeGuideSchema.extend({
+  // 只读来源由宿主扫描目录时确定，不随作品或保存请求传入。
+  builtin: z.literal(true).optional(),
   previewRevision: z.number().int().nonnegative().optional(),
   cover: z
     .string()

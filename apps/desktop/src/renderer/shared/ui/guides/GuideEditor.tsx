@@ -28,8 +28,11 @@ export function GuideEditor({
   cancel: () => void;
   choose: (item: LibraryGuide) => Promise<boolean>;
 }) {
+  const copying = item?.builtin;
   const [body, setBody] = useState(item?.body ?? '');
-  const [name, setName] = useState(item?.name ?? '');
+  const [name, setName] = useState(() =>
+    copying ? item.name.slice(0, 55) + ' · 副本' : (item?.name ?? ''),
+  );
   // 自动摘录的简介随正文更新，手写的简介保留。
   const [description, setDescription] = useState(() =>
     item && item.description !== guideSummary(item.body) ? item.description : '',
@@ -41,8 +44,9 @@ export function GuideEditor({
     if (busy || !body.trim()) return;
     const summary = guideSummary(body);
     const first = summary.split(/[。！？；，,.!?]/u).find((part) => part.trim()) ?? summary;
+    const existingId = copying ? undefined : item?.id;
     const guide: LibraryGuide = {
-      id: item?.id ?? crypto.randomUUID(),
+      id: existingId ?? crypto.randomUUID(),
       name: name.trim() || Array.from(first.trim()).slice(0, 18).join(''),
       description: description.trim() || summary,
       body: body.trim(),
@@ -50,7 +54,13 @@ export function GuideEditor({
     };
     setBusy(true);
     try {
-      if (!(await send({ type: 'save_creative_guide', guide, create: !item, preview }))) return;
+      const saved = await send({
+        type: 'save_creative_guide',
+        guide,
+        create: !existingId,
+        preview,
+      });
+      if (!saved) return;
       if (use && !(await choose(guide))) return;
       back();
     } finally {
@@ -59,6 +69,7 @@ export function GuideEditor({
   }
   return (
     <div className={s.stack}>
+      {copying && <small>已复制指导和封面。示例视频保留在原模板中。</small>}
       <GuidePrompt value={body} change={setBody} />
       <Disclosure title="名称、简介、封面和预览（选填）" defaultOpen={!!item}>
         <div className={s.stack}>
@@ -84,7 +95,7 @@ export function GuideEditor({
             draft={media}
             change={setMedia}
             busy={setBusy}
-            hasVideo={item?.previewRevision !== undefined}
+            hasVideo={!copying && item?.previewRevision !== undefined}
           />
         </div>
       </Disclosure>

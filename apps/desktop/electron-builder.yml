@@ -12,6 +12,9 @@ files:
 extraResources:
   - from: ../../LICENSE
     to: LICENSE.linetest.txt
+  - from: resources/guides
+    to: guides
+    filter: ['*/SKILL.md', '*/cover.jpg', '*/preview.mp4']
   - from: resources/composition
     to: composition
     filter: ['*.onnx', 'rten_bg.wasm', 'THIRD_PARTY_NOTICES.txt']

@@ -90,8 +90,10 @@ export class WorkbenchHostController {
     });
     const { loaded, skillsState, ...services } = core;
     const templates = initTemplateServices(options, core, shutdown.signal);
-    const creativeGuides = new CreativeGuideLibrary(templates.userTemplatesRoot, (text) =>
-      redactor.text(text),
+    const creativeGuides = new CreativeGuideLibrary(
+      templates.userTemplatesRoot,
+      (text) => redactor.text(text),
+      options.builtinGuidesDir,
     );
     creativeGuides.refresh();
     this.ctx = {

@@ -14,7 +14,8 @@ export function guidePanelTitle(panel: Panel) {
   if (panel === 'gallery') return '选择创作模板';
   if (panel === 'new') return '写个模板';
   if ('detail' in panel) return '模板详情';
-  return 'edit' in panel ? '编辑模板' : '从模板库删除';
+  if ('edit' in panel) return panel.edit.builtin ? '另存为我的模板' : '编辑模板';
+  return '从模板库删除';
 }
 
 export function guidePanelSize(panel: Panel) {
@@ -58,6 +59,7 @@ function GuideDetail({
   back: () => void;
 }) {
   const [failed, fail] = useState(false);
+  const [portrait, setPortrait] = useState(false);
   const video = guideVideo(item);
   const media =
     video && !failed ? (
@@ -69,24 +71,43 @@ function GuideDetail({
         loop
         src={video}
         poster={item.cover}
+        onLoadedMetadata={({ currentTarget }) =>
+          setPortrait(currentTarget.videoHeight > currentTarget.videoWidth)
+        }
         onError={() => fail(true)}
       />
     ) : (
-      item.cover && <img src={item.cover} alt={item.name} />
+      item.cover && (
+        <img
+          src={item.cover}
+          alt={item.name}
+          onLoad={({ currentTarget }) =>
+            setPortrait(currentTarget.naturalHeight > currentTarget.naturalWidth)
+          }
+        />
+      )
     );
   return (
     <div className={s.detail}>
-      {media && <div className={s.stage}>{media}</div>}
+      {media && (
+        <div className={s.stage} data-portrait={portrait}>
+          {media}
+        </div>
+      )}
       <div className={s.copy}>
         <h3>{item.name}</h3>
         {failed && <small role="status">预览无法播放，仍可使用模板。</small>}
         {item.description !== item.body && <small>{item.description}</small>}
         <p>{item.body}</p>
         <div className={s.actions}>
-          <Button onClick={() => show({ edit: item })}>编辑模板</Button>
-          <Button variant="danger" onClick={() => show({ remove: item })}>
-            从模板库删除
+          <Button onClick={() => show({ edit: item })}>
+            {item.builtin ? '另存为我的模板' : '编辑模板'}
           </Button>
+          {!item.builtin && (
+            <Button variant="danger" onClick={() => show({ remove: item })}>
+              从模板库删除
+            </Button>
+          )}
         </div>
         <div className={s.actions}>
           <Button onClick={back}>返回</Button>

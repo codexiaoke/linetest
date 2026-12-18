@@ -193,3 +193,29 @@ it('模板编辑复用父窗口，提示可跳过，仅工作台提供独立保�
   expect(creation).not.toContain('仅保存');
   expect(render(true)).toContain('仅保存');
 });
+
+it('内置模板可选用或另存副本，个人模板仍可编辑和删除', () => {
+  const guide = {
+    id: 'travel',
+    name: '山河',
+    description: '旅行',
+    body: '保留鸟鸣。',
+    previewRevision: 12,
+  };
+  const detail = (builtin: boolean) =>
+    renderToStaticMarkup(
+      <GuidePanel
+        panel={{ detail: { ...guide, ...(builtin && { builtin: true as const }) } }}
+        guides={[]}
+        show={vi.fn()}
+        send={vi.fn<Send>()}
+        choose={vi.fn()}
+        back={vi.fn()}
+      />,
+    );
+  expect(detail(true)).toContain('使用模板');
+  expect(detail(true)).toContain('另存为我的模板');
+  expect(detail(true)).not.toContain('从模板库删除');
+  expect(detail(false)).toContain('从模板库删除');
+  expect(detail(false)).toContain('编辑模板');
+});

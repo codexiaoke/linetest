@@ -73,6 +73,7 @@ it('正式包从桌面启动入口开启体检并注入随包资源目录和只�
     expect(options).toMatchObject({
       enableStartupPreflight: true,
       compositionAssetsDir: join(tmpdir(), 'composition'),
+      builtinGuidesDir: join(tmpdir(), 'guides'),
     });
     expect(options?.probeMediaPermissions?.(new AbortController().signal)).toEqual({
       microphone: 'unknown',

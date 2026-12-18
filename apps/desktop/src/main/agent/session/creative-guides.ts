@@ -77,6 +77,7 @@ export class CreativeGuideLibrary {
   constructor(
     configDir: string,
     private readonly redact: (text: string) => string,
+    private readonly builtinRoot?: string,
   ) {
     this.root = join(canonicalPath(configDir), 'templates', 'guides');
   }
@@ -96,13 +97,21 @@ export class CreativeGuideLibrary {
       throw new Error('请先移除模板中的凭据');
     return guide;
   }
+  /** 同 ID 的手写模板优先。只在读取时合并，升级应用不改写个人目录。 */
   refresh() {
-    const items: LibraryGuide[] = [];
+    const items = new Map<string, LibraryGuide>();
+    this.collect(this.root, items);
+    if (this.builtinRoot) this.collect(this.builtinRoot, items);
+    this.items = [...items.values()];
+  }
+  private collect(root: string, items: Map<string, LibraryGuide>) {
     try {
-      const ids = readDirectoryIdentity(this.root) ? readdirSync(this.root).sort() : [];
+      const ids = readDirectoryIdentity(root) ? readdirSync(root).sort() : [];
       for (const id of ids) {
+        if (items.has(id)) continue;
         try {
-          items.push(this.checked(readGuide(this.root, id)));
+          const guide = this.checked(readGuide(root, id));
+          items.set(id, root === this.builtinRoot ? { ...guide, builtin: true } : guide);
         } catch {
           // 损坏或不安全的条目不影响其余模板，不能将文件内容或路径写入日志。
           console.warn('已跳过无法安全读取的创作模板');
@@ -111,21 +120,28 @@ export class CreativeGuideLibrary {
     } catch {
       console.warn('创作模板目录不可用');
     }
-    this.items = items;
+  }
+  private source(item: LibraryGuide) {
+    return item.builtin && this.builtinRoot ? this.builtinRoot : this.root;
+  }
+  private assertWritable(id: string) {
+    if (this.items.some((item) => item.id === id && item.builtin))
+      throw new Error('内置模板只读，请另存为我的模板');
   }
   /** 选用前重新核对，避免用户在选择器打开期间编辑磁盘文件导致误用新版本。 */
   resolve(id: string): CreativeGuide {
     const item = this.items.find((entry) => entry.id === id);
-    if (!item || !sameCreativeGuide(item, this.checked(readGuide(this.root, id))))
+    if (!item || !sameCreativeGuide(item, this.checked(readGuide(this.source(item), id))))
       throw new Error('模板已变更，请刷新后重选');
     const { name, description, body } = item;
     return CreativeGuideSchema.parse({ id, name, description, body });
   }
   /** 只按已登记 ID 打开固定文件。成功后由协议层持有句柄，校验失败则在这里释放。 */
   async openPreview(id: string): Promise<MediaStreamResolution> {
-    const revision = this.items.find((item) => item.id === id)?.previewRevision;
-    if (revision === undefined) return { status: 'not_found' };
-    const dir = directory(this.root, id);
+    const item = this.items.find((entry) => entry.id === id);
+    if (item?.previewRevision === undefined) return { status: 'not_found' };
+    const revision = item.previewRevision;
+    const dir = directory(this.source(item), id);
     const info = previewInfo(dir);
     if (info?.revision !== revision) return { status: 'forbidden' };
     const { handle, sizeBytes, identity, mimeType } = await openProxyFileForRead(
@@ -160,6 +176,7 @@ export class CreativeGuideLibrary {
   }
   save(input: LibraryGuide, create: boolean, preview?: Uint8Array | null) {
     const { id, name, description, body, cover } = this.checked(input);
+    this.assertWritable(id);
     const dir = directory(this.root, id);
     if (create) {
       ensureDirectory(this.root);
@@ -191,6 +208,7 @@ export class CreativeGuideLibrary {
     this.refresh();
   }
   remove(id: string) {
+    this.assertWritable(id);
     this.resolve(id);
     const dir = directory(this.root, id);
     unlinkSync(join(dir, 'SKILL.md'));

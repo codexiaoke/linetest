@@ -14,6 +14,8 @@ import {
   currentWork,
   withMediaWork,
 } from '../../__tests__/fixtures/media-fixtures.js';
+import { desktopPackageRoot } from '../../infra/app-paths.js';
+import { CreativeGuideLibrary } from '../../agent/session/creative-guides.js';
 import { createMediaProtocolHandler } from '../../domains/media/index.js';
 import { AcpHostManager } from '../../agent/acp/acp-host.js';
 import { buildTurnPrompt } from '../../agent/acp/acp-prompt-builder.js';
@@ -249,5 +251,60 @@ it('预览不接受路径或非 MP4 数据，磁盘文件被软链替换时拒�
     await host.dispatch({ ...refresh, guidesOnly: true });
     expect(host.getSnapshot().creativeGuides).toEqual([guide]);
     expect(readFileSync(moved)).toEqual(Buffer.from(preview));
+  });
+});
+
+it('随包创作模板可离线预览和选用，作品只保存指导文字，默认不启用', async () => {
+  await withMediaWork(
+    async (host) => {
+      const items = host.getSnapshot().creativeGuides;
+      expect(items.map(({ id }) => id)).toEqual(
+        expect.arrayContaining(['lt-afterglow', 'lt-folded-hills', 'lt-halftone', 'lt-notebook']),
+      );
+      expect(currentWork(host).templateContext?.guide).toBeUndefined();
+      const handle = createMediaProtocolHandler((kind, id, signal) =>
+        host.resolveMediaStream(kind, id, signal),
+      );
+      for (const { id, name, body, description, builtin, cover, previewRevision } of items) {
+        expect(builtin).toBe(true);
+        expect(cover).toMatch(/^data:image\/jpeg;base64,/u);
+        expect(previewRevision).toEqual(expect.any(Number));
+        const range = await handle(
+          new Request('linetest-media://guide/' + id, { headers: { Range: 'bytes=4-7' } }),
+        );
+        expect(range.status).toBe(206);
+        expect(await range.text()).toBe('ftyp');
+        await host.dispatch(select(id));
+        expect(currentWork(host).templateContext?.guide).toEqual({ id, name, body, description });
+      }
+    },
+    { builtinGuidesDir: join(desktopPackageRoot(), 'resources', 'guides') },
+  );
+});
+
+it('内置模板只读，个人目录同名时优先使用个人版，删除个人版后可再次使用内置版', async () => {
+  await withMediaWork(async (_, directory, root) => {
+    const base = join(root, 'bundled');
+    const personal = join(directory, 'templates', 'guides', guide.id);
+    const dir = join(base, guide.id);
+    mkdirSync(dir, { recursive: true });
+    const source = '---\nname: vlog\ndescription: 旅行手记\n---\n# 慢镜头\n\n' + guide.body;
+    writeFileSync(join(dir, 'SKILL.md'), source);
+    const library = new CreativeGuideLibrary(directory, (text) => text, base);
+    library.refresh();
+    expect(library.snapshot()).toEqual([{ ...guide, builtin: true }]);
+    expect(DesktopRequestSchema.safeParse(save({ ...guide, builtin: true })).success).toBe(false);
+    expect(() => library.save(guide, true)).toThrow('只读');
+    expect(() => library.save(guide, false)).toThrow('只读');
+    expect(() => library.remove(guide.id)).toThrow('只读');
+    expect(existsSync(personal)).toBe(false);
+    mkdirSync(personal, { recursive: true });
+    writeFileSync(join(personal, 'SKILL.md'), source + '自用');
+    library.refresh();
+    expect(library.snapshot()).toEqual([{ ...guide, body: guide.body + '自用' }]);
+    expect(library.resolve(guide.id).body).toBe(guide.body + '自用');
+    library.remove(guide.id);
+    expect(library.resolve(guide.id)).toEqual(guide);
+    expect(readFileSync(join(dir, 'SKILL.md'), 'utf8')).toBe(source);
   });
 });

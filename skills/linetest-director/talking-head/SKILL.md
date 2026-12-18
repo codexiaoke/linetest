@@ -93,6 +93,40 @@ description: 当用户要精剪口播或访谈，处理气口、重说、跳剪�
 />
 ```
 
+### 人物周围 3D 环绕动画（4 层前后遮挡公转轨道）
+
+当用户需要「发光轨道环、悬浮关键词胶囊、图标或流光粒子围绕人物 360° 立体旋转」时，在原图与前景人像之间、前景人像之上拆成 **4 层深度结构**：
+
+1. **Layer 1（底板）**：原始画面 `<img src="lt-asset://speaker">`（可轻微压暗突出光效）；
+2. **Layer 2（人物背后层）**：倾斜椭圆光环的**后半弧**（上半段弧线）+ 当前位于人物背后（`Math.sin(angle) < 0`）的公转胶囊与粒子（略缩小、压暗、加 `1.5–2.5px` 景深模糊）；
+3. **Layer 3（前景人像层）**：同帧同几何变换的 `<img src="lt-asset://speaker?matte=foreground">`，稳坐轨道正中心；
+4. **Layer 4（人物身前层）**：同一倾斜椭圆光环的**前半弧**（下半段弧线）+ 当前位于人物身前（`Math.sin(angle) >= 0`）的公转胶囊与高光粒子（略放大、高对比清晰、带柔和投影）。
+
+所有角度由 `ctx.progress` 经纯三角函数确定性计算（严禁 CSS 动画）：
+
+```js
+// 倾斜 3D 椭圆公转参数（围绕人物胸肩中心 cx, cy）
+const rx = width * 0.34;
+const ry = height * 0.13;
+const tilt = -0.2; // 约 -11.5° 斜角，更有空间纵深
+const items = ['⚡ 15× 提速', '✂️ 自动精剪', '🎨 发丝抠像', '🎙️ 神经配音'].map((label, i, arr) => {
+  const angle = ctx.progress * Math.PI * 2 * 1.2 + (i * Math.PI * 2) / arr.length;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle); // sin < 0 在人物背后，sin >= 0 在人物胸前
+  const depth = (sin + 1) / 2; // 0(最远) -> 1(最近)
+  const x = cx + rx * cos;
+  const y = cy + ry * sin + rx * cos * tilt;
+  const scale = 0.78 + 0.3 * depth;
+  const opacity = 0.55 + 0.45 * depth;
+  const blur = sin < 0 ? Math.abs(sin) * 2.2 : 0;
+  return { label, x, y, sin, scale, opacity, blur };
+});
+const backItems = items.filter((it) => it.sin < 0); // 渲染在 Layer 2（人像后）
+const frontItems = items.filter((it) => it.sin >= 0); // 渲染在 Layer 4（人像前）
+```
+
+绘制倾斜 SVG 光环时，将整条椭圆拆成「后半弧 `M left,y A rx,ry 0 0 1 right,y`（放 Layer 2）」与「前半弧 `M right,y A rx,ry 0 0 1 left,y`（放 Layer 4）」，并施加完全一致的 `transform="rotate(-11.5 cx cy)"`，再把几颗沿同轨迹运行的流光亮点同样按 `sin < 0` / `sin >= 0` 分派进 Layer 2 与 Layer 4，即可呈现真实的立体穿绕遮挡。
+
 ## 证据、字幕与声音
 
 网页、论文、财报或新闻截图用 `write_scene` 装成微倾斜的纸卡，加软投影。先露出处，读到关键句时用黄色荧光笔逐行扫过，再用局部放大框看数字和单位。翻页配 `paper_flip`，划线配 `marker`，相邻动作只选一个。

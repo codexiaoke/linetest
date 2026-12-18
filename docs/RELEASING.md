@@ -14,6 +14,7 @@
    - 核对标签版本号与 `apps/desktop/package.json` 一致；
    - 按构建脚本哈希缓存或使用 `scripts/build-ffmpeg-lgpl.sh` 编译纯 LGPL-2.1 静态版 `ffmpeg` / `ffprobe`（含静态 `dav1d`）并执行 `verify-ffmpeg-bundle.mjs`；
    - 编译 `native/mac-capture`（`swift build -c release`）单窗口采集工具；
+   - 运行 `scripts/build-speech-runtime-mac.sh` 编译并校验离线语音组件，打包后从应用内执行工作器 `--version`，确认可加载随包动态库。语音模型由用户另行下载或导入。
    - 运行 `pnpm --filter @linetest/desktop pack:mac:dmg`，上传 `Linetest-<version>-arm64.dmg` 与 `.dmg.blockmap` 为 Actions Artifact `linetest-mac-arm64`。
 2. **`ffmpeg-win`（`ubuntu-latest`）**：
    - 使用 `scripts/build-ffmpeg-lgpl-win.sh` 与公共校验片段 `scripts/ffmpeg-source-common.sh`，下载固定版本 **FFmpeg 9.1** 上游源码并执行 SHA-256 与官方 PGP 签名校验；
@@ -22,6 +23,7 @@
 3. **`package-win`（`windows-latest`）**：
    - 下载 `ffmpeg-win32-x64` 产物至 `apps/desktop/vendor/ffmpeg/win32-x64/`；
    - 在真实 Windows 环境执行 `ffmpeg.exe -version`、`ffprobe.exe -version`、`node scripts/verify-ffmpeg-bundle.mjs`（纯 JS PE 导入表 + 横幅闸门）；
+   - 在 MSVC x64 开发环境中用 Git Bash 运行 `scripts/build-speech-runtime-win.sh`，校验离线语音组件，打包后从 `win-unpacked` 执行工作器 `--version`。
    - 执行 1 秒 `lavfi → rawvideo BGRA → stdin` 管道编码冒烟测试（优先测试 `h264_mf`，若无 GPU/MFT 的无头 runner 无法创建 MF 会话则打印告警并验证 `mpeg4` 回退编码）；
    - 运行 `pnpm --filter @linetest/desktop pack:win`，构建并打包 NSIS 安装包与便携 ZIP，上传为 Actions Artifact `linetest-win-x64`。
 4. **`publish-release`（仅 `v*` 标签触发，`ubuntu-latest`）**：

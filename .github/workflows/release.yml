@@ -72,6 +72,9 @@ jobs:
           swift build -c release
           test -x .build/release/mac-capture
 
+      - name: Build and verify offline speech runtime (darwin-arm64)
+        run: bash scripts/build-speech-runtime-mac.sh
+
       - name: Build and package macOS arm64 DMG
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -83,6 +86,7 @@ jobs:
           VERSION="$(node -p "require('./apps/desktop/package.json').version")"
           ls -lh apps/desktop/dist
           test -f "apps/desktop/dist/Linetest-${VERSION}-arm64.dmg"
+          apps/desktop/dist/mac-arm64/Linetest.app/Contents/Resources/speech-runtime/linetest-speech-worker --version
 
       - name: Upload macOS installer artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -238,12 +242,21 @@ jobs:
             }
           '
 
+      - name: Build and verify offline speech runtime (win32-x64)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          "%ProgramFiles%\Git\bin\bash.exe" scripts/build-speech-runtime-win.sh
+
       - name: Build and package Windows x64 installers
         run: pnpm --filter @linetest/desktop pack:win
 
       - name: Verify packaged artifacts exist
         shell: pwsh
         run: |
+          & "apps/desktop/dist/win-unpacked/resources/speech-runtime/linetest-speech-worker.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exes = Get-ChildItem -Path "apps/desktop/dist" -Filter "Linetest-*-win-x64.exe" -ErrorAction SilentlyContinue
           $zips = Get-ChildItem -Path "apps/desktop/dist" -Filter "Linetest-*-win-x64.zip" -ErrorAction SilentlyContinue
           if (-not $exes -or -not $zips) {

@@ -222,3 +222,19 @@ it('扫描到第六层，超过 200 个文件不截断，超过 1000 个才提�
   expect(limited.files).toHaveLength(1000);
   expect(limited.truncated).toBe(true);
 });
+
+it('裸路径紧跟中文或英文括号说明，或包裹在括号内时，仍能正确提取真实文件并保留含括号文件名', () => {
+  const { home, work } = fixture();
+  const clip = join(home, '棚拍口播_1080p.mp4');
+  const parenName = join(home, '口播（终版）.mp4');
+  const doc = join(home, '脚本.md');
+  writeFileSync(clip, 'mp4');
+  writeFileSync(parenName, 'mp4');
+  writeFileSync(doc, '# 标题');
+  const res = authorizeUserMessagePaths(
+    work,
+    `请用 ${clip}（15 秒无声 1080p 棚拍视频）和（${parenName}），文稿在(${doc})`,
+  );
+  expect([...res.mediaPaths]).toEqual([clip, parenName]);
+  expect(listAuthorizedFolders(work).map((item) => item.name)).toEqual(['脚本.md']);
+});

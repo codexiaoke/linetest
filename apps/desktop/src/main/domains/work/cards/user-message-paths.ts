@@ -9,7 +9,8 @@ import { verifiedLocalPath } from './local-path-policy.js';
 // 引号内按原文取整条路径。裸路径必须有独立起点，不从网址、相对路径或 ../ 中间截取斜杠。
 const MESSAGE_PART =
   /"([^"\r\n]*)"|'([^'\r\n]*)'|`([^`\r\n]*)`|“([^”\r\n]*)”|‘([^’\r\n]*)’|[^"'`“”‘’\r\n，。；！？、,;]+/gu;
-const PATH_START = /(?:^\s*\p{Script=Han}*|[\s：])((?:~\/|\/(?!\/)|[a-z]:[\\/])\S*)/giu;
+const PATH_START =
+  /(?:^\s*\p{Script=Han}*|[\s：:（(【[《「『])((?:~\/|\/(?!\/)|[a-z]:[\\/])\S*)/giu;
 const ABSOLUTE = /^(?:~\/|\/(?!\/)|[a-z]:[\\/])/iu;
 
 /** 只做词法提取，外来平台的盘符也保留原样；任何候选在授权前仍须本机文件系统核验。 */
@@ -30,6 +31,19 @@ export function* messagePathCandidates(text: string) {
   }
 }
 
+function tryVerified(candidate: string | undefined, kind: 'file' | 'dir') {
+  if (!candidate) return undefined;
+  if (kind === 'file' && !classifyLocalFile(candidate)) return undefined;
+  try {
+    const verified = verifiedLocalPath(candidate);
+    return (kind === 'file' ? verified.stat.isFile() : verified.stat.isDirectory())
+      ? verified
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function resolveMention(raw: string, quoted: boolean) {
   // 不用 join 展开 ~，否则在检查隐藏项之前就会消去 ../。
   const path = raw.startsWith('~/') ? homedir() + raw.slice(1) : raw;
@@ -37,18 +51,16 @@ function resolveMention(raw: string, quoted: boolean) {
     return verifiedLocalPath(path);
   } catch (error) {
     if (quoted || !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return;
-    // 裸文件名后可跟空格和说明。优先回退到完整文件，避免把缺失的含空格路径截短为某个目录。
-    const file = /^(.+\.[a-z0-9]+)\s+[^./\\]+$/iu.exec(path)?.[1];
-    if (file && classifyLocalFile(file)) {
-      const verified = verifiedLocalPath(file);
-      if (verified.stat.isFile()) return verified;
-    }
-    // 裸目录后直接跟纯自然语言说明（不含路径分隔符或后缀点号）时，允许定位该目录。
-    const dir = /^([^\s]+)\s+[^./\\]+$/iu.exec(path)?.[1];
-    if (dir) {
-      const verified = verifiedLocalPath(dir);
-      if (verified.stat.isDirectory()) return verified;
-    }
+    // 裸文件名后可跟空格或中英文括号说明，且路径本身可能被括在括号内。优先回退到完整文件，避免误截短目录。
+    const trimmed = path.replace(/[）)】\]》」』]+$/u, '');
+    const noteFile = /^(.+\.[a-z0-9]+)(?:\s+|[（(【[《「『])[^/\\]*$/iu.exec(trimmed)?.[1];
+    const noteDir = /^([^\s（(【[]+)(?:\s+|[（(【[])[^./\\]*$/iu.exec(trimmed)?.[1];
+    return (
+      (trimmed !== path ? tryVerified(trimmed, 'file') : undefined) ??
+      tryVerified(noteFile, 'file') ??
+      (trimmed !== path ? tryVerified(trimmed, 'dir') : undefined) ??
+      tryVerified(noteDir, 'dir')
+    );
   }
 }
 

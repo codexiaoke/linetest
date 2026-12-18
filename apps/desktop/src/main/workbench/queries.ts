@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import {
   AspectRatioSchema,
+  AssetMatteRequestSchema,
   BgmPresetIdSchema,
   IdSchema,
   ProjectCoverKindSchema,
@@ -13,7 +14,15 @@ import {
 import { nativeCaptureRunner } from '../domains/capture/index.js';
 import { registeredCaptureEvents } from '../domains/capture/index.js';
 import { runExportPreflight } from '../domains/export/index.js';
-import { readAssetBytes, type MediaStreamResolution } from '../domains/media/index.js';
+import {
+  decodePortraitVideoFrame,
+  OffscreenVideoDecoder,
+  portraitMatteSource,
+  readAssetBytes,
+  resolvePortraitMatteFrame,
+  withAnalysisSource,
+  type MediaStreamResolution,
+} from '../domains/media/index.js';
 import {
   readNarrationDraft,
   synthesizeBgmPreset,
@@ -24,6 +33,7 @@ import {
   isDraftNarrationAsset,
   voiceExtractDraftId,
 } from '../domains/work/index.js';
+import { findVerifiedFfmpeg } from '../infra/media/ffmpeg-bin.js';
 import { resolveCourseSnapshot } from './snapshot.js';
 import type { WorkbenchHostContext } from './types.js';
 
@@ -131,6 +141,78 @@ export async function readAsset(ctx: WorkbenchHostContext, raw: unknown) {
     throw new Error('读取期间作品或素材登记已变更');
   }
   return { mimeType, bytes: new Uint8Array(bytes) };
+}
+
+/** 源帧和模型只在宿主及离屏页传递。完成后再次校验当前作品和登记项，丢弃切换前的结果。 */
+export async function readAssetMatte(ctx: WorkbenchHostContext, raw: unknown) {
+  const { assetId, frameIndex, matte, matteQuality } = AssetMatteRequestSchema.parse(raw);
+  await ctx.waitLifecycle();
+  const opened = ctx.current;
+  if (!opened || ctx.closed) throw new Error('请先打开作品');
+  const asset = opened.mediaSession.findActiveAsset(assetId);
+  if (!asset || (asset.kind !== 'image' && asset.kind !== 'video')) {
+    throw new Error('人像抠像仅支持已登记的图片或视频');
+  }
+  const { directory, work } = opened.editor.repo;
+  const { signal } = opened.media;
+  const sourceFrame = asset.kind === 'image' ? 0 : frameIndex;
+  const still = asset.kind === 'image' ? await readAssetBytes(directory, asset, signal) : undefined;
+  const result = await resolvePortraitMatteFrame({
+    directory,
+    asset,
+    signal,
+    sourceFrame,
+    fps: work.fps,
+    mode: matte,
+    quality: matteQuality,
+    async loadImage(callPage) {
+      if (still) return { imageBytes: still.bytes, mimeType: still.mimeType };
+      // 命中抠像缓存时无需启动解码器。未命中复用媒体会话的原件指纹核验与取帧后文件身份检查。
+      return withAnalysisSource(
+        { directory, mediaSession: opened.mediaSession },
+        asset,
+        signal,
+        async (file) => {
+          const ffmpeg = await findVerifiedFfmpeg(ctx.preferences.ffmpegPath, signal).catch(
+            () => undefined,
+          );
+          if (ffmpeg) {
+            const frame = await decodePortraitVideoFrame({
+              file,
+              ffmpeg,
+              fps: work.fps,
+              sourceFrame,
+              signal,
+            });
+            if (frame) return frame;
+          }
+          const decoder = new OffscreenVideoDecoder();
+          await decoder.register(asset, directory, true, signal);
+          const data = await decoder.decodeFrame({
+            assetId,
+            sourceFrame,
+            fps: work.fps,
+            signal,
+            callPage,
+            purpose: asset.location.kind === 'external' ? 'export' : 'inspect',
+          });
+          if (!data) throw new Error('人像抠像无法解码视频源帧');
+          return portraitMatteSource(data);
+        },
+      );
+    },
+  });
+  const current = opened.mediaSession.findActiveAsset(assetId);
+  if (
+    ctx.closed ||
+    ctx.current !== opened ||
+    current?.sha256 !== asset.sha256 ||
+    current.location.kind !== asset.location.kind ||
+    current.location.path !== asset.location.path
+  ) {
+    throw new Error('读取期间作品或素材登记已变更');
+  }
+  return { mimeType: result.mimeType, bytes: new Uint8Array(result.bytes) };
 }
 
 /** 仅供主进程只读媒体协议解析当前打开作品中的已登记视频素材或其已就绪代理。 */

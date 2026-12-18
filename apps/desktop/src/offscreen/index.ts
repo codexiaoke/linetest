@@ -8,6 +8,11 @@ import {
   renderSceneWithSurfaces,
 } from './frame-capture.js';
 import { decodeVideoFrame, inspectImage, loadVideoAsset } from './media-decode.js';
+import {
+  computePortraitMatte,
+  disposePortraitMatteResources,
+  loadPortraitMatteModel,
+} from './portrait-matte.js';
 import type { OffscreenControls } from './protocol.js';
 import {
   disposeSurfaceResources,
@@ -42,12 +47,15 @@ function currentEncoder() {
 window.addEventListener('beforeunload', () => {
   // 每次导出独占窗口，失败或取消销毁窗口时一起释放尚未混音的缓存和分块。
   encoder = undefined;
+  disposePortraitMatteResources();
   disposeSurfaceResources();
   disposeFrameCaptureResources();
 });
 
 window.__linetestOffscreen = {
   measureHtmlLayout,
+  loadPortraitMatteModel,
+  computePortraitMatte,
   loadCompositionModels,
   detectComposition,
   renderSceneHtml,

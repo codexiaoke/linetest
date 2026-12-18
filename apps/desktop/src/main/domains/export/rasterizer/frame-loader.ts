@@ -4,6 +4,7 @@ import {
   bindHtmlLayouts,
   composeFrame,
   evalFrame,
+  inlineMediaImageKey,
   mergeMediaSources,
   prepareWorkScenes,
   type EvaluatedFrame,
@@ -19,7 +20,12 @@ import { cutFrameSources } from '../cut-export.js';
 import type { ExportTimingRecorder } from '../export-timing.js';
 import { cachedHtmlLayout } from '../html-layout-cache.js';
 import type { OverlayExport } from '../overlay-export.js';
-import { loadFrameAssets } from './frame-assets.js';
+import {
+  loadFrameAssets,
+  loadInlineMatte,
+  loadPortraitVideoSource,
+  type FrameMediaTarget,
+} from './frame-assets.js';
 import {
   buildInlineSurfacePlan,
   createSurfaceUploader,
@@ -31,6 +37,8 @@ import type { CallPage, InspectionIssues, PrepareOffscreenFramesOptions } from '
 
 interface FrameEvaluatorState {
   readonly work: WorkDocument;
+  readonly directory: string | undefined;
+  readonly allowExternal: boolean;
   readonly viewport: FrameViewport;
   readonly signal: AbortSignal;
   readonly prepared: PreparedWorkScenes;
@@ -80,12 +88,7 @@ function assertExportCustomScene(state: FrameEvaluatorState, clipId: string): vo
 async function decodeVideoLayerFrame(
   state: FrameEvaluatorState,
   media: { assetId: string; sourceFrame: number },
-  target: {
-    purpose: 'inspect' | 'export';
-    callPage: CallPage | undefined;
-    frameImages: Record<string, Record<number, string>>;
-    knownSizes: Record<string, MediaSource>;
-  },
+  target: FrameMediaTarget,
 ): Promise<void> {
   const { assetId, sourceFrame } = media;
   if (target.frameImages[assetId]?.[sourceFrame] || !state.videoDecoder.has(assetId)) return;
@@ -113,13 +116,14 @@ async function decodeVideoLayerFrame(
 async function decodeFrameLayerMedia(
   state: FrameEvaluatorState,
   initial: EvaluatedFrame,
-  target: {
-    purpose: 'inspect' | 'export';
-    callPage: CallPage | undefined;
-    frameImages: Record<string, Record<number, string>>;
-    knownSizes: Record<string, MediaSource>;
-  },
+  target: FrameMediaTarget,
 ): Promise<void> {
+  // 先固定抠像所需源帧，避免底图或其他图层先读到批量解码器的相邻帧。
+  for (const layer of initial.layers) {
+    for (const inline of layer.inlineMedia ?? []) {
+      if (inline.matte) await loadPortraitVideoSource(state, inline, target);
+    }
+  }
   for (const layer of initial.layers) {
     if (state.overlay && layer.elements.some((element) => element.opaqueBackdrop)) {
       state.overlay.opaqueClipIds.add(layer.clipId);
@@ -130,6 +134,7 @@ async function decodeFrameLayerMedia(
     if (layer.media) await decodeVideoLayerFrame(state, layer.media, target);
     for (const inline of layer.inlineMedia ?? []) {
       await decodeVideoLayerFrame(state, inline, target);
+      if (inline.matte) await loadInlineMatte(state, inline, target);
     }
   }
 }
@@ -143,21 +148,21 @@ function collectMissingMediaIssues(
   const extra: InspectionIssues = [];
   // 质检可展示运行时的素材空态；成片不能把待解码提示当成已采用的镜头交付。
   for (const layer of frame.layers) {
-    const refs = [
-      ...(layer.media ? [{ ...layer.media, isInline: false }] : []),
-      ...(layer.inlineMedia ?? []).map((item) => ({ ...item, isInline: true })),
-    ];
+    const refs = [...(layer.media ? [layer.media] : []), ...(layer.inlineMedia ?? [])];
     for (const ref of refs) {
-      const hasFrame =
-        Boolean(frameImages[ref.assetId]?.[ref.sourceFrame]) ||
-        (ref.isInline && Boolean(frameImages[ref.assetId]?.[0]));
-      if (hasFrame) continue;
-      if (purpose === 'export') throw new Error('缺少可渲染的素材帧：' + ref.assetId);
+      const bucket = frameImages[inlineMediaImageKey(ref)];
+      const still = 'token' in ref && state.images[ref.assetId];
+      if (bucket?.[still ? 0 : ref.sourceFrame]) continue;
+      const matte = 'matte' in ref && ref.matte;
+      const detail = matte ? '缺少可渲染的人像抠像帧' : '缺少可渲染的素材帧';
+      if (purpose === 'export') throw new Error(detail + '：' + ref.assetId);
       const clip = state.prepared.clips.find((item) => item.id === layer.clipId);
       extra.push({
         kind: 'media_decode_failed',
         elementIds: [layer.clipId],
-        message: `素材「${clip?.title || ref.assetId}」这一帧没能解码，画面是占位`,
+        message: matte
+          ? `素材「${ref.assetId}」人像抠像失败，已用透明占位，请检查源帧和离线模型`
+          : `素材「${clip?.title || ref.assetId}」这一帧没能解码，画面是占位`,
       });
     }
   }
@@ -293,6 +298,8 @@ export async function prepareOffscreenFrames(
   const prepared = await prepareWorkScenes(work, timeline);
   const state: FrameEvaluatorState = {
     work,
+    directory,
+    allowExternal,
     viewport,
     signal,
     prepared,

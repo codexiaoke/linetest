@@ -33,6 +33,7 @@ import {
   preflightExport,
   previewAudioPreset,
   readAsset,
+  readAssetMatte,
   readAssetUnderstanding,
   readCaptureEvents,
   readProjectCover,
@@ -215,6 +216,11 @@ export class WorkbenchHostController {
 
   readAssetUnderstanding(raw: unknown, includeKeyframes: unknown = true) {
     return readAssetUnderstanding(this.ctx, raw, includeKeyframes);
+  }
+
+  /** 窄桥只传登记素材与源帧，授权和指纹复核归当前作品会话。 */
+  readAssetMatte(raw: unknown) {
+    return readAssetMatte(this.ctx, raw);
   }
 
   readAsset(raw: unknown) {

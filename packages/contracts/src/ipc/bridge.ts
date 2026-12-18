@@ -7,6 +7,7 @@ import type { SpeechFailureSchema } from '../media/speech.js';
 import type { AspectRatio } from '../shared/time.js';
 import type { HtmlLayout, HtmlLayoutRequest } from './html-layout.js';
 import type {
+  AssetMatteRequest,
   ComposerIntakeResult,
   ProxyDecodeFailureReport,
   VideoProxyIndex,
@@ -26,6 +27,10 @@ export interface DesktopBridgeApi {
   listCaptureWindows?(): Promise<CaptureWindow[]>;
   readCaptureEvents?(assetId: string): Promise<CaptureEvents>;
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  /** 只读返回已登记图片或视频源帧的透明前景或灰度遮罩。 */
+  readAssetMatte?(
+    request: AssetMatteRequest,
+  ): Promise<{ mimeType: 'image/png'; bytes: Uint8Array }>;
   readAssetUnderstanding?(
     assetId: string,
     includeKeyframes?: boolean,

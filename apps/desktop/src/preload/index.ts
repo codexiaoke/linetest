@@ -4,6 +4,7 @@ import {
   HtmlLayoutRequestSchema,
   HtmlLayoutResponseSchema,
   AssetBinarySchema,
+  AssetMatteRequestSchema,
   AssetUnderstandingDetailSchema,
   BgmPresetIdSchema,
   BuiltinProviderCatalogSchema,
@@ -49,6 +50,15 @@ const bridge: DesktopBridgeApi = {
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);
+  },
+  async readAssetMatte(request) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:asset-matte',
+      AssetMatteRequestSchema.parse(request),
+    );
+    const { mimeType, bytes } = AssetBinarySchema.parse(raw);
+    if (mimeType !== 'image/png') throw new Error('人像抠像响应格式无效');
+    return { mimeType, bytes };
   },
   async readAssetUnderstanding(assetId, includeKeyframes = true) {
     const raw: unknown = await ipcRenderer.invoke(

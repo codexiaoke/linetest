@@ -58,6 +58,7 @@ export {
 export {
   buildInlineAssetUrl,
   extractInlineMediaRequests,
+  inlineMediaImageKey,
   resolveInlineMediaMarkup,
   TRANSPARENT_MEDIA_PLACEHOLDER,
   type InlineAssetUrlOptions,

@@ -69,3 +69,11 @@ export {
   type WorkMediaSessionDeps,
   type WorkMediaSessionOptions,
 } from './ingest/work-media-session.js';
+export {
+  decodePortraitVideoFrame,
+  portraitMatteSource,
+  resolvePortraitMatteFrame,
+  resolvePortraitMatteVariant,
+  type PortraitMatteFrameInput,
+} from './engine/portrait-matte.js';
+export type { PortraitMatteVariant } from './engine/portrait-matte-models.js';

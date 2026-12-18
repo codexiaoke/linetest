@@ -1,5 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { inlineMediaImageKey } from '@linetest/scene-runtime';
 import type {
+  InlineMediaRequest,
   EvaluatedFrame,
   MediaFrameImages,
   MediaSource,
@@ -11,6 +13,7 @@ import {
   type AssetContent,
   type VideoProxySource,
 } from '../../shared/state';
+import { readMatteFrame } from './media/matte-frames';
 import { VideoDecoderPool } from './media/video-decoder-pool';
 
 export {
@@ -33,8 +36,15 @@ interface FrameImages {
 const EMPTY: FrameImages = { pending: false, frames: {}, sizes: {} };
 const PENDING: FrameImages = { ...EMPTY, pending: true };
 
+type MediaRef = Pick<InlineMediaRequest, 'assetId' | 'sourceFrame' | 'matte' | 'matteQuality'>;
+type SignedRequest = Omit<MediaRef, 'sourceFrame'> & {
+  frame: number;
+  mode: 'asset' | 'proxy';
+  readyRev: number;
+};
+
 /** 单次媒体取帧请求项。 */
-export interface MediaFrameRequest {
+export interface MediaFrameRequest extends Pick<MediaRef, 'matte' | 'matteQuality'> {
   readonly asset: ProjectedWork['assets'][number];
   readonly frame: number;
   readonly mode: 'asset' | 'proxy';
@@ -65,7 +75,25 @@ export async function loadMediaFrameBatch({
 }: LoadMediaFrameBatchOptions): Promise<FrameImages> {
   const frames: Record<string, Record<number, string>> = Object.create(null);
   const sizes: Record<string, MediaSource> = Object.create(null);
-  async function load({ asset, frame, mode, content }: MediaFrameRequest) {
+  async function load(request: MediaFrameRequest) {
+    const { asset, frame, mode, content, matte, matteQuality } = request;
+    if (matte) {
+      const key = inlineMediaImageKey({ assetId: asset.id, ...request });
+      const bucket = (frames[key] ??= {});
+      bucket[frame] = '';
+      bucket[frame] = await readMatteFrame(
+        pool,
+        asset.sha256 + '@' + fps.numerator + '/' + fps.denominator,
+        {
+          assetId: asset.id,
+          frameIndex: frame,
+          matte,
+          ...(matteQuality ? { matteQuality } : {}),
+        },
+        signal,
+      );
+      return;
+    }
     const { image, widthPx, heightPx } =
       asset.kind === 'video'
         ? await pool.decodeFrame({
@@ -90,7 +118,7 @@ export async function loadMediaFrameBatch({
 }
 
 function collectLayerMediaRefs(evaluated: EvaluatedFrame | undefined) {
-  const list: { readonly assetId: string; readonly sourceFrame: number }[] = [];
+  const list: MediaRef[] = [];
   for (const layer of evaluated?.layers ?? []) {
     if (layer.media) list.push(layer.media);
     if (layer.inlineMedia) list.push(...layer.inlineMedia);
@@ -118,16 +146,23 @@ function buildMediaSignature(
   proxySource: VideoProxySource,
 ): string {
   const seen = new Set<string>();
-  const entries: [string, number, 'asset' | 'proxy', number][] = [];
+  const entries: SignedRequest[] = [];
   for (const ref of collectLayerMediaRefs(evaluated)) {
     const asset = work.assets.find((a) => a.id === ref.assetId);
     const frame = asset?.kind === 'image' ? 0 : ref.sourceFrame;
-    const dedupKey = `${ref.assetId}\0${frame}`;
+    const dedupKey = `${inlineMediaImageKey(ref)}\0${frame}`;
     if (seen.has(dedupKey)) continue;
     seen.add(dedupKey);
-    const useProxy = shouldUseReadyProxy(asset, proxySource, ref.assetId);
+    const useProxy = !ref.matte && shouldUseReadyProxy(asset, proxySource, ref.assetId);
     const readyRev = useProxy ? (proxySource.readyRevisions?.[ref.assetId] ?? 0) : 0;
-    entries.push([ref.assetId, frame, useProxy ? 'proxy' : 'asset', readyRev]);
+    entries.push({
+      assetId: ref.assetId,
+      frame,
+      mode: useProxy ? 'proxy' : 'asset',
+      readyRev,
+      ...(ref.matte ? { matte: ref.matte } : {}),
+      ...(ref.matteQuality ? { matteQuality: ref.matteQuality } : {}),
+    });
   }
   return JSON.stringify(entries);
 }
@@ -155,11 +190,11 @@ export function useMediaFrames(
   poolRef.current = pool;
   const signature = buildMediaSignature(work, evaluated, proxySource);
   const requests = useMemo<MediaFrameRequest[]>(() => {
-    const tuples: [string, number, 'asset' | 'proxy', number][] = JSON.parse(signature);
-    return tuples.flatMap(([id, frame, mode]) => {
-      const asset = work.assets.find((a) => a.id === id);
+    const entries: SignedRequest[] = JSON.parse(signature);
+    return entries.flatMap((entry) => {
+      const asset = work.assets.find((a) => a.id === entry.assetId);
       return asset && cache && (asset.kind === 'image' || asset.kind === 'video')
-        ? [{ asset, frame, mode, content: cache.get(asset) }]
+        ? [{ asset, ...entry, content: cache.get(asset) }]
         : [];
     });
   }, [signature, work.assets, cache]);

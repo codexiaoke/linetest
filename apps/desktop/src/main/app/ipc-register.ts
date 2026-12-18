@@ -23,6 +23,7 @@ function buildIpcHandlers(
     ['workbench:builtin-provider-catalog', () => host.readBuiltinProviderCatalog()],
     ['workbench:snapshot', () => host.getSnapshot()],
     ['workbench:asset', (raw) => host.readAsset(raw)],
+    ['workbench:asset-matte', (raw) => host.readAssetMatte(raw)],
     [
       'workbench:asset-understanding',
       (raw, includeKeyframes) => host.readAssetUnderstanding(raw, includeKeyframes),

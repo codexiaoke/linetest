@@ -25,10 +25,29 @@ export interface CompositionModels {
   text: Uint8Array;
 }
 
+/** 离屏页只持有校验后的运行时和权重，不接收路径或下载地址。 */
+export interface PortraitMatteModel {
+  readonly runtime: Uint8Array;
+  readonly model: Uint8Array;
+  readonly variant: 'pphumanseg' | 'modnet';
+}
+
+/** 多模型同页时明确指定本帧档位，单模型调用可沿用最近加载的档位。 */
+export interface PortraitMatteInput {
+  readonly imageBytes: Uint8Array;
+  readonly mimeType: string;
+  readonly mode: 'foreground' | 'mask';
+  readonly variant?: PortraitMatteModel['variant'];
+}
+
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {
   /** 测量已净化的静态界面，不改动当前成片。 */
   measureHtmlLayout(probe: HtmlLayoutProbe): Promise<HtmlLayout>;
+  loadPortraitMatteModel(input: PortraitMatteModel): void;
+  computePortraitMatte(
+    input: PortraitMatteInput,
+  ): Promise<{ pngBytes: Uint8Array; widthPx: number; heightPx: number }>;
   loadCompositionModels(models: CompositionModels): void;
   detectComposition(jpeg: Uint8Array): Promise<ShotComposition>;
   renderSceneHtml(html: string, widthPx: number, heightPx: number): Promise<void>;

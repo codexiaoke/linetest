@@ -22,6 +22,10 @@ description: 当需要原创动态画面、实拍混排、可视化、遮罩转�
 
 `ctx.asset(id, { inSec: 2, outSec: 6, speed: 1, loop: true })` 生成 `lt-asset://` 地址，查询参数是 `in`、`out`、`speed`、`loop`。视频按片段内时间推进，默认到出点停住。定格用 `ctx.asset(id, { atSec: 3 })`，即 `?at=3`，优先于播放区间。宿主把视频映射为逐帧取图的节点，声音另行编排。SVG 字符串里的参数分隔符要转义成 `&amp;`。
 
+`lt-asset://<id>?matte=foreground` 取透明底人像，按原图、大字、同帧同位置前景的顺序叠放即可让字穿到人后。静态图默认精抠，视频默认高速，可加 `&quality=hair` 或 `&quality=fast`。
+
+`lt-asset://<id>?matte=mask` 取不透明灰度 PNG，CSS 的 `mask-image: url("lt-asset://speaker?matte=mask")` 要配 `mask-mode: luminance`，按亮度遮罩。详见 `talking-head`。
+
 例如用 `props.leftId` 和 `props.rightId` 指定两个机位，让同一动作从两个角度同时发生。入点分别对应各自原片的动作起始，横屏左右排，竖屏上下排：
 
 ```js

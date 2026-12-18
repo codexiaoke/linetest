@@ -16,6 +16,15 @@ export type WorkSnapshotEntry = z.infer<typeof WorkSnapshotEntrySchema>;
 /** 仅用于工作台视频预览的只读自定义媒体协议名，地址只允许携带登记素材 ID。 */
 export const LINETEST_MEDIA_SCHEME = 'linetest-media' as const;
 
+/** 仅接受作品登记 ID 和整数源帧，模型与缓存路径由宿主决定。 */
+export const AssetMatteRequestSchema = z.strictObject({
+  assetId: IdSchema,
+  frameIndex: z.int().nonnegative(),
+  matte: z.enum(['foreground', 'mask']),
+  matteQuality: z.enum(['fast', 'hair']).optional(),
+});
+export type AssetMatteRequest = z.infer<typeof AssetMatteRequestSchema>;
+
 /** 720p 视频预览代理的帧映射索引（v2）。 */
 export const VideoProxyIndexSchema = z.strictObject({
   version: z.literal(2),

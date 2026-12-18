@@ -4,8 +4,13 @@ import { TICKS_PER_SECOND, type FrameIndex, type RationalFps } from '@linetest/c
 export const TRANSPARENT_MEDIA_PLACEHOLDER =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-/** `ctx.asset(assetId, options)` 生成内嵌素材地址的可选秒级参数。 */
-export interface InlineAssetUrlOptions {
+type MatteOptions = {
+  readonly matte?: 'foreground' | 'mask';
+  readonly matteQuality?: 'fast' | 'hair';
+};
+
+/** `ctx.asset(assetId, options)` 生成内嵌素材地址的可选播放与抠像参数。 */
+export interface InlineAssetUrlOptions extends MatteOptions {
   readonly atSec?: number;
   readonly inSec?: number;
   readonly outSec?: number;
@@ -14,7 +19,7 @@ export interface InlineAssetUrlOptions {
 }
 
 /** 单个内嵌 `lt-asset://` 引用的当前帧解析结果，供预览代理池与离屏原片解码器共用。 */
-export interface InlineMediaRequest {
+export interface InlineMediaRequest extends MatteOptions {
   readonly token: string;
   readonly assetId: string;
   readonly sourceTick: number;
@@ -39,12 +44,27 @@ export function buildInlineAssetUrl(assetId: string, options: InlineAssetUrlOpti
   const id = assetId.trim();
   const hasAt = typeof options.atSec === 'number' && Number.isFinite(options.atSec);
   const params = hasAt ? ['at=' + Math.max(0, options.atSec ?? 0)] : collectPlaybackParams(options);
+  if (options.matte) {
+    params.push('matte=' + options.matte);
+    if (options.matteQuality) params.push('quality=' + options.matteQuality);
+  }
   return 'lt-asset://' + id + (params.length ? '?' + params.join('&') : '');
 }
 
-const INLINE_ASSET_RE = /(?:lt-)?asset:\/\/([A-Za-z0-9._-]+)(?:\?((?:&amp;|[^"')\s<>&#])*))?/gi;
+const INLINE_ASSET_RE =
+  /(?:lt-)?asset:\/\/([A-Za-z0-9._-]+)(?:\?((?:&amp;|&(?=[a-z][a-z0-9_-]*=)|[^"')\s<>&#])*))?/gi;
+
+/** 原图、前景、遮罩按质量分槽，不能让未就绪的前景遮住中间层。 */
+export function inlineMediaImageKey(
+  req: Pick<InlineMediaRequest, 'assetId' | 'matte' | 'matteQuality'>,
+): string {
+  if (!req.matte) return req.assetId;
+  const key = req.assetId + '#matte:' + req.matte;
+  return req.matteQuality ? key + ':' + req.matteQuality : key;
+}
 
 interface ParsedInlineQuery {
+  readonly portrait?: MatteOptions;
   readonly atSec?: number;
   readonly inSec: number;
   readonly outSec?: number;
@@ -75,6 +95,13 @@ function isTruthyQueryFlag(raw: string | undefined): boolean {
   return lower === '1' || lower === 'true' || lower === 'yes';
 }
 
+function parsePortrait(map: Map<string, string>): MatteOptions {
+  const matte = map.get('matte');
+  if (matte !== 'foreground' && matte !== 'mask') return {};
+  const matteQuality = map.get('quality');
+  return matteQuality === 'fast' || matteQuality === 'hair' ? { matte, matteQuality } : { matte };
+}
+
 function parseInlineQuery(rawQuery: string | undefined): ParsedInlineQuery {
   if (!rawQuery) return { inSec: 0, speed: 1, loop: false };
   const map = parseQueryMap(rawQuery);
@@ -89,6 +116,7 @@ function parseInlineQuery(rawQuery: string | undefined): ParsedInlineQuery {
     ...(outSec !== undefined ? { outSec } : {}),
     speed,
     loop: isTruthyQueryFlag(map.get('loop')),
+    portrait: parsePortrait(map),
   };
 }
 
@@ -149,7 +177,7 @@ export function extractInlineMediaRequests(
     const source = Object.hasOwn(ctx.mediaSources, assetId) ? ctx.mediaSources[assetId] : undefined;
     const sourceTick = resolveInlineSourceTick(query, ctx.localTick, source?.durationTicks);
     const sourceFrame = tickToSourceFrame(sourceTick, source?.fps ?? ctx.defaultFps);
-    byToken.set(token, { token, assetId, sourceTick, sourceFrame });
+    byToken.set(token, { token, assetId, sourceTick, sourceFrame, ...query.portrait });
   }
   return [...byToken.values()];
 }
@@ -164,13 +192,15 @@ export function resolveInlineMediaMarkup(
   images: Readonly<Record<string, Readonly<Record<number, string>>>>,
 ): string {
   if (!requests?.length) return markup;
-  let resolved = markup;
+  const replacements = new Map<string, string>();
   for (const req of requests) {
-    const bucket = Object.hasOwn(images, req.assetId) ? images[req.assetId] : undefined;
+    const key = inlineMediaImageKey(req);
+    const bucket = Object.hasOwn(images, key) ? images[key] : undefined;
     const candidate = bucket?.[req.sourceFrame] ?? bucket?.[0];
     const dataUrl =
       candidate && VALID_DATA_IMAGE_RE.test(candidate) ? candidate : TRANSPARENT_MEDIA_PLACEHOLDER;
-    resolved = resolved.replaceAll(req.token, dataUrl);
+    replacements.set(req.token, dataUrl);
   }
-  return resolved;
+  // 一次匹配完整地址，原图 token 可能是带查询前景地址的前缀。
+  return markup.replace(INLINE_ASSET_RE, (token) => replacements.get(token) ?? token);
 }

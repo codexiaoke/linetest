@@ -242,6 +242,9 @@ it('外部原件去重后素材清单、插件导入、生图和导出预检只�
       input: { kind: 'preflight' },
       request: signal,
     });
+  expect(repo.work.assets[0]?.licenseStatus).toBe('owned');
+  expect(await preflight()).toMatchObject({ ok: true, issues: [] });
+  editor.command([{ type: 'update_asset', asset: { ...asset, licenseStatus: 'unconfirmed' } }]);
   expect(await preflight()).toMatchObject({
     issues: [
       {

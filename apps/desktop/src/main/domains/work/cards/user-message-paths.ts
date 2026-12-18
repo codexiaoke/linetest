@@ -37,11 +37,18 @@ function resolveMention(raw: string, quoted: boolean) {
     return verifiedLocalPath(path);
   } catch (error) {
     if (quoted || !(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return;
-    // 裸文件名后可跟空格和说明。只回退到完整文件，绝不把缺失的含空格路径截短为某个目录。
+    // 裸文件名后可跟空格和说明。优先回退到完整文件，避免把缺失的含空格路径截短为某个目录。
     const file = /^(.+\.[a-z0-9]+)\s+[^./\\]+$/iu.exec(path)?.[1];
-    if (!file || !classifyLocalFile(file)) return;
-    const verified = verifiedLocalPath(file);
-    if (verified.stat.isFile()) return verified;
+    if (file && classifyLocalFile(file)) {
+      const verified = verifiedLocalPath(file);
+      if (verified.stat.isFile()) return verified;
+    }
+    // 裸目录后直接跟纯自然语言说明（不含路径分隔符或后缀点号）时，允许定位该目录。
+    const dir = /^([^\s]+)\s+[^./\\]+$/iu.exec(path)?.[1];
+    if (dir) {
+      const verified = verifiedLocalPath(dir);
+      if (verified.stat.isDirectory()) return verified;
+    }
   }
 }
 

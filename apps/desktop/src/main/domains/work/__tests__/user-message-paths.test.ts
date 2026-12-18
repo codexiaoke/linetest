@@ -67,6 +67,9 @@ it('展开用户主目录，按完整路径核验含空格原件，重复提及�
   expect([...result.mediaPaths]).toEqual([media, cover]);
   expect(result.changed).toBe(false);
   expect(listAuthorizedFolders(work)).toEqual([]);
+  const dirOnly = authorize('用 ~/图片 里的视频帮我剪一条竖屏');
+  expect(dirOnly.changed).toBe(true);
+  expect(listAuthorizedFolders(work).map((item) => item.path)).toEqual([join(home, '图片')]);
 });
 
 it('单文稿独立持久化，兼容旧清单，目录和文稿可分别去重与移除', () => {

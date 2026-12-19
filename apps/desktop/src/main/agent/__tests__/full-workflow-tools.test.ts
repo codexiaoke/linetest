@@ -1,3 +1,4 @@
+import { waitForVideo } from '../../__tests__/fixtures/director-export.js';
 import {
   existsSync,
   mkdtempSync,
@@ -207,10 +208,10 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       '欢迎来到全流程自动化演示。',
     );
 
-    const videoRes = (await callTool('export_work', {
+    const videoRes = await waitForVideo((input) => callTool('export_work', input), {
       kind: 'video',
       outputPath: '../demo-final.mp4',
-    })) as { outputPath: string; preflight: { ok: boolean } };
+    });
     expect(videoRes.preflight.ok).toBe(true);
     expect(videoRes.outputPath).toBe('exports/demo-final.mp4');
     expect(existsSync(join(dir, videoRes.outputPath))).toBe(true);

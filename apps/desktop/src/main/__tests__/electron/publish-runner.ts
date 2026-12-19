@@ -1,3 +1,4 @@
+import { waitForVideo } from '../fixtures/director-export.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -280,23 +281,18 @@ async function run() {
       outputPaths: ['exports/海上落日-封面-16x9-2.png'],
     });
     const video = async (cutId: string, web: boolean, outputPath?: string) => {
-      const result = VideoToolSchemas.export_work.output.parse(
-        await deliver(
-          {
-            kind: 'video',
-            cutId,
-            preset: {
-              aspectRatio: '16:9',
-              format: 'mp4',
-              widthPx: 320,
-              heightPx: 180,
-              fps: repo.work.fps,
-            },
-            outputPath,
-          },
-          web,
-        ),
-      );
+      const result = await waitForVideo((input) => deliver(input, web), {
+        kind: 'video',
+        cutId,
+        preset: {
+          aspectRatio: '16:9',
+          format: 'mp4',
+          widthPx: 320,
+          heightPx: 180,
+          fps: repo.work.fps,
+        },
+        outputPath,
+      });
       assert('preflight' in result);
       return result.outputPath;
     };

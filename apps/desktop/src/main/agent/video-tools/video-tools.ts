@@ -2,6 +2,7 @@ import { VideoToolSchemas, type VideoToolInput, type VideoToolName } from '@line
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import type { JobQueue } from '../../infra/job-queue.js';
 import type { WorkEditor } from '../../domains/work/index.js';
+import { exportStatus } from './deliver/export-status.js';
 import { exportCoverTool } from './deliver/cover-tool.js';
 import { exportPublishTextTool } from './deliver/publish-tools.js';
 import {
@@ -54,6 +55,8 @@ const TOOL_HANDLERS: ToolHandlers = {
   preview_canvas: previewCanvas,
   export_work(ctx, input) {
     switch (input.kind) {
+      case 'status':
+        return exportStatus(ctx, input);
       case 'preflight':
         return preflightExportTool(ctx, input);
       case 'subtitles':

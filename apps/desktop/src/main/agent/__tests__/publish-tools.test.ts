@@ -1,3 +1,4 @@
+import { waitForVideo } from '../../__tests__/fixtures/director-export.js';
 import {
   existsSync,
   mkdirSync,
@@ -120,7 +121,10 @@ it('待审精华版的局部视频预览和正式导出均传递清单与画幅�
         clipWindow: { startFrame: 10, endFrame: 50 },
       });
       await host.dispatch(acceptCardRequest(host, card.cardId));
-      await callDirector(host, 'export_work', { kind: 'video', cutId: cut.id });
+      await waitForVideo((input) => callDirector(host, 'export_work', input), {
+        kind: 'video',
+        cutId: cut.id,
+      });
       expect(jobs[1]).toMatchObject({ cutId: 'short', aspectRatio: '9:16' });
       for (const format of ['srt', 'vtt']) {
         const output = VideoToolSchemas.export_work.output.options[2].parse(
@@ -350,7 +354,10 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
       expect(await callDirector(host, 'preview_canvas', { video: true, ...target })).toMatchObject({
         aspectRatio: '9:16',
       });
-      await callDirector(host, 'export_work', { kind: 'video', ...target });
+      await waitForVideo((input) => callDirector(host, 'export_work', input), {
+        kind: 'video',
+        ...target,
+      });
       expect(jobs[1]).toMatchObject({ aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 });
       const subtitle = { kind: 'subtitles', ...target };
       expect(await callDirector(host, 'export_work', subtitle)).toMatchObject({ cueCount: 2 });
@@ -361,9 +368,13 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
         format: 'mp4',
         fps: currentWork(host).fps,
       };
-      await callDirector(host, 'export_work', { kind: 'video', ...target, preset });
+      await waitForVideo((input) => callDirector(host, 'export_work', input), {
+        kind: 'video',
+        ...target,
+        preset,
+      });
       expect(jobs[2]).toMatchObject(preset);
-      await callDirector(host, 'export_work', {
+      await waitForVideo((input) => callDirector(host, 'export_work', input), {
         kind: 'video',
         ...target,
         aspectRatio: '16:9',

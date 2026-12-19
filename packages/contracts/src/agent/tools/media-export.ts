@@ -13,7 +13,10 @@ const singleLine = z
 const coverSubtitle = singleLine.refine((s) => Array.from(s).length <= 24, '封面副标题最多 24 字');
 
 const subtitleFormat = z.enum(['srt', 'vtt']);
+const jobFields = { jobId: z.uuid(), durationSec: sec };
 const videoResult = z.strictObject({
+  ...jobFields,
+  status: z.literal('completed'),
   outputPath: exportPath,
   preflight: ExportPreflightSchema,
   verification: z
@@ -47,10 +50,14 @@ const videoResult = z.strictObject({
 /** 封面仅在选定秒数时出图。章节用作品秒数，宿主负责按成片范围校验。 */
 export const exportWorkTool = {
   description:
-    'kind=preflight 预检。按用户要求导出 video 成片、subtitles 字幕、cover 封面（省略 atSec 只列候选）或 publish_text 文案（标题、描述、标签和章节）。',
+    'video 后台导出并返回 jobId，status 按 jobId 查询进度和最终文件，preflight 预检、subtitles 字幕、cover 封面（省略 atSec 列候选）和 publish_text 文案同步返回。',
   input: z
     .object({
-      kind: z.enum(['video', 'preflight', 'subtitles', 'cover', 'publish_text']).default('video'),
+      kind: z
+        .enum(['video', 'status', 'preflight', 'subtitles', 'cover', 'publish_text'])
+        .default('video'),
+      jobId: z.uuid().optional(),
+      waitSec: z.int().min(0).max(30).optional().describe('查询最多等待 30 秒，传 0 立即返回。'),
       preset: ExportPresetSchema.strip()
         .extend({ fps: ExportPresetSchema.shape.fps.strip() })
         .optional(),
@@ -85,6 +92,12 @@ export const exportWorkTool = {
         .optional(),
     })
     .superRefine((v, ctx) => {
+      if (v.kind === 'status' && !v.jobId)
+        ctx.addIssue({ code: 'custom', path: ['jobId'], message: '查询导出需要任务编号' });
+      if (v.kind !== 'status' && (v.jobId !== undefined || v.waitSec !== undefined))
+        ctx.addIssue({ code: 'custom', message: '只有查询导出可以传 jobId 和 waitSec' });
+    })
+    .superRefine((v, ctx) => {
       if (v.kind === 'cover') {
         if (v.atSec !== undefined && !v.title)
           ctx.addIssue({ code: 'custom', path: ['title'], message: '出图时请填写封面标题' });
@@ -113,5 +126,14 @@ export const exportWorkTool = {
     }),
     z.strictObject({ outputPaths: z.array(exportPath).min(1).max(2) }),
     z.strictObject({ outputPath: exportPath }),
+    z.strictObject({ ...jobFields, status: z.literal('queued') }),
+    z.strictObject({
+      ...jobFields,
+      status: z.literal('running'),
+      progress: z.number().min(0).max(1),
+      estimatedRemainingSec: sec.optional(),
+    }),
+    z.strictObject({ ...jobFields, status: z.literal('failed'), message: z.string() }),
+    z.strictObject({ ...jobFields, status: z.literal('cancelled') }),
   ]),
 };

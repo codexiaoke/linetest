@@ -429,6 +429,9 @@ it('导出默认为视频，预检与字幕各自校验，封面选点与文案�
   };
   expect(input.parse(publish)).toEqual(publish);
   for (const bad of [
+    { kind: 'status' },
+    { kind: 'status', jobId: 'c68f6dcc-c00b-4c58-a0ed-8896f2298b47', waitSec: 31 },
+    { waitSec: 5 },
     { fps: 50 },
     { resolution: '480p' },
     { format: 'ass' },
@@ -446,7 +449,13 @@ it('导出默认为视频，预检与字幕各自校验，封面选点与文案�
   const preflight = { ok: true, issues: [] };
   for (const result of [
     preflight,
-    { outputPath: 'exports/clip.mp4', preflight },
+    {
+      outputPath: 'exports/clip.mp4',
+      preflight,
+      jobId: 'c68f6dcc-c00b-4c58-a0ed-8896f2298b47',
+      status: 'completed',
+      durationSec: 12,
+    },
     { outputPath: 'exports/clip.vtt', format: 'vtt', cueCount: 1 },
     { candidates: [{ atSec: 0.75, reason: '画幅完整' }] },
     { outputPaths: ['exports/cover.png'] },

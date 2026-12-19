@@ -1,3 +1,4 @@
+import { waitForVideo } from '../../__tests__/fixtures/director-export.js';
 import { ingestAsset } from '../../domains/media/ingest/asset-ingest.js';
 import { writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -255,14 +256,23 @@ it('外部原件去重后素材清单、插件导入、生图和导出预检只�
   });
   rmSync(path);
   await expect(
-    videoTool({
-      editor,
-      queue,
-      frames: dummyInspector,
-      name: 'export_work',
-      input: { kind: 'video' },
-      request: signal,
-    }),
+    waitForVideo(
+      (input) =>
+        videoTool({
+          editor,
+          queue,
+          frames: dummyInspector,
+          name: 'export_work',
+          input,
+          request: signal,
+          services: {
+            exportWork: async () => {
+              throw new Error('预检应先阻断');
+            },
+          },
+        }),
+      { kind: 'video' },
+    ),
   ).rejects.toThrow(/素材文件缺失：原始 图片.png$/);
   expect(JSON.stringify([inventory, await preflight()])).not.toContain(root);
   expect(repo.work.assets[0]?.location).toEqual(asset.location);
@@ -383,4 +393,125 @@ it('批次整体验参后才开始下载，失败保留已登记项并停止后�
   expect(repo.work.assets).toHaveLength(1);
   expect(fetchPluginMedia).toHaveBeenCalledTimes(2);
   await expect(run([source])).resolves.toMatchObject({ items: [{ deduplicated: true }] });
+});
+
+it('视频立即回执，同作品串行，查询中断不打断编码，失败与取消不冒充成片', async () => {
+  const { editor, queue } = createTempWork();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const encoder = vi.fn(async (path: string) => {
+    await gate;
+    if (path.endsWith('bad.mp4')) throw new Error('编码失败');
+    writeFileSync(path, 'complete');
+    return path;
+  });
+  const call = async (input: object, request = new AbortController().signal) => {
+    const result = VideoToolSchemas.export_work.output.parse(
+      await videoTool({
+        editor,
+        queue,
+        frames: dummyInspector,
+        name: 'export_work',
+        input,
+        request,
+        services: {
+          exportWork: async (_work, _directory, _preset, options) => {
+            options.progress?.(0.4);
+            return encoder(options.outputPath ?? '');
+          },
+        },
+      }),
+    );
+    if (!('status' in result)) throw new Error('缺少导出状态');
+    return result;
+  };
+  try {
+    const first = await call({ outputPath: 'good.mp4' });
+    expect(first.status).toBe('running');
+    const next = await call({ kind: 'video', outputPath: 'bad.mp4' });
+    expect(next.status).toBe('queued');
+    const cancelled = await call({ kind: 'video' });
+    queue.cancel(cancelled.jobId);
+    expect(await call({ kind: 'status', jobId: cancelled.jobId })).toMatchObject({
+      status: 'cancelled',
+    });
+    await vi.waitFor(() => expect(encoder).toHaveBeenCalledTimes(1));
+    const query = { kind: 'status', jobId: first.jobId };
+    expect(await call({ ...query, waitSec: 0 })).toMatchObject({
+      status: 'running',
+      progress: 0.4,
+    });
+    const poll = new AbortController();
+    const interrupted = call(query, poll.signal);
+    poll.abort();
+    await expect(interrupted).rejects.toThrow();
+    const done = call(query);
+    release();
+    expect(await done).toMatchObject({
+      status: 'completed',
+      outputPath: 'exports/good.mp4',
+      preflight: { ok: true },
+    });
+    expect(await call({ kind: 'status', jobId: next.jobId })).toMatchObject({
+      status: 'failed',
+      message: '编码失败',
+    });
+    expect(encoder).toHaveBeenCalledTimes(2);
+    expect(await call(query)).toEqual(await done);
+  } finally {
+    release();
+    queue.close();
+  }
+});
+
+it('长导出每次最多等 30 秒，超过五分钟仍能查询，作品关闭撤销队列', async () => {
+  const { editor, queue } = createTempWork();
+  let reportStart: (progress: (value: number) => void) => void = () => {};
+  const started = new Promise<(value: number) => void>((resolve) => {
+    reportStart = resolve;
+  });
+  const call = async (input: object) =>
+    VideoToolSchemas.export_work.output.parse(
+      await videoTool({
+        editor,
+        queue,
+        frames: dummyInspector,
+        name: 'export_work',
+        input,
+        request: new AbortController().signal,
+        services: {
+          exportWork: async (_work, _directory, _preset, { progress, signal }) => {
+            if (!progress) throw new Error('缺少进度');
+            reportStart(progress);
+            return new Promise<never>((_, reject) =>
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+            );
+          },
+        },
+      }),
+    );
+  vi.useFakeTimers();
+  try {
+    const job = await call({ kind: 'video' });
+    if (!('jobId' in job)) throw new Error('缺少导出编号');
+    const progress = await started;
+    const query = { kind: 'status', jobId: job.jobId };
+    for (let step = 1; step <= 11; step++) {
+      const pending = call(query);
+      progress(step / 12);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await pending).toMatchObject({
+        status: 'running',
+        progress: step / 12,
+        estimatedRemainingSec: expect.any(Number),
+      });
+    }
+    queue.close();
+    expect(await call(query)).toMatchObject({ status: 'cancelled' });
+  } finally {
+    queue.close();
+    vi.useRealTimers();
+  }
 });

@@ -1,3 +1,4 @@
+import { waitForVideo } from '../../__tests__/fixtures/director-export.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -396,7 +397,7 @@ it('仅能读授权目录内文稿或图片，按文件名入库且不自动排�
 it.skipIf(!testFfmpeg)('显式包含旁白字幕可通过预检并导出标准 MP4', async () => {
   const f = await openAudioPreview();
   await f.command(add('main', clip('intro', primitive, 0, 30000)));
-  const result = await f.call('export_work', {
+  const result = await waitForVideo((input) => f.call('export_work', input), {
     kind: 'video',
     resolution: '1080p',
     fps: 30,

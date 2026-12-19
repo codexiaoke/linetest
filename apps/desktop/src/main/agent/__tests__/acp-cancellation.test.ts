@@ -128,7 +128,7 @@ it('断开工具桥同时取消运行中及排队的抽帧请求，原会话凭�
   }
 });
 
-it('长连接单独取消导出保留并行抽帧，停止回合再取消抽帧', async () => {
+it('长连接忽略已回执的提交取消，停止回合取消后台导出和抽帧', async () => {
   const queue = new JobQueue(2);
   const editor = new WorkEditor(repo, log, coreDomain, () => {});
   const turn = new AbortController();
@@ -166,6 +166,7 @@ it('长连接单独取消导出保留并行抽帧，停止回合再取消抽帧'
     send({ token: bridge.token });
     await once(socket, 'data');
     send({ id: 'a', name: 'export_work', input: { kind: 'video' } });
+    await once(socket, 'data');
     send({
       id: 'b',
       name: 'preview_canvas',
@@ -174,9 +175,10 @@ it('长连接单独取消导出保留并行抽帧，停止回合再取消抽帧'
     await vi.waitFor(() => expect(running.size).toBe(2));
     send({ cancel: 'a' });
     send({ cancel: 'a' });
-    await vi.waitFor(() => expect(running.get('export')?.aborted).toBe(true));
+    expect(running.get('export')?.aborted).toBe(false);
     expect(running.get('frames')?.aborted).toBe(false);
     turn.abort();
+    await vi.waitFor(() => expect(running.get('export')?.aborted).toBe(true));
     await vi.waitFor(() => expect(running.get('frames')?.aborted).toBe(true));
   } finally {
     socket.destroy();

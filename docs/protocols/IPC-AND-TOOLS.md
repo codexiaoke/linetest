@@ -125,6 +125,9 @@
 - **`preview_canvas`** 传 `atSec: [1, 5.5]`、`clipId` 或 `rangeSec: [0, 12]` 看高清画布帧或分镜胶片，检查排版、遮挡和切点。`video: true` 生成不超过 30 秒的带混音 MP4 小样。`motionCheck: true` 配合 `clipId` 或 `rangeSec` 逐帧低分辨率体检（需单独调用）。片段或指定范围最多检查 30 秒。按片段检查时，在作品内额外读取前后各一帧，截断时只补前帧，`rangeSec` 和 `checkedFrames` 包含补帧。相邻帧亮度差超过 24 个灰阶的像素占比达到 10%，且达到前后各至多 5 对帧变化占比中位数的 4 倍时，判为突变。宿主转场内及跨入、跨出窗口的帧对只与同一窗口内的帧对比较，仅有 1 至 2 对参照时取最大值，无参照时按 40% 判断。有同窗参照时，进出边界变化达到 80% 且达到参照值的 2 倍也计为突变。无转场硬切沿用普通邻域判断，按片段检查时目标片段的主轨无转场接口变化面积达到 10% 就计入硬切。返回 `motion.jumps`（片段内或转场中的单帧突变，含作品秒数、片段内秒数和变化面积）与 `motion.cuts`（无转场的硬切）；有突变时质量信号带 `motion_jump`。
 - **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice` 或关键方向选择 `form`。请求卡完成后回执给导演。
 - **`export_work`** 用 `kind: "preflight"` 预检。`video` 输出成片 MP4 或 `layer: "overlay"` 的透明 ProRes 4444 MOV，`subtitles` 输出 SRT/VTT，`cover` 按 `atSec` 生成 PNG 封面，`publish_text` 输出文案与按 `atSec` 标记的章节。只按用户要求生成文件。
+  - 视频（默认）提交后立即返回 `jobId`、`status` 和时间轴预计片长 `durationSec`。预检、编码和验片在作品队列内串行执行，其他 kind 保持同步。
+  - 只读查询 `{"kind":"status","jobId":"…","waitSec":30}`，等待终态或到时返回，整数秒 0–30，默认 30。排队为 `queued`，运行中为 `running`，附 `progress`（0–1），有进度样本时估算剩余耗时 `estimatedRemainingSec`。进度到 1 仍须等终态。
+  - `completed` 返回相对路径 `outputPath`、`preflight` 和可用的 `verification`（含实测片长和告警）、`overlay`。失败为 `failed` 并附 `message`，取消为 `cancelled`。查询只限当前作品运行期，保留在途任务和最近提交的 32 个终态。
 - 视频导出的顶层可选参数 `motionBlur` 默认为 `true`，传 `false` 仅关闭本次导出的运动模糊，不写入作品。MP4、精华版、透明 ProRes 和 `preview_canvas` 的 `video: true` 小样共用自适应采样。首帧和低差异帧只取中心，运动帧在中心前后各四分之一帧的区间内取九段中点，按预乘 alpha 在线性光空间平均。代码画面的 `frameIndex` 和 `localFrame` 保持整数，`timeSec` 和 `progress` 随采样时刻变化。字幕和界面复刻指针保留中心像素，抽帧、逐帧体检和工作台播放保持单次采样。
 
 ### 4. 内置导演专属联网查证（独立于剪辑工具）

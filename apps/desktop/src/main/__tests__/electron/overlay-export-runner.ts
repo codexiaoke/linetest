@@ -1,14 +1,10 @@
+import { waitForVideo } from '../fixtures/director-export.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { app, nativeImage } from 'electron';
-import {
-  VideoToolSchemas,
-  ClipSchema,
-  CONTAINER_TEMPLATE_IDS,
-  type SceneTemplateId,
-} from '@linetest/contracts';
+import { ClipSchema, CONTAINER_TEMPLATE_IDS, type SceneTemplateId } from '@linetest/contracts';
 import { containerLayout } from '@linetest/scene-runtime';
 import { JobQueue } from '../../infra/job-queue.js';
 import { exportWorkToMp4 } from '../../domains/export/media-exporter.js';
@@ -151,18 +147,20 @@ async function exportOverlay(
   includeSubtitles = false,
 ) {
   const { editor, signal } = fixture;
-  const result = VideoToolSchemas.export_work.output.parse(
-    await videoTool({
-      editor,
-      queue,
-      frames: unavailableFrames,
-      name: 'export_work',
-      input: { kind: 'video', layer: 'overlay', preset, includeSubtitles },
-      request: signal,
-      services: {
-        exportWork: exportWorkToMp4,
-      },
-    }),
+  const result = await waitForVideo(
+    (input) =>
+      videoTool({
+        editor,
+        queue,
+        frames: unavailableFrames,
+        name: 'export_work',
+        input,
+        request: signal,
+        services: {
+          exportWork: exportWorkToMp4,
+        },
+      }),
+    { kind: 'video', layer: 'overlay', preset, includeSubtitles },
   );
   assert('overlay' in result && result.overlay && result.preflight.ok);
   return { overlay: result.overlay, outputPath: result.outputPath };

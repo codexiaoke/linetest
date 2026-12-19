@@ -5,7 +5,7 @@ import {
   type WorkCut,
   type WorkDocument,
 } from '@linetest/contracts';
-import { resolveCut } from '@linetest/core';
+import { resolveCut, ticksToSec, timelineDuration } from '@linetest/core';
 import {
   collectSubtitleCues,
   exportAspectRatio,
@@ -19,7 +19,8 @@ import {
   type OverlayExport,
 } from '../../../domains/export/index.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../../../infra/job-queue.js';
-import { awaitToolJob, confinedExportPath, type ToolContext } from '../tool-context.js';
+import { trackExport } from './export-status.js';
+import { confinedExportPath, type ToolContext } from '../tool-context.js';
 
 /** 导出前只读预检。 */
 export async function preflightExportTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
@@ -189,9 +190,9 @@ async function verifyExportedFile(
   }).catch(() => undefined);
 }
 
-/** 预检通过后入队导出成片，输出路径限定在作品 `exports/` 内。 */
-export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
-  const { editor, queue, request, services, work } = ctx;
+/** 预检、编码和验片共用一次队列任务，输出路径限定在作品 `exports/` 内。 */
+export function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
+  const { editor, queue, services, work } = ctx;
   const { outputPath, cutId } = input;
   if (!input.layer && input.includeSubtitles === false)
     throw new Error(
@@ -201,19 +202,6 @@ export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'e
   const cut = cutId ? resolveCut(work, cutId) : undefined;
   const title = cut ? work.metadata.title + '-' + cut.title : work.metadata.title;
   const { preset, overlay } = resolveVideoPresetAndOverlay(ctx, input, cut);
-  const preflight = await runExportPreflight(
-    cut ? { ...work, fps: preset.fps } : work,
-    editor.repo.directory,
-    {
-      aspectRatios: [preset.aspectRatio],
-      signal: request,
-      analysis: overlay ? undefined : services.analysis,
-      overlay,
-      cut,
-    },
-  );
-  request.throwIfAborted();
-  assertPreflightPassed(preflight);
   if (!services.exportWork) throw new Error('导出编码器尚未接通');
   const target = resolveVideoOutputTarget(editor.repo.directory, work.metadata.title, preset, {
     outputPath,
@@ -222,10 +210,31 @@ export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'e
   });
   services.saveExportSnapshot?.('导出 ' + title);
   const runExport = services.exportWork;
+  const durationSec = ticksToSec(
+    cut
+      ? cut.segments.reduce((sum, segment) => sum + segment.endTick - segment.startTick, 0)
+      : timelineDuration(editor.domain.resolve(work)),
+  );
+  const started = { time: 0 };
   const job = queue.enqueue(
     { kind: 'export', title: `导出${overlay ? '包装层' : '成片'} ${title}` },
-    (signal, progress, heartbeat) =>
-      runExport(work, editor.repo.directory, preset, {
+    async (signal, progress, heartbeat) => {
+      started.time = performance.now();
+      const preflight = await runExportPreflight(
+        cut ? { ...work, fps: preset.fps } : work,
+        editor.repo.directory,
+        {
+          aspectRatios: [preset.aspectRatio],
+          signal,
+          analysis: overlay ? undefined : services.analysis,
+          overlay,
+          cut,
+        },
+      );
+      signal.throwIfAborted();
+      assertPreflightPassed(preflight);
+      heartbeat();
+      const written = await runExport(work, editor.repo.directory, preset, {
         outputPath: target,
         signal,
         progress,
@@ -234,16 +243,22 @@ export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'e
         motionBlur: input.motionBlur,
         ...(overlay && { overlay }),
         ...(cutId && { cutId }),
-      }),
-    (path) => path,
+      });
+      signal.throwIfAborted();
+      heartbeat();
+      const verification = await verifyExportedFile(written, preset, overlay, signal);
+      return {
+        written,
+        receipt: {
+          outputPath: 'exports/' + basename(written),
+          preflight,
+          ...(verification ? { verification } : {}),
+          ...(overlay && { overlay: buildOverlayReceipt(overlay) }),
+        },
+      };
+    },
+    ({ written }) => written,
     { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
   );
-  const written = await awaitToolJob(ctx, job);
-  const verification = await verifyExportedFile(written, preset, overlay, request);
-  return {
-    outputPath: 'exports/' + basename(written),
-    preflight,
-    ...(verification ? { verification } : {}),
-    ...(overlay && { overlay: buildOverlayReceipt(overlay) }),
-  };
+  return trackExport(ctx, job, durationSec, started);
 }

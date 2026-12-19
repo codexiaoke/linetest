@@ -150,8 +150,8 @@ const DYNAMIC_FORMATTERS: Record<string, (ctx: DynamicContext) => ToolLabel> = {
   'preview_canvas.video': formatPreview,
   'export_work.video': ({ args }) =>
     args.layer === 'overlay'
-      ? { icon: 'tool', action: '导出透明包装 MOV' }
-      : { icon: 'tool', action: '渲染并导出 MP4 成片', done: '导出 MP4 成片' },
+      ? { icon: 'tool', action: '提交透明包装 MOV 导出任务' }
+      : { icon: 'tool', action: '提交 MP4 导出任务', done: '提交 MP4 导出任务' },
   'export_work.subtitles': ({ args }) => ({
     icon: 'tool',
     action: `导出 ${args.format === 'vtt' ? 'VTT' : 'SRT'} 字幕`,

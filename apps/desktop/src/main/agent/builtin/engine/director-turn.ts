@@ -39,6 +39,8 @@ type ToolEvent = Extract<WorkerTurnEvent, { type: 'tool_call' }>;
 /** 每轮捕获启动时的对话与路由。事件和异步工具回执绝不能查询当前选中的对话。 */
 export class DirectorTurn {
   private readonly controller = new AbortController();
+  // 正常回合结束只清理在途 RPC，已交给作品队列的导出仅随显式取消停止。
+  private readonly exportController = new AbortController();
   private queued = 0;
   private running = false;
   private pendingSteers: string[] = [];
@@ -223,7 +225,7 @@ export class DirectorTurn {
     });
     const receipt = await this.dispatcher.dispatch(
       { ...call, args: redact.tree(call.args) },
-      signal,
+      call.name === 'export_work' ? this.exportController.signal : signal,
     );
     if (signal.aborted) return;
     const content = await this.vision.result(call.name, receipt.content);
@@ -269,6 +271,7 @@ export class DirectorTurn {
   async cancel() {
     this.chunks.flush();
     this.controller.abort();
+    this.exportController.abort();
     await this.connection.worker.cancelTurn(this.turnId);
   }
 

@@ -141,6 +141,8 @@ export class JobQueue {
   private readonly entries = new Map<string, Entry>();
   private readonly pending: Entry[] = [];
   private readonly listeners = new Set<(job: JobRecord) => void>();
+  // 同作品导出串行，避免并发写同一显式文件名；取消后也须等编码器释放资源。
+  private exporting = false;
   private active = 0;
   private closed = false;
   constructor(
@@ -214,6 +216,7 @@ export class JobQueue {
     } finally {
       watchdog.clear();
       this.entries.delete(job.id);
+      if (job.kind === 'export') this.exporting = false;
       this.active--;
       this.drain();
     }
@@ -272,12 +275,15 @@ export class JobQueue {
     });
     // 仅订阅记录的调用方不需要额外消费失败；需要结果时仍可 await 原始 Promise。
     result.catch(() => {});
-    return { id: job.id, result };
+    return { id: job.id, result, state: () => structuredClone(job.state) };
   }
   private drain() {
     while (!this.closed && this.active < this.concurrency && this.pending.length) {
-      const entry = this.pending.shift();
+      const index = this.pending.findIndex(({ job }) => !this.exporting || job.kind !== 'export');
+      if (index < 0) return;
+      const [entry] = this.pending.splice(index, 1);
       if (!entry || entry.abort.signal.aborted) continue;
+      if (entry.job.kind === 'export') this.exporting = true;
       this.active++;
       void entry.run().catch((error) => console.error('任务状态通知失败', error));
     }

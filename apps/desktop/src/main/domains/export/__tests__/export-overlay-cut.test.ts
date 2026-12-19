@@ -1,3 +1,4 @@
+import { waitForVideo } from '../../../__tests__/fixtures/director-export.js';
 import '../../../__tests__/fixtures/node-executable.js';
 import { executeVideoTool } from '../../../workbench/director-work-port.js';
 import { createHash } from 'node:crypto';
@@ -52,11 +53,15 @@ async function overlayHost(cancel = false, missing = false) {
   if (!current) throw new Error('缺少临时作品');
   const request = new AbortController();
   const run = (includeSubtitles?: boolean) =>
-    executeVideoTool(host['ctx'], current, {
-      name: 'export_work',
-      input: { kind: 'video', layer: 'overlay', preset, includeSubtitles },
-      signal: request.signal,
-    });
+    waitForVideo(
+      (input) =>
+        executeVideoTool(host['ctx'], current, {
+          name: 'export_work',
+          input,
+          signal: request.signal,
+        }),
+      { kind: 'video', layer: 'overlay', preset, includeSubtitles },
+    );
   return { root, dir: join(directory, 'exports'), host, request, run, capture };
 }
 
@@ -229,12 +234,14 @@ it('精华版只在切点后的转场窗口额外预检和读取前镜末帧', a
     await host.dispatch({ type: 'open_work', directory });
     const session = host['current'];
     if (!session) throw Error('未打开作品');
-    const run = (kind: string, cutId?: string) =>
+    const call = (input: object) =>
       executeVideoTool(host['ctx'], session, {
         name: 'export_work',
-        input: { kind, cutId },
+        input,
         signal: new AbortController().signal,
       });
+    const run = (kind: string, cutId?: string) =>
+      kind === 'video' ? waitForVideo(call, { kind, cutId }) : call({ kind, cutId });
     await expect(run('video', 'clean')).resolves.toMatchObject({ preflight: { ok: true } });
     await expect(run('preflight', 'clean')).resolves.toMatchObject({ ok: true });
     await expect(run('preflight', 'transition')).resolves.toMatchObject({

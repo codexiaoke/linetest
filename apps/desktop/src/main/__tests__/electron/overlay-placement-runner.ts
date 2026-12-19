@@ -1,3 +1,4 @@
+import { waitForVideo } from '../fixtures/director-export.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -187,18 +188,16 @@ async function run() {
       if (fixed) assert.equal(frames[0]?.issues[0]?.message, '「重点」挡住了画面里的人脸（F15）');
       editor.review(cardId, fixed ? 'reject' : 'accept');
     }
-    const output = VideoToolSchemas.export_work.output.parse(
-      await call('export_work', {
-        kind: 'video',
-        preset: {
-          aspectRatio: '16:9',
-          widthPx: 640,
-          heightPx: 360,
-          fps: repo.work.fps,
-          format: 'mp4',
-        },
-      }),
-    );
+    const output = await waitForVideo((input) => call('export_work', input), {
+      kind: 'video',
+      preset: {
+        aspectRatio: '16:9',
+        widthPx: 640,
+        heightPx: 360,
+        fps: repo.work.fps,
+        format: 'mp4',
+      },
+    });
     assert('preflight' in output);
     assert.deepEqual(output.preflight.issues, []);
     const pixels = execFileSync(ffmpeg, [

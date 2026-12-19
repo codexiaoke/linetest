@@ -14,7 +14,7 @@ import type {
 import { mixBox, relativeBox } from '../core/geometry.js';
 import { cameraBox, fromStageBox, stageBox } from '../core/placement.js';
 import { frameTick, sourceFrameAt } from './media.js';
-import { spring } from '../motion/spring.js';
+import { measureSpring, spring } from '../motion/spring.js';
 import { mix, sampleEase } from '../motion/math-sampling.js';
 
 export interface TransitionFrame {
@@ -33,14 +33,19 @@ const RAW_ENVELOPE_KINDS: ReadonlySet<TransitionSpec['kind']> = new Set([
   'zoom_through',
 ]);
 
+// 通用弹簧到指定时长会截断约 0.5% 的余程。整屏推移需按自然曲线的实际行程归一。
+const gentle = { preset: 'gentle' } as const;
+const settleSec = measureSpring(gentle);
+const travelAtSettle = spring(settleSec, 0, gentle);
+
 function sampleTransitionProgress(spec: Readonly<TransitionSpec>, elapsed: number): number {
   // 支持显式曲线（smooth/snappy/spring）；省略时胶片光效/模糊/穿屏用原包络，原有转场沿用平滑进度。
   if (spec.easing === 'snappy') return sampleEase('snappy', elapsed);
   if (spec.easing === 'smooth') return sampleEase('smooth', elapsed);
   if (spec.easing === 'spring') {
-    // 仅位移允许回弹。遮罩、亮度和混合权重必须单调，否则已退出的画面会重新出现。
-    const travel = ['push', 'slide', 'whip_pan', 'zoom_through'].includes(spec.kind);
-    return spring(elapsed, 0, { durationSec: 1, preset: travel ? 'snappy' : 'gentle' });
+    // 时间映射在起点斜率为 1、终点为 0，保留起步速度并让末段连续减速。
+    const time = elapsed + elapsed ** 2 * (1 - elapsed);
+    return spring(time * settleSec, 0, gentle) / travelAtSettle;
   }
   return RAW_ENVELOPE_KINDS.has(spec.kind) ? elapsed : sampleEase('smooth', elapsed);
 }
@@ -56,20 +61,16 @@ export function transitionAt(
   const window = transitionWindow(spec, from.timing, to.timing, fps);
   if (!window || tick < window.startTick || tick >= window.endTick) return;
   const { startTick, endTick } = window;
-  // 窗口右开，末帧起点可能早于结束刻度。只将这一帧落定，其余帧仍按实际窗口比例采样。
-  const settled =
-    spec.easing === 'spring' && tick >= frameTick(sourceFrameAt(endTick - 1, fps), fps);
-  const progress = settled
-    ? 1
-    : sampleTransitionProgress(spec, (tick - startTick) / (endTick - startTick));
-  // 在实际缓动曲线上量半帧行程，弹簧落定后不再产生拖影。
+  // 半开窗口按绝对帧边界定位弹簧终点，单帧窗口直接显示后镜。曝光与画面共用时间映射。
+  const finish =
+    spec.easing === 'spring' ? frameTick(sourceFrameAt(endTick - 1, fps), fps) : endTick;
+  const at = (dt: number) => {
+    const elapsed = finish <= startTick ? 1 : (tick + dt - startTick) / (finish - startTick);
+    return sampleTransitionProgress(spec, Math.max(0, Math.min(1, elapsed)));
+  };
+  const progress = at(0);
   const half = (TICKS_PER_SECOND * fps.denominator) / (4 * fps.numerator);
-  const at = (dt: number) =>
-    sampleTransitionProgress(
-      spec,
-      Math.max(0, Math.min(1, (tick + dt - startTick) / (endTick - startTick))),
-    );
-  const exposureTravel = settled ? 0 : Math.abs(at(half) - at(-half));
+  const exposureTravel = tick >= finish ? 0 : Math.abs(at(half) - at(-half));
   return { spec, from, to, progress, exposureTravel };
 }
 
@@ -141,7 +142,7 @@ function applyDissolveTransition(
   return undefined;
 }
 
-// 弹簧本身已给出位移，再套四次缓动会抹掉回弹。其他曲线保留原来的加速掠过效果。
+// 弹簧本身已给出位移，避免再套四次缓动改变起步速度。其他曲线保留原来的加速掠过效果。
 function cinematicTravel({ progress: p, spec }: TransitionFrame): number {
   if (spec.easing === 'spring') return p;
   return p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
@@ -162,9 +163,9 @@ function applySlideLikeTransition(
     (direction === 'left' || direction === 'up' ? -1 : 1);
   let travel = p;
   if (t.spec.kind === 'whip_pan') {
-    // 模糊轴跟随运动方向，回弹阶段不能再次出现模糊。
+    // 模糊轴跟随运动方向，只在中段掠过时增强。
     travel = cinematicTravel(t);
-    const peak = Math.sin(Math.PI * Math.min(p, 1)) ** 2;
+    const peak = Math.sin(Math.PI * p) ** 2;
     const radius = Math.round(Math.min(view.widthPx, view.heightPx) * 0.028 * peak);
     for (const layer of [from, to]) {
       layer.transitionBlur = horizontal ? { x: radius, y: 0 } : { x: 0, y: radius };
@@ -173,11 +174,6 @@ function applySlideLikeTransition(
   }
   if (t.spec.kind !== 'slide') from[offset] = travel * distance;
   to[offset] = (travel - 1) * distance;
-  // 居中缩放在两侧各补半个增量，抵消回弹时入画镜头边缘的空隙。
-  if (travel > 1) {
-    to.transitionScale *= 1 + 2 * (travel - 1);
-    from.opacity = 0;
-  }
 }
 
 function applyZoomThroughTransition(
@@ -189,15 +185,13 @@ function applyZoomThroughTransition(
   const p = t.progress;
   // 两镜共用位移进度，中段伴随柔焦掩盖接缝。
   const travel = cinematicTravel(t);
-  const peak = Math.sin(Math.PI * Math.min(p, 1)) ** 2;
+  const peak = Math.sin(Math.PI * p) ** 2;
   const radius = Math.round(Math.min(view.widthPx, view.heightPx) * 0.014 * peak);
   const reverse = t.spec.direction === 'down' || t.spec.direction === 'right';
   from.transitionScale *= mix(1, reverse ? 0.84 : 1.24, travel);
-  // 反向穿越时避免后镜回弹缩到画幅以内，混合权重也不能随位移越界。
-  const weight = Math.min(1, travel);
-  to.transitionScale *= mix(reverse ? 1.22 : 0.84, 1, reverse ? weight : travel);
-  from.opacity *= 1 - weight;
-  to.opacity *= weight;
+  to.transitionScale *= mix(reverse ? 1.22 : 0.84, 1, travel);
+  from.opacity *= 1 - travel;
+  to.opacity *= travel;
   if (radius > 0) {
     from.transitionBlur = { x: radius, y: radius };
     to.transitionBlur = { x: radius, y: radius };
@@ -314,6 +308,11 @@ export function applyTransition(
     layer.transitionId = t.spec.id;
   }
   if (t.spec.kind === 'cut') return undefined;
+  // 落定后直接保留后镜原始状态，避免残留裁剪、形变或光效，也覆盖两镜重叠的窗口。
+  if (t.spec.easing === 'spring' && t.progress === 1) {
+    from.opacity = 0;
+    return undefined;
+  }
   const overlay = TRANSITION_HANDLERS[t.spec.kind](t, from, to, view);
   if (t.from.timing.range.endTick === t.to.timing.range.startTick) {
     if (t.progress === 0) to.opacity = 0;

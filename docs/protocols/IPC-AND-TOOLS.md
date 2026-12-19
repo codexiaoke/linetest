@@ -112,7 +112,7 @@
 - `measureSpring({ preset?, stiffness?, damping?, mass? }?)` 返回自然落定秒数，取误差包络进入行程 ±0.5% 后不再超出的保守时间。
 - `interpolate(value, inputRange, outputRange, { ease?, clamp? }?)` 要求两组等长有限数值，至少两个节点，输入严格递增。`ease` 默认线性，可传一个缓动名或每段一个名称的数组。默认夹住两端，`clamp: false` 沿首尾段线性外推。
 
-转场显式指定 `easing: "spring"` 时按实际窗口归一，最后一个可见帧取 1。`push / slide / whip_pan / zoom_through` 用 `snappy` 弹簧（约 1.52% 过冲），其余用临界阻尼 `gentle`。省略时 `whip_pan / blur_dissolve / light_leak / film_flash / zoom_through` 保留各自包络，其余沿用 `smooth`。显式 `easing: "snappy"` 仍是三次缓出。
+转场显式指定 `easing: "spring"` 时统一使用无过冲的临界阻尼 `gentle`，从窗口起点到最后一个可见帧归一化时间和实际行程，末端速度降至零，末帧进度严格为 1。单帧窗口直接显示后镜。省略时 `whip_pan / blur_dissolve / light_leak / film_flash / zoom_through` 保留各自包络，其余沿用 `smooth`。显式 `easing: "snappy"` 仍是三次缓出。
 
 `place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在画面转场的中点。顺接转场从切点开始，后镜从第一帧起正常播放，前镜若是手写代码画面，转场窗口内 `localFrame` 与 `timeSec` 继续递增，`progress` 保持为 1，`totalFrames` 不变，模板和其他前镜仍停在最后一帧；J-cut 与 L-cut 的声画偏移仍相对切点计算。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
 

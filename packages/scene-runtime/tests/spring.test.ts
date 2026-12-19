@@ -60,58 +60,117 @@ it('分段插值逐段缓动，边界默认夹住，也可线性外推', () => {
   expect(() => interpolate(0, x, y, { ease: ['linear'] })).toThrow(RangeError);
 });
 
-async function transition(kind: TransitionSpec['kind'], frames: number) {
+const rates = [24, 25, 30, 60, 24000, 30000, 60000].map((numerator) => ({
+  numerator,
+  denominator: numerator > 1000 ? 1001 : 1,
+}));
+
+async function transition(
+  kind: TransitionSpec['kind'],
+  durationTicks: number,
+  fps: (typeof rates)[number],
+) {
   const shot = (id: string, start: number, end: number) =>
     clip(id, { kind: 'primitive_scene', objects: [], actions: [] }, start, end);
   const work = workFor(track('main', shot('a', 0, 120000), shot('b', 120000, 300000)));
+  work.fps = fps;
   work.transitions = [
-    {
-      kind,
-      easing: 'spring',
-      id: 't',
-      fromClipId: 'a',
-      toClipId: 'b',
-      durationTicks: frames * 2000,
-    },
+    { kind, easing: 'spring', id: 't', fromClipId: 'a', toClipId: 'b', durationTicks },
   ];
-  const prepared = await prepareWorkScenes(work, timelineFor(work));
-  return (offset: number) => evalFrame(prepared, 60 + offset, wide).layers;
+  const timeline = timelineFor(work);
+  const prepared = await prepareWorkScenes(work, timeline);
+  const first = timeline.clips[1]?.startFrame;
+  if (first === undefined) throw Error('缺少后镜起始帧');
+  const after =
+    Math.floor(((120000 + durationTicks - 1) * fps.numerator) / (60000 * fps.denominator)) + 1;
+  return Array.from({ length: after - first + 1 }, (_, i) => {
+    const frame = evalFrame(prepared, first + i, wide, {}, {}, undefined, {
+      offsetTicks: 0,
+      exportCenter: true,
+    });
+    const layer = frame.layers.find((l) => l.clipId === 'b');
+    if (!layer) throw Error('缺少后镜');
+    expect(layer.transitionId).toBe(first + i < after ? 't' : undefined);
+    if (kind === 'push' || kind === 'slide') expect(layer.transitionScale).toBe(1);
+    return {
+      x: layer.offsetX / wide.widthPx,
+      y: layer.offsetY / wide.heightPx,
+      scale: layer.transitionScale,
+      opacity: layer.opacity,
+      wipe: layer.wipe,
+      overlay: frame.dipOverlays?.[0]?.opacity ?? 0,
+      blur: Math.max(layer.transitionBlur?.x ?? 0, layer.transitionBlur?.y ?? 0),
+    };
+  });
 }
 
-it.each(['push', 'slide', 'whip_pan'] as const)(
-  '%s 随窗口缩放，末帧归位，回弹有足够补边',
-  async (kind) => {
-    const short = await transition(kind, 12);
-    const long = await transition(kind, 60);
-    for (let i = 0; i < 11; i++) {
-      expect(short(i)[1]?.offsetX).toBe(long(i * 5)[1]?.offsetX);
-    }
-    for (const layer of [short(11)[1], long(59)[1]]) {
-      expect(layer?.offsetX).toBeCloseTo(0, 12);
-      expect(layer?.transitionScale).toBe(1);
-    }
-    const incoming = long(43)[1];
-    if (!incoming) throw Error('缺少后镜');
-    const overshoot = -incoming.offsetX / wide.widthPx;
-    expect(overshoot).toBeGreaterThan(0);
-    expect(overshoot).toBeLessThanOrEqual(0.03);
-    expect(incoming.transitionScale).toBeGreaterThanOrEqual(1 + 2 * overshoot);
-  },
-);
+type State = Awaited<ReturnType<typeof transition>>[number];
 
-it.each(['fade', 'blur_dissolve', 'wipe', 'zoom_through'] as const)(
-  '%s 权重单调且末帧严格落定',
-  async (kind) => {
-    const sample = await transition(kind, 30);
-    let previous = 0;
-    for (let i = 0; i < 30; i++) {
-      const layer = sample(i)[1];
-      if (!layer) throw Error('缺少后镜');
-      const value = kind === 'wipe' ? layer.wipe : layer.opacity;
-      expect(value).toBeGreaterThanOrEqual(previous);
-      expect(value).toBeLessThanOrEqual(1);
-      previous = value;
+function checkSteps(states: State[], kind: TransitionSpec['kind']) {
+  const intervals = states.length - 2;
+  // 位移和擦除在首帧隐藏后镜，闪白和浸黑在遮罩峰值切底图。
+  const switches = ['film_flash', 'dip_black', 'dip_white'].includes(kind);
+  const hiddenStart = ['push', 'slide', 'whip_pan', 'wipe'].includes(kind);
+  const end = { x: 0, y: 0, scale: 1, opacity: 1, wipe: 1, overlay: 0, blur: 0 };
+  expect(states.slice(-2)).toEqual([end, end]);
+  for (const [i, current] of states.slice(1, -1).entries()) {
+    const prev = states[i];
+    if (!prev) throw Error('缺少前一帧');
+    const last = i + 1 === intervals;
+    // 峰速小于平均速度的四倍，末段速度趋零，最后一步随帧间隔平方缩小。
+    const bound = last && intervals >= 4 ? 0.35 / intervals ** 2 : 4 / intervals;
+    expect(current.x).toBeGreaterThanOrEqual(0);
+    const deltas = [prev.x - current.x, prev.y - current.y, current.wipe - prev.wipe];
+    expect(Math.min(...deltas)).toBeGreaterThanOrEqual(0);
+    expect(current.opacity).toBeGreaterThanOrEqual(prev.opacity);
+    if (last || (!switches && !(hiddenStart && i === 0)))
+      deltas.push(current.opacity - prev.opacity);
+    // 闪光切底时后镜从不可见直接进入峰值缩放。
+    if (kind !== 'film_flash' || prev.opacity > 0)
+      deltas.push(Math.abs(current.scale - prev.scale));
+    expect(Math.max(...deltas, Math.abs(current.overlay - prev.overlay) / 3)).toBeLessThanOrEqual(
+      bound,
+    );
+  }
+}
+
+it.each([
+  'push',
+  'slide',
+  'whip_pan',
+  'zoom_through',
+  'fade',
+  'wipe',
+  'semantic_morph',
+  'zoom_dissolve',
+  'blur_dissolve',
+  'light_leak',
+  'film_flash',
+  'dip_white',
+  'dip_black',
+] as const)('%s 弹簧无过冲且减速落定，末帧与窗口外首帧一致', async (kind) => {
+  for (const fps of rates) {
+    for (const duration of [
+      Math.ceil((60000 * fps.denominator) / fps.numerator),
+      8000,
+      24000,
+      33751,
+      60000,
+      120000,
+    ]) {
+      checkSteps(await transition(kind, duration, fps), kind);
     }
-    expect(previous).toBe(1);
-  },
-);
+  }
+});
+
+it('推移按首末可见帧间距缩放，起步后快速推进且末段持续减速', async () => {
+  const fps = { numerator: 30, denominator: 1 };
+  const short = await transition('push', 24000, fps);
+  const long = await transition('push', 112000, fps);
+  expect(short[0]?.x).toBe(1);
+  expect(short[3]?.x).toBeLessThan(0.4);
+  for (const [i, state] of short.slice(0, -1).entries()) {
+    expect(state.x).toBe(long[i * 5]?.x);
+  }
+  expect(short.at(-3)?.x).toBeLessThan(1.1 / wide.widthPx);
+});

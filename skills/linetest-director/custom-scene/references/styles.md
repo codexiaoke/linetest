@@ -17,7 +17,7 @@
 ## 运行时 API 速查
 
 - `ctx.motion.cameraSequence(t, [{ at, x, y, zoom, ease? }])`：关键帧镜头，返回 `{ x, y, zoom }`；`springPop(t, startSec, opts?)`：0→1 弹性出场进度。
-- `ctx.motion.spotlightDim(t, startSec, endSec, { dimOpacity, rampSec })`：其余元素的透明度；`stagger(index, t, startSec, stepSec, durationSec, ease?)`：错峰入场。
+- `ctx.motion.spotlightDim(t, startSec, endSec, { dimOpacity, fadeSec })`：其余元素的透明度；`stagger(index, t, startSec, stepSec, durationSec, ease?)`：错峰入场。
 
 ## 示例：咖啡订单确认幕（html，约 8 秒）
 
@@ -52,7 +52,7 @@ function renderFrame(ctx) {
   const card = m.springPop(t, 0.2, { stiffness: 260, damping: 18 });
   const status = m.springPop(t, 1.6, { stiffness: 260, damping: 18 });
   const stamp = m.springPop(t, 3.0, { stiffness: 320, damping: 16 });
-  const dim = m.spotlightDim(t, 2.9, 8.0, { dimOpacity: 0.3, rampSec: 0.25 });
+  const dim = m.spotlightDim(t, 2.9, 8.0, { dimOpacity: 0.3, fadeSec: 0.25 });
   const camera = m.cameraSequence(t, [
     { at: 0, x: 0.5, y: 0.46, zoom: 1 },
     { at: 2.9, x: 0.5, y: 0.46, zoom: 1 },

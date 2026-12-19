@@ -116,6 +116,6 @@ linetest/
 
 | 目录 | 职责 |
 |---|---|
-| `skills/linetest-director/` | 导演系统提示词 `prompts/` 与 14 个按需读取技能（6 题材 + 8 能力 + `references/`） |
+| `skills/linetest-director/` | 导演系统提示词 `prompts/` 与 20 个按需读取技能（6 题材 + 6 手艺 + 8 能力 + `references/`） |
 | `native/mac-capture/` | Swift + ScreenCaptureKit 单窗口纯净录制工具与点击坐标采集 |
 | `scripts/` | `check-boundaries.ts`（架构与 API 表面门禁）、`architecture/`（检查实现与零债基线）、`check-local.mjs`（本地全量门禁）、`build-ffmpeg-lgpl*.sh`、`verify-ffmpeg-bundle.mjs`、`build-speech-runtime-*.sh`、`verify-speech-runtime.mjs`、`bundle-acp-adapters.mjs`、`lib/bundle-builtin-worker.mjs` |

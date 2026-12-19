@@ -9,14 +9,20 @@
 
 ## 维护约定
 
-1. **目录固定**：14 个技能目录名由宿主固定映射，不增删改名；补充材料放进已有技能的 `references/`，不新建顶层目录。
+1. **按职责拆分**：宿主扫描本目录下的全部 `<技能名>/SKILL.md`，一个技能只管一件事。题材技能写这类片子特有的做法，手艺技能写跨题材的做片标准，能力技能写工具用法。新增技能时同步 `prompts/system.md` 与 `first-turn.md` 的读取路线，并在 `skills-loader.ts` 的 `BUILTIN_SKILL_META` 登记设置页显示名。参数表和示例放进该技能的 `references/`。
 2. **frontmatter**：文件以 `---` 开头，含 `name`（与目录名逐字一致）和 `description`（客观触发句「当用户……时读」）。`description` 含 ASCII 冒号加空格或以 `[{}[]&*!` 开头时用双引号包裹；中文全角冒号无需引号。
 3. **单一事实来源**：每条规则只在一个文件定义，其他处一句话引用。
    - 配乐、闪避、微音效：`voice-audio/references/audio.md`
    - 转场语义与时长：`packaging/references/effects.md`
    - 仿真手机与 App 界面：`ui-replica`
    - 秒级编排、修改卡、失败恢复：`timeline-basics`
-   - 字幕净空：`packaging/SKILL.md`
+   - 安全区与字幕带数值：`visual-design`；叠层避让实拍主体：`packaging/SKILL.md`
+   - 主线、分段与逐拍表：`storyboard`
+   - 开场：`opening-hook`；收尾：`closing`
+   - 原理图解手法：`concept-visual`
+   - 字号、配色、信息量与安全区：`visual-design`
+   - 动效时长、缓动与节奏：`motion`
+   - 旁白语速：`voice-audio`
 4. **不写具体案例**：通用技能里不放某个行业、事件或剧情的案例；示例用中性内容，文案走 `props`。
 5. **篇幅克制**：写正向、可执行的方法，不堆「严禁/绝不」；字段枚举以工具 Schema 为准，不在文档里复述。
 6. 文件为 UTF-8，非空，末尾保留单个换行。

@@ -39,13 +39,12 @@ function assertPreparedScene(prepared: Awaited<ReturnType<typeof prepareWorkScen
 }
 
 function assertEvaluatedFrame48(frame: ReturnType<typeof evalFrame>) {
-  expect(frame.layers.map((l) => l.clipId)).toEqual(['first', 'next', 'voice']);
-  const [from, to, voice] = frame.layers;
-  if (!from || !to || !voice) throw Error('缺少预期图层');
+  expect(frame.layers.map((l) => l.clipId)).toEqual(['first', 'voice']);
+  const [from, voice] = frame.layers;
+  if (!from || !voice) throw Error('缺少预期图层');
   const byId = new Map(from.elements.map((e) => [e.id, e]));
   const codeEl = byId.get('code');
-  expect(codeEl?.morph?.stageBox).toEqual(to.elements[0]?.morph?.stageBox);
-  expect(codeEl?.morph?.stageBox.width).toBeGreaterThan(0);
+  expect(codeEl?.morph).toBeUndefined();
   expect(
     codeEl?.parts.some((part) => part.kind === 'text' && part.opacity > 0 && part.opacity < 1),
   ).toBe(true);
@@ -68,7 +67,7 @@ describe('公共成片入口', () => {
       timeline = timelineFor(w);
     const prepared = await prepareWorkScenes(w, timeline);
     const saved = JSON.stringify(prepared);
-    const frames = [48, 0, 95, 12, 48].map((i) => evalFrame(prepared, i, wide, clicks));
+    const frames = [48, 0, 72, 12, 48].map((i) => evalFrame(prepared, i, wide, clicks));
     const html = frames.map((f) => renderFrameToHtml(f));
     expect(frames[0]).toStrictEqual(frames[4]);
     expect(html[0]).toBe(html[4]);
@@ -76,7 +75,8 @@ describe('公共成片入口', () => {
     expect(JSON.stringify(prepared)).toBe(saved);
     expect(html[0]).toContain('data-element-id="formula"');
     expect(html[0]).toContain('katex-html');
-    expect(html[0]).toContain('data-clip-id="next"');
+    expect(html[0]).not.toContain('data-clip-id="next"');
+    expect(html[2]).toContain('data-clip-id="next"');
     expect(html[0]).not.toContain('--ui-');
     const cache = JSON.parse(saved);
     const restored = await prepareWorkScenes(w, timeline, { cache });
@@ -94,8 +94,13 @@ describe('公共成片入口', () => {
     const w = compositeWork();
     const p = await prepareWorkScenes(w, timelineFor(w));
     assertPreparedScene(p);
-    const frame = evalFrame(p, 48, wide, clicks);
-    assertEvaluatedFrame48(frame);
+    assertEvaluatedFrame48(evalFrame(p, 48, wide, clicks));
+    const frame = evalFrame(p, 72, wide, clicks);
+    expect(frame.layers.map((l) => l.clipId)).toEqual(['first', 'next', 'voice']);
+    const [from, to] = frame.layers;
+    const codeEl = from?.elements.find((e) => e.id === 'code');
+    expect(codeEl?.morph?.stageBox).toEqual(to?.elements[0]?.morph?.stageBox);
+    expect(codeEl?.morph?.stageBox.width).toBeGreaterThan(0);
     const before = evalFrame(p, 9, wide);
     const matrixActions = before.layers[0]?.elements
       .find((e) => e.id === 'matrix')

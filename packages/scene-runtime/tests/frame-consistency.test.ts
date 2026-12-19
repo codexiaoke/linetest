@@ -226,10 +226,10 @@ function regressionWork() {
 }
 
 /** 固定抽样帧表：覆盖开头、原语与特效、首段转场中点、素材层、二段转场中点、自定义 SVG 及结尾。 */
-const SAMPLE_FRAMES = [0, 11, 37, 54, 60, 75, 98, 116, 124, 149, 179] as const;
+const SAMPLE_FRAMES = [0, 11, 37, 54, 60, 69, 75, 98, 116, 124, 128, 149, 179] as const;
 
 /** 固定乱序访问表：与顺序遍历对照，证明无跨帧隐藏状态。 */
-const SCRAMBLED_FRAMES = [179, 54, 149, 0, 116, 37, 98, 11, 124, 75, 60] as const;
+const SCRAMBLED_FRAMES = [179, 54, 149, 0, 116, 69, 37, 98, 11, 124, 75, 128, 60] as const;
 
 async function sha256Hex(text: string): Promise<string> {
   const bytes = new TextEncoder().encode(text);

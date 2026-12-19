@@ -1,7 +1,8 @@
 import { LockIcon } from '@hugeicons/core-free-icons';
 import { TICKS_PER_SECOND, type TransitionSpec } from '@linetest/contracts';
-import { tickFrame, TRANSITIONS, type ClipView, type Timing } from '../../../shared/model';
+import { TRANSITIONS, type ClipView, type Timing } from '../../../shared/model';
 import { Button, Icon, TransitionGlyph } from '../../../shared/ui';
+import { transitionPreview } from '../model/timeline-seam';
 import type { TimelineFps, TimelineMenuState } from '../model/timeline-types';
 import s from './StoryStrip.module.css';
 
@@ -21,8 +22,8 @@ export interface StoryStripProps {
 
 function StoryTransitionButton({
   incoming,
-  seamTick,
-  startFrame,
+  prevTiming,
+  timing,
   fps,
   span,
   playLoop,
@@ -30,16 +31,15 @@ function StoryTransitionButton({
   onOpenMenu,
 }: {
   incoming: TransitionSpec;
-  seamTick: number;
-  startFrame: number;
+  prevTiming: Timing | undefined;
+  timing: Timing;
   fps: TimelineFps;
   span: number;
   playLoop?: ((startFrame: number, endFrame: number) => void) | undefined;
   seek: (frame: number) => void;
   onOpenMenu: (menu: TimelineMenuState) => void;
 }) {
-  const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
-  const hint = playLoop ? '（点击试看切点，右键替换或删除）' : '（右键替换或删除）';
+  const hint = playLoop ? '（点击试看转场，右键替换或删除）' : '（右键替换或删除）';
   return (
     <Button
       size="xs"
@@ -49,12 +49,13 @@ function StoryTransitionButton({
       title={'转场：' + TRANSITIONS[incoming.kind] + hint}
       onClick={() => {
         if (playLoop) {
-          playLoop(
-            tickFrame(Math.max(0, seamTick - halfWindow), fps),
-            tickFrame(Math.min(span, seamTick + halfWindow), fps),
-          );
+          const { startFrame, endFrame } = transitionPreview(incoming, prevTiming, timing, {
+            fps,
+            span,
+          });
+          playLoop(startFrame, endFrame);
         } else {
-          seek(startFrame);
+          seek(timing.startFrame);
         }
       }}
       onContextMenu={(e) => {
@@ -101,18 +102,14 @@ function StoryCardItem({
   const seconds = timing
     ? ((timing.range.endTick - timing.range.startTick) / TICKS_PER_SECOND).toFixed(1)
     : '';
-  const seamTick =
-    incoming && prevTiming && timing
-      ? Math.round((prevTiming.range.endTick + timing.range.startTick) / 2)
-      : timing?.range.startTick;
 
   return (
     <div className={s.storyItem} role="listitem">
-      {incoming && timing && seamTick !== undefined && (
+      {incoming && timing && (
         <StoryTransitionButton
           incoming={incoming}
-          seamTick={seamTick}
-          startFrame={timing.startFrame}
+          prevTiming={prevTiming}
+          timing={timing}
           fps={fps}
           span={span}
           playLoop={playLoop}
@@ -175,15 +172,15 @@ export function StoryStrip({
 
   return (
     <div className={s.storyStrip} role="list" aria-label="分镜故事条">
-      {storyClips.map((item, idx) => {
-        const prevClip = idx > 0 ? storyClips[idx - 1] : undefined;
+      {storyClips.map((item) => {
+        const incoming = transitionByToClip.get(item.id);
         return (
           <StoryCardItem
             key={item.id}
             item={item}
             timing={timings.get(item.id)}
-            prevTiming={prevClip ? timings.get(prevClip.id) : undefined}
-            incoming={transitionByToClip.get(item.id)}
+            prevTiming={incoming && timings.get(incoming.fromClipId)}
+            incoming={incoming}
             selected={selectedIds.has(item.id)}
             fps={fps}
             span={span}

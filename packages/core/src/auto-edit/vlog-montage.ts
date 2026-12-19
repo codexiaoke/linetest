@@ -307,6 +307,6 @@ export function planVlogMontage(work: WorkDocument, input: VlogMontageInput) {
     commands,
     overlays,
     summary,
-    sfx: options.includeTransitionSfx !== false ? planVlogSfx(summary, overlays) : [],
+    sfx: options.includeTransitionSfx !== false ? planVlogSfx(summary, overlays, transitions) : [],
   };
 }

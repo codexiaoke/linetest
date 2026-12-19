@@ -146,17 +146,19 @@ it('印章缺省使用朱红色和重点字样', async () => {
   expect(renderFrameToHtml(frame(50))).toContain('fill="#dc2626">重点</text>');
 });
 
-function transition(kind: TransitionSpec['kind'], direction?: TransitionSpec['direction']) {
-  const shot = (id: string, start: number) =>
-    clip(id, { kind: 'primitive_scene', objects: [], actions: [] }, start, start + 120000);
-  const work = workFor(track('main', shot('a', 0), shot('b', 120000)));
+async function transition(kind: TransitionSpec['kind'], direction?: TransitionSpec['direction']) {
+  const shot = (id: string, start: number, end: number) =>
+    clip(id, { kind: 'primitive_scene', objects: [], actions: [] }, start, end);
+  const work = workFor(track('main', shot('a', 0, 120000), shot('b', 120000, 300000)));
   work.transitions = [
     { kind, direction, id: 't', fromClipId: 'a', toClipId: 'b', durationTicks: 120000 },
   ];
-  return sampleWork(work);
+  // 转场从第 60 帧开始，后镜需多留一秒以检查窗口结束时的正常画面。
+  const sample = await sampleWork(work);
+  return (offset: number) => sample(60 + offset);
 }
 it.each(['left', 'right', 'up', 'down'] as const)(
-  '推进、滑入与擦除的 %s 方向从首帧到切点一致',
+  '推进、滑入与擦除的 %s 方向从切点到转场结束一致',
   async (direction) => {
     const dx = direction === 'left' ? -1920 : direction === 'right' ? 1920 : 0;
     const dy = direction === 'up' ? -1080 : direction === 'down' ? 1080 : 0;
@@ -192,7 +194,7 @@ it.each(['left', 'right', 'up', 'down'] as const)(
   },
 );
 it.each(['zoom_dissolve', 'dip_black', 'dip_white'] as const)(
-  '%s 的首、中、尾帧与切点合成',
+  '%s 的首、中、尾帧与转场结束后的合成',
   async (kind) => {
     const sample = await transition(kind);
     for (const i of [0, 15, 30, 45, 59]) {
@@ -233,7 +235,7 @@ it('同帧启动的白色遮罩保留此前正在过黑的全屏遮罩', async (
     { kind: 'dip_black', id: 'black', fromClipId: 'a', toClipId: 'b', durationTicks: 120000 },
     { kind: 'dip_white', id: 'white', fromClipId: 'c', toClipId: 'd', durationTicks: 120000 },
   ];
-  const frame = (await sampleWork(work))(30);
+  const frame = (await sampleWork(work))(90);
   expect(frame.dipOverlays).toEqual([
     { color: '#000000', opacity: 1 },
     { color: '#ffffff', opacity: 0 },

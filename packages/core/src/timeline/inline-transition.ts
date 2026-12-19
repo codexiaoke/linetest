@@ -59,7 +59,7 @@ function transitionOptions(input: InlineTransitionInput) {
   return options;
 }
 
-/** 只规划命令，不挪动镜头。自动配对容忍 50 毫秒间隙，实际画面过渡仍需两镜相接或重叠。 */
+/** 不挪动镜头，内联音效重音对准实际转场中点。自动配对容忍 50 毫秒间隙，无画面交叠时的间隙仍按切点贴音。 */
 export function planInlineTransition(
   work: ProjectedWork,
   input: InlineTransitionInput,
@@ -96,11 +96,15 @@ export function planInlineTransition(
     durationTicks,
     ...transitionOptions(input),
   };
-  // 与画面运行时一致：重叠时从后镜入点开始，顺接时在切点之前预显下一镜。
+  // 顺接从切点起定格前镜，重叠只占实际交集。重音跟随画面中点，原声交错仍相对切点。
+  const windowTicks =
+    from.range.endTick === cutTick
+      ? durationTicks
+      : Math.max(0, Math.min(durationTicks, from.range.endTick - cutTick));
   return {
     commands: [{ type: existing ? 'update_transition' : 'add_transition', transition }],
-    transitionStartTick: cutTick < from.range.endTick ? cutTick : cutTick - durationTicks,
-    sfxPeakTick: cutTick,
+    transitionStartTick: cutTick,
+    sfxPeakTick: cutTick + Math.round(windowTicks / 2),
   };
 }
 

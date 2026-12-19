@@ -38,6 +38,7 @@ function resolveActiveTransitions(
     }
     const t = transitionAt(spec, from, to, tick);
     if (!t) return [];
+    // 顺接时前镜已离开自身的半开区间，只在转场窗口内补回它，不延长片段或改变音频。
     active.add(t.from.id);
     active.add(t.to.id);
     return [t];
@@ -92,12 +93,16 @@ function collectFrameLayers(ctx: {
   for (const clip of prepared.clips) {
     if (!active.has(clip.id)) continue;
     if (viewport.overlayClipIds && !viewport.overlayClipIds.has(clip.id)) continue;
-    const sample = clamp(tick, clip.timing.range.startTick, clip.timing.range.endTick - 1);
+    const { range, startFrame, endFrame } = clip.timing;
+    // 定格必须重算最后一帧，不能依赖上一帧缓存。原语、特效和内嵌视频沿用末帧的采样刻度。
+    const sampleFrame = Math.min(frameIndex, Math.max(startFrame, endFrame - 1));
+    const sampleTick = sampleFrame === frameIndex ? tick : frameTick(sampleFrame, prepared.fps);
     const layer = evaluateLayer({
       work: prepared,
       clip,
-      frameIndex,
-      tick: sample,
+      frameIndex: sampleFrame,
+      outputFrameIndex: frameIndex,
+      tick: clamp(sampleTick, range.startTick, range.endTick - 1),
       view: viewport,
       clicks: mediaClicks,
       customScenes,

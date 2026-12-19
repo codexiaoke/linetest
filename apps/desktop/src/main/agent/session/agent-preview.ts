@@ -1,10 +1,9 @@
-import {
-  type VideoToolInput,
-  TICKS_PER_SECOND,
-  type AspectRatio,
-  type RationalFps,
-  type ResolvedTimeline,
-  type WorkDocument,
+import type {
+  VideoToolInput,
+  AspectRatio,
+  RationalFps,
+  ResolvedTimeline,
+  WorkDocument,
 } from '@linetest/contracts';
 import {
   cutDuration,
@@ -15,34 +14,12 @@ import {
   tickRangeToFrameBounds,
   timelineDuration,
 } from '@linetest/core';
+import { transitionWindow } from '@linetest/scene-runtime';
 import { exportAspectRatio } from '../../domains/export/index.js';
-import {
-  analyzeReviewDiagnostics,
-  type InspectedReviewFrame,
-  type ReviewDiagnostics,
-  type StoryboardSample,
-  type StoryboardSampleRole,
-} from './agent-preview-diagnostics.js';
-import {
-  AGENT_PREVIEW_DIR,
-  MAX_AGENT_PREVIEW_FILES,
-  allocateAgentPreviewMp4,
-  pruneAgentPreviews,
-  writeAgentPreviewImage,
-} from './agent-preview-files.js';
+import type { StoryboardSample, StoryboardSampleRole } from './agent-preview-diagnostics.js';
 
-export {
-  AGENT_PREVIEW_DIR,
-  MAX_AGENT_PREVIEW_FILES,
-  allocateAgentPreviewMp4,
-  analyzeReviewDiagnostics,
-  pruneAgentPreviews,
-  writeAgentPreviewImage,
-  type InspectedReviewFrame,
-  type ReviewDiagnostics,
-  type StoryboardSample,
-  type StoryboardSampleRole,
-};
+export * from './agent-preview-diagnostics.js';
+export * from './agent-preview-files.js';
 
 /** 单次临时 MP4 预览片段时长上限（秒）。 */
 export const MAX_PREVIEW_CLIP_SECONDS = 30;
@@ -111,22 +88,30 @@ function addReviewSeamSamples(
   const transitionByPair = new Map(
     work.transitions.map((t) => [`${t.fromClipId}::${t.toClipId}`, t]),
   );
-  const rate = fpsValue(work.fps);
-  for (let i = 0; i < visualClips.length - 1 && collector.count() < budget; i++) {
-    const prev = visualClips[i];
-    const next = visualClips[i + 1];
+  const offset = Math.max(2, Math.round(fpsValue(work.fps) * 0.2));
+  const sides: Parameters<SamplePush>[] = [];
+  for (let i = 1; i < visualClips.length && collector.count() < budget; i++) {
+    const prev = visualClips[i - 1];
+    const next = visualClips[i];
     if (!prev || !next) continue;
     const trans = transitionByPair.get(`${prev.clipId}::${next.clipId}`);
-    if (trans && trans.kind !== 'cut' && trans.durationTicks > 0) {
-      const durFrames = Math.max(2, Math.round((trans.durationTicks / TICKS_PER_SECOND) * rate));
-      const mid =
-        next.startFrame < prev.endFrame
-          ? Math.round((next.startFrame + Math.min(prev.endFrame, next.startFrame + durFrames)) / 2)
-          : Math.max(prev.startFrame, next.startFrame - Math.floor(durFrames / 2));
-      collector.push(mid, next.clipId, 'seam_mid');
+    const window = trans && transitionWindow(trans, prev, next);
+    const bounds = window && tickRangeToFrameBounds(window, work.fps);
+    const after = bounds?.endFrame ?? next.startFrame;
+    // 先覆盖每个接缝。半开窗口不足一帧时不能把窗外帧标成转场中点。
+    if (bounds && bounds.startFrame < after) {
+      collector.push(Math.floor((bounds.startFrame + after) / 2), next.clipId, 'seam_mid');
+      if (bounds.startFrame > prev.startFrame)
+        sides.push([bounds.startFrame - 1, prev.clipId, 'seam_before']);
     } else {
       collector.push(Math.max(prev.startFrame, prev.endFrame - 1), prev.clipId, 'seam_before');
     }
+    if (after < next.endFrame)
+      sides.push([Math.min(next.endFrame - 1, after + offset), next.clipId, 'seam_after']);
+  }
+  for (const sample of sides) {
+    if (collector.count() >= budget) break;
+    collector.push(...sample);
   }
 }
 
@@ -137,24 +122,13 @@ function collectReviewSamples(
   collector: { count: () => number; push: SamplePush },
 ) {
   const rate = fpsValue(work.fps);
-  const seamOffset = Math.max(2, Math.round(rate * 0.2));
   // 第 1 优先级：每幕动作落稳点（约 78%，避免错过尾拍印章/弹窗）
   for (const clip of pickDistributedClips(visualClips, budget)) {
     const span = Math.max(0, clip.endFrame - 1 - clip.startFrame);
     collector.push(clip.startFrame + Math.floor(span * 0.78), clip.clipId, 'settled');
   }
-  // 第 2 优先级：每处相邻切点中点（检验转场重叠/无空白闪帧）
+  // 优先检查实际转场中点及两侧，余量再用于长镜头前半段的静止检测。
   addReviewSeamSamples(work, visualClips, budget, collector);
-  // 第 3 优先级：补齐切后落稳帧与长镜头前半段帧（用于检测死静止）
-  for (let i = 0; i < visualClips.length - 1 && collector.count() < budget; i++) {
-    const next = visualClips[i + 1];
-    if (next)
-      collector.push(
-        Math.min(next.endFrame - 1, next.startFrame + seamOffset),
-        next.clipId,
-        'seam_after',
-      );
-  }
   const longClips = [...visualClips].sort(
     (a, b) => b.endFrame - b.startFrame - (a.endFrame - a.startFrame),
   );
@@ -285,11 +259,14 @@ export function planStoryboardSamples(
 
   const totalEndFrame = timeline.clips.reduce((max, c) => Math.max(max, c.endFrame), 1);
   const samples: StoryboardSample[] = [];
-  const seen = new Set<number>();
   const push: SamplePush = (frameIndex, clipId, sampleRole = 'uniform') => {
     const safeFrame = Math.max(0, Math.min(Math.max(0, totalEndFrame - 1), Math.round(frameIndex)));
-    if (seen.has(safeFrame)) return;
-    seen.add(safeFrame);
+    const existing = samples.find((s) => s.frameIndex === safeFrame);
+    if (existing) {
+      // 短镜的落点可能恰在转场中点，去重时保留接缝诊断。
+      if (sampleRole === 'seam_mid' && existing.clipId === clipId) existing.sampleRole = sampleRole;
+      return;
+    }
     samples.push({
       frameIndex: safeFrame,
       timeSec: frameToSeconds(safeFrame, work.fps),

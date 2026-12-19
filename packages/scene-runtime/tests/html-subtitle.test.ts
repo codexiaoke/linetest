@@ -44,6 +44,38 @@ const ctx: HtmlSceneContext = {
 };
 const layout: HtmlLayout = { nodes: [], overflow: [], textBoxes: [line] };
 
+it('转场定格 HTML 及其内嵌视频，测量和字幕遮挡仍按当前输出帧检查', async () => {
+  const scene = (id: string, start: number) =>
+    clip(id, { kind: 'custom_scene', runtime: 'html', path, props: {} }, start, start + 60000);
+  const speech = clip('speech', { kind: 'narration', text: '旁白', words: [] }, 60000, 120000);
+  const work = workFor(track('main', scene('a', 0), scene('b', 60000)), track('voice', speech));
+  work.transitions = [
+    { id: 'ab', fromClipId: 'a', toClipId: 'b', kind: 'fade', durationTicks: 24000 },
+  ];
+  const prepared = await prepareWorkScenes(work, timelineFor(work));
+  const sources = {
+    [path]: `export default (ctx) => '<div class="footer-note">' + ctx.frameIndex + '/' + ctx.localFrame + '</div><video src="lt-asset://video"></video>'`,
+  };
+  const last = evalFrame(prepared, 29, wide, {}, sources).layers[0];
+  const mid = evalFrame(prepared, 36, wide, {}, sources);
+  const [from, to, voice] = mid.layers;
+  if (!last || !from || !to) throw Error('缺少转场图层');
+  expect(from.elements).toStrictEqual(last.elements);
+  expect(from.inlineMedia).toStrictEqual(last.inlineMedia);
+  expect(from.inlineMedia).toMatchObject([{ sourceTick: 58000, sourceFrame: 29 }]);
+  expect(to.inlineMedia).toMatchObject([{ sourceTick: 12000, sourceFrame: 6 }]);
+  expect(to.htmlProbe?.svg).toContain('36/6');
+  expect(last.htmlProbe?.required).toBe(false);
+  expect(from.htmlProbe?.required).toBe(true);
+  const band = voice?.elements[0]?.box;
+  if (!band) throw Error('缺少字幕');
+  const snapshot = { ...layout, textBoxes: [{ ...line, x: band.x + 5, y: band.y + 5 }] };
+  const bound = bindHtmlLayouts(prepared, 36, [['a', snapshot]]);
+  expect(evalFrame(bound, 36, wide, {}, sources).layers[0]?.htmlIssues?.[0]?.kind).toBe(
+    'text_occluded',
+  );
+});
+
 it('净化稿按实际文字节点计数，保留空白、SVG 与转义边界，剔除注释并合并相邻文字', () => {
   const raw = `  <div title='2 > 1'>甲<!-- 忽略 -->乙<span>  <span>&lt;&gt;&amp;&amp;lt;</span>丙</span></div>
   <svg><title>图题</title><path d="M0 0"/><text>名称<tspan>值</tspan>尾</text></svg>

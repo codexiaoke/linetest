@@ -97,7 +97,7 @@ it('contain / cover / 模糊背景、裁切和录屏点击使用同一源坐标'
 });
 
 it.each(['cut', 'fade', 'slide', 'push', 'wipe', 'semantic_morph'] as const)(
-  '%s 转场在切点前预显，在半开切点只余下一镜',
+  '%s 顺接在切点后合成，半开窗口结束只余下一镜',
   async (kind: TransitionSpec['kind']) => {
     const seg = (id: string, start: number, x: number) =>
       clip(
@@ -114,11 +114,13 @@ it.each(['cut', 'fade', 'slide', 'push', 'wipe', 'semantic_morph'] as const)(
     const w = workFor(track('main', seg('a', 0, 0), seg('b', 60000, 0.5)));
     w.transitions = [{ id: 't', kind, durationTicks: 24000, fromClipId: 'a', toClipId: 'b' }];
     const p = await prepareWorkScenes(w, timelineFor(w));
-    const frame = evalFrame(p, 24, wide);
+    expect(evalFrame(p, 24, wide).layers.map((l) => l.clipId)).toEqual(['a']);
+    const frame = evalFrame(p, 36, wide);
     const [a, b] = frame.layers;
-    expect(evalFrame(p, 30, wide).layers.map((l) => l.clipId)).toEqual(['b']);
+    expect(evalFrame(p, 42, wide).layers.map((l) => l.clipId)).toEqual(['b']);
     if (kind === 'cut') {
-      expect(frame.layers.map((l) => l.clipId)).toEqual(['a']);
+      expect(evalFrame(p, 30, wide).layers.map((l) => l.clipId)).toEqual(['b']);
+      expect(frame.layers.map((l) => l.clipId)).toEqual(['b']);
       return;
     }
     expect(frame.layers.map((l) => l.clipId)).toEqual(['a', 'b']);

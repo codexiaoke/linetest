@@ -1,4 +1,4 @@
-import type { TransitionSpec } from '@linetest/contracts';
+import type { TickRange, TransitionSpec } from '@linetest/contracts';
 import type {
   FrameElement,
   FrameLayer,
@@ -38,26 +38,35 @@ function sampleTransitionProgress(spec: Readonly<TransitionSpec>, elapsed: numbe
   return RAW_ENVELOPE_KINDS.has(spec.kind) ? elapsed : sampleEase('smooth', elapsed);
 }
 
-/** 硬切遵循原片段的半开边界；连续剪辑在切点前预显下一镜首帧，已有重叠则使用重叠段。 */
+/** 顺接从后镜入点开始，避免提前取到尚未播放的空首帧。重叠仍只用交集，审片、导出和时间轴共用半开窗口。 */
+export function transitionWindow(
+  spec: Pick<TransitionSpec, 'kind' | 'durationTicks'>,
+  from: PreparedClip['timing'] | undefined,
+  to: PreparedClip['timing'] | undefined,
+): TickRange | undefined {
+  if (!from || !to || from.trackId !== to.trackId || spec.kind === 'cut' || !spec.durationTicks) {
+    return;
+  }
+  const a = from.range;
+  const { startTick, endTick } = to.range;
+  if (startTick > a.endTick || startTick < a.startTick) return;
+  const available = startTick === a.endTick ? a.endTick - a.startTick : a.endTick - startTick;
+  const duration = Math.min(spec.durationTicks, available, endTick - startTick);
+  return { startTick, endTick: startTick + duration };
+}
+
+/** 只从绝对刻度计算进度，跳帧和顺播共用同一条缓动曲线。 */
 export function transitionAt(
   spec: Readonly<TransitionSpec>,
   from: PreparedClip | undefined,
   to: PreparedClip | undefined,
   tick: number,
 ): TransitionFrame | undefined {
-  if (!from || !to || from.trackId !== to.trackId || spec.kind === 'cut' || !spec.durationTicks) {
-    return;
-  }
-  const a = from.timing.range;
-  const b = to.timing.range;
-  if (b.startTick > a.endTick || b.startTick < a.startTick) return;
-  const overlapped = b.startTick < a.endTick;
-  const end = overlapped
-    ? Math.min(a.endTick, b.endTick, b.startTick + spec.durationTicks)
-    : b.startTick;
-  const start = overlapped ? b.startTick : Math.max(a.startTick, end - spec.durationTicks);
-  if (tick < start || tick >= end) return;
-  const progress = sampleTransitionProgress(spec, (tick - start) / (end - start));
+  if (!from || !to) return;
+  const window = transitionWindow(spec, from.timing, to.timing);
+  if (!window || tick < window.startTick || tick >= window.endTick) return;
+  const { startTick, endTick } = window;
+  const progress = sampleTransitionProgress(spec, (tick - startTick) / (endTick - startTick));
   return { spec, from, to, progress };
 }
 
@@ -144,7 +153,7 @@ function applySlideLikeTransition(
     (direction === 'left' || direction === 'up' ? -1 : 1);
   let travel = p;
   if (t.spec.kind === 'whip_pan') {
-    // 四次缓入缓出使两镜在切点同速掠过，模糊轴始终与画布上的运动方向一致。
+    // 四次缓入缓出使两镜在窗口中点同速掠过，模糊轴始终与画布上的运动方向一致。
     travel = p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
     const peak = Math.sin(Math.PI * p) ** 2;
     const radius = Math.round(Math.min(view.widthPx, view.heightPx) * 0.028 * peak);
@@ -277,6 +286,7 @@ const TRANSITION_HANDLERS: Readonly<
   },
 };
 
+/** 顺接的两个端点只显示一镜，防止宽于画布的滑入层或半透明后镜露出另一镜。 */
 export function applyTransition(
   t: TransitionFrame,
   from: FrameLayer,
@@ -288,5 +298,10 @@ export function applyTransition(
     layer.transitionId = t.spec.id;
   }
   if (t.spec.kind === 'cut') return undefined;
-  return TRANSITION_HANDLERS[t.spec.kind](t, from, to, view);
+  const overlay = TRANSITION_HANDLERS[t.spec.kind](t, from, to, view);
+  if (t.from.timing.range.endTick === t.to.timing.range.startTick) {
+    if (t.progress === 0) to.opacity = 0;
+    if (t.progress === 1) from.opacity = 0;
+  }
+  return overlay;
 }

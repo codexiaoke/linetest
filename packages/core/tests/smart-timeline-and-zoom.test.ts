@@ -114,7 +114,7 @@ it('首镜、同起点、跨轨和超过 50 毫秒的间隙都不自动配对', 
   expect(planInlineTransition(edge, inline).commands).toHaveLength(1);
 });
 
-it('按挂靠后的可见顺序认领前镜，转场受短镜限制，音效峰值跟随后镜切点', () => {
+it('按挂靠后的可见顺序认领前镜，重音落在短后镜中点，J-cut 仍相对切点', () => {
   const next = shot('b', 0, 12_000);
   next.anchor = { targetClipId: 'line', cueId: 'second', offsetTicks: -55 };
   const doc = work(
@@ -124,8 +124,8 @@ it('按挂靠后的可见顺序认领前镜，转场受短镜限制，音效峰�
   expect(planInlineTransition(doc, { ...inline, toClipId: 'first' })).toEqual({ commands: [] });
   const plan = planInlineTransition(doc, { ...inline, durationSec: 5, audioLeadSec: 0.1 });
   expect(plan).toEqual({
-    transitionStartTick: 48_000,
-    sfxPeakTick: 60_000,
+    transitionStartTick: 60_000,
+    sfxPeakTick: 66_000,
     commands: [
       {
         type: 'add_transition',
@@ -151,7 +151,7 @@ it('已有转场沿用 ID 更新，L-cut 为正偏移，硬切移除且重复硬
     location: { kind: 'archived', path: 'assets/pop.wav' },
   });
   const add = planInlineTransition(doc, { ...inline, soundAssetId: asset.id });
-  expect(add.transitionStartTick).toBe(36_000);
+  expect(add).toMatchObject({ transitionStartTick: 60_000, sfxPeakTick: 72_000 });
   for (const cmd of add.commands) doc = executeProjectedCommand(doc, cmd);
   const idFactory = vi.fn(() => 'unused');
   const update = planInlineTransition(doc, {
@@ -186,12 +186,23 @@ it('已有转场沿用 ID 更新，L-cut 为正偏移，硬切移除且重复硬
   expect(idFactory).not.toHaveBeenCalled();
 });
 
-it('重叠转场从后镜入点开始，前镜更短时限制时长，音效跟随实际切点', () => {
+it('重叠转场从后镜入点开始，重音只取实际交集的中点', () => {
   const doc = work(track('m', 'main', shot('a', 0, 8_000), shot('b', 5_000, 60_000)));
   expect(planInlineTransition(doc, inline)).toMatchObject({
     transitionStartTick: 5_000,
-    sfxPeakTick: 5_000,
+    sfxPeakTick: 6_500,
     commands: [{ transition: { durationTicks: 8_000 } }],
+  });
+});
+
+it('重叠长于指定转场时按转场时长对齐，奇数刻度的中点向后舍入', () => {
+  const doc = work(track('m', 'main', shot('a', 0, 60_000), shot('b', 30_000, 90_000)));
+  expect(
+    planInlineTransition(doc, { ...inline, durationSec: 0.20002, audioLeadSec: -0.1 }),
+  ).toMatchObject({
+    transitionStartTick: 30_000,
+    sfxPeakTick: 36_001,
+    commands: [{ transition: { durationTicks: 12_001, audioOffsetTicks: 6_000 } }],
   });
 });
 

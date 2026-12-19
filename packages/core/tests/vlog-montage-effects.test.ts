@@ -116,7 +116,7 @@ it('同槽片名与邮戳无重叠，超短首镜跳过被遮满的邮戳，黑�
       templateId: 'overlay_vlog_title',
       range: {
         startTick: length < 1 ? S : S + 24000,
-        endTick: length < 1 ? S + 20000 : 4 * S - 18000,
+        endTick: length < 1 ? S + 30000 : 4 * S,
       },
       props: { title: '沿海' },
     });
@@ -255,7 +255,7 @@ it('逐镜转场覆盖风格，连续甩镜左右交替，快速档的全细节�
   });
 });
 
-it('六套包装各守其槽位、避开切点，微音效跟随实际入场并至少相隔两秒', () => {
+it('六套包装各守其槽位、避开转场，微音效跟随实际入场并至少相隔两秒', () => {
   const { doc, input } = scene(
     Array(6).fill(10),
     { startTick: S, openingTitle: { title: '出海' }, letterbox: {} },
@@ -289,20 +289,28 @@ it('六套包装各守其槽位、避开切点，微音效跟随实际入场并�
       const incoming = edited.transitions.find((t) => t.toClipId === found.id);
       const outgoing = edited.transitions.find((t) => t.fromClipId === found.id);
       expect(o.range.startTick).toBeGreaterThanOrEqual(
-        found.range.startTick + Math.max(12000, Math.ceil((incoming?.durationTicks ?? 0) / 2)),
+        found.range.startTick + Math.max(12000, incoming?.durationTicks ?? 0),
       );
-      expect(end).toBeLessThanOrEqual(
-        found.range.endTick - Math.max(18000, outgoing?.durationTicks ?? 0),
-      );
+      expect(end).toBe(found.range.endTick - Math.max(0, 18000 - (outgoing?.durationTicks ?? 0)));
     }
   }
   const firstCut = plan.summary.clips[1]?.timelineRange.startTick ?? 0;
   const note = plan.overlays.find((o) => o.title === '潮线');
-  expect(plan.sfx[0]).toMatchObject({ sfxId: 'whoosh', gainDb: -4, atTick: firstCut - 10800 });
+  expect(plan.overlays.find((o) => o.title === '靠岸')?.range.startTick).toBe(firstCut + 21000);
+  expect(plan.sfx[0]).toMatchObject({
+    sfxId: 'whoosh',
+    gainDb: -4,
+    atTick: firstCut + 21000 - 10800,
+  });
   expect(plan.sfx).toContainEqual(
     expect.objectContaining({ sfxId: 'pop', gainDb: -8, atTick: note?.range.startTick }),
   );
-  expect(plan.sfx.at(-1)).toMatchObject({ sfxId: 'whoosh', gainDb: -5 });
+  const lastCut = plan.summary.clips.at(-1)?.timelineRange.startTick ?? 0;
+  expect(plan.sfx.at(-1)).toMatchObject({
+    sfxId: 'whoosh',
+    gainDb: -5,
+    atTick: lastCut + 18000 - 10800,
+  });
   for (const [i, sfx] of plan.sfx.entries())
     expect(sfx.atTick - (plan.sfx[i - 1]?.atTick ?? -Infinity)).toBeGreaterThanOrEqual(120000);
   expect(
@@ -311,4 +319,24 @@ it('六套包装各守其槽位、避开切点，微音效跟随实际入场并�
   ).toEqual([]);
   const tiny = scene([0.5], {}, [{ polaroidNote: { title: '略过' }, cameraRec: {} }]);
   expect(planVlogMontage(tiny.doc, tiny.input)).toMatchObject({ overlays: [], sfx: [] });
+});
+
+it('短镜头留够 0.6 秒才上装饰，少一个刻度也不提前到转场内', () => {
+  const plan = (sourceTicks: number) => {
+    const { doc, input } = scene([10, sourceTicks / S], {}, [
+      {},
+      { speed: 0.5, transitionKind: 'film_flash', cameraRec: {} },
+    ]);
+    return planVlogMontage(doc, input);
+  };
+  const exact = plan(27000);
+  const cut = exact.summary.clips[1]?.timelineRange.startTick ?? 0;
+  expect(exact.overlays).toMatchObject([
+    {
+      templateId: 'overlay_camera_rec',
+      range: { startTick: cut + 18000, endTick: cut + 54000 },
+    },
+  ]);
+  expect(plan(26999).overlays).toEqual([]);
+  expect(plan(26999).sfx[0]?.atTick).toBe(cut + 17999 - 10800);
 });

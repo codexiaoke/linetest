@@ -1,6 +1,29 @@
 import { TICKS_PER_SECOND, type TransitionSpec, type WorkCommand } from '@linetest/contracts';
-import type { Timing, WorkView } from '../../../shared/model';
-import type { TimelinePoint } from './timeline-types';
+import { transitionWindow } from '@linetest/scene-runtime';
+import { tickFrame, type Timing, type WorkView } from '../../../shared/model';
+import type { TimelineFps, TimelinePoint } from './timeline-types';
+
+/** 徽标仍标记接缝，色带和循环试看以实际画面窗口为准。长转场必须能从头看到尾。 */
+export function transitionPreview(
+  transition: TransitionSpec,
+  from: Timing | undefined,
+  to: Timing,
+  view: { fps: TimelineFps; span: number },
+) {
+  const seamTick = from
+    ? Math.round((from.range.endTick + to.range.startTick) / 2)
+    : to.range.startTick;
+  const window = transitionWindow(transition, from, to);
+  const duration = window ? window.endTick - window.startTick : 0;
+  const center = window ? window.startTick + Math.round(duration / 2) : seamTick;
+  const radius = Math.max(Math.round(TICKS_PER_SECOND * 0.6), Math.ceil(duration / 2));
+  return {
+    seamTick,
+    window,
+    startFrame: tickFrame(Math.max(0, center - radius), view.fps),
+    endFrame: tickFrame(Math.min(view.span, center + radius), view.fps),
+  };
+}
 
 /** 将鼠标横坐标换算为刻度；开启吸附时同时比对目标起止点与词节点。 */
 export function snapClientXToTick(input: {

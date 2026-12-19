@@ -46,15 +46,14 @@ function resolveDecorationWindow(
   outDuration: number,
 ): TickRange | undefined {
   const { startTick, endTick } = timelineRange;
-  const afterTransition = startTick + Math.ceil(inDuration / 2);
-  let range: TickRange = {
-    startTick: Math.max(startTick + 12_000, afterTransition),
-    endTick: endTick - Math.max(outDuration, 18_000),
+  // 等入场转场结束再上装饰。出场窗口整体后移，撤下时只保留原来相对窗口起点的留白。
+  const range = {
+    startTick: startTick + Math.max(12_000, inDuration),
+    endTick: endTick - Math.max(0, 18_000 - outDuration),
   };
-  // 极短镜头可用入场转场之后的全部余量，仍在出场转场前撤下；不足 0.6 秒的装饰略过。
-  if (rangeDuration(timelineRange) < 84_000 && rangeDuration(range) < 36_000) {
-    range = { startTick: afterTransition, endTick: endTick - outDuration };
-  }
+  // 短镜头可用到切点，仍放不下 0.6 秒就略过，不能侵入入场转场。
+  if (rangeDuration(timelineRange) < 84_000 && rangeDuration(range) < 36_000)
+    range.endTick = endTick;
   return rangeDuration(range) >= 36_000 ? range : undefined;
 }
 
@@ -77,7 +76,7 @@ function appendClipOverlays(
       trackSlot: 'captions',
       range: {
         startTick: timelineRange.startTick + (rangeDuration(timelineRange) < 72_000 ? 0 : 24_000),
-        endTick: Math.min(timelineRange.endTick - outDuration, timelineRange.startTick + 264_000),
+        endTick: Math.min(timelineRange.endTick, timelineRange.startTick + 264_000),
       },
       title: title.title,
       props: { ...title },
@@ -135,19 +134,21 @@ export function planVlogOverlays(
   return overlays;
 }
 
-/** 按实际切点与便签入场排音，按时间顺序保留相隔至少两秒的重音。 */
+/** 气流起音始终比实际转场结束早 0.18 秒，便签音跟随入场；按时间顺序保留至少两秒的间隔。 */
 export function planVlogSfx(
   summary: VlogMontagePreview,
   overlays: PlannedVlogOverlay[],
+  transitions: readonly ShotTransition[],
 ): PlannedVlogSfx[] {
   const candidates: PlannedVlogSfx[] = [];
-  for (const { transitionKind, timelineRange } of summary.clips) {
-    if (transitionKind === 'whip_pan' || transitionKind === 'film_flash') {
+  for (const { kind, toIndex, durationTicks } of transitions) {
+    const clip = summary.clips[toIndex];
+    if (clip && (kind === 'whip_pan' || kind === 'film_flash')) {
       candidates.push({
         sfxId: 'whoosh',
         label: '转场气流',
-        atTick: Math.max(summary.startTick, timelineRange.startTick - 10_800),
-        gainDb: transitionKind === 'whip_pan' ? -4 : -5,
+        atTick: Math.max(summary.startTick, clip.timelineRange.startTick + durationTicks - 10_800),
+        gainDb: kind === 'whip_pan' ? -4 : -5,
       });
     }
   }

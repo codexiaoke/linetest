@@ -1,8 +1,7 @@
-import { TICKS_PER_SECOND, type TransitionSpec } from '@linetest/contracts';
+import type { TransitionSpec } from '@linetest/contracts';
 import {
   activeTake,
   command,
-  tickFrame,
   TRANSITIONS,
   type ClipView,
   type Send,
@@ -11,6 +10,7 @@ import {
 } from '../../../shared/model';
 import { copySelection } from '../timeline-batch';
 import { detachAnchor, splitAt } from '../timeline-snap';
+import { transitionPreview } from './timeline-seam';
 import {
   clipReference,
   type ContextMenuAction,
@@ -63,19 +63,17 @@ function buildTransitionActions(
   if (!existing) return [];
   const from = timings.get(existing.fromClipId);
   const to = timings.get(existing.toClipId);
-  const seamTick = from && to ? Math.round((from.range.endTick + to.range.startTick) / 2) : 0;
-  const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
   const hasPreview = Boolean(playLoop && to);
   const actions: ContextMenuAction[] = [];
 
   if (playLoop && to) {
+    const { startFrame, endFrame } = transitionPreview(existing, from, to, {
+      span,
+      fps: view.work.fps,
+    });
     actions.push({
-      label: '试看切点（1.2 秒）',
-      run: () =>
-        playLoop(
-          tickFrame(Math.max(0, seamTick - halfWindow), view.work.fps),
-          tickFrame(Math.min(span, seamTick + halfWindow), view.work.fps),
-        ),
+      label: '试看转场',
+      run: () => playLoop(startFrame, endFrame),
     });
   }
   const alternatives = QUICK_TRANSITION_KINDS.filter((kind) => kind !== existing.kind);

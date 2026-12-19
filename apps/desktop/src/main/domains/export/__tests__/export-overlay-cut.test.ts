@@ -168,7 +168,7 @@ it('竖屏包装按原片节点显示原语与标注并保留主轨时长，独�
   );
 });
 
-it('精华版只预检和读取入选素材，切点前的转场需要下一个画面', async () => {
+it('精华版只在切点后的转场窗口额外预检和读取前镜末帧', async () => {
   const root = temporary();
   const directory = join(root, 'work');
   mkdirSync(directory);
@@ -181,7 +181,8 @@ it('精华版只预检和读取入选素材，切点前的转场需要下一个�
       120000,
       180000,
     ),
-    clip('third', { kind: 'media', assetId: 'image' }, 180000, 240000),
+    clip('third', staticScene, 180000, 240000),
+    clip('fourth', { kind: 'media', assetId: 'image' }, 240000, 300000),
   );
   for (const kind of ['image', 'audio'] as const) {
     work.assets.push({
@@ -200,16 +201,20 @@ it('精华版只预检和读取入选素材，切点前的转场需要下一个�
     ?.clips.push(
       clip('other', { kind: 'media', stream: 'audio', assetId: 'audio' }, 120000, 180000),
     );
-  work.transitions.push({
-    id: 'fade',
-    kind: 'fade',
-    fromClipId: 'first',
-    toClipId: 'second',
-    durationTicks: 30000,
-  });
+  work.transitions.push(
+    { id: 'fade', kind: 'fade', fromClipId: 'first', toClipId: 'second', durationTicks: 30000 },
+    { id: 'push', kind: 'push', fromClipId: 'second', toClipId: 'third', durationTicks: 30000 },
+  );
   work.cuts = [
-    { id: 'clean', title: '首秒', segments: [{ startTick: 0, endTick: 60000 }] },
-    { id: 'transition', title: '转场', segments: [{ startTick: 90000, endTick: 120000 }] },
+    {
+      id: 'clean',
+      title: '转场窗外',
+      segments: [
+        { startTick: 0, endTick: 120000 },
+        { startTick: 210000, endTick: 240000 },
+      ],
+    },
+    { id: 'transition', title: '转场', segments: [{ startTick: 180000, endTick: 210000 }] },
   ];
   writeFileSync(join(directory, 'linetest.json'), JSON.stringify(WorkDocumentSchema.parse(work)));
   const ffmpegPath = fakeFfmpeg(root, false);

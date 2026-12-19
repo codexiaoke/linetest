@@ -91,7 +91,7 @@ it('同卡连续排片，变速按源片算时长，内联转场配对、提前�
   const audio = work.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips);
   expect(audio.map((c) => c.range.startTick).sort((a, b) => a - b)).toEqual([
     60000,
-    240000 - popPeak,
+    240000 + 10500 - popPeak,
   ]);
   const updated = await f.edit({
     ops: [
@@ -229,7 +229,7 @@ it('手写画面默认顺接，片头音效同卡，叠加自动避让，按秒�
       type: 'add_clip',
       trackId: 'audio',
       clip: expect.objectContaining({
-        range: expect.objectContaining({ startTick: 240000 - popPeak }),
+        range: expect.objectContaining({ startTick: 240000 + 12000 - popPeak }),
       }),
     }),
   );

@@ -1,10 +1,69 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { prepareWorkScenes } from '@linetest/scene-runtime';
 import { AssetCache } from '../../../shared/state';
 import { VideoFrames } from '../video-frames';
 import { installMockDom, restoreMockDom } from './video-frames-test-helpers';
 import { plainVideoRatio } from '../media/plain-video';
 import { coversTime } from '../media/playback-frames';
-import { makeVideoWorkAndFrame } from './mini-dom-test-helpers';
+import { createPreviewWork, makeVideoWorkAndFrame } from './mini-dom-test-helpers';
+import { composeRenderedFrame, evaluateInitialFrame } from '../hooks/scene-frame-eval';
+
+it('顺接只在切后关闭视频直通，预览取前镜末帧和正常前进的后镜帧', async () => {
+  const { work, timeline, assetId } = await createPreviewWork('transition');
+  const track = work.tracks[0];
+  const first = track?.clips[0];
+  if (!track || !first) throw Error('缺少视频');
+  const range = { startTick: 1200000, endTick: 2400000 };
+  const second = { ...first, id: 'second', range };
+  const transition = {
+    id: 'fade',
+    kind: 'fade',
+    fromClipId: first.id,
+    toClipId: second.id,
+    durationTicks: 24000,
+  } as const;
+  const prepared = await prepareWorkScenes(
+    {
+      ...work,
+      tracks: [{ ...track, clips: [first, second] }],
+      transitions: [transition],
+    },
+    {
+      ...timeline,
+      clips: [
+        ...timeline.clips,
+        { clipId: second.id, trackId: track.id, range, startFrame: 600, endFrame: 1200 },
+      ],
+    },
+  );
+  const viewport = { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 } as const;
+  const at = (frame: number) => {
+    const input = { prepared, frame, viewport, clicks: {}, customScenes: {} };
+    const initial = evaluateInitialFrame({ ...input, customScenesPending: false });
+    const result = composeRenderedFrame({
+      ...input,
+      initial,
+      layouts: undefined,
+      mediaSizes: {},
+      canvas: undefined,
+      surfaceFrames: {},
+      mediaFrames: {
+        [assetId]: { 599: 'data:image/png;base64,AAAA', 6: 'data:image/png;base64,BBBB' },
+      },
+    });
+    if (!result || 'error' in result) throw Error('缺少预览画面');
+    return result;
+  };
+  expect(plainVideoRatio(at(599).evaluated)).toBe(16 / 9);
+  const mid = at(606);
+  expect(plainVideoRatio(mid.evaluated)).toBe(0);
+  expect(mid.evaluated.layers.map((layer) => layer.media?.sourceFrame)).toEqual([599, 6]);
+  expect(mid.svg).toContain('data-source-frame="599"');
+  expect(mid.svg).toContain('data-source-frame="6"');
+  expect(mid.svg).not.toContain('素材帧待解码');
+  expect(plainVideoRatio(at(612).evaluated)).toBe(16 / 9);
+  expect(at(612).evaluated.layers[0]?.media?.sourceFrame).toBe(12);
+});
 
 it('以样本的真实半开时间段匹配帧，保留可变帧率间隙', () => {
   const sample = { timestamp: 1.5, duration: 0.125 };

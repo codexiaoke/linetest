@@ -35,7 +35,7 @@ export function usePlaybackTransport(
     },
     [end, last, setPosition],
   );
-  /** 循环播放指定闭区间（如点击转场徽章时 1.2 秒切点循环试看）。 */
+  /** 时间轴按实际转场窗口传入闭区间，播放头只需将它限制在作品的有效帧内。 */
   const playLoop = useCallback(
     (startFrame: number, endFrame: number) => {
       if (!end) return;

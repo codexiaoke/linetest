@@ -270,8 +270,8 @@ it.each([
             ...(transparentFrame === 2 ? [['addVideoFrame', 2]] : []),
             ['addVideoFrame', 3],
             ['addVideoFrame', 4],
-            ['addVideoFrame', 5],
-            ['addSurfaceVideoFrame', 6],
+            ['addSurfaceVideoFrame', 5],
+            ['addVideoFrame', 6],
           ],
     );
     expect(dispatch.mock.calls.filter(([method]) => method === 'renderSurfaceFrame')).toHaveLength(

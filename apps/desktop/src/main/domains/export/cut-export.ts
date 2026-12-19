@@ -7,6 +7,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { cutFrameWindows, tickRangeToFrameBounds } from '@linetest/core';
+import { transitionWindow } from '@linetest/scene-runtime';
 import type { AudioMixClip } from '../../../offscreen/protocol.js';
 
 /** 视频、预览和字幕共用画幅。默认预设只在作品也没有画幅时兜底。 */
@@ -77,16 +78,13 @@ export function cutFrameSources(work: WorkDocument, timeline: ResolvedTimeline, 
     );
   const clips = new Set(timeline.clips.filter(intersects).map((c) => c.clipId));
   const times = new Map(timeline.clips.map((c) => [c.clipId, c]));
-  // 重叠转场两镜本就同时在场；相邻转场还会在切点前借用下一镜的首帧。
+  // 重叠时两镜本就同时在场。顺接只有切点后的转场帧需要额外读取前镜末帧。
   for (const transition of work.transitions) {
-    if (transition.kind === 'cut' || !transition.durationTicks) continue;
     const from = times.get(transition.fromClipId);
     const to = times.get(transition.toClipId);
-    if (!from || !to || from.trackId !== to.trackId || from.range.endTick !== to.range.startTick)
-      continue;
-    const endTick = to.range.startTick;
-    const startTick = Math.max(from.range.startTick, endTick - transition.durationTicks);
-    if (intersects(tickRangeToFrameBounds({ startTick, endTick }, work.fps))) clips.add(to.clipId);
+    if (!from || from.range.endTick !== to?.range.startTick) continue;
+    const window = transitionWindow(transition, from, to);
+    if (window && intersects(tickRangeToFrameBounds(window, work.fps))) clips.add(from.clipId);
   }
   const mediaIds = new Set<string>();
   let customSurface = false;

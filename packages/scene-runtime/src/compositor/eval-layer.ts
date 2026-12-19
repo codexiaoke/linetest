@@ -24,10 +24,12 @@ import { evaluateSubtitle } from '../subtitles/subtitles.js';
 import { evaluateEffects } from './effects.js';
 import { clipLayout, evaluateMedia, frameTick } from './media.js';
 
+/** 图层采样时刻可停在前镜末帧，输出帧号仍用于实际合成画面的测量和字幕审计。 */
 export interface EvaluateLayerInput {
   readonly work: PreparedWorkScenes;
   readonly clip: PreparedClip;
   readonly frameIndex: FrameIndex;
+  readonly outputFrameIndex: FrameIndex;
   readonly tick: number;
   readonly view: FrameViewport;
   readonly clicks: MediaClicks;
@@ -110,10 +112,7 @@ function populateSurfaceCustomScene(
     path: payload.path,
     runtime,
     frameIndex,
-    localFrame: timing.localFrame,
-    totalFrames: timing.totalFrames,
-    progress: timing.progress,
-    timeSec: timing.timeSec,
+    ...timing,
     width: Math.max(1, Math.round(box.width)),
     height: Math.max(1, Math.round(box.height)),
     fps: work.fps,
@@ -145,7 +144,7 @@ function populateSurfaceCustomScene(
 /** 字幕轨可排在画面之后，不能依赖已求值的图层。按合成顺序和本帧分屏计算实际胶囊。 */
 function subtitleBands(input: EvaluateLayerInput, probing: boolean, opacity: number): Box[] {
   if (opacity <= 0) return [];
-  const { work, view, frameIndex } = input;
+  const { work, view, outputFrameIndex: frameIndex } = input;
   const bands: Box[] = [];
   let bottomOffset = 0;
   const tick = frameTick(frameIndex, work.fps);
@@ -237,7 +236,7 @@ function populateMarkupCustomScene(
     props: payload.props,
     mediaSources: work.mediaSources,
   };
-  const clipLayoutSnapshot = resolveClipHtmlLayout(work, frameIndex, clip.id);
+  const clipLayoutSnapshot = resolveClipHtmlLayout(work, input.outputFrameIndex, clip.id);
   const html =
     runtime === 'html'
       ? evaluateHtmlCustomScene(
@@ -285,17 +284,7 @@ function createEmptyLayer(
 
 /** 按轨道类型与载荷对单个可见片段求值，同步填充元素、媒体、表面与特效。 */
 export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined {
-  const {
-    work,
-    clip,
-    frameIndex,
-    tick,
-    view,
-    clicks,
-    subtitleOffset,
-    subtitleReserveRatio,
-    scenePacks,
-  } = input;
+  const { work, clip, frameIndex, tick, view } = input;
   const { payload, trackKind } = clip;
   if (trackKind === 'audio') return;
   const { box, transform } = clipLayout(clip, view);
@@ -310,7 +299,7 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
       tick,
       layer: box,
       view,
-      bottomOffset: subtitleOffset,
+      bottomOffset: input.subtitleOffset,
       theme: work.theme,
     });
     if (!layer.elements.length) return;
@@ -328,11 +317,14 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
       layer: box,
       viewport: view,
       theme: work.theme,
-      subtitleReserveRatio,
-      pack: { registry: scenePacks, frame: localFrame },
+      subtitleReserveRatio: input.subtitleReserveRatio,
+      pack: { registry: input.scenePacks, frame: localFrame },
     });
   } else if (payload.kind === 'media') {
-    const media = evaluateMedia({ work, clip, tick, box, transform });
+    // 视频源帧率可能高于作品帧率，定格取出点前最后一个刻度，继续遵守变速、倒放和循环映射。
+    const mediaTick =
+      input.outputFrameIndex >= clip.timing.endFrame ? clip.timing.range.endTick - 1 : tick;
+    const media = evaluateMedia({ work, clip, tick: mediaTick, box, transform });
     if (!media) return;
     layer.media = media;
   } else if (payload.kind === 'custom_scene') {
@@ -348,6 +340,6 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
   } else {
     return;
   }
-  layer.effects = evaluateEffects(clip, layer, tick, clicks);
+  layer.effects = evaluateEffects(clip, layer, tick, input.clicks);
   return layer;
 }

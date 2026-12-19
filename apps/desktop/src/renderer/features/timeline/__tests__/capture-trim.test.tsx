@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { captureFixture } from '../../../shared/testing';
 import { TimelinePanel } from '../TimelinePanel';
+import { transitionPreview } from '../model/timeline-seam';
 
 it('录制片段不再提供手动裁剪等待', () => {
   const { clip, view } = captureFixture();
@@ -105,7 +106,7 @@ it('空叠加轨与空提示轨默认隐藏；有内容时按剪辑堆叠顺序�
   expect(audioLane).toBeLessThan(bottomDrop);
 });
 
-it('转场徽标跨骑在前后两段交界正中并支持点击试看与右键替换删除', () => {
+it('转场徽标保留在接缝，色带从后镜起点覆盖实际窗口', () => {
   const { view } = captureFixture();
   const first = view.work.tracks[0]?.clips[0];
   if (!first) throw Error('缺少首片段');
@@ -158,6 +159,48 @@ it('转场徽标跨骑在前后两段交界正中并支持点击试看与右键�
   expect(html).toContain('aria-label="转场：推进"');
   expect(html).toContain('<span>推进</span>');
   expect(html).toContain('style="left:40%"');
+  expect(html).toContain('style="left:40%;width:5%"');
   expect(html).toContain('data-in-transition="true"');
   expect(html).toContain('data-out-transition="true"');
+});
+
+it('试看围绕顺接窗口中点，长转场不截尾，硬切仍围绕切点', () => {
+  const from = {
+    clipId: 'a',
+    trackId: 'main',
+    startFrame: 0,
+    endFrame: 120,
+    range: { startTick: 0, endTick: 240000 },
+  };
+  const to = {
+    clipId: 'b',
+    trackId: 'main',
+    startFrame: 120,
+    endFrame: 240,
+    range: { startTick: 240000, endTick: 480000 },
+  };
+  const transition = {
+    id: 't',
+    fromClipId: 'a',
+    toClipId: 'b',
+    kind: 'push',
+    durationTicks: 24000,
+  } as const;
+  const view = { fps: { numerator: 30, denominator: 1 }, span: 480000 };
+  expect(transitionPreview(transition, from, to, view)).toMatchObject({
+    startFrame: 108,
+    endFrame: 144,
+    window: { startTick: 240000, endTick: 264000 },
+  });
+  expect(transitionPreview({ ...transition, durationTicks: 120000 }, from, to, view)).toMatchObject(
+    {
+      startFrame: 120,
+      endFrame: 180,
+    },
+  );
+  expect(transitionPreview({ ...transition, kind: 'cut' }, from, to, view)).toMatchObject({
+    startFrame: 102,
+    endFrame: 138,
+    window: undefined,
+  });
 });

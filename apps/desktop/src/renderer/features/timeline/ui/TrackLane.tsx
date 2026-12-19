@@ -1,13 +1,7 @@
 import { memo } from 'react';
-import {
-  TICKS_PER_SECOND,
-  type AssetRecord,
-  type TickRange,
-  type TransitionSpec,
-} from '@linetest/contracts';
+import type { AssetRecord, TickRange, TransitionSpec } from '@linetest/contracts';
 import {
   activeTake,
-  tickFrame,
   TRANSITIONS,
   type ClipView,
   type EffectPresetKind,
@@ -17,6 +11,7 @@ import {
 } from '../../../shared/model';
 import { TransitionGlyph } from '../../../shared/ui';
 import { ClipStrip } from '../ClipStrip';
+import { transitionPreview } from '../model/timeline-seam';
 import type {
   DropPreview,
   LaneDropTargetId,
@@ -78,61 +73,66 @@ function LaneTransitionBadge({
   transition,
   from,
   to,
-  surfaceWidth,
-  span,
-  fps,
-  playLoop,
-  onOpenMenu,
+  lane,
 }: {
   transition: TransitionSpec;
   from: Timing | undefined;
   to: Timing;
-  surfaceWidth: number;
-  span: number;
-  fps: TimelineFps;
-  playLoop?: ((startFrame: number, endFrame: number) => void) | undefined;
-  onOpenMenu: (menu: TimelineMenuState) => void;
+  lane: Pick<TrackLaneProps, 'surfaceWidth' | 'span' | 'fps' | 'playLoop' | 'onOpenMenu'>;
 }) {
+  const { surfaceWidth, span, playLoop, onOpenMenu } = lane;
   const minSpan = from
     ? Math.min(from.range.endTick - from.range.startTick, to.range.endTick - to.range.startTick)
     : 0;
   const compact = !from || (surfaceWidth > 0 && (minSpan * surfaceWidth) / span < 210);
-  const seamTick = from
-    ? Math.round((from.range.endTick + to.range.startTick) / 2)
-    : to.range.startTick;
-  const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
-  const loopStartFrame = tickFrame(Math.max(0, seamTick - halfWindow), fps);
-  const loopEndFrame = tickFrame(Math.min(span, seamTick + halfWindow), fps);
+  const { seamTick, window, startFrame, endFrame } = transitionPreview(transition, from, to, lane);
   const label =
     '转场：' +
     TRANSITIONS[transition.kind] +
     (transition.easing ? ` · ${transition.easing}` : '') +
-    (playLoop ? '（点击试看切点 1.2 秒，右键可替换或删除）' : '（右键可替换或删除）');
+    (playLoop ? '（点击试看转场，右键可替换或删除）' : '（右键可替换或删除）');
 
   return (
-    <button
-      type="button"
-      className={s.transition}
-      data-compact={compact || undefined}
-      data-clickable="true"
-      data-transition-id={transition.id}
-      data-transition-kind={transition.kind}
-      aria-label={'转场：' + TRANSITIONS[transition.kind]}
-      title={label}
-      style={{ left: (100 * seamTick) / span + '%' }}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (playLoop) playLoop(loopStartFrame, loopEndFrame);
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onOpenMenu({ kind: 'transition', transitionId: transition.id, x: e.clientX, y: e.clientY });
-      }}
-    >
-      <TransitionGlyph kind={transition.kind} />
-      {!compact && <span>{TRANSITIONS[transition.kind]}</span>}
-    </button>
+    <>
+      {window && (
+        <span
+          aria-hidden="true"
+          className={s.transitionRange}
+          style={{
+            left: (100 * window.startTick) / span + '%',
+            width: (100 * (window.endTick - window.startTick)) / span + '%',
+          }}
+        />
+      )}
+      <button
+        type="button"
+        className={s.transition}
+        data-compact={compact || undefined}
+        data-clickable="true"
+        data-transition-id={transition.id}
+        data-transition-kind={transition.kind}
+        aria-label={'转场：' + TRANSITIONS[transition.kind]}
+        title={label}
+        style={{ left: (100 * seamTick) / span + '%' }}
+        onClick={(e) => {
+          e.stopPropagation();
+          playLoop?.(startFrame, endFrame);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenMenu({
+            kind: 'transition',
+            transitionId: transition.id,
+            x: e.clientX,
+            y: e.clientY,
+          });
+        }}
+      >
+        <TransitionGlyph kind={transition.kind} />
+        {!compact && <span>{TRANSITIONS[transition.kind]}</span>}
+      </button>
+    </>
   );
 }
 
@@ -209,11 +209,7 @@ export const TrackLane = memo(function TrackLane(p: TrackLaneProps) {
             transition={t}
             from={p.timings.get(t.fromClipId)}
             to={to}
-            surfaceWidth={p.surfaceWidth}
-            span={span}
-            fps={p.fps}
-            playLoop={p.playLoop}
-            onOpenMenu={p.onOpenMenu}
+            lane={p}
           />
         );
       })}

@@ -96,6 +96,14 @@
 .head button:hover:enabled {
   background: var(--ui-playhead);
 }
+.transitionRange {
+  position: absolute;
+  inset-block: 3px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ui-accent) 14%, transparent);
+  border-block-end: 2px solid var(--ui-accent);
+  z-index: 3;
+}
 .lane .transition,
 .transitionDropGhost {
   --ink: var(--ui-accent);

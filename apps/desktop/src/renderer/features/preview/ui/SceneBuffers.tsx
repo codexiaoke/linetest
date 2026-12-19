@@ -54,16 +54,16 @@ export function SceneBuffers({
     };
   }, [buffers]);
 
-  function loaded(slot: Slot) {
+  function loaded(slot: Slot, decoded = false) {
     if (slot !== back || !loading || raf.current !== undefined) return;
     const commit = () => {
       setBuffers((current) =>
         current === buffers ? { front: back, docs, loading: false } : current,
       );
     };
-    // 静态 SVG 顺播在 load 时即可显示。位图或暂停检查等下一次合成，避免重复等两个刷新周期。
+    // 字体槽已等待位图解码。顺播时直接切换，普通文档的 load 仍不能替代位图解码。
     const next = docs[slot];
-    if (playing && next && !/data:image\//i.test(next)) return commit();
+    if (playing && (decoded || (next && !/data:image\//i.test(next)))) return commit();
     // 仅为已经加载、但合成回调被节流的文档兜底，不能超时翻到未就绪的空白文档。
     watchdog.current = window.setTimeout(commit, 220);
     raf.current = window.requestAnimationFrame(commit);
@@ -86,7 +86,13 @@ export function SceneBuffers({
       },
     } as const;
     return faces && usesFilmFont(docs[slot]) ? (
-      <FilmBuffer key={slot} {...props} faces={faces} svg={docs[slot]} ready={() => loaded(slot)} />
+      <FilmBuffer
+        key={slot}
+        {...props}
+        faces={faces}
+        svg={docs[slot]}
+        ready={() => loaded(slot, true)}
+      />
     ) : (
       <iframe
         key={slot}

@@ -34,6 +34,7 @@ interface Props {
   view: WorkView;
   audition?: Audition;
   clip: ClipView | undefined;
+  scrubbing?: boolean;
   frame: number;
   frameCount: number;
   setFrame: (value: number) => void;
@@ -79,6 +80,7 @@ export const PreviewMonitor = memo(function PreviewMonitor({
   audition,
   clip,
   frame,
+  scrubbing = false,
   frameCount,
   setFrame,
   ref,
@@ -158,6 +160,7 @@ export const PreviewMonitor = memo(function PreviewMonitor({
         </div>
       ) : (
         <SceneViewport
+          scrubbing={scrubbing}
           work={view.work}
           preparation={preparation}
           frame={transport.frame}

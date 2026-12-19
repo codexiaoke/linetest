@@ -29,6 +29,7 @@ export interface UseSceneFrameOptions {
   scene: PreparedWorkScenes | null | undefined;
   playhead: number;
   playing: boolean;
+  surfaceScale?: number;
   viewport: FrameViewport;
   report: (e: unknown) => void;
 }
@@ -126,6 +127,7 @@ export function useSceneFrame({
   playhead,
   playing,
   viewport: v,
+  surfaceScale = 1,
   report,
 }: UseSceneFrameOptions) {
   // 只锁住确实在等待解码、光栅化或布局测量的帧。坐标镜头和命中缓存的目标镜头直接跟随播放头。
@@ -161,7 +163,7 @@ export function useSceneFrame({
     work,
     evaluated: initialEvaluated,
     customScenes,
-    playing,
+    resolutionScale: surfaceScale,
     report,
   });
   const result = useMemo(
@@ -186,9 +188,8 @@ export function useSceneFrame({
     if (evalError) report(evalError.value);
   }, [evalError, report]);
 
-  const pending = media.pending || surface.pending || measuring;
   const preview = useFilmPreview(extractRendered(result), report);
-  const busy = pending || preview.waiting;
+  const busy = media.pending || surface.pending || measuring || preview.waiting;
   const waiting = scene === undefined || customScenesPending || busy;
   const { displayed, displayedScene } = useFrameRetention({
     scene,

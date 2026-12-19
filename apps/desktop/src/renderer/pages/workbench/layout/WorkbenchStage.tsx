@@ -1,4 +1,4 @@
-import { useCallback, type RefObject } from 'react';
+import { useState, useCallback, type RefObject } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import { PreviewMonitor, type PreviewMonitorHandle } from '../../../features/preview';
 import { TimelinePanel } from '../../../features/timeline';
@@ -75,6 +75,7 @@ export function WorkbenchStage({
   onWidthCommit: (width: number | undefined) => void;
   onResizingChange: (resizing: boolean) => void;
 }) {
+  const [scrubbing, setScrubbing] = useState(false);
   const { position, update } = session;
   const closePrompter = useCallback(() => update({ prompterOpen: false }), [update]);
   const toggleExpand = useCallback(
@@ -94,6 +95,7 @@ export function WorkbenchStage({
       {/* 隐藏的时间轴由 Activity 停用全部副作用。预览单独卸载，释放解码器并清除起播时钟。 */}
       {!inSettings && !isEmptyStudio && (
         <PreviewMonitor
+          scrubbing={scrubbing}
           audition={audition}
           view={view}
           clip={clip}
@@ -112,6 +114,7 @@ export function WorkbenchStage({
       )}
       {!isEmptyStudio && (
         <TimelinePanel
+          onScrubbingChange={setScrubbing}
           hasMessages={snapshot.session.messages.length > 0}
           expanded={timelineExpanded}
           onToggleExpand={toggleExpand}

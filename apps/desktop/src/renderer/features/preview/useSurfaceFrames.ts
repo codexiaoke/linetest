@@ -25,7 +25,7 @@ export interface UseSurfaceFramesOptions {
   work: ProjectedWork;
   evaluated: EvaluatedFrame | undefined;
   customScenes: CustomSceneSources;
-  playing: boolean;
+  resolutionScale: number;
   report: (error: unknown) => void;
 }
 
@@ -48,10 +48,13 @@ function collectSurfaceRequests(
   return list;
 }
 
-function buildSurfaceSignature(requests: readonly SurfaceRequest[], playing: boolean): string {
+function buildSurfaceSignature(
+  requests: readonly SurfaceRequest[],
+  resolutionScale: number,
+): string {
   if (!requests.length) return '';
   return JSON.stringify([
-    playing ? 'play' : 'still',
+    resolutionScale,
     requests.map(({ surface, source }) => [
       surface.clipId,
       surface.path,
@@ -90,13 +93,13 @@ function createSurfaceHost(
 /**
  * 为当前求值帧中的 Canvas 2D / Three.js 图层执行浏览器端确定性光栅化：
  * - 复用单个持久化 SurfaceHost（单个 WebGL2 上下文 + 片段实例池）；
- * - 播放态启用适度降采样 WebP 保障流畅度，暂停与跳帧使用全分辨率无损 PNG。
+ * - 实时按显示尺寸输出 PNG，避免同步 WebP 压缩阻塞播放头。松手或暂停按原尺寸重绘。
  */
 export function useSurfaceFrames({
   work,
   evaluated,
   customScenes,
-  playing,
+  resolutionScale,
   report,
 }: UseSurfaceFramesOptions): SurfaceResult {
   const cache = useContext(AssetReaderContext);
@@ -118,7 +121,10 @@ export function useSurfaceFrames({
     () => collectSurfaceRequests(evaluated, customScenes),
     [evaluated, customScenes],
   );
-  const signature = useMemo(() => buildSurfaceSignature(requests, playing), [requests, playing]);
+  const signature = useMemo(
+    () => buildSurfaceSignature(requests, resolutionScale),
+    [requests, resolutionScale],
+  );
   const [state, setState] = useState<{ signature: string; result: SurfaceResult }>();
 
   useEffect(() => {
@@ -129,9 +135,6 @@ export function useSurfaceFrames({
     hostRef.current ??= createSurfaceHost(assetsRef, cacheRef);
     const host = hostRef.current;
     let active = true;
-    const renderOptions = playing
-      ? ({ format: 'webp', quality: 0.9, resolutionScale: 0.75 } as const)
-      : ({ format: 'png', resolutionScale: 1 } as const);
 
     void (async () => {
       const frames: Record<string, string> = Object.create(null);
@@ -139,7 +142,10 @@ export function useSurfaceFrames({
         if (!active) return;
         try {
           await ensureFilmFonts();
-          frames[surface.clipId] = await host.renderFrame(surface, source, renderOptions);
+          frames[surface.clipId] = await host.renderFrame(surface, source, {
+            format: 'png',
+            resolutionScale,
+          });
         } catch (error) {
           if (active) report(error);
         }
@@ -150,7 +156,7 @@ export function useSurfaceFrames({
     return () => {
       active = false;
     };
-  }, [requests, signature, playing, report]);
+  }, [requests, signature, resolutionScale, report]);
 
   if (!requests.length) return EMPTY;
   if (state?.signature === signature) return state.result;

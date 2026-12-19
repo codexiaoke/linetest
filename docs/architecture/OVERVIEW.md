@@ -99,6 +99,7 @@ index.ts -> app/ -> pages/<page>/index.ts -> features/<domain>/index.ts -> share
 - **双主题与成片绝对隔离**：
   - 工作台界面通过根容器 `data-theme="dark" | "light"` 消费 `shared/styles/theme-tokens.css` 中的语义 CSS 变量，默认暗黑科技风，同时完整支持白天明亮风及跟随系统；组件源码与 `*.module.css` 严禁硬编码颜色值。
   - 预览窗与离屏窗口内的 `scene-runtime` 视频成片画布与工作台主题完全隔离，成片配色仅由作品 `linetest.json` 的主题配置决定，切换软件黑白界面绝不改变视频成片任何一帧像素。
+  - 工作台渲染进程通过持久的 `SurfaceHost` 绘制 Canvas 2D / Three.js。顺播和拖动播放头时按预览区 CSS 尺寸光栅化（原宽高的 25%～50%），保留作品逻辑坐标和整数帧号。松手或暂停恢复原尺寸，离屏导出始终使用原尺寸。表面以无损 PNG data URL 嵌入合成文档，无逐帧主进程 IPC。内置字体槽等字体和图片解码完成即可实时切换，普通文档仍保留空沙箱和位图合成等待。播放头按起播时钟追帧，拖动时只保留最新请求。
 
 ---
 

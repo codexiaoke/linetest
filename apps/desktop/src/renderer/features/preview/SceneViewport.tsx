@@ -25,6 +25,7 @@ interface Props {
   preparation: ReturnType<typeof usePreparedScenes>;
   frame: number;
   playing: boolean;
+  scrubbing?: boolean;
   clip: ClipView | undefined;
   interactive: boolean;
   inspect: boolean;
@@ -36,7 +37,7 @@ interface Props {
   pause: () => void;
 }
 
-function useContainerSize() {
+function useContainerSize(view: FrameViewport, playing: boolean, scrubbing: boolean | undefined) {
   const fit = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -48,7 +49,11 @@ function useContainerSize() {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  return { fit, size };
+  const scale = Math.min(size.w / view.widthPx, size.h / view.heightPx);
+  const realtime = playing || Boolean(scrubbing);
+  // 按 CSS 尺寸光栅化，实时最多处理四分之一像素，避免大窗口编码挤占下一帧。
+  const surfaceScale = realtime ? Math.max(0.25, Math.min(scale, 0.5)) : 1;
+  return { fit, scale, realtime, surfaceScale };
 }
 
 function InspectionAside({
@@ -163,6 +168,7 @@ export function SceneViewport({
   preparation,
   frame,
   playing,
+  scrubbing,
   clip,
   interactive,
   inspect,
@@ -174,13 +180,13 @@ export function SceneViewport({
   pause,
 }: Props) {
   const v = useMemo(() => viewport(work.aspectRatio), [work.aspectRatio]);
-  const { fit, size } = useContainerSize();
-  const scale = Math.min(size.w / v.widthPx, size.h / v.heightPx);
+  const { fit, scale, realtime, surfaceScale } = useContainerSize(v, playing, scrubbing);
   const { svg, canvas, issues, evaluated, failed, scene, faces } = useSceneFrame({
     work,
     scene: preparation?.scene,
     playhead: frame,
     playing,
+    surfaceScale,
     viewport: v,
     report,
   });
@@ -229,7 +235,7 @@ export function SceneViewport({
               key={scene?.cacheKey ?? 'empty'}
               doc={svg}
               faces={faces}
-              playing={playing}
+              playing={realtime}
               scale={scale}
               view={v}
             />

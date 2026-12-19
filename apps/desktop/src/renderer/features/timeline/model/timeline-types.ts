@@ -117,6 +117,8 @@ export interface TimelinePanelProps {
   view: WorkView;
   clip: ClipView | undefined;
   tick: number;
+  /** 拖动期间允许预览按显示尺寸取帧，松手时恢复精细画面。 */
+  onScrubbingChange?: (active: boolean) => void;
   seek: (frame: number) => void;
   /** 循环试看转场切点区间（[startFrame, endFrame]），点击转场徽章直接播放。 */
   playLoop?: (startFrame: number, endFrame: number) => void;

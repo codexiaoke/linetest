@@ -182,7 +182,8 @@ function useTimelineInteractions(input: {
     handleSplitSelected: clipCmds.handleSplitSelected,
   });
   const scrub = useDrag(
-    ({ xy: [x] }) => {
+    ({ xy: [x], active }) => {
+      props.onScrubbingChange?.(active);
       const box = viewport.surface.current?.getBoundingClientRect();
       if (box?.width) seek(tickFrame(((x - box.left) * derived.span) / box.width, view.work.fps));
     },

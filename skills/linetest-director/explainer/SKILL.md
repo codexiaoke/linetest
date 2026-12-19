@@ -7,7 +7,7 @@ description: 当用户要做科普、原理讲解、技术或知识类深度解�
 
 先用一句话说清观众看完能回答什么。开头可以展示现象、抛出困惑或给出反直觉结果。把原因拆成看得见的变化，最后回到原问题，交代成立条件与例外。
 
-开场见 `opening-hook`，结尾见 `closing`，图解手法见 `concept-visual`。
+开场见 `opening-hook`，结尾见 `closing`，图解手法见 `concept-visual`。画面长什么样由题材决定，先按 `visual-design` 定画面方案。
 
 ## 从证据设计画面
 

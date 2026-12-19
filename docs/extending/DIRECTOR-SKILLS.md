@@ -21,7 +21,7 @@ skills/linetest-director/
 ├── opening-hook/              # 手艺技能：开场钩子
 ├── closing/                   # 手艺技能：片尾收束
 ├── concept-visual/            # 手艺技能：原理可视化
-├── visual-design/             # 手艺技能：版面、字号、配色与信息量
+├── visual-design/             # 手艺技能：按题材定画面方案，版面、字号、配色与信息量
 ├── motion/                    # 手艺技能：动效时长、缓动与节奏
 ├── timeline-basics/           # 能力技能：时间轴基础 + references/
 ├── packaging/                 # 能力技能：实拍包装与容器 + references/

@@ -50,7 +50,7 @@ const videoResult = z.strictObject({
 /** 封面仅在选定秒数时出图。章节用作品秒数，宿主负责按成片范围校验。 */
 export const exportWorkTool = {
   description:
-    'video 后台导出并返回 jobId，status 按 jobId 查询进度和最终文件，preflight 预检、subtitles 字幕、cover 封面（省略 atSec 列候选）和 publish_text 文案同步返回。',
+    'kind=preflight 预检。video 成片在后台导出并立即返回 jobId，之后用 kind=status 加 jobId 反复查询，直到 completed 拿到文件或 failed、cancelled。subtitles 字幕、cover 封面（省略 atSec 只列候选）和 publish_text 文案（标题、描述、标签和章节）直接返回。',
   input: z
     .object({
       kind: z

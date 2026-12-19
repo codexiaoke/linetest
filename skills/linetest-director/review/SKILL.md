@@ -20,7 +20,7 @@ description: 当需要检查剪辑、制作混音小样，或交付视频、透�
 
 用户只要试看时停在试看。要文件时先 `export_work({ kind: "preflight" })`，处理阻断项，提醒未确认的素材授权。再用同一工具按要求生成。导出视频时保持默认的响度统一：用户说「别动配音」「保留原声」是指不改内容，不等于关闭响度统一，只有用户明确要求保留原始响度时才传 `normalizeLoudness: false`。
 
-- `kind: "video"` 输出 MP4。透明包装用 `layer: "overlay"` 输出无声 ProRes 4444 MOV，提醒体积和不透明底板的影响。
+- `kind: "video"` 输出 MP4。视频导出在后台进行：提交后立即返回 `jobId`，接着用 `export_work({ kind: "status", jobId })` 查询，每次最多等 30 秒，`queued` 或 `running` 就继续查，直到 `completed`、`failed` 或 `cancelled`。拿到 `completed` 的文件路径并核对告警后，才算导出完成，不要在导出中途结束这一轮。透明包装用 `layer: "overlay"` 输出无声 ProRes 4444 MOV，提醒体积和不透明底板的影响。
 - `kind: "subtitles"` 输出 SRT 或 VTT。核对双语、断句与时间。
 - `kind: "cover"` 选已看过的 `atSec`，核对标题与主体位置。
 - `kind: "publish_text"` 写标题、简介、标签与章节。`chapters` 用作品秒数 `atSec`，从零开始，核对章节与成片一致。

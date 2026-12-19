@@ -12,7 +12,7 @@ import type { ToolbarSnapshot } from './toolbar/useToolbarSnapshot';
 import { CourseSwitcherTrigger } from '../../features/course';
 import { frameTick, timecode, type Send, type WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
-import { Button, Icon, isShortcutReserved } from '../../shared/ui';
+import { Button, Icon, isShortcutReserved, WorkGuidePicker } from '../../shared/ui';
 import { BackgroundWorksPill } from './toolbar/BackgroundWorksPill';
 import { PreviewBanner } from './toolbar/PreviewBanner';
 import { ToolbarDialogs } from './toolbar/ToolbarDialogs';
@@ -105,6 +105,7 @@ function ToolbarTitleCluster({
           </span>
         </>
       )}
+      <WorkGuidePicker view={view} guides={snapshot.creativeGuides} send={send} />
     </div>
   );
 }

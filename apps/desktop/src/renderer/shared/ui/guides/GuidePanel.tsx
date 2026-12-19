@@ -45,7 +45,7 @@ type Choices = {
   choose: (guide?: LibraryGuide) => Promise<boolean>;
 };
 
-/** 首页和导演选择器各自只有一层弹窗。新建时直接在已有窗口中切换同样的内容。 */
+/** 首页和工作台选择器各自只有一层弹窗。新建时直接在已有窗口中切换同样的内容。 */
 export function GuideDialog({ initial, ...props }: Choices & { initial: Panel }) {
   const [panel, show] = useState(initial);
   return (

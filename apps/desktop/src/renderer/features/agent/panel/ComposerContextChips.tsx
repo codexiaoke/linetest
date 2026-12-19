@@ -8,12 +8,11 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
-import { WorkGuidePicker, Button, Icon } from '../../../shared/ui';
+import { Button, Icon } from '../../../shared/ui';
 import { ComposerAttachmentStrip } from '../composer/ComposerAttachmentStrip';
 import type { DraftAttachment } from '../composer/composer-skills';
 import { ReferenceChips } from '../composer/ReferenceChips';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
-import { styleKitPrompt } from '../composer/director-presets';
 import { VoiceButton, VoiceNoteChip } from '../composer/VoiceInput';
 import { AgentModelPicker } from '../settings/AgentModelPicker';
 import { AgentPermissionPicker } from '../settings/AgentPermissionPicker';
@@ -190,13 +189,11 @@ export function ComposerFooter({
   snapshot,
   send,
   capturing,
-  composer,
   st,
 }: {
   snapshot: WorkbenchSnapshot;
   send: Send;
   capturing: boolean;
-  composer: ComposerContextChipsProps['composer'];
   st: ConversationPanelState;
 }) {
   const { connection, configOptions, activeConversationId } = snapshot.session;
@@ -217,11 +214,6 @@ export function ComposerFooter({
         >
           <Icon icon={Attachment01Icon} size={16} />
         </Button>
-        <WorkGuidePicker
-          snapshot={snapshot}
-          send={send}
-          suggestStyle={composer ? (kit) => composer.api.suggest(styleKitPrompt(kit)) : undefined}
-        />
         {snapshot.guideRequiresApproval ? (
           <small title="当前模板与本机模板库不一致，导演的修改需手动确认。">逐项确认</small>
         ) : (

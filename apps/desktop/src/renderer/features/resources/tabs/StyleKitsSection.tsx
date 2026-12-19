@@ -54,10 +54,7 @@ export function StyleKitsSection({
                   aria-label={'让导演换肤 ' + kit.name}
                   disabled={!onUseTemplateWithDirector}
                   onClick={() =>
-                    onUseTemplateWithDirector?.(
-                      '请将成片风格换为「' + kit.name + '」（' + kit.id + '）。',
-                      chip,
-                    )
+                    onUseTemplateWithDirector?.('请将成片风格换为「' + kit.name + '」。', chip)
                   }
                 >
                   让导演换肤

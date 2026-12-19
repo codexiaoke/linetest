@@ -100,11 +100,6 @@ export function displayDirectorPrompt(text: string): string {
   return text;
 }
 
-/** 风格来自本次快照，名称供创作者核对，标识供导演精确检索。 */
-export function styleKitPrompt(kit: WorkbenchSnapshot['templates']['styleKits'][number]) {
-  return '请使用成片风格包「' + kit.name + '」（' + kit.id + '）。';
-}
-
 export const PACKAGE_CAPTURE_PROMPT =
   '帮我把刚导入的录屏包装成一段节奏紧凑的演示视频：剪掉多余的静止等待，加上重点放大、清晰标注和自然转场，最后帮我看一遍画面有没有遮挡。';
 

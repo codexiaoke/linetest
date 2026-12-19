@@ -169,15 +169,12 @@ it('风格包按作品标记当前，展示四色，换肤和请导演换肤各�
     expect(props.send).toHaveBeenLastCalledWith({ type: 'apply_style_kit', styleKitId: kit.id });
   }
   click('让导演换肤 深空流光');
-  expect(suggest).toHaveBeenCalledExactlyOnceWith(
-    '请将成片风格换为「深空流光」（style_deep_space）。',
-    {
-      kind: 'template',
-      templateKind: 'style_kit',
-      templateId: 'style_deep_space',
-      label: '风格：深空流光',
-    },
-  );
+  expect(suggest).toHaveBeenCalledExactlyOnceWith('请将成片风格换为「深空流光」。', {
+    kind: 'template',
+    templateKind: 'style_kit',
+    templateId: 'style_deep_space',
+    label: '风格：深空流光',
+  });
   expect(props.send).toHaveBeenCalledTimes(templates.styleKits.length);
 });
 

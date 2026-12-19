@@ -220,13 +220,7 @@ export function ConversationComposer({
             onRequestSubmit={() => composerForm.current?.requestSubmit()}
           />
           <VoiceStatus voice={st.voice} />
-          <ComposerFooter
-            composer={composer}
-            snapshot={snapshot}
-            send={send}
-            capturing={capturing}
-            st={st}
-          />
+          <ComposerFooter snapshot={snapshot} send={send} capturing={capturing} st={st} />
         </form>
       </div>
     </div>

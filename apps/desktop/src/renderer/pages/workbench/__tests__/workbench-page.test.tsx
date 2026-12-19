@@ -71,6 +71,10 @@ it.each(['base', 'preview'] as const)(
       '选择讲解方式',
     ])
       expect(html).toContain(label);
+    const toolbar = html.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0];
+    expect(toolbar).toMatch(
+      /<strong[^>]*>.*<\/strong><span[^>]*>.*<\/span><button[^>]*aria-label="选择创作模板".*aria-label="编辑历史"/,
+    );
     expect(html).toContain('aria-label="更多"');
     expect(html).not.toContain('data-compact="true"');
     expect(html).not.toContain('aria-label="片段操作"');
@@ -241,7 +245,7 @@ it('打开课节时在顶栏展示紧凑课程切换入口而不占用主区域�
   const html = markup('base', {}, course);
   expect(html).toContain('aria-label="切换课节与课程管理"');
   expect(html).toContain('缓存原理课');
-  expect(html).toContain('缓存基础');
+  expect(html).toMatch(/缓存基础.*aria-label="选择创作模板".*aria-label="编辑历史"/);
   expect(html).not.toContain('aria-label="课程导航"');
   expect(html).toContain('多轨语义时间轴');
   expect(markup('base')).not.toContain('aria-label="切换课节与课程管理"');

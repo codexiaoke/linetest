@@ -1,8 +1,14 @@
 import { useId, useLayoutEffect, useState } from 'react';
-import { ArrowRight01Icon, Film01Icon, PaintBoardIcon } from '@hugeicons/core-free-icons';
-import type { LibraryGuide, WorkbenchSnapshot } from '@linetest/contracts';
-import type { Send } from '../../model/workbench-view';
+import {
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  Film01Icon,
+  Layers01Icon,
+} from '@hugeicons/core-free-icons';
+import { sameCreativeGuide, type LibraryGuide } from '@linetest/contracts';
+import type { Send, WorkView } from '../../model/workbench-view';
 import { Button } from '../controls/Button';
+import { Disclosure } from '../overlays/Disclosure';
 import { Icon } from '../primitives/Icon';
 import { usePopup } from '../usePopup';
 import popup from '../Popup.module.css';
@@ -36,30 +42,64 @@ export function GuidePicker({
   );
 }
 
-type Style = WorkbenchSnapshot['templates']['styleKits'][number];
-
-/** 模板按作品生效，风格只填进本轮对话。入口共用，操作范围分别写在选择前。 */
-export function WorkGuidePicker({
-  snapshot,
-  send,
-  suggestStyle,
+function WorkGuideButton({
+  active,
+  editable,
+  menu,
+  id,
+  browse,
 }: {
-  snapshot: WorkbenchSnapshot;
-  send: Send;
-  suggestStyle: ((kit: Style) => void) | undefined;
+  active: LibraryGuide | undefined;
+  editable: boolean;
+  menu: ReturnType<typeof usePopup>;
+  id: string;
+  browse: () => void;
 }) {
-  const { trigger, panel, open, setOpen } = usePopup();
+  const { trigger, open, setOpen } = menu;
+  const disabled = !editable && !active;
+  const label = active ? '创作模板，' + active.name : '选择创作模板';
+  const shortName = active?.name.split(/\s+·\s+|\s*[｜|]\s*/u)[0] || active?.name;
+  return (
+    <Button
+      ref={trigger}
+      size="xs"
+      className={s.workGuide}
+      aria-label={label}
+      aria-expanded={active ? open : undefined}
+      aria-controls={open ? id : undefined}
+      aria-haspopup={active ? undefined : 'dialog'}
+      disabled={disabled}
+      title={disabled ? '退出试看后可选择模板' : label}
+      onClick={active ? () => setOpen(!open) : browse}
+    >
+      <Icon icon={Layers01Icon} size={14} />
+      <span>{shortName ?? '模板'}</span>
+      {active && <Icon icon={ArrowDown01Icon} size={11} />}
+    </Button>
+  );
+}
+
+/** 模板跟随当前作品或课节。即使本机模板已被修改，也只展示作品选用时保存的指导。 */
+export function WorkGuidePicker({
+  view,
+  guides,
+  send,
+}: {
+  view: WorkView;
+  guides: readonly LibraryGuide[];
+  send: Send;
+}) {
+  const menu = usePopup();
+  const { trigger, panel, open, setOpen } = menu;
   const [selecting, select] = useState(false);
   const id = useId();
   useLayoutEffect(() => {
     if (open) panel.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus();
   }, [open, panel]);
-  const { view, creativeGuides, templates } = snapshot;
-  if (view.status === 'empty') return null;
   const active = view.work.templateContext?.guide;
-  const styleId = view.work.templateContext?.styleKitId;
-  const kits = suggestStyle ? templates.styleKits : [];
-  const label = kits.length ? '模板与风格' : '创作模板';
+  const editable = view.status === 'base';
+  const cover = open && active && guides.find((guide) => sameCreativeGuide(guide, active))?.cover;
+
   function close() {
     setOpen(false);
     trigger.current?.focus();
@@ -69,71 +109,55 @@ export function WorkGuidePicker({
     void send({ type: 'refresh_template_catalog', guidesOnly: true });
     select(true);
   }
+  function choose(item?: LibraryGuide) {
+    return send({ type: 'set_creative_guide', id: item?.id ?? null });
+  }
   return (
     <>
-      <Button
-        ref={trigger}
-        className={s.preferences}
-        aria-label={label}
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        data-active={!!active}
-        title={active ? label + ' · ' + active.name : label}
-        onClick={() => setOpen(!open)}
-      >
-        <Icon icon={PaintBoardIcon} size={16} />
-        <span>{active?.name ?? label}</span>
-      </Button>
-      {open && (
+      <WorkGuideButton active={active} editable={editable} menu={menu} id={id} browse={browse} />
+      {open && active && (
         <div
           ref={panel}
           id={id}
           role="group"
-          aria-label={label}
+          aria-label="当前创作模板"
           popover="manual"
-          className={popup.popup + ' ' + s.preferencesMenu}
+          className={popup.popup + ' ' + s.guideMenu}
         >
-          <Button className={s.choice} onClick={browse} disabled={view.status !== 'base'}>
-            <Icon icon={Film01Icon} size={18} />
-            <span>
-              创作模板<small>{active?.name ?? '为这个作品选择剪辑偏好'}</small>
-            </span>
-            <Icon icon={ArrowRight01Icon} size={14} />
-          </Button>
-          {!!kits.length && (
-            <div className={s.styles}>
-              <small>成片风格 · 填入本轮对话</small>
-              {kits.map((kit) => (
-                <Button
-                  key={kit.id}
-                  className={s.choice}
-                  title={kit.tagline}
-                  onClick={() => {
-                    close();
-                    suggestStyle?.(kit);
-                  }}
-                >
-                  <span className={s.palette} aria-hidden="true">
-                    {Object.values(kit.palettePreview).map((color, index) => (
-                      <i key={index} style={{ backgroundColor: color }} />
-                    ))}
-                  </span>
-                  <span>{kit.name}</span>
-                  {kit.id === styleId && <small>当前</small>}
-                </Button>
-              ))}
-            </div>
-          )}
+          <div className={s.guideHeading}>
+            {cover && <img src={cover} alt="" />}
+            <strong>{active.name}</strong>
+          </div>
+          <Disclosure title="查看创作指导">
+            <p>{active.body}</p>
+          </Disclosure>
+          <small>
+            {editable ? '更改从下一轮对话起生效，不影响已有画面。' : '退出试看后可更换或移除模板。'}
+          </small>
+          <div className={s.actions}>
+            <Button variant="subtle" onClick={browse} disabled={!editable}>
+              更换模板
+            </Button>
+            <Button
+              disabled={!editable}
+              onClick={() => {
+                close();
+                void choose();
+              }}
+            >
+              移除模板
+            </Button>
+          </div>
         </div>
       )}
-      {selecting && (
+      {selecting && editable && (
         <GuideDialog
           initial="gallery"
-          guides={creativeGuides}
+          guides={guides}
           active={active}
           send={send}
           back={() => select(false)}
-          choose={(item) => send({ type: 'set_creative_guide', id: item?.id ?? null })}
+          choose={choose}
         />
       )}
     </>

@@ -1,4 +1,3 @@
-import { BUILTIN_STYLE_KITS, TemplateCatalogSnapshotSchema } from '@linetest/contracts';
 import * as React from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -6,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Send } from '../../../shared/model';
 import { captureFixture, fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
-import * as popup from '../../../shared/ui/usePopup';
 import editorCss from '../composer/InlineSkillInput.module.css#source?raw';
 import { AgentPanel } from '../AgentPanel';
 import { DirectorStart } from '../composer/DirectorActions';
@@ -470,71 +468,20 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
   expect(sender).toHaveBeenCalledExactlyOnceWith({ type: 'cancel_prompt' });
 });
 
-it('风格选择器只提供快照中的内置和个人风格，引用进入一次性草稿', () => {
-  const templates = TemplateCatalogSnapshotSchema.parse({
-    components: [],
-    styleKits: [
-      ...BUILTIN_STYLE_KITS,
-      { ...BUILTIN_STYLE_KITS[0], source: 'user', id: 'personal', name: '我的蓝调' },
-    ],
-  });
-  const reveal = vi.fn();
-  const send = vi.fn<Send>();
-  const capture = vi.fn<(value: ReturnType<typeof useDirectorComposer>) => void>();
-  function Probe() {
-    const composer = useDirectorComposer(reveal);
-    capture(composer);
-    return (
-      <AgentPanel
-        snapshot={{ ...emptyDirector(), templates }}
-        send={send}
-        composer={composer}
-        selection={undefined}
-        clearSelection={vi.fn()}
-        frame={0}
-      />
-    );
-  }
-  const html = renderToStaticMarkup(<Probe />);
-  expect(html).toContain('aria-label="模板与风格"');
-  expect(html.indexOf('aria-label="智能体指令"')).toBeLessThan(
-    html.indexOf('aria-label="模板与风格"'),
-  );
-  expect(html).not.toContain('我的蓝调');
-  const picker = vi
-    .mocked(jsxDEV)
-    .mock.results.map(({ value }) => value)
-    .find(
-      (item): item is React.ReactElement<React.ComponentProps<typeof ui.WorkGuidePicker>> =>
-        React.isValidElement(item) && item.type === ui.WorkGuidePicker,
-    );
-  if (!picker) throw new Error('缺少模板与风格菜单');
-  vi.spyOn(popup, 'usePopup').mockReturnValue({
-    open: true,
-    setOpen: vi.fn(),
-    trigger: React.createRef<HTMLButtonElement>(),
-    panel: React.createRef<HTMLDivElement>(),
-  });
-  vi.mocked(jsxDEV).mockClear();
-  const menu = renderToStaticMarkup(picker);
-  expect(menu).toContain('创作模板');
-  for (const kit of templates.styleKits) expect(menu).toContain(kit.name);
-  const choice = vi
-    .mocked(jsxDEV)
-    .mock.results.map(({ value }) => value)
-    .find(
-      (item): item is React.ReactElement<React.ComponentProps<typeof ui.Button>> =>
-        React.isValidElement<React.ComponentProps<typeof ui.Button>>(item) &&
-        item.props.title === templates.styleKits.at(-1)?.tagline &&
-        renderToStaticMarkup(item).includes('我的蓝调'),
-    );
-  if (!choice?.props.onClick) throw new Error('缺少个人风格');
-  Reflect.apply(choice.props.onClick, undefined, []);
-  expect(reveal).toHaveBeenCalledOnce();
-  const composer = capture.mock.calls[0]?.[0];
-  expect(composer?.takeSuggestions()).toBe('请使用成片风格包「我的蓝调」（personal）。');
-  expect(composer?.takeSuggestions()).toBe('');
-  expect(send).not.toHaveBeenCalled();
+it('已有创作模板时输入栏仍只显示本轮操作，需逐项确认的提示保留', () => {
+  const snapshot = emptyDirector();
+  const guide = {
+    id: 'blue',
+    name: '蓝笔推演 · 知识图解',
+    description: '讲解',
+    body: '逐步画出要点。',
+  };
+  const view = { ...snapshot.view, work: { ...snapshot.view.work, templateContext: { guide } } };
+  const html = renderDirector({ ...snapshot, view, guideRequiresApproval: true });
+  expect(html).toContain('aria-label="智能体指令"');
+  expect(html).toContain('添加素材、文件夹或选择技能');
+  expect(html).toContain('逐项确认');
+  expect(html).not.toMatch(/模板与风格|创作模板|蓝笔推演/);
 });
 
 it('外部草稿替换 DOM 后将光标置于提示末尾，不抢走其他控件的焦点', () => {

@@ -95,7 +95,7 @@ function GuideCard({
   );
 }
 
-/** 首页、作品新建和导演共用一份画廊。作品独有的文字副本不伪装成本机可编辑的模板。 */
+/** 首页、作品新建和工作台共用一份画廊。作品独有的文字副本不伪装成本机可编辑的模板。 */
 export function GuideGallery({
   guides,
   heading,

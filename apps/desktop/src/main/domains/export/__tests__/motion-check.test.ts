@@ -4,19 +4,22 @@ import { coreDomain } from '../../../infra/ports.js';
 import { classifyMotion, updateLuma } from '../rasterizer/motion-check.js';
 import { clip, staticScene } from './export-test-helpers.js';
 
-async function prepared(transition = false) {
+async function prepared(
+  kind?: 'fade' | 'push' | 'zoom_through' | 'whip_pan',
+  durationTicks = 12_000,
+) {
   const work = coreDomain.create('逐帧差分', '16:9');
   work.tracks[0]?.clips.push(
     clip('a', staticScene, 0, 60_000),
     clip('b', staticScene, 60_000, 120_000),
   );
-  if (transition) {
+  if (kind) {
     work.transitions.push({
       id: 'ab',
-      kind: 'fade',
+      kind,
       fromClipId: 'a',
       toClipId: 'b',
-      durationTicks: 12_000,
+      durationTicks,
     });
   }
   return prepareWorkScenes(work, coreDomain.resolve(work));
@@ -87,7 +90,7 @@ it('同一主轨的硬切单列，有转场的交界仍计入跳变', async () =
     jumps: [],
     cuts: [{ atSec: 1, fromClipId: 'a', toClipId: 'b', changedPct: 100 }],
   });
-  expect(classifyMotion(await prepared(true), { startFrame: 23 }, ratios)).toEqual({
+  expect(classifyMotion(await prepared('fade'), { startFrame: 23 }, ratios)).toEqual({
     jumps: [{ atSec: 1, clipId: 'b', localSec: 0, changedPct: 100 }],
     cuts: [],
   });
@@ -109,11 +112,52 @@ it('片段进出硬切按面积识别，单侧持续运动不掩盖切点，指�
 });
 
 it('转场接口的突变归变化后的片段，进入和离开体检均从后段零秒定位', async () => {
-  const work = await prepared(true);
+  const work = await prepared('fade');
   for (const clipId of ['a', 'b']) {
     expect(classifyMotion(work, { startFrame: 29, clipId }, [0.4])).toEqual({
       jumps: [{ atSec: 1, clipId: 'b', localSec: 0, changedPct: 40 }],
       cuts: [],
     });
   }
+});
+
+// 30 fps 下转场覆盖帧 [30, 36)，进入和离开的差分分别落在第 30 和 36 帧。
+it.each(['push', 'zoom_through', 'whip_pan'] as const)(
+  '%s 前后静止时，进出边界与窗口内持续的大幅运动都不报跳变',
+  async (kind) => {
+    const work = await prepared(kind);
+    const motion = [0.3, 0.15, 0.2, 0.24, 0.26, 0.18, 0.3];
+    const still = [0, 0, 0, 0, 0];
+    expect(classifyMotion(work, { startFrame: 24 }, [...still, ...motion, ...still])).toEqual({
+      jumps: [],
+      cuts: [],
+    });
+  },
+);
+
+it('窗口内孤立尖峰和进出边界的整屏换画仍报跳变', async () => {
+  const work = await prepared('push');
+  for (const offset of [0, 3, 6]) {
+    const ratios = Array<number>(7).fill(offset === 3 ? 0.05 : 0.3);
+    ratios[offset] = offset === 3 ? 0.4 : 1;
+    expect(classifyMotion(work, { startFrame: 29 }, ratios).jumps).toEqual([
+      {
+        atSec: (30 + offset) / 30,
+        clipId: 'b',
+        localSec: offset / 30,
+        changedPct: offset === 3 ? 40 : 100,
+      },
+    ]);
+  }
+});
+
+it('极短转场只用可见的同窗差分，检查范围仅含接口时仍保留明显突变', async () => {
+  const work = await prepared('zoom_through', 2_000);
+  const inspect = (ratios: number[]) => classifyMotion(work, { startFrame: 29 }, ratios).jumps;
+  expect(inspect([0.25, 0.2, 0, 0, 0, 0])).toEqual([]);
+  expect(inspect([0.3, 1])).toHaveLength(1);
+  expect(inspect([0.05, 0.4])).toHaveLength(1);
+  expect(inspect([0.3])).toEqual([]);
+  expect(inspect([0.4])).toHaveLength(1);
+  expect(inspect([0, 0, 0.15, 0, 0])).toHaveLength(1);
 });

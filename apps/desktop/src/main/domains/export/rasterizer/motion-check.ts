@@ -1,4 +1,5 @@
-import type { MotionInspection } from '@linetest/contracts';
+import { transitionWindow, type MotionInspection } from '@linetest/contracts';
+import { tickRangeToFrameBounds } from '@linetest/core';
 import type { FrameViewport, PreparedWorkScenes } from '@linetest/scene-runtime';
 import type { MotionInspectionInput } from '../../../infra/ports.js';
 import type { prepareOffscreenFrames } from './frame-loader.js';
@@ -39,17 +40,51 @@ export function updateLuma(previous: Uint8Array, bgra: Buffer): number {
   return changed / previous.length;
 }
 
-function isJump(ratios: readonly number[], index: number) {
-  const ratio = ratios[index] ?? 0;
-  // 首尾只取范围内已有的邻居，排除待判定帧对本身。只有两帧时按绝对面积判断。
-  const neighbors = ratios
-    .slice(Math.max(0, index - NEIGHBOR_PAIRS), index)
-    .concat(ratios.slice(index + 1, index + 1 + NEIGHBOR_PAIRS))
-    .sort((a, b) => a - b);
+// 合成帧区间是左闭右开，但差分跨两帧，后帧恰为 endFrame 时仍包含转场末帧。
+function transitionPairs(work: PreparedWorkScenes, startFrame: number) {
+  const timings = new Map(work.clips.map((clip) => [clip.id, clip.timing]));
+  return work.transitions.flatMap((spec) => {
+    const window = transitionWindow(
+      spec,
+      timings.get(spec.fromClipId),
+      timings.get(spec.toClipId),
+      work.fps,
+    );
+    if (!window) return [];
+    const bounds = tickRangeToFrameBounds(window, work.fps);
+    if (bounds.startFrame === bounds.endFrame) return [];
+    return [{ first: bounds.startFrame - startFrame - 1, last: bounds.endFrame - startFrame - 1 }];
+  });
+}
+
+function median(neighbors: readonly number[]) {
   const mid = Math.floor(neighbors.length / 2);
   const high = neighbors[mid] ?? 0;
-  const median = neighbors.length % 2 ? high : ((neighbors[mid - 1] ?? 0) + high) / 2;
-  return ratio >= median * SPIKE_FACTOR;
+  return neighbors.length % 2 ? high : ((neighbors[mid - 1] ?? 0) + high) / 2;
+}
+
+function isJump(
+  ratios: readonly number[],
+  index: number,
+  window?: { first: number; last: number },
+) {
+  const ratio = ratios[index] ?? 0;
+  // 只比较同一转场内可见的帧对，避免窗口外的静帧压低正常运动的参照。
+  const start = Math.max(0, index - NEIGHBOR_PAIRS, window?.first ?? 0);
+  const end = Math.min(index + NEIGHBOR_PAIRS, window?.last ?? ratios.length - 1);
+  const neighbors = ratios
+    .slice(start, index)
+    .concat(ratios.slice(index + 1, end + 1))
+    .sort((a, b) => a - b);
+  // 按前镜体检可能只读到进入帧对。没有同窗参照时仅提示四成以上的大变化，
+  // 仅一两对时取最大值，防止单个静止端点把正常运动误判为尖峰。
+  if (window && !neighbors.length) return ratio >= MIN_CHANGED_RATIO * SPIKE_FACTOR;
+  const reference = window && neighbors.length <= 2 ? Math.max(...neighbors) : median(neighbors);
+  // 边界若持续每帧变化三成，整屏换画也达不到四倍。仅在近整屏且翻倍时补报，
+  // 避免把幅度与转场本身相近的首尾运动当成换画。
+  if (window && (index === window.first || index === window.last) && ratio >= 0.8)
+    return ratio >= reference * 2;
+  return ratio >= reference * SPIKE_FACTOR;
 }
 
 type Clip = PreparedWorkScenes['clips'][number];
@@ -86,6 +121,7 @@ export function classifyMotion(
   const cuts: MotionInspection['cuts'] = [];
   const seconds = (frame: number) => (frame * work.fps.denominator) / work.fps.numerator;
   const visual = work.clips.filter((c) => c.trackKind !== 'audio');
+  const windows = transitionPairs(work, input.startFrame);
   ratios.forEach((ratio, index) => {
     if (ratio < MIN_CHANGED_RATIO) return;
     const frame = input.startFrame + index + 1;
@@ -93,7 +129,10 @@ export function classifyMotion(
     const cut = hardCutAt(work, frame);
     // 片段接口只有单侧邻居，持续运动会掩盖真实切点。因此仅对目标片段的主轨硬切免去倍数判断。
     const boundaryCut = cut && (cut.fromClipId === input.clipId || cut.toClipId === input.clipId);
-    if (!boundaryCut && !isJump(ratios, index)) return;
+    const window = cut
+      ? undefined
+      : windows.find(({ first, last }) => first <= index && index <= last);
+    if (!boundaryCut && !isJump(ratios, index, window)) return;
     if (cut) {
       cuts.push({ ...event, ...cut });
       return;

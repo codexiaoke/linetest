@@ -1,5 +1,6 @@
 import type { CanvasSelectionContext, NormalizedRect } from '@linetest/contracts';
 import type { FrameViewport } from '@linetest/scene-runtime';
+import { usesFilmFont } from '../../shared/media/film-fonts';
 
 /** 与离屏文档一致，锁定浏览器控件和滚动条的配色，作品颜色仍由画面运行时决定。 */
 export function sceneDocument(svg: string) {
@@ -36,10 +37,15 @@ export async function frameImage(
   view: FrameViewport,
 ): Promise<CanvasSelectionContext['image']> {
   if (!svg || typeof document === 'undefined' || typeof Image === 'undefined') return;
-  const canvas = document.createElement('canvas');
-  canvas.width = view.widthPx;
-  canvas.height = view.heightPx;
   try {
+    // 只有用户主动附加选区时才生成位图，独立 SVG 图像无法继承预览文档的字体。
+    if (usesFilmFont(svg) && window.linetest?.renderFilmPreview) {
+      const png = await window.linetest.renderFilmPreview({ svg, aspectRatio: view.aspectRatio });
+      return { mimeType: 'image/png', data: png.slice(22) };
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = view.widthPx;
+    canvas.height = view.heightPx;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const img = new Image();

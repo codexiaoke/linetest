@@ -6,7 +6,9 @@
 
 ## 背景与问题
 
-Linetest 的主窗口成片预览运行于零脚本权限的 `sandbox=""` 隔离 `iframe`，离屏导出与抽帧运行于受严格 CSP（`default-src 'none'; img-src data: blob:`）约束且无工作台控制桥的独立隐藏窗口。
+Linetest 的主窗口成片预览运行于禁脚本的预览 `iframe`，离屏导出与抽帧运行于受严格 CSP（`default-src 'none'; img-src data: blob:`）约束且无工作台控制桥的独立隐藏窗口。
+
+内置字体帧使用固定空壳 `sandbox="allow-same-origin"`，让父窗口将已加载的 FontFace 加入子文档并等待 `fonts.ready`。不授予脚本权限，作品 HTML 只能写入子文档的 body。空壳 CSP 默认拒绝资源，仅允许内联样式与 data/blob 图片，禁止基址覆盖及表单提交。普通帧仍用 `sandbox=""`。不新增字体协议，字体 URL 只由随包目录条目构造。实测独立不透明来源的子文档在每次导航时都会重新解码同一字体，无法复用父窗口预热结果。
 
 在此容器隔离已成立的前提下，早期在 `@linetest/scene-runtime` 内额外叠加的 HTML/SVG 标签与属性白名单、手写 CSS 分词剥离器、3D 变换/零透明度告警以及 JS `TypedArray`/原型 `.constructor` 全局封锁带来了严重的负向代价：
 

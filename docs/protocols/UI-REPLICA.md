@@ -136,7 +136,7 @@ export function pointerPath() {
 
 ## 4. 无限制纯帧渲染与内嵌真实素材（`lt-asset://`）
 
-成片预览挂载于无脚本的 `sandbox=""` 隔离 `iframe`，离屏导出挂载于受严格 CSP 约束的独立隐藏光栅化窗口，因此 `html` 运行时**不对 HTML/SVG 标签、属性或现代 CSS 施加白名单剥离**，仅围绕「纯帧画布结果一致」执行以下最小封装（详见 [ADR-0008](../architecture/adr/0008-unrestricted-canvas-and-inline-media.md)）：
+成片预览挂载于无脚本的隔离 `iframe`（普通帧 `sandbox=""`，内置字体帧仅放行同源，详见 ADR-0008），离屏导出挂载于受严格 CSP 约束的独立隐藏光栅化窗口，因此 `html` 运行时**不对 HTML/SVG 标签、属性或现代 CSS 施加白名单剥离**，仅围绕「纯帧画布结果一致」执行以下最小封装（详见 [ADR-0008](../architecture/adr/0008-unrestricted-canvas-and-inline-media.md)）：
 
 - **无损 XHTML 语法规范化**：保留全部 HTML5 与内联 SVG 标签、属性及现代 CSS（含 CSS 嵌套、`@` 规则、3D `perspective` / `rotate3d` 透视变换、滤镜、混合模式与 `opacity: 0` 入场态），仅移除无意义的 `<script>` 块、自动闭合 void 标签与未闭合节点并解码 HTML 命名实体，确保 `<foreignObject>` 在 HTML5 文档与 SVG XML 光栅化下均严格合法。
 - **确定性作用域隔离**：作者样式包入 `@scope ([data-lt-scene="<clipId>"])`，宿主外层强制注入 `transition: none !important; animation: none !important; caret-color: transparent !important`，确保每一帧画面完全由 `frameIndex` / `timeSec` 决定。

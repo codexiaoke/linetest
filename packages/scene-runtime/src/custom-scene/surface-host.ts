@@ -365,10 +365,8 @@ export class SurfaceHost {
     this.disposed = true;
     for (const entry of this.instances.values()) disposeMountedSurface(entry);
     this.instances.clear();
-    if (this.webglRenderer) {
-      this.webglRenderer.dispose();
-      this.webglRenderer = undefined;
-    }
+    this.webglRenderer?.dispose();
+    this.webglRenderer = undefined;
     this.webglBacking = undefined;
     this.canvas2dBacking = undefined;
     this.canvas2dCtx = undefined;

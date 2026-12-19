@@ -39,7 +39,7 @@ export interface DesktopBridgeApi {
   reportProxyDecodeFailure?(report: ProxyDecodeFailureReport): Promise<void>;
   readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   readCustomScene?(scenePath: string): Promise<string>;
-  /** 沙箱无法读取子文档字体状态，内置字体帧由导出页等待字体后返回 PNG。 */
+  /** 附加画布选区时按需抓取内置字体 PNG，禁止用于连续播放。 */
   renderFilmPreview?(request: FilmPreviewRequest): Promise<string>;
   readHtmlLayout?(request: HtmlLayoutRequest): Promise<HtmlLayout | null>;
   readCustomSceneSource?(scenePath: string): Promise<string>;

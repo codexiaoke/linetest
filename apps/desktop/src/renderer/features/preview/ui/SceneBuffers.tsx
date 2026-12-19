@@ -1,32 +1,37 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { usesFilmFont } from '../../../shared/media/film-fonts';
 import type { viewport } from '../../../shared/model';
+import { sceneDocument } from '../scene-document';
+import { FilmBuffer } from './FilmBuffer';
 
 type Slot = 0 | 1;
 interface Buffers {
   front: Slot;
-  docs: readonly [string, string];
+  docs: readonly [string | undefined, string | undefined];
   loading: boolean;
 }
 
 /**
- * 沙箱没有同源权限，不能从工作台改写子文档。始终只导航后台槽，前台留到新文档就绪。
+ * 始终只更新后台槽，前台留到新文档就绪。
  * 只保留一个在途导航，加载期间更新的播放头由最新 props 表示，不把中间帧排入队列。
  */
 export function SceneBuffers({
   doc,
+  faces,
   playing,
   scale,
   view,
 }: {
   doc: string;
+  faces: FontFace[] | undefined;
   playing: boolean;
   scale: number;
   view: ReturnType<typeof viewport>;
 }) {
   const [buffers, setBuffers] = useState<Buffers>(() => ({
-    front: 0,
-    docs: [doc, ''],
-    loading: false,
+    front: faces ? 1 : 0,
+    docs: [doc, undefined],
+    loading: Boolean(faces),
   }));
   const { front, docs, loading } = buffers;
   const back = front === 0 ? 1 : 0;
@@ -58,27 +63,36 @@ export function SceneBuffers({
     };
     // 静态 SVG 顺播在 load 时即可显示。位图或暂停检查等下一次合成，避免重复等两个刷新周期。
     const next = docs[slot];
-    if (playing && !/data:image\//i.test(next)) return commit();
+    if (playing && next && !/data:image\//i.test(next)) return commit();
     // 仅为已经加载、但合成回调被节流的文档兜底，不能超时翻到未就绪的空白文档。
     watchdog.current = window.setTimeout(commit, 220);
     raf.current = window.requestAnimationFrame(commit);
   }
 
   return ([0, 1] as const).map((slot) => {
-    if (!docs[slot]) return null;
+    if (docs[slot] === undefined) return null;
     const isFront = front === slot;
-    return (
+    const props = {
+      title: isFront ? '成片预览' : '成片缓冲',
+      'data-scene-canvas': isFront ? '' : undefined,
+      'aria-hidden': !isFront || undefined,
+      tabIndex: -1,
+      width: view.widthPx,
+      height: view.heightPx,
+      style: {
+        transform: 'scale(' + scale + ')',
+        zIndex: isFront ? 1 : 0,
+        visibility: isFront ? 'visible' : 'hidden',
+      },
+    } as const;
+    return faces && usesFilmFont(docs[slot]) ? (
+      <FilmBuffer key={slot} {...props} faces={faces} svg={docs[slot]} ready={() => loaded(slot)} />
+    ) : (
       <iframe
         key={slot}
-        title={isFront ? '成片预览' : '成片缓冲'}
-        data-scene-canvas={isFront ? '' : undefined}
-        aria-hidden={!isFront || undefined}
+        {...props}
         sandbox=""
-        tabIndex={-1}
-        width={view.widthPx}
-        height={view.heightPx}
-        style={{ transform: 'scale(' + scale + ')', zIndex: isFront ? 1 : 0 }}
-        srcDoc={docs[slot]}
+        srcDoc={sceneDocument(docs[slot])}
         onLoad={() => loaded(slot)}
       />
     );

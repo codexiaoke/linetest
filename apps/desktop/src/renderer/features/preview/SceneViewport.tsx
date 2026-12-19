@@ -11,7 +11,6 @@ import type {
 import { viewport, type ClipView } from '../../shared/model';
 import { Icon } from '../../shared/ui';
 import type { usePreparedScenes } from './hooks/usePreparedScenes';
-import { sceneDocument } from './scene-document';
 import { boxStyle } from './ui/canvas-layout';
 import { RegionBoxSelector } from './ui/RegionBoxSelector';
 import { SceneBuffers } from './ui/SceneBuffers';
@@ -177,7 +176,7 @@ export function SceneViewport({
   const v = useMemo(() => viewport(work.aspectRatio), [work.aspectRatio]);
   const { fit, size } = useContainerSize();
   const scale = Math.min(size.w / v.widthPx, size.h / v.heightPx);
-  const { svg, canvas, issues, evaluated, failed, scene } = useSceneFrame({
+  const { svg, canvas, issues, evaluated, failed, scene, faces } = useSceneFrame({
     work,
     scene: preparation?.scene,
     playhead: frame,
@@ -203,7 +202,6 @@ export function SceneViewport({
   const inspectionStatus = resolveInspectionStatus(preparation, failed, Boolean(scene));
   const selectionBase = { frameIndex: evaluated?.frameIndex ?? frame, aspectRatio: v.aspectRatio };
   const activeLayer = evaluated?.layers.find((l) => l.clipId === clip?.id);
-  const nextDoc = useMemo(() => sceneDocument(svg), [svg]);
   const isBlankWork = work.tracks.every((track) => track.clips.length === 0);
 
   return (
@@ -229,7 +227,8 @@ export function SceneViewport({
           ) : (
             <SceneBuffers
               key={scene?.cacheKey ?? 'empty'}
-              doc={nextDoc}
+              doc={svg}
+              faces={faces}
               playing={playing}
               scale={scale}
               view={v}

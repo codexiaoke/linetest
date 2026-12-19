@@ -4,24 +4,86 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fixture } from '../../../renderer/shared/testing/fixture.js';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { FILM_FONTS, FILM_FONT_STACKS } from '@linetest/contracts';
-import { createFilmPreview, withRasterizer } from '../../domains/export/index.js';
+import { withRasterizer } from '../../domains/export/index.js';
 
 app.setPath('userData', process.cwd());
 app.on('window-all-closed', () => {});
 
-/** 从工作台快照进入预览，确保首份可见帧只包含已绘制的图片。 */
-async function checkPreview() {
+// 在发出快照前开始观测，防止轮询漏掉第一张可见的回退字帧。
+const observe = `(() => {
+  window.samples = [];
+  new MutationObserver(() => {
+    const slot = document.querySelector('iframe[data-scene-canvas]');
+    if (!slot || !slot.contentDocument?.querySelector('svg')) return;
+    const doc = slot.contentDocument;
+    const text = doc.querySelector('text');
+    const width = text.getComputedTextLength();
+    const clone = text.cloneNode(true);
+    clone.style.fontFamily = 'sans-serif';
+    text.after(clone);
+    const fallback = clone.getComputedTextLength();
+    clone.remove();
+    samples.push({
+      sandbox: slot.sandbox.value,
+      loaded: [...doc.fonts].some(f => f.family === 'smiley-sans' && f.status === 'loaded'),
+      isolated: ![...document.fonts].some(f => f.family === 'smiley-sans'),
+      distinct: width > 0 && Math.abs(width - fallback) > 0.1,
+      csp: doc.querySelector('meta[http-equiv]')?.content.includes("default-src 'none'"),
+      frame: doc.body.textContent,
+    });
+  }).observe(document.body, {subtree:true, attributes:true, attributeFilter:['data-scene-canvas'], childList:true});
+})()`;
+
+/** 合成 1080p 代码画面和字幕，经过工作台真实走带与双缓冲。 */
+function previewSnapshot() {
   const base = fixture('base');
   assert(base.view.status === 'base');
-  const work = base.view.work;
-  const snapshot = {
+  const { work, timeline } = base.view;
+  const first = work.tracks[0]?.clips[0];
+  assert(first);
+  const clip = {
+    ...first,
+    takes: [
+      {
+        id: first.activeTakeId,
+        label: '代码',
+        payload: { kind: 'custom_scene', runtime: 'html', path: 'scenes/test.ts', props: {} },
+      },
+    ],
+  };
+  const voice = {
+    ...first,
+    id: 'voiceclip',
+    activeTakeId: 'voice-a',
+    takes: [
+      {
+        id: 'voice-a',
+        label: '字幕',
+        payload: { kind: 'narration', text: '字幕春山 01234', words: [] },
+      },
+    ],
+  };
+  const tracks = work.tracks.map((t) => ({
+    ...t,
+    clips: t.kind === 'main' ? [clip] : t.kind === 'voice' ? [voice] : [],
+  }));
+  const clips = [...timeline.clips, { ...timeline.clips[0], clipId: voice.id, trackId: 'voice' }];
+  return {
     ...base,
     view: {
       ...base.view,
-      work: { ...work, visualTheme: { ...work.visualTheme, fontFamily: 'smiley-sans' } },
+      timeline: { ...timeline, clips },
+      work: { ...work, tracks, visualTheme: { ...work.visualTheme, fontFamily: 'smiley-sans' } },
     },
   };
-  const preview = createFilmPreview();
+}
+
+async function checkPreview() {
+  let release = () => {};
+  const snapshot = new Promise<void>((resolve) => {
+    release = resolve;
+  }).then(previewSnapshot);
+  let captures = 0;
   const win = new BrowserWindow({
     show: false,
     width: 1360,
@@ -33,25 +95,43 @@ async function checkPreview() {
     },
   });
   ipcMain.handle('workbench:snapshot', () => snapshot);
-  ipcMain.handle('workbench:film-preview', (_, input: unknown) => preview.render(input));
+  ipcMain.handle('workbench:custom-scene', (_, path: unknown) =>
+    typeof path === 'string'
+      ? `export function renderFrame({localFrame,theme}){return {html:'<div style="font:400 80px '+theme.fontFamily+'">春山 Film '+localFrame+'<svg width="300" height="120"><text y="80">Film 01234</text></svg></div>'}}`
+      : null,
+  );
+  ipcMain.handle('workbench:film-preview', () => {
+    captures++;
+  });
+  const js = (code: string): Promise<unknown> => win.webContents.executeJavaScript(code);
   try {
     await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
+    await js(observe);
+    release();
     for (let attempt = 0; attempt < 200; attempt++) {
-      const src: unknown = await win.webContents.executeJavaScript(
-        'document.querySelector("iframe[data-scene-canvas]")?.srcdoc',
-      );
-      if (typeof src === 'string' && src.includes('<svg')) {
-        assert(src.includes('data:image/png;base64,'));
-        assert(!src.includes('smiley-sans'));
-        return;
-      }
+      if (await js('samples.length > 0')) break;
       await delay(50);
     }
-    throw new Error('成片字体预览未就绪');
+    assert.deepEqual(await js('samples[0] && (({frame,...rest})=>rest)(samples[0])'), {
+      sandbox: 'allow-same-origin',
+      loaded: true,
+      isolated: true,
+      distinct: true,
+      csp: true,
+    });
+    assert(await js("samples[0].frame.includes('字幕春山')"));
+    await js("document.querySelector('[data-transport=play]').click()");
+    await delay(1200);
+    assert(
+      await js(
+        'new Set(samples.map(s=>s.frame)).size >= 3 && samples.every(s=>s.loaded && s.distinct)',
+      ),
+    );
+    assert.equal(captures, 0);
   } finally {
     win.destroy();
-    preview.dispose();
     ipcMain.removeHandler('workbench:snapshot');
+    ipcMain.removeHandler('workbench:custom-scene');
     ipcMain.removeHandler('workbench:film-preview');
   }
 }

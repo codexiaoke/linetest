@@ -187,7 +187,7 @@ export function useSceneFrame({
   }, [evalError, report]);
 
   const pending = media.pending || surface.pending || measuring;
-  const preview = useFilmPreview(extractRendered(result), v, report, pending);
+  const preview = useFilmPreview(extractRendered(result), report);
   const busy = pending || preview.waiting;
   const waiting = scene === undefined || customScenesPending || busy;
   const { displayed, displayedScene } = useFrameRetention({
@@ -197,5 +197,8 @@ export function useSceneFrame({
     rendered: preview.rendered,
   });
   useSyncSamplingLock({ playing, busy, scene, frame, sampling, setSampling });
-  return formatSceneFrameOutput(displayed, displayedScene, Boolean(evalError));
+  return {
+    ...formatSceneFrameOutput(displayed, displayedScene, Boolean(evalError)),
+    faces: preview.faces,
+  };
 }

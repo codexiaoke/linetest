@@ -2,7 +2,7 @@ import { FilmPreviewRequestSchema, type AspectRatio } from '@linetest/contracts'
 import { createElectronRasterizer } from './electron-rasterizer.js';
 import type { FrameRasterizer, RasterizerFactory } from './types.js';
 
-/** 无脚本 iframe 无法报告 fonts.ready。工作台独占一个离屏页，串行抓取，避免 A/B 预览交叉提交。 */
+/** 只在用户附加画布选区时抓取含字库的引用图，连续预览不经过离屏页。 */
 export function createFilmPreview(factory: RasterizerFactory = createElectronRasterizer) {
   const controller = new AbortController();
   let current: { ratio: AspectRatio; page: FrameRasterizer } | undefined;

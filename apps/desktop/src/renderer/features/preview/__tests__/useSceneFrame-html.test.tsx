@@ -1,3 +1,4 @@
+import * as fonts from '../../../shared/media/film-fonts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -224,6 +225,49 @@ it('1080p HTML 沙箱连续 30 帧就绪即切换，加载中保留前帧且只�
       vi.advanceTimersByTime(220);
     });
     expect(doc(true)).toContain('纸卡 34</div>');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('首次切入内置字体保留上一帧，拖动时共享加载，仅交付就绪后的最新帧', async () => {
+  const source = `export function renderFrame({localFrame}) {
+    return {html:'<div style="font-family:'+(localFrame ? 'smiley-sans' : 'serif')+'">文字 '+localFrame+'</div>'}
+  }`;
+  const { preparation, bridge, root } = await htmlPlayback(source);
+  let finish = () => {};
+  const pending = new Promise<FontFace[]>((resolve) => {
+    finish = () => resolve([]);
+  });
+  const load = vi.spyOn(fonts, 'loadFilmFaces').mockReturnValue(pending);
+  let svg = '';
+  const render = (frame: number) =>
+    act(async () =>
+      root.render(
+        <SceneBridgeContext.Provider value={bridge}>
+          <Harness
+            {...preparation}
+            frame={frame}
+            onState={(state) => {
+              svg = state.svg;
+            }}
+          />
+        </SceneBridgeContext.Provider>,
+      ),
+    );
+  try {
+    await render(0);
+    expect(svg).toContain('文字 0');
+    expect(load).not.toHaveBeenCalled();
+    await render(1);
+    await render(2);
+    expect(svg).toContain('文字 0');
+    expect(load).toHaveBeenCalledOnce();
+    await act(async () => finish());
+    expect(svg).toContain('文字 2');
+    await render(3);
+    expect(svg).toContain('文字 3');
+    expect(load).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
   }

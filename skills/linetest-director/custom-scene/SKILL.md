@@ -47,6 +47,33 @@ Canvas 2D 和 Three.js 在异步 `setup` 里用 `await env.assets.loadImage(asse
 
 ## 每一帧都能独立重现
 
-根据 `ctx.width`、`ctx.height`、`ctx.progress`、`ctx.timeSec` 和固定种子计算当前帧，跳到任一帧再回来结果应相同。用 `ctx.motion` 或自己的数学函数算动效。段落切换、状态变化和进出场的流畅写法见 `motion`。宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
+根据 `ctx.width`、`ctx.height`、`ctx.progress`、`ctx.timeSec` 和固定种子计算当前帧，跳到任一帧再回来结果应相同。段落切换、状态变化和进出场的流畅写法见 `motion`。
+
+动效用 `ctx.motion` 计算，不要在画面代码里另写 smoothstep、线性插值或关键帧函数。入场和移动用 `spring`，起步快、带惯性落定；一个属性分几段变化用 `interpolate`；颜色用 `mixHex`。四种运行时写法相同，例如 Canvas 2D：
+
+````js
+export function renderFrame(ctx) {
+  const m = ctx.motion;
+  const t = ctx.timeSec;
+  const g = ctx.ctx2d;
+  // 卡片 1.2 秒开始入场，0.5 秒内落定，轻微回弹
+  const card = m.spring(t, 1.2, { preset: 'snappy', durationSec: 0.5 });
+  // 路由器 3 秒起从左移到中间，不回弹
+  const x = m.interpolate(m.spring(t, 3, { preset: 'gentle', durationSec: 0.7 }), [0, 1], [320, 960]);
+  // 镜头推近再拉回，写成一条多段曲线
+  const zoom = m.interpolate(t, [5, 5.6, 8, 8.6], [1, 1.3, 1.3, 1], {
+    ease: ['easeInOutCubic', 'linear', 'easeInOutCubic'],
+  });
+  g.save();
+  g.translate(960, 540);
+  g.scale(zoom, zoom);
+  g.translate(-960, -540);
+  g.globalAlpha = Math.min(1, card);
+  g.translate(x, 540 + 40 * (1 - card));
+  // ……按当前状态绘制
+  g.restore();
+}
+```宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
 
 按焦点、动线与字幕安排层次。用 `preview_canvas` 看首尾、关键动作和切点，核对实际裁切、字体、遮挡与画面连续性。配色和运镜示例见 `styles.md`，Canvas 2D 与 Three.js 示例见 `recipes.md`。
+````

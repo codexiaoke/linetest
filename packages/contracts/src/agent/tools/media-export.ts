@@ -57,7 +57,10 @@ export const exportWorkTool = {
       aspectRatio: AspectRatioSchema.optional(),
       resolution: z.enum(['720p', '1080p', '4k']).optional(),
       fps: z.literal([24, 25, 30, 60]).optional(),
-      normalizeLoudness: z.boolean().optional(),
+      normalizeLoudness: z
+        .boolean()
+        .optional()
+        .describe('默认开启，按发布标准统一整片响度。只有用户明确要求保留原始响度时才传 false。'),
       cutId: IdSchema.optional(),
       layer: z.enum(['overlay']).optional(),
       includeSubtitles: z.boolean().optional(),

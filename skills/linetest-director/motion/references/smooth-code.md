@@ -24,13 +24,13 @@ const layer = (opacity, x, y, body, scale = 1) =>
     : `<g opacity="${opacity.toFixed(3)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(4)})">${body}</g>`;
 ```
 
-## 段落交叠，替代 if/else 硬切
+## 段落先出后进，替代 if/else 硬切
 
 ```js
-// 第二段从 12.2 秒开始。A 在 12.0–12.3 秒退场，B 在 12.2–12.7 秒入场，两段交叠渲染
+// 第二段从 12.2 秒开始。A 在 11.95–12.25 秒退场，B 在 12.15–12.6 秒入场，只交叠 0.1 秒且此时 A 已接近透明
 const SWITCH = 12.2;
-const a = leave(SWITCH - 0.2, 0.3);
-const b = enter(SWITCH, 0.5);
+const a = leave(SWITCH - 0.25, 0.3);
+const b = enter(SWITCH - 0.05, 0.45);
 
 let out = '';
 out += layer(a, -60 * (1 - a), 0, sectionA()); // A 向左退出
@@ -41,15 +41,16 @@ const k = M.beat(t, SWITCH - 0.2, 0.7, 'easeInOutCubic');
 out += layer(1, M.lerp(340, 1460, k), M.lerp(520, 480, k), character(), M.lerp(1, 0.8, k));
 ```
 
-判断交叠是否写对：在 `SWITCH - 0.04` 和 `SWITCH + 0.04` 各抽一帧，两帧应几乎一样。
+判断是否写对：在 `SWITCH - 0.04` 和 `SWITCH + 0.04` 各抽一帧，两帧应几乎一样；再看切换中点那一帧，不应看到两组内容在同一位置半透明重叠。
 
 ## 文字换内容
 
 ```js
-// 旧字上移淡出，新字自下而上进入，用于标题、状态说明
+// 旧字先上移淡出，走完一半后新字自下而上进入，同一位置不出现两行半透明的字
 function swapText(oldText, newText, at, x, y, draw) {
-  const p = M.beat(t, at, 0.28, 'easeInOutCubic');
-  return layer(1 - p, x, y - 18 * p, draw(oldText)) + layer(p, x, y + 18 * (1 - p), draw(newText));
+  const o = M.beat(t, at, 0.18, 'easeInOutCubic');
+  const n = M.beat(t, at + 0.1, 0.25, 'easeOutCubic');
+  return layer(1 - o, x, y - 18 * o, draw(oldText)) + layer(n, x, y + 18 * (1 - n), draw(newText));
 }
 
 // 多个状态依次替换时，逐段调用

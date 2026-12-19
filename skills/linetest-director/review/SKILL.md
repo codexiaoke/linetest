@@ -16,7 +16,7 @@ description: 当需要检查剪辑、制作混音小样，或交付视频、透�
 
 ## 按需交付
 
-用户只要试看时停在试看。要文件时先 `export_work({ kind: "preflight" })`，处理阻断项，提醒未确认的素材授权。再用同一工具按要求生成：
+用户只要试看时停在试看。要文件时先 `export_work({ kind: "preflight" })`，处理阻断项，提醒未确认的素材授权。再用同一工具按要求生成。导出视频时保持默认的响度统一：用户说「别动配音」「保留原声」是指不改内容，不等于关闭响度统一，只有用户明确要求保留原始响度时才传 `normalizeLoudness: false`。
 
 - `kind: "video"` 输出 MP4。透明包装用 `layer: "overlay"` 输出无声 ProRes 4444 MOV，提醒体积和不透明底板的影响。
 - `kind: "subtitles"` 输出 SRT 或 VTT。核对双语、断句与时间。

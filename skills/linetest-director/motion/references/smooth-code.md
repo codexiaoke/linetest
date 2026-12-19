@@ -9,13 +9,20 @@ const M = ctx.motion;
 const t = ctx.timeSec;
 const total = (ctx.totalFrames * ctx.fps.denominator) / ctx.fps.numerator;
 
-// 入场进度 0→1
-const enter = (at, dur = 0.4, ease = 'easeOutCubic') => M.beat(t, at, dur, ease);
-// 退场进度 1→0
+// 入场进度 0→1：弹簧起步快、带惯性落定，在 at + dur 严格停稳。snappy 轻微回弹，gentle 不回弹
+const enter = (at, dur = 0.45, preset = 'snappy') => M.spring(t, at, { preset, durationSec: dur });
+// 物体从一处移到另一处的进度 0→1，不回弹
+const move = (at, dur = 0.6) => M.spring(t, at, { preset: 'gentle', durationSec: dur });
+// 退场进度 1→0：离场不需要惯性，用缓动干脆收掉
 const leave = (at, dur = 0.3) => 1 - M.beat(t, at, dur, 'easeInOutCubic');
 // 完整生命周期：入场、停留、退场，返回当前透明度
-const life = (inAt, outAt, inDur = 0.4, outDur = 0.3) =>
-  Math.min(enter(inAt, inDur), leave(outAt, outDur));
+const life = (inAt, outAt, inDur = 0.45, outDur = 0.3) =>
+  Math.min(1, enter(inAt, inDur, 'gentle'), leave(outAt, outDur));
+
+// 一个属性分几段变化时，用 interpolate 写成一条曲线，例如推近再拉回
+const zoom = M.interpolate(t, [3, 3.6, 6, 6.6], [1, 1.3, 1.3, 1], {
+  ease: ['easeInOutCubic', 'linear', 'easeInOutCubic'],
+});
 
 // 透明度为 0 时整组不画，可见时才输出
 const layer = (opacity, x, y, body, scale = 1) =>
@@ -37,7 +44,7 @@ out += layer(a, -60 * (1 - a), 0, sectionA()); // A 向左退出
 out += layer(b, 60 * (1 - b), 0, sectionB()); // B 从右进入
 
 // 两段共有的角色放在分支外，只画一份，从 A 的布局平滑移到 B 的布局
-const k = M.beat(t, SWITCH - 0.2, 0.7, 'easeInOutCubic');
+const k = move(SWITCH - 0.2, 0.7);
 out += layer(1, M.lerp(340, 1460, k), M.lerp(520, 480, k), character(), M.lerp(1, 0.8, k));
 ```
 

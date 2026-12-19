@@ -38,5 +38,5 @@
 | 节奏明快的跳转、跟随动作 | `whip_pan`，方向跟随运动        | 0.3–0.45 秒 |
 | 章节分隔、情绪重置       | `dip_black`、`dip_white`        | 0.6–1.0 秒  |
 
-- `push`、`slide`、`whip_pan`、`zoom_through` 这类移动画面的转场用 `easing: "spring"`：起步快、带轻微惯性落定，回弹时不会露出空边。`fade`、`blur_dissolve`、`wipe`、`dip` 用 `smooth` 或 `spring`，后者在这几类转场里不回弹。`snappy` 只给节奏明快、刻意制造冲击的切换。
+- `push`、`slide`、`whip_pan`、`zoom_through` 这类移动画面的转场用 `easing: "spring"`：起步快、靠惯性平稳停在终点，不回弹。`fade`、`blur_dissolve`、`wipe`、`dip` 用 `smooth` 或 `spring` 都可以。`snappy` 只给节奏明快、刻意制造冲击的切换。
 - 一部片里的转场按语义选择，同一种转场不要连续用在每个切点上。每个切点都要有意图：要么画面接得上而直接切，要么选一个表达这次转换的转场。前后画面接不上的切点不要留成硬切。

@@ -140,75 +140,11 @@ button.choice {
     max-height: 34vh;
   }
 }
-.actions,
-.hints {
+.actions {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 .right {
   margin-inline-start: auto;
-}
-.prompt label {
-  gap: 12px;
-  font-size: 13px;
-}
-.prompt textarea,
-.prompt textarea:focus-visible {
-  field-sizing: content;
-  resize: none;
-  min-height: 136px;
-  max-height: 32vh;
-  line-height: 1.7;
-  font-size: 14px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--ui-raised);
-  border-color: transparent;
-  box-shadow: none;
-}
-.prompt textarea:focus-visible {
-  border-color: var(--ui-accent-border);
-}
-.hints {
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-.hints button {
-  background: var(--ui-raised);
-  color: var(--ui-muted);
-  border-radius: 7px;
-  padding-inline: 10px;
-}
-.stack > .actions > button[data-size='md'] {
-  height: 36px;
-  padding-inline: 16px;
-  font-size: 13px;
-}
-.stack button[aria-controls] {
-  font-size: 12px;
-}
-.media {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 14px;
-}
-.media > div {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  grid-column: 2;
-}
-.media img {
-  grid-row: span 2;
-  width: 92px;
-  height: 62px;
-  object-fit: contain;
-  border-radius: 7px;
-  background: var(--ui-raised);
-}
-.media [role='alert'] {
-  grid-column: 1/-1;
-  color: var(--ui-danger);
 }

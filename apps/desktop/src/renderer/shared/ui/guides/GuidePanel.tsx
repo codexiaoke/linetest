@@ -1,3 +1,5 @@
+import { Copy01Icon, Delete02Icon } from '@hugeicons/core-free-icons';
+import { DropdownMenu } from '../overlays/DropdownMenu';
 import { useState } from 'react';
 import type { LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../../model/workbench-view';
@@ -9,18 +11,23 @@ import { GuideGallery, guideVideo } from './GuideGallery';
 import s from './GuidePicker.module.css';
 
 export type Panel =
-  'gallery' | 'new' | { detail: LibraryGuide } | { edit: LibraryGuide } | { remove: LibraryGuide };
+  | 'gallery'
+  | 'new'
+  | { detail: LibraryGuide }
+  | { copy: LibraryGuide }
+  | { edit: LibraryGuide }
+  | { remove: LibraryGuide };
 
 export function guidePanelTitle(panel: Panel) {
   if (panel === 'gallery') return '选择创作模板';
-  if (panel === 'new') return '写个模板';
+  if (panel === 'new' || 'copy' in panel) return '新建模板';
   if ('detail' in panel) return '模板详情';
-  if ('edit' in panel) return panel.edit.builtin ? '另存为我的模板' : '编辑模板';
+  if ('edit' in panel) return '编辑模板';
   return '从模板库删除';
 }
 
 export function guidePanelSize(panel: Panel) {
-  if (panel === 'gallery') return 'gallery';
+  if (typeof panel === 'string' || 'edit' in panel || 'copy' in panel) return 'gallery';
   if (
     typeof panel === 'object' &&
     'detail' in panel &&
@@ -43,7 +50,12 @@ export function GuideDialog({ initial, ...props }: Choices & { initial: Panel })
   const [panel, show] = useState(initial);
   return (
     <Dialog title={guidePanelTitle(panel)} size={guidePanelSize(panel)} close={props.back}>
-      <GuidePanel {...props} panel={panel} show={show} manage fromCenter={initial !== 'gallery'} />
+      <GuidePanel
+        {...props}
+        panel={panel}
+        show={show}
+        origin={initial === 'gallery' ? 'work' : 'center'}
+      />
     </Dialog>
   );
 }
@@ -97,13 +109,13 @@ function GuideDetail({
       )}
       <div className={s.copy}>
         <h3>{item.name}</h3>
-        {failed && <small role="status">预览无法播放，仍可使用模板。</small>}
+        {failed && <small role="status">样片无法播放，仍可使用模板。</small>}
         {item.description !== item.body && <small>{item.description}</small>}
         {item.design ? (
           <>
             <p>
-              沿用样片的排版和动效。告诉导演你的主题，可以换字、换主图，也可以改成
-              {item.design.aspectRatio === '9:16' ? '横屏' : '竖屏'}。
+              沿用模板的排版和动效，默认{item.design.aspectRatio === '9:16' ? '竖屏' : '横屏'}。
+              可以换字、换主图，也可以在新建作品时调整画幅。
             </p>
             <Disclosure title="查看创作指导和示例">
               <p>{item.body}</p>
@@ -116,13 +128,19 @@ function GuideDetail({
           </>
         )}
         <div className={s.actions}>
-          <Button onClick={() => show({ edit: item })}>
-            {item.builtin ? '另存为我的模板' : '编辑模板'}
-          </Button>
-          {!item.builtin && (
-            <Button variant="danger" onClick={() => show({ remove: item })}>
-              从模板库删除
-            </Button>
+          {item.builtin ? (
+            <Button onClick={() => show({ copy: item })}>以此为底做模板</Button>
+          ) : (
+            <>
+              <Button onClick={() => show({ edit: item })}>编辑模板</Button>
+              <DropdownMenu
+                label="更多模板操作"
+                items={[
+                  { label: '复制模板', icon: Copy01Icon, run: () => show({ copy: item }) },
+                  { label: '从模板库删除', icon: Delete02Icon, run: () => show({ remove: item }) },
+                ]}
+              />
+            </>
           )}
         </div>
         <div className={s.actions}>
@@ -145,13 +163,11 @@ export function GuidePanel({
   send,
   back,
   choose,
-  manage = false,
-  fromCenter = false,
+  origin = 'creation',
 }: Choices & {
   panel: Panel;
   show: (next: Panel) => void;
-  manage?: boolean;
-  fromCenter?: boolean;
+  origin?: 'creation' | 'center' | 'work';
 }) {
   async function select(item?: LibraryGuide) {
     if (await choose(item)) back();
@@ -167,16 +183,20 @@ export function GuidePanel({
       />
     );
   }
-  if (panel === 'new' || 'edit' in panel) {
+  const fromCenter = origin === 'center';
+  if (panel === 'new' || 'edit' in panel || 'copy' in panel) {
+    const item = panel === 'new' ? undefined : 'edit' in panel ? panel.edit : panel.copy;
     return (
       <GuideEditor
-        item={panel === 'new' ? undefined : panel.edit}
+        guides={guides}
+        initial={item}
+        editing={panel !== 'new' && 'edit' in panel}
         send={send}
         back={back}
-        manage={manage}
+        origin={origin}
         choose={choose}
         cancel={() => {
-          if (panel !== 'new') show({ detail: panel.edit });
+          if (item) show({ detail: item });
           else if (fromCenter) back();
           else show('gallery');
         }}
@@ -196,12 +216,15 @@ export function GuidePanel({
   const item = panel.remove;
   async function confirmRemove() {
     if (!(await send({ type: 'delete_creative_guide', id: item.id }))) return;
-    if (!manage && active?.id === item.id) await choose();
+    if (origin === 'creation' && active?.id === item.id) await choose();
     back();
   }
   return (
     <div className={s.stack}>
-      <p>删除「{item.name}」和它的预览？已使用它的作品会保留原有内容。</p>
+      <p>
+        删除「{item.name}」{item.previewRevision !== undefined && '和它的样片'}
+        ？已使用它的作品会保留原有内容。
+      </p>
       <div className={s.actions}>
         <Button autoFocus onClick={() => show({ detail: item })}>
           取消

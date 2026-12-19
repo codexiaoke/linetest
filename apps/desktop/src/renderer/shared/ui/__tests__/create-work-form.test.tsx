@@ -124,11 +124,23 @@ it('新建只提交模板 ID，首句独立发送，模板里的竖屏建议不�
   ]);
 });
 
+it('用模板给活动做海报时，以活动名称取名，首句完整交给导演', async () => {
+  const send = vi.fn<Send>().mockResolvedValue(true);
+  const guide = { id: 'poster', name: '网点海报', description: '海报', body: '蓝白套印。' };
+  const text = '给我们周末的陶艺市集做张六秒的动态海报吧，配点轻快的音乐，做好帮我导出。';
+  await submit(text, send, vi.fn(), { guide, customTitle: '' });
+  expect(send.mock.calls).toEqual([
+    [{ ...create, guideId: guide.id, title: '周末的陶艺市集' }],
+    [{ type: 'send_prompt', text }],
+  ]);
+});
+
 it('自动取名优先保留显式片名和手写名字', () => {
   expect(deriveWorkTitle('', '帮我做一个《海边的周末》，配轻快的音乐')).toBe('海边的周末');
   expect(deriveWorkTitle('', '创作一个以「协和逐日」为主题的电影级短片')).toBe('协和逐日');
   expect(deriveWorkTitle('自定义的长标题', '写一条《短片》')).toBe('自定义的长标题');
   expect(deriveWorkTitle('', '做一个云南旅行短片，节奏放慢')).toBe('云南旅行短片');
+  expect(deriveWorkTitle('', '请帮我们做张毕业海报')).toBe('毕业海报');
   expect(deriveWorkTitle('', '  ')).toBe('未命名作品');
 });
 
@@ -146,7 +158,7 @@ it('新建在同一层弹窗内选模板，选中和移除只影响当前草稿'
   expect(html).not.toContain('popover="manual"');
   expect(html).toContain('查看模板 周末慢镜头，当前使用');
   expect(html).toContain('移除模板');
-  expect(html).toContain('写个模板');
+  expect(html).toContain('新建模板');
   expect(html).toContain(guide.body);
 });
 
@@ -172,26 +184,31 @@ it('画廊不伪造内容，保留作品独有的版本，超过十二个才展�
   expect(gallery(13)).toContain('搜索模板');
 });
 
-it('模板编辑复用父窗口，提示可跳过，仅工作台提供独立保存', () => {
-  const render = (manage: boolean) =>
+it('模板编辑从起点页或详情进入，三个入口分别说明保存后的去向', () => {
+  const copy = { id: 'guide', name: '慢镜头', description: '旅行', body: '慢慢推近。' };
+  const render = (origin: 'center' | 'creation' | 'work', start = false) =>
     renderToStaticMarkup(
       <GuidePanel
-        panel="new"
+        panel={start ? 'new' : { copy }}
         guides={[]}
         show={vi.fn()}
         send={vi.fn<Send>()}
         choose={vi.fn()}
         back={vi.fn()}
-        manage={manage}
+        origin={origin}
       />,
     );
-  const creation = render(false);
+  expect(render('center', true)).toContain('空白模板');
+  const creation = render('creation');
   expect(creation).not.toContain('role="dialog"');
-  expect(creation).toContain('保存并使用');
-  expect(creation).toContain('返回');
+  expect(creation).toContain('保存并选用');
+  expect(creation).toContain('上一步');
   expect(creation).toContain('写作提示');
   expect(creation).not.toContain('仅保存');
-  expect(render(true)).toContain('仅保存');
+  expect(render('center')).toContain('保存到我的模板');
+  expect(render('center')).toContain('保存并新建作品');
+  expect(render('work')).toContain('仅保存');
+  expect(render('work')).toContain('保存并用于此作品');
 });
 
 it('内置模板可选用或另存副本，个人模板仍可编辑和删除', () => {
@@ -214,9 +231,9 @@ it('内置模板可选用或另存副本，个人模板仍可编辑和删除', (
       />,
     );
   expect(detail(true)).toContain('使用模板');
-  expect(detail(true)).toContain('另存为我的模板');
+  expect(detail(true)).toContain('以此为底做模板');
   expect(detail(true)).not.toContain('从模板库删除');
-  expect(detail(false)).toContain('从模板库删除');
+  expect(detail(false)).toContain('更多模板操作');
   expect(detail(false)).toContain('编辑模板');
 });
 

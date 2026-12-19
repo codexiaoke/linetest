@@ -83,9 +83,9 @@ button.card[data-portrait='true'] {
 }
 /* 两横两竖时，左侧叠放的两张横片与右侧竖片等高，给片内文字留足位置。 */
 @container (width >= 720px) {
-  .grid:has(> :nth-child(4):last-child):has(> :nth-child(2 of [data-portrait='false'])):has(
-      > :nth-child(2 of [data-portrait='true'])
-    ) {
+  .grid:has(> :nth-child(4):last-child):has(
+      > [data-portrait='false'] ~ [data-portrait='false']
+    ):has(> [data-portrait='true'] ~ [data-portrait='true']) {
     grid-template-columns: 1.54fr 1fr 1fr;
     grid-template-rows: repeat(2, minmax(0, 1fr));
     aspect-ratio: 2.04;
@@ -240,4 +240,60 @@ button.card[data-portrait='true'] {
   white-space: pre-wrap;
   max-height: 24vh;
   overflow: auto;
+}
+
+.library h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.library small {
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+.caption small {
+  display: block;
+  margin-top: 5px;
+  color: inherit;
+  opacity: 0.9;
+}
+.blank[data-size] {
+  grid-area: var(--blank-area, span 2 / span 2);
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  border: 1px dashed var(--ui-border);
+  background: var(--ui-raised);
+}
+.blank strong {
+  font-size: 15px;
+  font-weight: 550;
+}
+.starts .card .caption,
+.personal .card .caption {
+  padding: 44px 14px 14px;
+}
+.starts .card strong,
+.personal .card strong {
+  font-size: 14px;
+}
+@container (width >= 720px) {
+  /* 内置两横两竖与空白卡等高。过滤后恢复通用网格。 */
+  .starts:has(> :nth-child(5):last-child):has(
+      > [data-portrait='false'] ~ [data-portrait='false']
+    ):has(> [data-portrait='true'] ~ [data-portrait='true']) {
+    grid-template-columns: 0.94fr 1fr 1.62fr 1fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    aspect-ratio: 2.54;
+    --landscape-area: auto / 3;
+    --portrait-area: span 2 / auto;
+    --blank-area: span 2 / 1;
+  }
+}
+
+.starts .caption small,
+.personal .caption small {
+  color: inherit;
 }

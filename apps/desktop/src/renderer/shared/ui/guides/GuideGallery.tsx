@@ -23,10 +23,12 @@ export function guideVideo(guide: LibraryGuide) {
 function GuideCard({
   guide,
   selected,
+  starting = false,
   open,
 }: {
   guide: LibraryGuide;
   selected: boolean;
+  starting?: boolean;
   open: () => void;
 }) {
   const [portrait, setPortrait] = useState(false);
@@ -42,7 +44,9 @@ function GuideCard({
       data-portrait={portrait}
       data-media={covered}
       data-selected={selected}
-      aria-label={'查看模板 ' + guide.name + (selected ? '，当前使用' : '')}
+      aria-label={
+        (starting ? '基于模板 ' : '查看模板 ') + guide.name + (selected ? '，当前使用' : '')
+      }
       onPointerEnter={() => play(true)}
       onPointerLeave={() => play(false)}
       onClick={() => {
@@ -74,10 +78,7 @@ function GuideCard({
           }}
         />
       )}
-      <span className={s.caption}>
-        <strong>{guide.name}</strong>
-        {!covered && <span>{guide.body}</span>}
-      </span>
+      <GuideCaption guide={guide} covered={!!covered} starting={starting} />
       {selected ? (
         <span className={s.check}>
           <Icon icon={Tick02Icon} />
@@ -111,19 +112,13 @@ export function GuideGallery({
   back?: () => void;
 }) {
   const [query, search] = useState('');
-  const term = query.trim().toLocaleLowerCase();
   const searchable = guides.length > 12;
-  const items =
-    !searchable || !term
-      ? guides
-      : guides.filter(({ name, description, body }) =>
-          [name, description, body].some((text) => text.toLocaleLowerCase().includes(term)),
-        );
+  const items = filterGuides(guides, searchable ? query : '');
   const detached = active && !guides.some((guide) => sameCreativeGuide(guide, active));
   const write = (
     <Button size="md" variant="primary" onClick={() => open()}>
       <Icon icon={PlusSignIcon} />
-      写个模板
+      新建模板
     </Button>
   );
   return (
@@ -178,5 +173,88 @@ export function GuideGallery({
         </div>
       )}
     </section>
+  );
+}
+
+/** 直接选择底稿，不在编辑流程中再打开详情弹窗。空白卡也能用键盘直接进入。 */
+export function GuideStart({
+  guides,
+  pick,
+  cancel,
+}: {
+  guides: readonly LibraryGuide[];
+  pick: (item?: LibraryGuide) => void;
+  cancel: () => void;
+}) {
+  const [query, search] = useState('');
+  const items = filterGuides(guides, query);
+  const builtin = items.filter((item) => item.builtin);
+  const personal = items.filter((item) => !item.builtin);
+  const card = (guide: LibraryGuide) => (
+    <GuideCard key={guide.id} guide={guide} selected={false} starting open={() => pick(guide)} />
+  );
+  return (
+    <section className={s.library} aria-label="选择起点">
+      <div className={s.tools}>
+        <h3>想从哪里开始？</h3>
+        {guides.length > 12 && (
+          <div className={s.actions}>
+            <TextField
+              type="search"
+              aria-label="搜索底稿"
+              placeholder="搜索底稿"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </div>
+        )}
+      </div>
+      <div className={s.grid + ' ' + s.starts}>
+        <Button autoFocus className={s.blank} onClick={() => pick()}>
+          <Icon icon={PlusSignIcon} size={22} />
+          <strong>空白模板</strong>
+          <small>写一句话就能保存</small>
+        </Button>
+        {builtin.map(card)}
+      </div>
+      {!!personal.length && (
+        <>
+          <h3>我的模板</h3>
+          <div className={s.grid + ' ' + s.personal}>{personal.map(card)}</div>
+        </>
+      )}
+      {!items.length && !!query.trim() && <small>没有找到匹配的模板</small>}
+      <div className={s.tools}>
+        <Button onClick={cancel}>返回</Button>
+        <small>从已有模板开始会创建副本，原模板保持不变。</small>
+      </div>
+    </section>
+  );
+}
+
+function filterGuides(guides: readonly LibraryGuide[], query: string) {
+  const term = query.trim().toLocaleLowerCase();
+  return !term
+    ? guides
+    : guides.filter(({ name, description, body }) =>
+        [name, description, body].some((text) => text.toLocaleLowerCase().includes(term)),
+      );
+}
+
+function GuideCaption({
+  guide,
+  covered,
+  starting,
+}: {
+  guide: LibraryGuide;
+  covered: boolean;
+  starting: boolean;
+}) {
+  return (
+    <span className={s.caption}>
+      <strong>{guide.name}</strong>
+      {!covered && <span>{guide.body}</span>}
+      {starting && <small>{guide.design ? '沿用排版和动效' : '只参考文字'}</small>}
+    </span>
   );
 }

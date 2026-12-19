@@ -2,7 +2,8 @@ import { publicToolError, publicToolField } from '../../../acp-bridge/tool-outpu
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Socket } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -162,7 +163,8 @@ export class ToolBridgeServer {
           this.server.close((error) => (error ? reject(error) : resolve())),
         );
     } finally {
-      rmSync(this.directory, { recursive: true, force: true });
+      // Windows 可能在进程树退出后才释放工作目录句柄。异步退避避免卡住主线程，重试用尽仍向上报错。
+      await rm(this.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   }
 }

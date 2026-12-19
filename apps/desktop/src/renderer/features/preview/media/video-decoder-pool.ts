@@ -6,10 +6,16 @@ import { VideoProxyTracker } from './video-proxy-tracker';
 /** 解码器池消费的最小视频解码器接口，`VideoFrames` 默认满足该契约。 */
 export interface VideoDecoderHandle {
   readonly isFailed: boolean;
+  setPlaying?(ratio: number): void;
   frame(
     seconds: number,
     signal: AbortSignal,
-  ): Promise<{ image: string; widthPx: number; heightPx: number }>;
+  ): Promise<
+    ({ image: string } | { canvas: HTMLCanvasElement | OffscreenCanvas }) & {
+      widthPx: number;
+      heightPx: number;
+    }
+  >;
   dispose(): void;
 }
 
@@ -44,6 +50,13 @@ export class VideoDecoderPool {
   private readonly decoderModes = new WeakMap<VideoDecoderHandle, 'asset' | 'proxy'>();
   private readonly tracker: VideoProxyTracker;
   private disposed = false;
+  private ratio = 0;
+
+  /** 暂停时立即释放预读队列，保留原件定位能力供逐帧检查。 */
+  setPlaying(ratio: number) {
+    this.ratio = ratio;
+    for (const { decoder } of this.entries.values()) decoder.setPlaying?.(ratio);
+  }
 
   constructor(
     private readonly createDecoder: (
@@ -63,6 +76,7 @@ export class VideoDecoderPool {
   }
 
   private trackDecoder(decoder: VideoDecoderHandle, mode: 'asset' | 'proxy') {
+    decoder.setPlaying?.(this.ratio);
     this.decoderModes.set(decoder, mode);
     return decoder;
   }

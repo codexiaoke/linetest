@@ -1,3 +1,4 @@
+import { nodeExecutable } from '../../../__tests__/fixtures/node-executable.js';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,7 +27,7 @@ const running = (id: number) => {
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'lt-speech-worker-'));
   log = join(directory, 'events');
-  binary = join(directory, 'linetest-speech-worker');
+  binary = nodeExecutable(directory, 'linetest-speech-worker');
   // 测试进程写下 PID、请求顺序和重叠情况，阻塞时连 shutdown 也无法处理。
   writeFileSync(
     binary,

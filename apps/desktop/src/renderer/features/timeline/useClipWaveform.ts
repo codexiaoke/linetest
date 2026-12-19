@@ -23,11 +23,11 @@ export function useClipWaveform(asset: AssetRecord | undefined) {
     content: AssetContent;
     waveform: Awaited<ReturnType<AssetContent['waveform']>>;
   }>();
+  // Activity 重新显示会重新连接副作用。对空波形反复写入相同状态会让未重绘的片段积压更新。
+  // 仅在已载入的素材发生变化时丢弃旧结果，同一素材恢复显示也不必再订阅已完成的请求。
+  if (result && result.content !== content) setResult(undefined);
   useEffect(() => {
-    if (!content) {
-      setResult(undefined);
-      return;
-    }
+    if (!content || result) return;
     let active = true;
     void content.waveform().then(
       (waveform) => {
@@ -38,7 +38,7 @@ export function useClipWaveform(asset: AssetRecord | undefined) {
     return () => {
       active = false;
     };
-  }, [content]);
+  }, [content, result]);
   return result && result.content === content ? result.waveform : undefined;
 }
 

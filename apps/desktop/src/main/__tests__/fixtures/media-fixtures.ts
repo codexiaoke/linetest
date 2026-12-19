@@ -1,5 +1,6 @@
 import { executeVideoTool } from '../../workbench/director-work-port.js';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, lstatSync, readdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { removeProcessFixture } from './process-directory.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -12,6 +13,19 @@ import {
 import { unavailableFrames } from '../../infra/ports.js';
 import { AppConfigStore } from '../../infra/config/config-store.js';
 import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+
+// Windows 下 Electron 的递归删除不能移除只读快照。只处理本夹具独占的普通文件，
+// 遇到目录联接点、符号链接或硬链接时不穿透、不更改目标权限。
+function unlockFixtureFiles(directory: string) {
+  for (const item of readdirSync(directory, { withFileTypes: true })) {
+    if (item.isSymbolicLink()) continue;
+    const file = join(directory, item.name);
+    if (item.isDirectory()) unlockFixtureFiles(file);
+    if (!item.isFile()) continue;
+    const stat = lstatSync(file);
+    if (stat.nlink === 1 && !(stat.mode & 0o200)) chmodSync(file, 0o600);
+  }
+}
 
 /** 测试的应用配置、作品目录、媒体原件都由本用例独占。 */
 export async function withMediaWork(
@@ -29,7 +43,8 @@ export async function withMediaWork(
     await run(host, directory, root);
   } finally {
     await host.close();
-    rmSync(root, { recursive: true, force: true });
+    if (process.platform === 'win32') unlockFixtureFiles(root);
+    await removeProcessFixture(root);
   }
 }
 

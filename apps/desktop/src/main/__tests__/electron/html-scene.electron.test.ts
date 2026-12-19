@@ -9,6 +9,7 @@ import { it } from 'vitest';
 import { fixture } from '../../../renderer/shared/testing/fixture.js';
 import { loadCompiledCustomScene } from '../../infra/media/custom-scene-compiler.js';
 import { prepareOffscreenFrames } from '../../domains/export/offscreen-renderer.js';
+import { captureSurface } from '../../domains/export/rasterizer/pixel-viewport.js';
 import { coreDomain } from '../../infra/ports.js';
 
 const electron = process.env.LINETEST_TEST_DESKTOP_ELECTRON;
@@ -117,6 +118,14 @@ it.skipIf(!electron)(
         const off=new BrowserWindow({show:false,frame:false,width:640,height:360,useContentSize:true,
           webPreferences:{sandbox:true,offscreen:true,backgroundThrottling:false}});
         await off.loadFile(${JSON.stringify(appFile('renderer/offscreen/index.html'))});
+        if(process.platform==='win32'){
+          off.setContentSize(644,364);
+          off.webContents.enableDeviceEmulation({
+            screenPosition:'desktop',screenSize:{width:640,height:360},
+            viewPosition:{x:0,y:0},viewSize:{width:640,height:360},deviceScaleFactor:1,scale:1
+          });
+        }
+        const captureSurface=(${captureSurface.toString()});
         const draw=async(html,zoom)=>{
           const result=await off.webContents.executeJavaScript('('+String(async html=>{
             const page=window.__linetestOffscreen;
@@ -135,7 +144,7 @@ it.skipIf(!electron)(
             equal(result[2],180);
             ok(result[4]);
           }
-          return (await off.webContents.capturePage()).toPNG();
+          return (await captureSurface(off)).toPNG();
         };
         const initial=${JSON.stringify(initial.html)}, pressed=${JSON.stringify(pressed.html)};
         const a=await draw(pressed,3), b=await draw(initial,1);
@@ -153,7 +162,7 @@ it.skipIf(!electron)(
         killSignal: 'SIGKILL',
       });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     }
   },
   30_000,

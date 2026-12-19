@@ -119,7 +119,9 @@ export function SettingsPage({
 
   const plugins = settingsPlugins(snapshot.plugins);
   const enabledPlugins = plugins.filter((plugin) => plugin.enabled).length;
-  const selectSection = (id: SettingsSectionId) => void navigate('../' + id, { relative: 'path' });
+  // 设置页只记住最后选中的分区，不为每次切换追加一条内存历史。
+  const selectSection = (id: SettingsSectionId) =>
+    void navigate('../' + id, { relative: 'path', replace: true });
 
   async function changeTheme(theme: UiTheme) {
     if (savingTheme) return;

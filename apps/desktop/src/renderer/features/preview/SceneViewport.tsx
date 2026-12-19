@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Film01Icon } from '@hugeicons/core-free-icons';
+import { renderFrameToHtml } from '@linetest/scene-runtime';
 import type { CanvasSelectionContext } from '@linetest/contracts';
 import type {
   EvaluatedFrame,
@@ -157,7 +158,7 @@ function StageOverlays({
   );
 }
 
-/** 成片始终在无脚本的沙箱 iframe 内按实际输出像素渲染，宿主命中区域和质检框位于另一个文档。 */
+/** 自定义内容与合成帧始终留在无脚本沙箱内。纯视频顺播只接收已解码像素，禁止插入文档。 */
 export function SceneViewport({
   work,
   preparation,
@@ -176,7 +177,7 @@ export function SceneViewport({
   const v = useMemo(() => viewport(work.aspectRatio), [work.aspectRatio]);
   const { fit, size } = useContainerSize();
   const scale = Math.min(size.w / v.widthPx, size.h / v.heightPx);
-  const { svg, issues, evaluated, failed, scene } = useSceneFrame({
+  const { svg, canvas, issues, evaluated, failed, scene } = useSceneFrame({
     work,
     scene: preparation?.scene,
     playhead: frame,
@@ -184,6 +185,20 @@ export function SceneViewport({
     viewport: v,
     report,
   });
+  const screen = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    if (canvas) screen.current?.getContext('2d')?.drawImage(canvas, 0, 0);
+  }, [canvas, evaluated]);
+  // 点选时才从已显示帧生成引用图，不能让下一个解码帧覆盖用户选中的内容。
+  const attachDisplayed: Attach = (selection, source) => {
+    const media = evaluated?.layers[0]?.media;
+    if (!canvas || !screen.current || !evaluated || !media) return attach(selection, source);
+    const image = screen.current.toDataURL('image/jpeg', 0.86);
+    attach(
+      selection,
+      renderFrameToHtml(evaluated, { [media.assetId]: { [media.sourceFrame]: image } }),
+    );
+  };
   useLayoutEffect(() => onIssueCount(issues.length), [onIssueCount, issues.length]);
   const inspectionStatus = resolveInspectionStatus(preparation, failed, Boolean(scene));
   const selectionBase = { frameIndex: evaluated?.frameIndex ?? frame, aspectRatio: v.aspectRatio };
@@ -201,6 +216,16 @@ export function SceneViewport({
         >
           {isBlankWork ? (
             <EmptyStageNotice />
+          ) : canvas ? (
+            <canvas
+              ref={screen}
+              data-scene-canvas=""
+              data-source-frame={evaluated?.layers[0]?.media?.sourceFrame}
+              width={canvas.width}
+              height={canvas.height}
+              aria-label="成片预览"
+              className={s.playback}
+            />
           ) : (
             <SceneBuffers
               key={scene?.cacheKey ?? 'empty'}
@@ -221,7 +246,7 @@ export function SceneViewport({
             selectionBase={selectionBase}
             activeClipId={activeLayer?.clipId}
             pick={pick}
-            attach={attach}
+            attach={attachDisplayed}
             pause={pause}
           />
         </div>

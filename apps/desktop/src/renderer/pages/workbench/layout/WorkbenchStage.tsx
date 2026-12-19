@@ -15,6 +15,7 @@ import { AgentPanelResizer } from './AgentPanelResizer';
 
 /** 工作台中央预览、时间轴、自定义画面源码弹窗与 AI 导演栏调宽分隔条。 */
 export function WorkbenchStage({
+  inSettings,
   snapshot,
   view,
   clip,
@@ -44,6 +45,7 @@ export function WorkbenchStage({
   onWidthCommit,
   onResizingChange,
 }: {
+  inSettings: boolean;
   snapshot: WorkbenchSnapshot;
   view: WorkView;
   clip: ClipView | undefined;
@@ -89,7 +91,8 @@ export function WorkbenchStage({
   );
   return (
     <>
-      {!isEmptyStudio && (
+      {/* 隐藏的时间轴由 Activity 停用全部副作用。预览单独卸载，释放解码器并清除起播时钟。 */}
+      {!inSettings && !isEmptyStudio && (
         <PreviewMonitor
           audition={audition}
           view={view}
@@ -124,7 +127,7 @@ export function WorkbenchStage({
           send={send}
         />
       )}
-      {sourceClip && activeTake(sourceClip)?.payload.kind === 'custom_scene' && (
+      {!inSettings && sourceClip && activeTake(sourceClip)?.payload.kind === 'custom_scene' && (
         <ClipSourceDialog
           key={sourceClip.activeTakeId}
           send={send}
@@ -133,7 +136,7 @@ export function WorkbenchStage({
           close={onCloseClipSource}
         />
       )}
-      {fusedHeader && (
+      {!inSettings && fusedHeader && (
         <AgentPanelResizer
           editorRef={editorRef}
           agentWidth={agentWidth}

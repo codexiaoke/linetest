@@ -1,3 +1,4 @@
+import { removeProcessFixture } from '../../__tests__/fixtures/process-directory.js';
 import { acceptCardRequest } from '../../__tests__/fixtures/media-fixtures.js';
 import {
   existsSync,
@@ -5,7 +6,6 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -287,7 +287,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
   } finally {
     await host?.close();
     vi.unstubAllEnvs();
-    rmSync(root, { recursive: true, force: true });
+    await removeProcessFixture(root);
   }
 }, 40000);
 

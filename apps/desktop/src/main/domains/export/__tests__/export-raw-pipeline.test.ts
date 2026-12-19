@@ -1,3 +1,4 @@
+import { nodeExecutable } from '../../../__tests__/fixtures/node-executable.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -42,7 +43,7 @@ function createFakeFfmpeg(
     delayFinalizeMs?: number;
   } = {},
 ) {
-  const executable = join(root, 'ffmpeg');
+  const executable = nodeExecutable(root, 'ffmpeg');
   writeFileSync(
     executable,
     `#!${process.execPath}
@@ -513,7 +514,7 @@ describe('FFmpeg 原始 BGRA 极速管线、回退、取消与看门狗', () => 
 
   it('win32 优先探测 h264_mf 并按分辨率选择码率，试编码失败时回退 mpeg4', async () => {
     const root = temporary();
-    const okFfmpeg = join(root, 'ffmpeg-mf-ok');
+    const okFfmpeg = nodeExecutable(root, 'ffmpeg-mf-ok');
     const logPath = join(root, 'probe-args.json');
     writeFileSync(
       okFfmpeg,
@@ -545,7 +546,7 @@ process.exitCode = args.includes('h264_mf') ? 0 : 1;
       await resolveVideoEncoderArgs(verifiedOk, uhdPreset, new AbortController().signal, 'win32'),
     ).toEqual(['-c:v', 'h264_mf', '-b:v', '24M']);
 
-    const failFfmpeg = join(root, 'ffmpeg-mf-fail');
+    const failFfmpeg = nodeExecutable(root, 'ffmpeg-mf-fail');
     writeFileSync(failFfmpeg, `#!${process.execPath}\nprocess.exitCode = 1;\n`, { mode: 0o755 });
     const fallbackArgs = await resolveVideoEncoderArgs(
       { command: failFfmpeg, env: process.env, source: 'bundled' },

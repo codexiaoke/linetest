@@ -160,7 +160,10 @@ for await (const line of createInterface({input:process.stdin})){
         await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
         await click('播放');
         await wait(byLabel('暂停'));
-        await delay(300);
+        // 冷启动时首帧准备存在延迟，等实际走带后再触发按住说话。
+        await wait(
+          `/^第 [1-9]/.test(document.querySelector('[aria-label="预览走带条"] div[title]')?.title)`,
+        );
         const release = await hold();
         const paused = await frame();
         assert(paused > 0);
@@ -317,7 +320,10 @@ for await (const line of createInterface({input:process.stdin})){
             ? { type: 'review_plan' as const, planId: group.id, cardIds: [cardId] }
             : { type: 'review_card' as const, cardId };
           await host.dispatch({ ...review, action: 'preview' });
-          await delay(180);
+          await wait(`document.querySelector('[data-clip-id="extra"]')`);
+          await dom(
+            'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))',
+          );
           const box = await dom(
             '(()=>{const r=' +
               byLabel('时间标尺') +
@@ -334,6 +340,7 @@ for await (const line of createInterface({input:process.stdin})){
             });
             await delay(50);
           }
+          await wait(`document.querySelector('[aria-label="待发送引用"] [data-selected]')`);
           (await hold())();
           await wait(input + '?.textContent==="这里慢一点"');
           await wait('document.body.innerText.includes("这段还在待审修改里")');
@@ -352,7 +359,12 @@ for await (const line of createInterface({input:process.stdin})){
           type: 'save_speech_recognition',
           config: { driver: 'openai_plugin' },
         });
-        await delay(80);
+        // 拒绝方案后面板会重排，必须等新快照生效再取得按钮坐标。固定延迟可能点中旧位置。
+        await wait('document.body.innerText.includes("延长方案」已失效")');
+        await wait(byLabel('按住说话') + '?.disabled===false');
+        await dom(
+          'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))',
+        );
         const mic = await point('按住说话');
         for (const type of ['mouseDown', 'mouseUp'] as const)
           win.webContents.sendInputEvent({ type, button: 'left', clickCount: 1, ...mic });

@@ -1,7 +1,8 @@
+import { removeProcessFixture } from '../../__tests__/fixtures/process-directory.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -189,7 +190,7 @@ export async function openWork(
     try {
       await host.close();
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      await removeProcessFixture(root);
     }
   });
   await host.dispatch({ type: 'create_work', directory, title: '导演工具工作区' });

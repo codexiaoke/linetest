@@ -1,9 +1,25 @@
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { defineConfig } from 'electron-vite';
 
+const sceneRequire = createRequire(import.meta.resolve('@linetest/scene-runtime'));
 export default defineConfig({
   main: {
+    // 与 Node 原生加载一致，flubber 的 module 入口缺少运行时使用的默认导出。
+    resolve: { alias: { flubber: sceneRequire.resolve('flubber') } },
     build: {
+      // 主进程静态导入的共享包在 Windows 上会触发大量小文件查找。仅合并纯 JS 依赖，
+      // 工具子进程与原生模块仍使用独立入口。
+      externalizeDeps: {
+        exclude: [
+          '@linetest/contracts',
+          '@linetest/core',
+          '@linetest/scene-runtime',
+          '@linetest/plugin-sdk',
+          'zod',
+          '@agentclientprotocol/sdk',
+        ],
+      },
       rolldownOptions: {
         input: {
           index: resolve('src/main/index.ts'),

@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { removeProcessFixture } from '../../__tests__/fixtures/process-directory.js';
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -301,15 +302,7 @@ const proposals=[
     await update('agent_thought_chunk', '考虑');
     await update('agent_message_chunk', '正在');
     await update('agent_message_chunk', '提案');
-    const result = await request('tools/call', {
-      name: 'edit_timeline',
-      arguments: {
-        summary: '改竖屏',
-        commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
-      },
-    });
-    if (result.isError || result.structuredContent?.card.status !== 'pending')
-      throw Error('未生成待审卡 ' + JSON.stringify(result.content));
+    // ACP 通知和 MCP 调用走不同管道。先等同一 ACP 流中的权限应答，确认文本已被消费，再发修改。
     const denied = await client.request('session/request_permission', {
       sessionId,
       toolCall: {
@@ -323,6 +316,15 @@ const proposals=[
       ],
     });
     if (denied.outcome.optionId !== 'deny') throw Error('清单写入未拦截');
+    const result = await request('tools/call', {
+      name: 'edit_timeline',
+      arguments: {
+        summary: '改竖屏',
+        commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+      },
+    });
+    if (result.isError || result.structuredContent?.card.status !== 'pending')
+      throw Error('未生成待审卡 ' + JSON.stringify(result.content));
     await client.request('fs/write_text_file', {
       sessionId,
       path: join(cwd, 'scenes/.staging/one.tsx'),
@@ -445,7 +447,7 @@ export function modeFixture(id = 'codex', script = 'agent.mjs', ...flags: string
     for (const host of hosts) await host.close();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    rmSync(root, { recursive: true, force: true });
+    await removeProcessFixture(root);
   });
   const start = (autoConnectAgent = false) => {
     const host = new WorkbenchHostController({

@@ -17,11 +17,18 @@ export function AnalysisCacheRow({ bytes, send }: { bytes: number | undefined; s
   const busy = dialog === 'busy';
   useEffect(() => {
     let active = true;
-    void send({ type: 'refresh_analysis_cache' }).then((ok) => {
-      if (active) setFailed(!ok);
-    });
+    // 先显示宿主已知用量，首屏绘制后再核对磁盘。快速离开时不启动无用扫描或整片快照推送。
+    const idle = window.requestIdleCallback(
+      () => {
+        void send({ type: 'refresh_analysis_cache' }).then((ok) => {
+          if (active) setFailed(!ok);
+        });
+      },
+      { timeout: 500 },
+    );
     return () => {
       active = false;
+      window.cancelIdleCallback(idle);
     };
   }, [send]);
 

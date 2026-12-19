@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -124,6 +124,7 @@ it('断开工具桥同时取消运行中及排队的抽帧请求，原会话凭�
     for (const socket of sockets) socket.destroy();
     await bridge.close();
     queue.close();
+    expect(existsSync(bridge.directory)).toBe(false);
   }
 });
 
@@ -181,5 +182,6 @@ it('长连接单独取消导出保留并行抽帧，停止回合再取消抽帧'
     socket.destroy();
     await bridge.close();
     queue.close();
+    expect(existsSync(bridge.directory)).toBe(false);
   }
 });

@@ -155,9 +155,11 @@ await conn.closed;
   const config = new AppConfigStore(join(root, 'cfg'));
   config.write({
     ...config.read(),
-    preferredAgent: { id: 'pi', command: process.execPath, args: [script] },
+    preferredAgent: { id: 'synthetic', command: process.execPath, args: [script] },
   });
-  const host = new WorkbenchHostController({ config, autoConnectAgent: true });
+  // 使用隔离的合成 ACP 服务验证启动消息，不依赖机器是否另装 Pi。
+  const bridgeEntry = await buildTestBridgeEntry(root);
+  const host = new WorkbenchHostController({ config, bridgeEntry, autoConnectAgent: true });
   try {
     await host.dispatch({ type: 'create_work', directory, title: '多会话测试' });
     await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {

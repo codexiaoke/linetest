@@ -45,7 +45,12 @@ function setup() {
     quit: vi.fn(),
   };
   const iconPath = '/synthetic/build/trayTemplate.png';
-  const manager = new TrayManager({ iconPath, actions, electronApi: { createTray } });
+  const manager = new TrayManager({
+    platform: 'darwin',
+    iconPath,
+    actions,
+    electronApi: { createTray },
+  });
   return { manager, tray, actions, iconPath, createTray };
 }
 
@@ -58,7 +63,7 @@ function click(items: MenuItemConstructorOptions[], label: string) {
 afterEach(() => vi.useRealTimers());
 
 it('空闲菜单提供主窗口与偏好操作，并说明快速录屏和最近作品的空态', () => {
-  expect(buildTrayPresentation(empty)).toEqual({
+  expect(buildTrayPresentation(empty, undefined, 'darwin')).toEqual({
     title: '',
     menu: [
       { label: 'Linetest · 就绪', enabled: false },
@@ -76,7 +81,7 @@ it('空闲菜单提供主窗口与偏好操作，并说明快速录屏和最近�
 });
 
 it('录制时以首帧开始计时并置顶停止和取消，倒计时只允许取消', () => {
-  const recording = buildTrayPresentation({ ...opened, capture }, 66_125);
+  const recording = buildTrayPresentation({ ...opened, capture }, 66_125, 'darwin');
   expect(recording.title).toBe('● 01:05');
   expect(recording.menu.slice(0, 3)).toEqual([
     { label: '正在录屏', enabled: false },

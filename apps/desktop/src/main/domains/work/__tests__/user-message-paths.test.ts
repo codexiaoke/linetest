@@ -6,9 +6,9 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -135,8 +135,8 @@ it('拒绝根、主目录、隐藏项、凭据、穿越、软硬链接与不支�
   mkdirSync(outside);
   const privateDoc = join(outside, '稿.md');
   writeFileSync(privateDoc, '不得读取');
-  symlinkSync(privateDoc, join(home, '软链.md'));
-  symlinkSync(outside, join(home, '入口'), 'dir');
+  fixtureLink(privateDoc, join(home, '软链.md'));
+  fixtureLink(outside, join(home, '入口'), 'dir');
   linkSync(join(home, '.linetest/config.json'), join(home, '普通.json'));
   const bad = [
     ...names.map((name) => '~/' + name),
@@ -182,7 +182,7 @@ it('目录扫描和按名读取同步排除敏感子项，授权完成后换成�
   writeFileSync(join(folder, '.ssh/key.txt'), '私密');
   writeFileSync(join(folder, 'credential.json'), '私密');
   writeFileSync(join(folder, '公开.txt'), '公开');
-  symlinkSync(file, join(folder, '稿.md'));
+  fixtureLink(file, join(folder, '稿.md'));
   authorize(folder + '\n' + file);
   const [dir, doc] = listAuthorizedFolders(work);
   if (!dir || !doc) throw new Error('未完成测试准备');
@@ -195,8 +195,8 @@ it('目录扫描和按名读取同步排除敏感子项，授权完成后换成�
   );
   renameSync(folder, join(root, '移走'));
   rmSync(file);
-  symlinkSync(join(root, '移走'), folder, 'dir');
-  symlinkSync(join(root, '移走/公开.txt'), file);
+  fixtureLink(join(root, '移走'), folder, 'dir');
+  fixtureLink(join(root, '移走/公开.txt'), file);
   expect(listAuthorizedFolders(work)).toEqual([]);
   expect(scanAuthorizedFolder(dir).files).toEqual([]);
   expect(scanAuthorizedFolder(doc).files).toEqual([]);

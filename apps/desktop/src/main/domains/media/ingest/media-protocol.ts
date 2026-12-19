@@ -260,6 +260,8 @@ function buildMediaHeaders(
   const contentLength = sizeBytes === 0 ? 0 : end - start + 1;
   const headers: Record<string, string> = {
     'Content-Type': mimeType,
+    // 顺序解码器需要读取实际 Range 边界以限制预读，仍由同一作品会话逐次校验素材。
+    'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges',
     'Content-Length': String(contentLength),
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store',

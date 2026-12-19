@@ -1,6 +1,6 @@
 import * as React from 'react';
 import * as ui from '../../../shared/ui';
-import { afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import { CaptureDialog } from '../CaptureDialog';
@@ -8,6 +8,9 @@ import { TopToolbar } from '../TopToolbar';
 import * as catalog from '../useCaptureWindows';
 
 vi.mock('react', { spy: true });
+beforeEach(() => {
+  vi.stubGlobal('navigator', { platform: 'MacIntel' });
+});
 afterEach(() => {
   vi.mocked(React.useState).mockReset();
   vi.restoreAllMocks();

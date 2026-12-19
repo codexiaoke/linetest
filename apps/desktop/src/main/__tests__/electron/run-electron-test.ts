@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { removeProcessFixture } from '../fixtures/process-directory.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,6 +60,6 @@ export async function runElectronTest(
       killSignal: 'SIGKILL',
     });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    await removeProcessFixture(root);
   }
 }

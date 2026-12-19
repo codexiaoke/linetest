@@ -1,3 +1,4 @@
+import { nodeExecutable } from '../../__tests__/fixtures/node-executable.js';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ const jpeg =
 
 // 夹具已是 16×16 JPEG，解码进程只回传原图与尺寸，保留真实入库、指纹核验和后台分析。
 function imageDecoder(root: string) {
-  const path = join(root, 'ffmpeg');
+  const path = nodeExecutable(root, 'ffmpeg');
   writeFileSync(
     path,
     `#!${process.execPath}

@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ describe('authorized-folders', () => {
     writeFileSync(join(mediaDir, 'script.md'), '# 脚本文稿\n第一幕开场');
     writeFileSync(join(mediaDir, '.hidden.mp4'), 'ignore-me');
     writeFileSync(join(outsideDir, 'secret.txt'), 'secret');
-    symlinkSync(join(outsideDir, 'secret.txt'), join(mediaDir, 'escape.txt'));
+    fixtureLink(join(outsideDir, 'secret.txt'), join(mediaDir, 'escape.txt'));
 
     const first = addAuthorizedFolder(workDir, mediaDir);
     const second = addAuthorizedFolder(workDir, mediaDir);

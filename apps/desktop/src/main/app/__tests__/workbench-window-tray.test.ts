@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -37,8 +38,12 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
   const staleMenu = setContextMenu.mock.lastCall?.[0];
   const click = (label: string, parent?: string) =>
     clickTrayItem(setContextMenu.mock.lastCall?.[0], label, parent);
-  expect(createFromPath).toHaveBeenCalledWith(expect.stringMatching(/trayTemplate\.png$/));
-  expect(setTemplateImage).toHaveBeenCalledExactlyOnceWith(true);
+  const canRecord = process.platform === 'darwin';
+  expect(createFromPath).toHaveBeenCalledWith(
+    expect.stringMatching(canRecord ? /trayTemplate\.png$/ : /tray-win\.png$/),
+  );
+  if (canRecord) expect(setTemplateImage).toHaveBeenCalledExactlyOnceWith(true);
+  else expect(setTemplateImage).not.toHaveBeenCalled();
   expect(setContextMenu).toHaveBeenCalledOnce();
   expect(main.close().preventDefault).toHaveBeenCalledOnce();
   expect(main.hide).toHaveBeenCalledOnce();
@@ -86,7 +91,11 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
 
   broadcast(initial);
   expect(notices).toHaveLength(0);
-  click('快速开始录屏');
+  if (canRecord) click('快速开始录屏');
+  else
+    expect(setContextMenu.mock.lastCall?.[0]).toContainEqual(
+      expect.objectContaining({ label: '快速开始录屏（仅 macOS 可用）', enabled: false }),
+    );
   click('偏好设置…');
   click('检查更新…');
   click('合成作品', '最近作品');
@@ -95,7 +104,9 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
     [{ type: 'check_for_updates' }],
     [{ type: 'open_work', directory: '/synthetic/work' }],
   ]);
-  expect(main.webContents.send).toHaveBeenCalledWith('workbench:desktop-action', 'start_capture');
+  expect(main.webContents.send.mock.calls.some(([, action]) => action === 'start_capture')).toBe(
+    canRecord,
+  );
   expect(main.webContents.send).toHaveBeenCalledWith('workbench:desktop-action', 'open_settings');
   expect(main.webContents.mainFrame.url).toMatch(/\/renderer\/renderer\/index\.html$/);
   expect(windows.size).toBe(2);
@@ -180,7 +191,7 @@ it('后台通知定位到更新设置和导出文件，文件移走或被替换�
     writeFileSync(outputPath, 'fixture');
     writeFileSync(missing, 'fixture');
     mkdirSync(directory);
-    symlinkSync(outputPath, symlink);
+    fixtureLink(outputPath, symlink);
     for (const [index, path] of [outputPath, missing, directory, symlink].entries()) {
       main.close();
       const job = { kind: 'export', id: 'export-' + index, title: '合成导出' } as const;
@@ -274,7 +285,7 @@ it('交给系统文件管理器前重新拒绝目录软链、祖先软链及文�
     mkdirSync(child, { recursive: true });
     const link = join(root, 'link');
     const file = join(root, 'file');
-    symlinkSync(target, link);
+    fixtureLink(target, link);
     writeFileSync(file, 'fixture');
     for (const path of [link, join(link, 'director'), file]) {
       await expect(open(path)).rejects.toThrow('技能目录已变化');

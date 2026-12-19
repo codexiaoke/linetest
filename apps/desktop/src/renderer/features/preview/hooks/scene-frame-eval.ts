@@ -18,6 +18,7 @@ import {
 } from '@linetest/scene-runtime';
 
 export interface RenderedSceneFrame {
+  canvas?: HTMLCanvasElement | OffscreenCanvas;
   evaluated: EvaluatedFrame;
   svg: string;
   issues: LayoutIssue[];
@@ -94,6 +95,7 @@ export function evaluateInitialFrame({
 
 /** 合并 HTML 测量布局、解码媒体帧与自定义画布，输出最终 HTML 与排版检查结果。 */
 export function composeRenderedFrame({
+  canvas,
   prepared,
   initial,
   frame,
@@ -113,6 +115,7 @@ export function composeRenderedFrame({
   customScenes: CustomSceneSources;
   layouts: readonly (readonly [string, HtmlLayout | null])[] | undefined;
   mediaSizes: Record<string, MediaSource>;
+  canvas: HTMLCanvasElement | OffscreenCanvas | undefined;
   mediaFrames: MediaFrameImages;
   surfaceFrames: SurfaceFrameImages;
 }): FrameEvalResult | undefined {
@@ -121,6 +124,7 @@ export function composeRenderedFrame({
   if (!prepared) return undefined;
   try {
     const evaluated = initial.evaluated;
+    if (canvas) return { evaluated, canvas, svg: '', issues: inspectFrameLayout(evaluated) };
     const hasHtml = evaluated.layers.some((layer) => layer.htmlProbe);
     // 无需补充几何或素材尺寸时直接复用纯帧，避免再执行一遍作者代码和 HTML 净化。
     // 与导出一样只归零 SVG 命名空间的时间，静止讲解段不再逐帧导航，引用仍用真实帧号。
@@ -140,7 +144,8 @@ export function composeRenderedFrame({
       mediaSizes,
       mediaFrames,
       surfaceFrames,
-      normalizeTimeMetadata: hasHtml,
+      // 与离屏抓帧一致，仅固定内部命名空间。静止画面不应因播放头移动而重载文档。
+      normalizeTimeMetadata: true,
     });
     return {
       evaluated: composed.frame,

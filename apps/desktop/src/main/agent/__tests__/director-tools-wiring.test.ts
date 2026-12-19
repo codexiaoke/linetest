@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, openSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { fixtureLink } from '../../domains/__tests__/fixture-link.js';
+import { linkSync, mkdirSync, openSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { WorkCommand } from '@linetest/contracts';
 import { buildCompactMcpToolResult } from '../../../acp-bridge/compact-tools.js';
@@ -282,7 +283,7 @@ it('源码只读取正式或暂存文件，拒绝不存在、越界、软链接�
   const source = 'export function renderFrame() { return "<svg/>" }';
   const outside = join(f.root, 'outside.ts');
   writeFileSync(outside, 'private');
-  symlinkSync(outside, join(f.directory, 'scenes/link.ts'));
+  fixtureLink(outside, join(f.directory, 'scenes/link.ts'));
   const before = f.manifest();
   for (const path of ['scenes/published.ts', 'scenes/.staging/candidate.ts']) {
     writeFileSync(join(f.directory, path), source);
@@ -301,7 +302,7 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
   const external = join(f.root, 'external');
   mkdirSync(external);
   writeFileSync(join(external, 'same.ts'), '外部内容');
-  symlinkSync(external, join(f.directory, 'scenes/alias'));
+  fixtureLink(external, join(f.directory, 'scenes/alias'));
   await expect(f.call('inspect_work', { path: 'scenes/alias/same.ts' })).rejects.toThrow(
     '链接或越界',
   );
@@ -314,7 +315,8 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
   const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
   let replaced = false;
   vi.mocked(openSync).mockImplementation((name, ...args) => {
-    if (typeof name === 'string' && name.endsWith('/swapped.ts') && !replaced) {
+    // macOS 会展开临时目录别名，Linux 经父目录描述符打开，只有末级文件名在各平台一致。
+    if (!replaced && typeof name === 'string' && basename(name) === basename(path)) {
       replaced = true;
       renameSync(path, join(f.directory, 'scenes/original.ts'));
       writeFileSync(path, '换入的源码');

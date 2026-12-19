@@ -1,3 +1,4 @@
+import { nodeExecutable } from '../../__tests__/fixtures/node-executable.js';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -33,6 +34,23 @@ import {
   voiceClip,
   withMediaWork,
 } from '../../__tests__/fixtures/media-fixtures.js';
+
+it('设置复查缓存用量不变时跳过整份快照，显式清理仍通知窗口', async () => {
+  await withMediaWork(async (host) => {
+    await host.dispatch({ type: 'refresh_analysis_cache' });
+    const listener = vi.fn();
+    const unsubscribe = host.subscribe(listener);
+    try {
+      await host.dispatch({ type: 'refresh_analysis_cache' });
+      expect(listener).not.toHaveBeenCalled();
+      await host.dispatch({ type: 'clear_analysis_cache' });
+      expect(listener).toHaveBeenCalled();
+      expect(host.getSnapshot().analysisCacheBytes).toBe(0);
+    } finally {
+      unsubscribe();
+    }
+  });
+});
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
@@ -262,7 +280,7 @@ it('旁白调时可撤销，定稿后修改受阻，双语字幕及 FFmpeg 导�
       await host.dispatch({ type: 'export_subtitles', format: 'srt', outputPath, bilingual: true });
       expect(readFileSync(outputPath, 'utf8')).toContain('第一句。\nRead the first sentence.');
 
-      const ffmpegPath = join(root, 'ffmpeg');
+      const ffmpegPath = nodeExecutable(root, 'ffmpeg');
       await host.dispatch({ type: 'set_ffmpeg_path', path: ffmpegPath });
       expect(host.getSnapshot().ffmpegPath).toBe(ffmpegPath);
       const config = new AppConfigStore(join(root, 'config'));
@@ -287,11 +305,11 @@ it('旁白调时可撤销，定稿后修改受阻，双语字幕及 FFmpeg 导�
 
 it('导入视频后使用设置里的 FFmpeg 尝试生成代理，许可证不合规时素材仍成功入库', async () => {
   await withMediaWork(async (host, _directory, root) => {
-    const ffmpegPath = join(root, 'ffmpeg');
+    const ffmpegPath = nodeExecutable(root, 'ffmpeg');
     const marker = join(root, 'called');
     writeFileSync(
       ffmpegPath,
-      '#!/bin/sh\nprintf "%s\\n" "$*" >> "${0%/*}/called"\nprintf "ffmpeg version test\\nconfiguration: --enable-gpl\\n"\n',
+      `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(marker)},process.argv.slice(2).join(" ")+"\\n");console.log("ffmpeg version test\\nconfiguration: --enable-gpl")`,
       { mode: 0o700 },
     );
     const filePath = join(root, 'synthetic.mp4');

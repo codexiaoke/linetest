@@ -1,3 +1,4 @@
+import '../../../__tests__/fixtures/node-executable.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -99,7 +100,7 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     expect(filter).toContain(
       'amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[mix]',
     );
-    expect(result.args.at(-1)).toContain('/.' + basename(state.outputPath) + '.');
+    expect(basename(result.args.at(-1) ?? '')).toContain('.' + basename(state.outputPath) + '.');
     expect(result.args.at(-1)).toMatch(/\.tmp\.mp4$/);
     expect(readdirSync(join(directory, 'exports'))).toEqual([basename(state.outputPath)]);
     expect(dispose).toHaveBeenCalledTimes(1);
@@ -421,7 +422,8 @@ it('cancel_job 终止已写入临时文件的子进程，目标从未出现', as
     await vi.waitFor(() => expect(readdirSync(join(directory, 'exports'))).toEqual([]), {
       timeout: 10_000,
     });
-    expect(existsSync(join(root, 'stopped'))).toBe(true);
+    // Windows 的 TerminateProcess 不运行 SIGTERM 处理器，两端均须确认 PID 已释放。
+    expect(existsSync(join(root, 'stopped'))).toBe(process.platform !== 'win32');
     expect(() => process.kill(Number(readFileSync(join(root, 'pid'), 'utf8')), 0)).toThrow();
   } finally {
     await host.close();

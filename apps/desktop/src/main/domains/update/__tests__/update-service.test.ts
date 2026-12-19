@@ -20,7 +20,7 @@ const MANIFEST = [
 ].join('\n');
 
 function service(fetch: typeof globalThis.fetch, currentVersion = '0.1.0') {
-  return new UpdateService({ currentVersion, fetch, now: () => new Date(NOW) });
+  return new UpdateService({ platform: 'darwin', currentVersion, fetch, now: () => new Date(NOW) });
 }
 
 function release(tag: string, extra: Record<string, unknown> = {}) {

@@ -1,3 +1,4 @@
+import { nodeExecutable } from '../../../__tests__/fixtures/node-executable.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,7 +64,7 @@ export function clip(
 }
 
 export function fakeFfmpeg(root: string, waitForCancel: boolean): string {
-  const executable = join(root, 'ffmpeg');
+  const executable = nodeExecutable(root, 'ffmpeg');
   writeFileSync(
     executable,
     `#!${process.execPath}

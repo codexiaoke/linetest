@@ -31,7 +31,10 @@ function checkPixels(data: string, whiteTop: boolean, x = 0.5, y = 0.75) {
   };
   if (whiteTop) assert(pixel(0.25).every((channel) => channel > 245));
   const red = pixel(y);
-  assert(red.readUInt8(0) < 10 && red.readUInt8(1) < 10 && red.readUInt8(2) > 245);
+  assert(
+    red.readUInt8(0) < 10 && red.readUInt8(1) < 10 && red.readUInt8(2) > 245,
+    `红色区域像素异常 ${width}×${height} @${x},${y} BGR ${red.toString('hex')}`,
+  );
   return { width, height };
 }
 

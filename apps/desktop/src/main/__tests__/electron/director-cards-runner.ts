@@ -103,11 +103,17 @@ async function run() {
         cwd: '/示例',
       });
       await wait(dock);
-      for (const [width, height] of [
+      for (const [requestedWidth, requestedHeight] of [
         [1440, 831],
         [1080, 680],
       ] as const) {
-        win.setContentSize(width, height);
+        win.setContentSize(requestedWidth, requestedHeight);
+        const [width = 0, height = 0] = win.getContentSize();
+        const tolerance = process.platform === 'win32' ? 2 : 0;
+        assert.ok(
+          Math.abs(width - requestedWidth) <= tolerance &&
+            Math.abs(height - requestedHeight) <= tolerance,
+        );
         for (const uiTheme of ['dark', 'light'] as const) {
           await host.dispatch({ type: 'set_ui_theme', uiTheme });
           await wait(

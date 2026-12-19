@@ -21,6 +21,9 @@ export interface RawCaptureResult {
 
 /** 一个任务独占一个固定视口；销毁须同步且可重复。注入光栅化器时无需加载 Electron。 */
 export interface FrameRasterizer {
+  /** 编码器只接收 PNG 时，在快门平均后才转换为直通 alpha。 */
+  bitmapToPng?(bytes: Buffer): Buffer;
+  pngToBitmap?(png: Buffer): Buffer;
   capture(html: string): Promise<Buffer>;
   /** 可选原始 BGRA 像素抓帧接口，支持同时在离屏页内直接挂载 Canvas 2D / Three.js 表面槽位。 */
   captureRaw?(

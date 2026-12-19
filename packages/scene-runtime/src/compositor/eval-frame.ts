@@ -1,4 +1,4 @@
-import type { FrameIndex } from '@linetest/contracts';
+import type { FrameIndex, Tick } from '@linetest/contracts';
 import type {
   EvaluatedFrame,
   FrameLayer,
@@ -18,6 +18,7 @@ function resolveActiveTransitions(
   prepared: PreparedWorkScenes,
   active: Set<string>,
   tick: number,
+  center: number,
 ): TransitionFrame[] {
   const clips = new Map(prepared.clips.map((c) => [c.id, c]));
   const retired = new Set<string>();
@@ -27,9 +28,9 @@ function resolveActiveTransitions(
     const to = clips.get(spec.toClipId);
     if (!from || !to || from.trackId !== to.trackId) continue;
     const start = to.timing.range.startTick;
-    if (tick < start || start < from.timing.range.startTick || start > from.timing.range.endTick)
+    if (center < start || start < from.timing.range.startTick || start > from.timing.range.endTick)
       continue;
-    const frame = transitionAt(spec, from, to, { tick, fps: prepared.fps });
+    const frame = transitionAt(spec, from, to, { tick: Math.max(start, tick), fps: prepared.fps });
     if (frame) transitions.push(frame);
     else retired.add(from.id);
   }
@@ -79,8 +80,12 @@ function computeSubtitleReserveRatio(
   return bilingual ? 0.12 : 0.095;
 }
 
-/** 出点后仍在活动集合中的片段只能是转场前镜，只有手写画面继续按输出帧求值。 */
-function evaluateActiveLayer(input: EvaluateLayerInput): FrameLayer | undefined {
+/** 出点后仍在活动集合中的片段只能是转场前镜，只有手写画面继续按输出帧求值。
+ * 延续中的手写画面仍在运动，需要带上本次快门偏移，否则转场里只有后镜被模糊。 */
+function evaluateActiveLayer(
+  input: EvaluateLayerInput,
+  shutterOffsetTicks: number,
+): FrameLayer | undefined {
   const { clip, outputFrameIndex } = input;
   // 模板可能依赖固定帧表，仍与普通素材一样采样末帧。
   if (
@@ -90,7 +95,11 @@ function evaluateActiveLayer(input: EvaluateLayerInput): FrameLayer | undefined 
   )
     return evaluateLayer(input);
   try {
-    return evaluateLayer({ ...input, frameIndex: outputFrameIndex });
+    return evaluateLayer({
+      ...input,
+      frameIndex: outputFrameIndex,
+      offsetTicks: shutterOffsetTicks,
+    });
   } catch {
     // 旧画面可能按总帧数查表。只在延续阶段重算合法末帧，不能依赖播放顺序。
     const held = evaluateLayer(input);
@@ -102,6 +111,7 @@ function evaluateActiveLayer(input: EvaluateLayerInput): FrameLayer | undefined 
 function collectFrameLayers(ctx: {
   readonly prepared: PreparedWorkScenes;
   readonly active: ReadonlySet<string>;
+  readonly sample: ShutterSample | undefined;
   readonly frameIndex: FrameIndex;
   readonly tick: number;
   readonly viewport: FrameViewport;
@@ -121,19 +131,25 @@ function collectFrameLayers(ctx: {
     // 原语、特效和内嵌视频沿用末帧刻度。代码画面另取输出帧，不改变素材采样。
     const sampleFrame = Math.min(frameIndex, Math.max(startFrame, endFrame - 1));
     const sampleTick = sampleFrame === frameIndex ? tick : frameTick(sampleFrame, prepared.fps);
-    const layer = evaluateActiveLayer({
-      work: prepared,
-      clip,
-      frameIndex: sampleFrame,
-      outputFrameIndex: frameIndex,
-      tick: clamp(sampleTick, range.startTick, range.endTick - 1),
-      view: viewport,
-      clicks: mediaClicks,
-      customScenes,
-      subtitleOffset,
-      subtitleReserveRatio,
-      scenePacks,
-    });
+    const shutterOffsetTicks = ctx.sample?.offsetTicks ?? 0;
+    const layer = evaluateActiveLayer(
+      {
+        work: prepared,
+        clip,
+        frameIndex: sampleFrame,
+        offsetTicks: sampleFrame === frameIndex ? shutterOffsetTicks : 0,
+        hidePointer: Boolean(ctx.sample),
+        outputFrameIndex: frameIndex,
+        tick: clamp(sampleTick, range.startTick, range.endTick - 1),
+        view: viewport,
+        clicks: mediaClicks,
+        customScenes,
+        subtitleOffset,
+        subtitleReserveRatio,
+        scenePacks,
+      },
+      shutterOffsetTicks,
+    );
     if (!layer) continue;
     if (layer.trackKind === 'cue' || layer.trackKind === 'voice') {
       const subtitle = layer.elements[0];
@@ -167,7 +183,12 @@ function applyFrameTransitions(
   return dipOverlays;
 }
 
-/** `evalFrame` 的六参调用元组，保持公开调用签名与 `apps/desktop` 全部调用方完全兼容。 */
+/** 快门只采画面。字幕和复刻指针在中心帧单独保留，零偏移也能取得干净底图。 */
+export interface ShutterSample {
+  readonly offsetTicks: Tick;
+}
+
+/** 既有帧号仍为整数，子帧仅改变连续动画的求值刻度。 */
 export type EvalFrameArgs = [
   prepared: PreparedWorkScenes,
   frameIndex: FrameIndex,
@@ -175,6 +196,7 @@ export type EvalFrameArgs = [
   mediaClicks?: MediaClicks,
   customScenes?: CustomSceneSources,
   scenePacks?: ScenePackRegistry,
+  sample?: ShutterSample,
 ];
 
 const TRACK_ORDER = { main: 0, overlay: 1, cue: 2, voice: 2, audio: 3 } as const;
@@ -193,6 +215,7 @@ export function evalFrame(...args: EvalFrameArgs): EvaluatedFrame {
     mediaClicks = {},
     customScenes = {},
     scenePacks = DEFAULT_SCENE_PACK_REGISTRY,
+    sample,
   ] = args;
   if (!Number.isSafeInteger(frameIndex) || frameIndex < 0) {
     throw new RangeError('帧号必须是非负安全整数');
@@ -200,17 +223,22 @@ export function evalFrame(...args: EvalFrameArgs): EvaluatedFrame {
   if (![viewport.widthPx, viewport.heightPx].every((n) => Number.isSafeInteger(n) && n > 0)) {
     throw new RangeError('视口尺寸必须是正整数像素');
   }
-  const tick = frameTick(frameIndex, prepared.fps);
+  const center = frameTick(frameIndex, prepared.fps);
+  const offset = sample?.offsetTicks ?? 0;
+  if (!Number.isSafeInteger(offset)) throw new RangeError('快门偏移必须是整数刻度');
+  const tick = Math.max(0, center + offset);
   if (!Number.isSafeInteger(tick)) throw new RangeError('帧号超出安全刻度范围');
   const active = new Set(
     prepared.clips
+      .filter((c) => !sample || (c.trackKind !== 'voice' && c.trackKind !== 'cue'))
       .filter((c) => frameIndex >= c.timing.startFrame && frameIndex < c.timing.endFrame)
       .map((c) => c.id),
   );
-  const transitions = resolveActiveTransitions(prepared, active, tick);
+  const transitions = resolveActiveTransitions(prepared, active, tick, center);
   const layers = collectFrameLayers({
     prepared,
     active,
+    sample,
     frameIndex,
     tick,
     viewport,

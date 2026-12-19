@@ -38,6 +38,8 @@ export interface BuildFfmpegEncodeArgsInput {
 
 /** `exportWorkToMp4` 运行选项：集中收口输出路径、取消信号、进度与调试钩子。 */
 export interface ExportWorkToMp4Options {
+  /** 仅作用于本次视频编码，省略时启用。 */
+  readonly motionBlur?: boolean | undefined;
   readonly outputPath?: string | undefined;
   readonly signal: AbortSignal;
   readonly progress?: ((fraction: number) => void) | undefined;
@@ -57,6 +59,7 @@ export interface ExportWorkToMp4Options {
 }
 
 export interface ExportContext {
+  readonly motionBlur: boolean;
   readonly scenes: ExportScenes;
   readonly preset: ExportPreset;
   readonly overlay?: OverlayExport | undefined;

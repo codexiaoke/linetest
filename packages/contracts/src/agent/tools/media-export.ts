@@ -57,6 +57,10 @@ export const exportWorkTool = {
       aspectRatio: AspectRatioSchema.optional(),
       resolution: z.enum(['720p', '1080p', '4k']).optional(),
       fps: z.literal([24, 25, 30, 60]).optional(),
+      motionBlur: z
+        .boolean()
+        .optional()
+        .describe('视频导出默认开启自适应运动模糊，传 false 关闭。'),
       normalizeLoudness: z
         .boolean()
         .optional()

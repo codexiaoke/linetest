@@ -280,7 +280,7 @@ function createOffscreenBrowserWindow(
 /** 创建基于 Electron 隐藏离屏窗口的光栅化器。 */
 export const createElectronRasterizer: RasterizerFactory = async (viewport, signal, timing) => {
   const { widthPx, heightPx } = viewport;
-  const { app, BrowserWindow, ipcMain } = await import('electron');
+  const { app, BrowserWindow, ipcMain, nativeImage } = await import('electron');
   signal.throwIfAborted();
   const window = createOffscreenBrowserWindow(BrowserWindow, viewport);
 
@@ -318,6 +318,9 @@ export const createElectronRasterizer: RasterizerFactory = async (viewport, sign
   };
   return {
     callPage: ipc.callPage,
+    bitmapToPng: (bytes) =>
+      nativeImage.createFromBitmap(bytes, { width: widthPx, height: heightPx }).toPNG(),
+    pngToBitmap: (png) => nativeImage.createFromBuffer(png).toBitmap(),
     async capture(html) {
       const { image, reused } = await captureSyncedImage(deps, html);
       if (reused && cache.png) return cache.png;

@@ -30,6 +30,8 @@ export interface EvaluateLayerInput {
   readonly clip: PreparedClip;
   readonly frameIndex: FrameIndex;
   readonly outputFrameIndex: FrameIndex;
+  readonly offsetTicks: number;
+  readonly hidePointer?: boolean;
   readonly tick: number;
   readonly view: FrameViewport;
   readonly clicks: MediaClicks;
@@ -173,13 +175,22 @@ function subtitleBands(input: EvaluateLayerInput, probing: boolean, opacity: num
   return bands;
 }
 
+// 已拍摄素材使用中心时刻的离散源帧，避免负偏移总是取到上一帧造成双影。
+function mediaTick(input: EvaluateLayerInput) {
+  const { range } = input.clip.timing;
+  return input.offsetTicks
+    ? clamp(frameTick(input.frameIndex, input.work.fps), range.startTick, range.endTick - 1)
+    : input.tick;
+}
+
 function attachLayerInlineMedia(
   layer: FrameLayer,
   markup: string,
   probe: FrameLayer['htmlProbe'],
   ctx: { readonly input: EvaluateLayerInput },
 ): void {
-  const { work, clip, tick } = ctx.input;
+  const { work, clip } = ctx.input;
+  const tick = mediaTick(ctx.input);
   const inlineMedia = extractInlineMediaRequests(markup, {
     localTick: Math.max(0, tick - clip.timing.range.startTick),
     defaultFps: work.fps,
@@ -252,6 +263,7 @@ function populateMarkupCustomScene(
               (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,
           },
           clipLayoutSnapshot,
+          input.hidePointer,
         )
       : undefined;
   if (html?.issues.length) layer.htmlIssues = html.issues;
@@ -294,7 +306,13 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
   const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
   const localFrame = Math.max(0, frameIndex - clip.timing.startFrame);
   // 首末可见帧对应进度两端，单帧场景直接展示完整信息。
-  const progress = totalFrames <= 1 ? 1 : clamp(localFrame / (totalFrames - 1));
+  // 帧号供数组下标和逐帧随机种子使用，只有秒数和进度插值，整帧仍沿用原有有理数换算。
+  const offset = input.offsetTicks;
+  const phaseFrame = Math.max(
+    0,
+    localFrame + (offset * work.fps.numerator) / (TICKS_PER_SECOND * work.fps.denominator),
+  );
+  const progress = totalFrames <= 1 ? 1 : clamp(phaseFrame / (totalFrames - 1));
   if (trackKind === 'voice' || trackKind === 'cue') {
     layer.elements = evaluateSubtitle({
       clip,
@@ -326,7 +344,7 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
     const media = evaluateMedia({
       work,
       clip,
-      tick,
+      tick: mediaTick(input),
       box,
       transform,
       held: input.outputFrameIndex >= clip.timing.endFrame,
@@ -336,7 +354,7 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
   } else if (payload.kind === 'custom_scene') {
     const runtime = payload.runtime ?? 'svg';
     const timeSec =
-      work.fps.numerator > 0 ? (localFrame * work.fps.denominator) / work.fps.numerator : 0;
+      work.fps.numerator > 0 ? (phaseFrame * work.fps.denominator) / work.fps.numerator : 0;
     const timing: CustomTiming = { localFrame, totalFrames, progress, timeSec };
     if (runtime === 'canvas2d' || runtime === 'three') {
       populateSurfaceCustomScene(layer, payload, runtime, { input, box, timing });

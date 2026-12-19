@@ -3,7 +3,7 @@ export { containerLayout, type ContainerLayout } from './compositor/container-la
 /** 准备阶段接收已校验的原语描述，运行时不持有作品可变状态。 */
 export { PrimitiveSceneSchema, type PrimitiveScene } from '@linetest/contracts';
 export { prepareWorkScenes, bindHtmlLayouts } from './compositor/prepare.js';
-export { evalFrame } from './compositor/eval-frame.js';
+export { evalFrame, type ShutterSample } from './compositor/eval-frame.js';
 export { transitionWindow } from '@linetest/contracts';
 export {
   composeFrame,

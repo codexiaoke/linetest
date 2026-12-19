@@ -1,6 +1,6 @@
 import type { FrameIndex } from '@linetest/contracts';
 import type { CustomSceneSources } from '../custom-scene/custom-scene.js';
-import { evalFrame } from './eval-frame.js';
+import { evalFrame, type ShutterSample } from './eval-frame.js';
 import type {
   EvaluatedFrame,
   FrameViewport,
@@ -21,6 +21,7 @@ import type { ScenePackRegistry } from '../packs/scene-packs.js';
 export interface ComposeFrameInput {
   readonly prepared: PreparedWorkScenes;
   readonly frameIndex: FrameIndex;
+  readonly sample?: ShutterSample | undefined;
   readonly viewport: FrameViewport;
   readonly mediaClicks?: MediaClicks;
   readonly customScenes?: CustomSceneSources;
@@ -94,6 +95,7 @@ export function composeFrame(input: ComposeFrameInput): ComposedFrame {
     input.mediaClicks ?? {},
     input.customScenes ?? {},
     input.scenePacks,
+    input.sample,
   );
   // frameIndex、tick 与表面时间字段仅参与 SVG 内部 <defs> ID 前缀计算，不影响像素；
   // 导出置 0 以便连续静止帧复用截图缓存，且在离屏就地挂载表面画布时保持外层 SVG DOM 稳定复用。

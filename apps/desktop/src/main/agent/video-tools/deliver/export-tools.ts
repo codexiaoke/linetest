@@ -231,6 +231,7 @@ export async function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'e
         progress,
         heartbeat,
         exclusive: !outputPath,
+        motionBlur: input.motionBlur,
         ...(overlay && { overlay }),
         ...(cutId && { cutId }),
       }),

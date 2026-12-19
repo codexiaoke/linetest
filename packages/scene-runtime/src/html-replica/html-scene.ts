@@ -147,6 +147,7 @@ export function evaluateHtmlCustomScene(
   jsSource: string,
   ctx: HtmlSceneContext,
   layout?: HtmlLayout | null,
+  hidePointer?: boolean,
 ): HtmlSceneResult {
   const { subtitleBands = [], origin = { x: 0, y: 0 }, ...scene } = ctx;
   const frame = freezeCustomSceneContext(scene);
@@ -190,12 +191,14 @@ export function evaluateHtmlCustomScene(
   const svg = envelope(
     effects,
     resolved.transform,
-    renderPointer(
-      steps,
-      frame.timeSec,
-      size,
-      resolvePointerStyle(pointerStyle, frame.width, frame.height),
-    ),
+    hidePointer
+      ? ''
+      : renderPointer(
+          steps,
+          frame.timeSec,
+          size,
+          resolvePointerStyle(pointerStyle, frame.width, frame.height),
+        ),
   );
   // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
   const probe =

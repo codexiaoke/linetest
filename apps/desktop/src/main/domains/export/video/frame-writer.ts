@@ -1,5 +1,6 @@
 import type { ExportTimingRecorder } from '../export-timing.js';
 import type { FrameRasterizer, RawCaptureResult } from '../rasterizer/types.js';
+import { averageExposure, hasMotion, shutterOffsets } from './motion-blur.js';
 import type { ExportScenes } from './types.js';
 
 /** FFmpeg 原始像素管道的异步写队列上限（帧数与字节数），实现截帧与写管流水线并行同时严控内存。 */
@@ -86,10 +87,12 @@ export function createBoundedPipeWriter(
 
 export interface WriteFramesInput {
   readonly scenes: ExportScenes;
+  readonly motionBlur?: boolean;
   readonly rasterizer: FrameRasterizer;
   readonly signal: AbortSignal;
   readonly write: (frame: number, png: Buffer, changed: boolean) => Promise<void>;
   readonly progress: (fraction: number) => void;
+  readonly useRawCapture?: boolean;
   readonly preferFastCanvasEncode?: boolean | undefined;
   readonly startFrame?: number | undefined;
   readonly endFrame?: number | undefined;
@@ -120,8 +123,40 @@ async function writeFrameTimed(
   }
 }
 
+/** 多次采样不能让单张画布直接送进编码器，先统一合成预乘位图。 */
+function writeBlurredPng(
+  input: WriteFramesInput,
+  bitmapToPng: (bytes: Buffer) => Buffer,
+  pngToBitmap: (bytes: Buffer) => Buffer,
+) {
+  const { rasterizer, write } = input;
+  // FFmpeg 原始管道出错后必须能绕开 captureRaw。WebCodecs 可直接抓位图，避免重复 PNG 编解码。
+  const captureRaw =
+    input.useRawCapture && rasterizer.captureRaw
+      ? rasterizer.captureRaw
+      : async (html: string) => pngToBitmap(await rasterizer.capture(html));
+  let last: Buffer | undefined;
+  let encoded: Buffer | undefined;
+  return writeFramesRaw({
+    ...input,
+    captureRaw,
+    write: (index, bytes) => {
+      const changed = last !== bytes;
+      if (changed || !encoded) encoded = bitmapToPng(bytes);
+      last = bytes;
+      return write(index, encoded, changed);
+    },
+  });
+}
 /** PNG 路径及 WebCodecs 路径通用的逐帧渲染写管循环。 */
 export async function writeFrames(input: WriteFramesInput): Promise<void> {
+  const { bitmapToPng, pngToBitmap } = input.rasterizer;
+  if (input.motionBlur && bitmapToPng && pngToBitmap)
+    return writeBlurredPng(input, bitmapToPng, pngToBitmap);
+  return writeInstantFrames(input);
+}
+
+async function writeInstantFrames(input: WriteFramesInput) {
   const { scenes, rasterizer, signal, write, progress, timing } = input;
   const preferFast = input.preferFastCanvasEncode ?? false;
   const safeStart = Math.max(0, input.startFrame ?? 0);
@@ -159,6 +194,7 @@ export async function writeFrames(input: WriteFramesInput): Promise<void> {
 
 export interface WriteFramesRawInput {
   readonly scenes: ExportScenes;
+  readonly motionBlur?: boolean;
   readonly rasterizer: FrameRasterizer;
   readonly captureRaw: NonNullable<FrameRasterizer['captureRaw']>;
   readonly signal: AbortSignal;
@@ -174,6 +210,7 @@ function unwrapRawCapture(result: Buffer | RawCaptureResult): RawCaptureResult {
 }
 
 interface RawFrameCache {
+  inline: boolean;
   previousHtml: string | undefined;
   cachedBytes: Buffer | undefined;
 }
@@ -184,7 +221,7 @@ async function captureRawFrameStep(
   cache: RawFrameCache,
   timing: ExportTimingRecorder | undefined,
 ): Promise<{ bytes: Buffer; changed: boolean }> {
-  const inlinePlan = await frame.renderInlinePlan();
+  const inlinePlan = cache.inline ? await frame.renderInlinePlan() : undefined;
   if (inlinePlan && inlinePlan.surfaces.length > 0) {
     // 含动态 Canvas 2D / Three.js 表面：在离屏页就地挂载绘制并直接抓取原始 BGRA。
     const captured = unwrapRawCapture(await captureRaw(inlinePlan.html, inlinePlan.surfaces));
@@ -216,11 +253,39 @@ export async function writeFramesRaw(input: WriteFramesRawInput): Promise<void> 
   const total = safeEnd - safeStart;
   timing?.setTotalFrames(total);
 
-  const cache: RawFrameCache = { previousHtml: undefined, cachedBytes: undefined };
+  let previous: Buffer | undefined;
+  const cache: RawFrameCache = {
+    inline: captureRaw === rasterizer.captureRaw,
+    previousHtml: undefined,
+    cachedBytes: undefined,
+  };
   for (let offset = 0; offset < total; offset++) {
     signal.throwIfAborted();
     const frame = await evaluateFrameTimed(scenes, safeStart + offset, rasterizer.callPage, timing);
     const payload = await captureRawFrameStep(frame, captureRaw, cache, timing);
+    const center = payload.bytes;
+    if (input.motionBlur && previous && hasMotion(previous, center, frame.frame.viewport.widthPx)) {
+      const sample = async (offsetTicks: number) => {
+        signal.throwIfAborted();
+        const sampled = await scenes.evaluateAt(safeStart + offset, 'export', rasterizer.callPage, {
+          offsetTicks,
+        });
+        return (await captureRawFrameStep(sampled, captureRaw, cache, undefined)).bytes;
+      };
+      const protectedLayers = frame.frame.layers.some(
+        (l) =>
+          l.trackKind === 'voice' ||
+          l.trackKind === 'cue' ||
+          l.elements.some((e) =>
+            e.parts.some((p) => p.kind === 'svg' && p.markup.includes('data-lt-pointer=')),
+          ),
+      );
+      const samples = [protectedLayers ? await sample(0) : center];
+      for (const ticks of shutterOffsets(scenes.prepared.fps)) samples.push(await sample(ticks));
+      payload.bytes = averageExposure(center, samples);
+      payload.changed = true;
+    }
+    previous = center;
     signal.throwIfAborted();
     await writeFrameTimed(timing, write, offset, payload);
     progress((offset + 1) / total);

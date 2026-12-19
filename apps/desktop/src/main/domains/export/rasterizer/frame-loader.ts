@@ -12,6 +12,7 @@ import {
   type MediaFrameImages,
   type MediaSource,
   type PreparedWorkScenes,
+  type ShutterSample,
 } from '@linetest/scene-runtime';
 import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
 import type { OffscreenVideoDecoder } from '../../media/index.js';
@@ -195,11 +196,16 @@ function transitionIssue(clipId: string, frameIndex: number): InspectionIssues[n
   };
 }
 
+interface FrameRequest {
+  purpose: 'inspect' | 'export';
+  callPage: CallPage | undefined;
+  sample: ShutterSample | undefined;
+}
+
 async function evaluatePreparedFrame(
   state: FrameEvaluatorState,
   frameIndex: number,
-  purpose: 'inspect' | 'export',
-  callPage?: CallPage,
+  { purpose, callPage, sample }: FrameRequest,
 ) {
   state.signal.throwIfAborted();
   const knownSizes: Record<string, MediaSource> = Object.create(null);
@@ -209,6 +215,8 @@ async function evaluatePreparedFrame(
     state.viewport,
     state.clicks,
     state.customScenes,
+    undefined,
+    sample,
   );
   // 首次纯求值只发现需要准备的界面。正式合成只读快照，不接触 DOM。
   const entries = await measureRequiredHtmlLayouts(state, initial, purpose, callPage);
@@ -229,6 +237,7 @@ async function evaluatePreparedFrame(
     mediaSizes: knownSizes,
     mediaFrames: frameImages,
     normalizeTimeMetadata: true,
+    sample,
   });
   const { frame } = composed;
   const issues: InspectionIssues = [
@@ -267,6 +276,7 @@ async function evaluatePreparedFrame(
           mediaFrames: frameImages,
           surfaceFrames: surfaceImages,
           normalizeTimeMetadata: true,
+          sample,
         }).html;
       return state.timing
         ? state.timing.measure('composeHtmlMs', buildFinalHtml)
@@ -325,8 +335,13 @@ export async function prepareOffscreenFrames(
         issues: evaluated.issues,
       };
     },
-    evaluateAt(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
-      return evaluatePreparedFrame(state, frameIndex, purpose, callPage);
+    evaluateAt(
+      frameIndex: number,
+      purpose: 'inspect' | 'export',
+      callPage?: CallPage,
+      sample?: ShutterSample,
+    ) {
+      return evaluatePreparedFrame(state, frameIndex, { purpose, callPage, sample });
     },
   };
 }

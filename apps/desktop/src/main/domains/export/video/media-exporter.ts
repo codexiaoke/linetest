@@ -118,8 +118,8 @@ async function prepareExportJob(input: PrepareExportJobInput) {
     ? {
         ...original,
         totalFrames: cut.totalFrames,
-        evaluateAt: (frame, purpose, call) =>
-          original.evaluateAt(cut.sourceFrame(frame), purpose, call),
+        evaluateAt: (frame, purpose, call, sample) =>
+          original.evaluateAt(cut.sourceFrame(frame), purpose, call, sample),
       }
     : original;
   const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
@@ -201,6 +201,7 @@ export async function exportWorkToMp4(
   try {
     const ctx: ExportContext = {
       scenes: prepared.scenes,
+      motionBlur: options.motionBlur ?? true,
       // 画布直出会把原片帧号用作时间戳；精华版走同一离屏合成器的连续编码入口。
       preset: options.cutId ? { ...viewport, preferFastCanvasEncode: false } : viewport,
       ...(overlay && { overlay }),

@@ -192,6 +192,7 @@ async function pipeFramesToChild(
       proc.active,
       writeFramesRaw({
         scenes: ctx.scenes,
+        motionBlur: ctx.motionBlur,
         rasterizer,
         captureRaw: rasterizer.captureRaw,
         signal: proc.active,
@@ -210,6 +211,7 @@ async function pipeFramesToChild(
     proc.active,
     writeFrames({
       scenes: ctx.scenes,
+      motionBlur: ctx.motionBlur,
       rasterizer,
       signal: proc.active,
       write: (_index, png) =>
@@ -218,6 +220,7 @@ async function pipeFramesToChild(
         }),
       progress: ctx.progress,
       preferFastCanvasEncode: false,
+      useRawCapture: Boolean(ctx.overlay),
       startFrame: ctx.startFrame,
       endFrame: ctx.endFrame,
       timing: ctx.timing,

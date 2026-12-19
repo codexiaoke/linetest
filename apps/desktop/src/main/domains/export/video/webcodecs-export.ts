@@ -46,6 +46,7 @@ export async function encodeWithWebCodecs(ctx: ExportContext): Promise<void> {
         });
         await writeFrames({
           scenes: ctx.scenes,
+          motionBlur: ctx.motionBlur,
           rasterizer,
           signal,
           write: (index, png, changed) =>
@@ -55,6 +56,7 @@ export async function encodeWithWebCodecs(ctx: ExportContext): Promise<void> {
               ...(changed ? [new Uint8Array(png.buffer, png.byteOffset, png.byteLength)] : []),
             ),
           progress: ctx.progress,
+          useRawCapture: true,
           preferFastCanvasEncode: preset.preferFastCanvasEncode !== false,
           startFrame: ctx.startFrame,
           endFrame: ctx.endFrame,

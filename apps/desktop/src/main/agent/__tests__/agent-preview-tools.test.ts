@@ -14,6 +14,9 @@ import {
   MAX_AGENT_PREVIEW_FILES,
   writeAgentPreviewImage,
 } from '../session/agent-preview.js';
+import { OffscreenFrameInspector } from '../../domains/export/index.js';
+import { extractQualitySignals } from '../runtime/quality-signals.js';
+import { stripToolOutputImages } from '../acp/acp-stream-utils.js';
 import { JobQueue } from '../../infra/job-queue.js';
 import { sliceAudioInputsForWindow } from '../../domains/export/media-exporter.js';
 import type { FrameInspectorPort } from '../../infra/ports.js';
@@ -26,10 +29,11 @@ import { WorkRepository } from '../../domains/work/storage/work-repository.js';
 const dirs: string[] = [];
 const repos: WorkRepository[] = [];
 
-function createTestWork() {
+function createTestWork(fps = { numerator: 30, denominator: 1 }) {
   const dir = mkdtempSync(join(tmpdir(), 'lt-agent-preview-'));
   dirs.push(dir);
   const work = coreDomain.create('动态审片测试', '16:9');
+  work.fps = fps;
   const mainTrack = work.tracks.find((t) => t.kind === 'main');
   const voiceTrack = work.tracks.find((t) => t.kind === 'voice');
   if (!mainTrack || !voiceTrack) throw new Error('缺少轨道');
@@ -387,5 +391,160 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       duckWindows: [{ startSeconds: -1, endSeconds: 1 }],
       gains: [{ startSeconds: 0, endSeconds: 3, gainDb: -6 }],
     });
+  });
+});
+
+it('体检只建一个低分辨率窗口，逐帧检查作品区间，文本通道保留事件，只有跳变给建议', async () => {
+  const { dir, editor, queue } = createTestWork();
+  const dispose = vi.fn();
+  const capture = vi.fn();
+  let i = 0;
+  const captureRaw = vi.fn(async () => {
+    const frame = i++;
+    return {
+      bytes: Buffer.alloc(108 * 192 * 4, frame >= 6 && frame < 12 ? 255 : 0),
+      reused: false,
+    };
+  });
+  const factory = vi.fn(() => ({ capture, captureRaw, dispose }));
+  const input = { motionCheck: true, rangeSec: [2.8, 3.4], aspectRatio: '9:16' };
+  const result = await videoTool({
+    editor,
+    queue,
+    name: 'preview_canvas',
+    input,
+    frames: new OffscreenFrameInspector(factory),
+    request: new AbortController().signal,
+  });
+  expect(factory).toHaveBeenCalledExactlyOnceWith(
+    { widthPx: 108, heightPx: 192, aspectRatio: '9:16' },
+    expect.any(AbortSignal),
+  );
+  expect(captureRaw).toHaveBeenCalledTimes(18);
+  expect(capture).not.toHaveBeenCalled();
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(existsSync(join(dir, AGENT_PREVIEW_DIR))).toBe(false);
+  const cuts = [{ atSec: 3, fromClipId: 'scene-1', toClipId: 'scene-2', changedPct: 100 }];
+  expect(result).toEqual({
+    motion: {
+      rangeSec: [2.8, 3.4],
+      fps: 30,
+      checkedFrames: 18,
+      elapsedMs: expect.any(Number),
+      jumps: [{ atSec: 3.2, clipId: 'scene-2', localSec: 0.2, changedPct: 100 }],
+      cuts,
+    },
+  });
+  expect(stripToolOutputImages('preview_canvas', result)).toEqual(result);
+  expect(extractQualitySignals('preview_canvas', input, result)).toMatchObject({
+    hard: [],
+    advice: ['motion_jump'],
+  });
+  expect(
+    extractQualitySignals('preview_canvas', input, { motion: { jumps: [], cuts } }).advice,
+  ).toEqual([]);
+});
+
+it('长片段按待审投影截断到 30 秒，将暂存画面源码传给体检，正式作品不变', async () => {
+  const { editor, queue } = createTestWork();
+  const inspectMotion = vi.fn<NonNullable<FrameInspectorPort['inspectMotion']>>(async () => ({
+    jumps: [],
+    cuts: [],
+  }));
+  const call = {
+    editor,
+    queue,
+    frames: { inspect: vi.fn(), inspectMotion },
+    request: new AbortController().signal,
+  };
+  const code = 'export function renderFrame() { return \'<rect width="10" height="10"/>\'; }';
+  const scene = VideoToolSchemas.write_scene.output.parse(
+    await videoTool({
+      ...call,
+      name: 'write_scene',
+      input: { runtime: 'svg', code, durationSec: 40 },
+    }),
+  );
+  const args = { motionCheck: true, cardId: scene.card.cardId };
+  for (const target of [{ clipId: scene.clipId }, { rangeSec: [7, 47] }]) {
+    const result = await videoTool({
+      ...call,
+      name: 'preview_canvas',
+      input: { ...args, ...target },
+    });
+    expect(result).toEqual({
+      motion: {
+        rangeSec: [7, 37],
+        fps: 30,
+        checkedFrames: 900,
+        truncated: true,
+        jumps: [],
+        cuts: [],
+        elapsedMs: expect.any(Number),
+      },
+    });
+  }
+  const window = inspectMotion.mock.calls[0]?.[1];
+  expect(window).toMatchObject({ startFrame: 210, endFrame: 1110, clipId: scene.clipId });
+  expect(window?.stagedSources?.get(scene.stagingPath)).toBe(code);
+  expect(call.frames.inspect).not.toHaveBeenCalled();
+  await expect(
+    videoTool({
+      ...call,
+      name: 'preview_canvas',
+      input: { motionCheck: true, clipId: scene.clipId },
+    }),
+  ).rejects.toThrow('找不到');
+  expect(inspectMotion).toHaveBeenCalledTimes(2);
+});
+
+it.each(['取消', '失败'])('体检抓帧%s时中断队列并且只释放一次窗口', async (mode) => {
+  const { editor, queue } = createTestWork();
+  const controller = new AbortController();
+  const dispose = vi.fn();
+  const captureRaw = vi.fn(async () => {
+    if (mode === '失败') throw new Error('抓帧失败');
+    controller.abort();
+    // 模拟离屏页销毁后再也不会发回 IPC 结果。
+    return new Promise<Buffer>(() => {});
+  });
+  const frames = new OffscreenFrameInspector(() => ({ capture: vi.fn(), captureRaw, dispose }));
+  await expect(
+    videoTool({
+      editor,
+      queue,
+      frames,
+      request: controller.signal,
+      name: 'preview_canvas',
+      input: { motionCheck: true, clipId: 'scene-1' },
+    }),
+  ).rejects.toThrow(mode);
+  expect(captureRaw).toHaveBeenCalledOnce();
+  expect(dispose).toHaveBeenCalledOnce();
+});
+
+it('按作品分数帧率检查半开区间，片段内秒数从片段的首帧计算', async () => {
+  const { editor, queue } = createTestWork({ numerator: 24000, denominator: 1001 });
+  let frame = 72;
+  const frames = new OffscreenFrameInspector(() => ({
+    capture: vi.fn(),
+    captureRaw: async () => Buffer.alloc(192 * 108 * 4, frame++ < 78 ? 0 : 255),
+    dispose() {},
+  }));
+  const result = await videoTool({
+    editor,
+    queue,
+    frames,
+    request: new AbortController().signal,
+    name: 'preview_canvas',
+    input: { motionCheck: true, rangeSec: [3.003, 3.5035] },
+  });
+  expect(result).toMatchObject({
+    motion: {
+      rangeSec: [3.003, 3.5035],
+      fps: 24000 / 1001,
+      checkedFrames: 12,
+      jumps: [{ atSec: (78 * 1001) / 24000, clipId: 'scene-2', localSec: (6 * 1001) / 24000 }],
+    },
   });
 });

@@ -14,6 +14,25 @@ export const IMAGE_INPUT_NOTICE =
   '当前模型看不了图片。请告诉用户，可以在「设置 → AI 导演」换一个支持看图的模型，或用文字描述界面。';
 
 const previewPath = z.string().regex(/^\.linetest\/agent-preview\/[^\\/]+$/);
+const motionEvent = z.strictObject({ atSec: sec, changedPct: z.number().min(0).max(100) });
+// 体检独占低分辨率窗口，不能把检测用的小图当作高清分镜返回。
+const motionResult = z.strictObject({
+  motion: z
+    .strictObject({
+      rangeSec: z.tuple([sec, durationSec]).refine(([start, end]) => start < end),
+      fps: z.number().positive(),
+      checkedFrames: z.int().positive(),
+      elapsedMs: z.number().nonnegative(),
+      jumps: z.array(motionEvent.extend({ clipId: IdSchema, localSec: sec })),
+      cuts: z.array(motionEvent.extend({ fromClipId: IdSchema, toClipId: IdSchema })),
+      truncated: z.boolean().optional(),
+    })
+    .describe('逐帧体检结果。'),
+});
+
+/** 事件秒数以变化后的首帧为准，变化面积按整幅画面的百分比表示。 */
+export type MotionInspection = z.infer<typeof motionResult>['motion'];
+
 const framesResult = z
   .strictObject({
     mode: z.enum(['frames', 'storyboard', 'clip', 'range']).optional(),
@@ -70,23 +89,27 @@ const videoResult = z.strictObject({
   sizeBytes: z.int().positive(),
 });
 
+// ACP 桥与宿主会重复解析同一请求，第二次解析可见第一次补齐的默认值。
+const defaults = { sampleCount: 9, maxEdge: 640, fps: 15 };
+
 /** 预览时间相对作品。待审投影只接受一种身份，避免误把单卡和整片方案叠加。 */
 export const previewCanvasTool = {
   description:
     'atSec 按秒抽帧，或选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。',
   input: z
     .object({
+      motionCheck: z.boolean().optional().describe('是否逐帧体检。'),
       atSec: z.array(sec).min(1).max(16).optional(),
       clipId: IdSchema.optional(),
       rangeSec: z
         .tuple([sec, durationSec])
         .refine(([start, end]) => start < end, '预览起点必须早于终点')
         .optional(),
-      sampleCount: z.int().min(2).max(16).default(9),
+      sampleCount: z.int().min(2).max(16).default(defaults.sampleCount),
       strategy: z.enum(['uniform', 'review']).optional(),
       video: z.boolean().default(false),
-      maxEdge: z.int().min(320).max(960).default(640),
-      fps: z.int().min(10).max(30).default(15),
+      maxEdge: z.int().min(320).max(960).default(defaults.maxEdge),
+      fps: z.int().min(10).max(30).default(defaults.fps),
       includeAudio: z.boolean().default(true),
       cutId: IdSchema.optional(),
       saveOnly: z.boolean().default(false),
@@ -94,10 +117,28 @@ export const previewCanvasTool = {
       cardId: IdSchema.optional(),
       planId: IdSchema.optional(),
     })
+    .refine(
+      (v) => !v.motionCheck || Boolean(v.clipId) !== Boolean(v.rangeSec),
+      '体检请选择 clipId 或 rangeSec 其中一项',
+    )
+    .refine(
+      (v) =>
+        !v.motionCheck ||
+        (!v.atSec &&
+          !v.video &&
+          !v.strategy &&
+          !v.cutId &&
+          !v.saveOnly &&
+          v.includeAudio &&
+          v.sampleCount === defaults.sampleCount &&
+          v.maxEdge === defaults.maxEdge &&
+          v.fps === defaults.fps),
+      '体检与抽帧、分镜或视频预览需要分两次调用',
+    )
     .refine((v) => !v.cardId || !v.planId, 'cardId 与 planId 只能指定一个')
     .refine(
       (v) => !v.video || !v.rangeSec || v.rangeSec[1] - v.rangeSec[0] <= 30,
       '视频小样最多 30 秒',
     ),
-  output: z.union([framesResult, videoResult]),
+  output: z.union([framesResult, videoResult, motionResult]),
 };

@@ -7,6 +7,7 @@ import type {
   FrameInspectionInput,
   FrameInspectionResult,
   FrameInspectorPort,
+  MotionInspectionInput,
 } from '../../../infra/ports.js';
 import {
   compositionAudit,
@@ -23,6 +24,7 @@ import {
 } from './contact-sheet.js';
 import { createElectronRasterizer, withRasterizer } from './electron-rasterizer.js';
 import { prepareOffscreenFrames } from './frame-loader.js';
+import { checkMotion, motionViewport } from './motion-check.js';
 import { runSurfaceSmokeRender } from './smoke-render.js';
 import type { FrameRasterizer, InspectionIssues, RasterizerFactory } from './types.js';
 
@@ -228,6 +230,25 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
         );
         return buildInspectionResponse(captured, work, viewport, rasterizer);
       },
+      { factory: this.factory },
+    );
+  }
+
+  /** 一次体检只准备一次场景，整个帧窗共用同一离屏页。 */
+  async inspectMotion(work: WorkDocument, input: MotionInspectionInput, signal: AbortSignal) {
+    const viewport = motionViewport(input.aspectRatio);
+    const scenes = await prepareOffscreenFrames(work, viewport, signal, {
+      directory: input.directory,
+      stagedSources: input.stagedSources,
+      ffmpeg: await resolveInspectorFfmpeg(work, signal),
+    });
+    const missing = Object.entries(scenes.customSceneErrors)[0];
+    if (missing) throw new Error(`自定义画面无法体检（${missing[0]}）：${missing[1]}`);
+    // 失败走 finally，取消还需立即销毁窗口，唤醒未结算的页面调用。
+    return withRasterizer(
+      viewport,
+      signal,
+      (rasterizer) => checkMotion(scenes, input, rasterizer, signal),
       { factory: this.factory },
     );
   }

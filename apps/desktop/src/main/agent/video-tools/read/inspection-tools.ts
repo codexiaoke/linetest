@@ -1,9 +1,16 @@
 import { statSync } from 'node:fs';
-import { secToTicks, tickToFrameFloor } from '@linetest/core';
+import { secToTicks, tickRangeToFrameBounds, tickToFrameFloor } from '@linetest/core';
 import type { FrameInspectionIssue } from '../../../infra/ports.js';
-import { type VideoToolInput, type ExportPreset } from '@linetest/contracts';
+import type {
+  VideoToolInput,
+  ExportPreset,
+  WorkDocument,
+  ResolvedTimeline,
+  MotionInspection,
+} from '@linetest/contracts';
 import {
   frameToSeconds,
+  MAX_PREVIEW_CLIP_SECONDS,
   allocateAgentPreviewMp4,
   analyzeReviewDiagnostics,
   planPreviewClipWindow,
@@ -19,6 +26,7 @@ import { awaitToolJob, type ToolContext } from '../tool-context.js';
 
 /** 秒级预览在队列内按目标投影解析帧率，避免使用正式作品的旧时长截断待审片段。 */
 export function previewCanvas(ctx: ToolContext, input: VideoToolInput<'preview_canvas'>) {
+  if (input.motionCheck) return inspectMotionTool(ctx, input);
   if (input.video) return renderPreviewClipTool(ctx, input);
   return input.atSec ? inspectFramesTool(ctx, input) : inspectStoryboardTool(ctx, input);
 }
@@ -93,6 +101,64 @@ function resolveTargetPreview(
 ) {
   const preview = args.planId || args.cardId ? ctx.editor.previewProjection(args) : undefined;
   return { preview, targetWork: preview?.work ?? ctx.work };
+}
+
+function motionWindow(
+  work: WorkDocument,
+  timeline: ResolvedTimeline,
+  args: VideoToolInput<'preview_canvas'>,
+) {
+  const bounds = args.rangeSec
+    ? tickRangeToFrameBounds(
+        { startTick: secToTicks(args.rangeSec[0]), endTick: secToTicks(args.rangeSec[1]) },
+        work.fps,
+      )
+    : timeline.clips.find((c) => c.clipId === args.clipId);
+  if (!bounds) throw new Error('找不到要体检的片段：' + args.clipId);
+  // 以作品有理帧率计算整帧上限，不能沿用 MP4 小样的整数帧率。
+  const limit = tickToFrameFloor(secToTicks(MAX_PREVIEW_CLIP_SECONDS), work.fps);
+  const total = timeline.clips.reduce((n, c) => Math.max(n, c.endFrame), 0);
+  const startFrame = bounds.startFrame;
+  const endFrame = Math.min(total, bounds.endFrame, startFrame + limit);
+  if (endFrame <= startFrame) throw new Error('体检范围内没有可播放的帧');
+  return { startFrame, endFrame, truncated: endFrame < bounds.endFrame };
+}
+
+function inspectMotionTool(ctx: ToolContext, args: VideoToolInput<'preview_canvas'>) {
+  const job = ctx.queue.enqueue({ kind: 'inspect_frames', title: '逐帧体检' }, async (signal) => {
+    if (!ctx.inspector.inspectMotion) throw new Error('离屏体检尚未接通');
+    const started = performance.now();
+    const { preview, targetWork } = resolveTargetPreview(ctx, args);
+    const { fps } = targetWork;
+    const { startFrame, endFrame, truncated } = motionWindow(
+      targetWork,
+      ctx.editor.domain.resolve(targetWork),
+      args,
+    );
+    const events = await ctx.inspector.inspectMotion(
+      targetWork,
+      {
+        startFrame,
+        endFrame,
+        clipId: args.clipId,
+        aspectRatio: args.aspectRatio ?? targetWork.aspectRatio,
+        directory: ctx.editor.repo.directory,
+        stagedSources: preview?.stagedSources,
+      },
+      signal,
+    );
+    signal.throwIfAborted();
+    const motion: MotionInspection = {
+      rangeSec: [frameToSeconds(startFrame, fps), frameToSeconds(endFrame, fps)],
+      fps: fps.numerator / fps.denominator,
+      checkedFrames: endFrame - startFrame,
+      elapsedMs: Math.round(performance.now() - started),
+      ...events,
+      ...(truncated && { truncated }),
+    };
+    return { motion };
+  });
+  return awaitToolJob(ctx, job);
 }
 
 async function runStoryboardInspection(

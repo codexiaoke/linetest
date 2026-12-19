@@ -14,6 +14,7 @@ import {
   type FrameIndex,
   type HtmlLayout,
   type ModificationCard,
+  type MotionInspection,
   type ResolvedTimeline,
   type WorkCommand,
   type WorkDocument,
@@ -67,6 +68,16 @@ export interface FrameInspectionInput {
   planId?: string | undefined;
 }
 
+/** 半开帧窗已按投影作品的帧率截断。暂存源码与分镜使用相同的只读投影。 */
+export interface MotionInspectionInput {
+  readonly startFrame: number;
+  readonly endFrame: number;
+  readonly clipId?: string | undefined;
+  readonly aspectRatio: AspectRatio;
+  readonly directory: string;
+  readonly stagedSources?: ReadonlyMap<string, string> | undefined;
+}
+
 /** 离屏按帧号抽检结果。 */
 export interface FrameInspectionResult {
   frames: {
@@ -87,6 +98,12 @@ export interface FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
   ): Promise<FrameInspectionResult>;
+  /** 只返回逐帧检测的事件，帧窗与耗时由调用方统一记录。 */
+  inspectMotion?(
+    work: WorkDocument,
+    input: MotionInspectionInput,
+    signal: AbortSignal,
+  ): Promise<Pick<MotionInspection, 'jumps' | 'cuts'>>;
   /** 仅测量宿主净化过的界面，试跑和预览复用同一份离屏布局。 */
   measureHtml?(
     source: string,

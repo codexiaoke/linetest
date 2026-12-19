@@ -102,6 +102,8 @@ function previewSignals(data: Record<string, unknown>, result: Signals) {
   const frames = records(data.frames);
   result.previewed = frames.length > 0;
   for (const frame of frames) issueSignals(frame.issues, result);
+  // 主轨硬切单列，片段内部和转场中的突变均需导演复核。
+  if (records(record(data.motion).jumps).length) result.advice.push('motion_jump');
   const review = record(data.review);
   if (Array.isArray(review.staticWarnings) && review.staticWarnings.length)
     result.advice.push('静止画面风险');

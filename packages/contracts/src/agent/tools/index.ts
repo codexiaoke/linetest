@@ -9,7 +9,7 @@ import { editTimelineTool } from './timeline.js';
 
 export { BuiltinDirectorToolSchemas, type BuiltinDirectorToolName } from './builtin.js';
 export { TemplateToolSchemas } from './templates.js';
-export { IMAGE_INPUT_NOTICE } from './preview.js';
+export { IMAGE_INPUT_NOTICE, type MotionInspection } from './preview.js';
 export {
   ExportPreflightIssueSchema,
   ExportPreflightSchema,

@@ -118,7 +118,11 @@ function resolveSourceTiming(
   payload: Extract<PreparedClip['payload'], { kind: 'media' }>,
   timing: PreparedClip['timing'],
   tick: number,
-  meta: { readonly fps: Readonly<RationalFps>; readonly source: MediaSource | undefined },
+  meta: {
+    readonly fps: Readonly<RationalFps>;
+    readonly source: MediaSource | undefined;
+    readonly held: boolean;
+  },
 ): { readonly sourceTick: number; readonly sourceFrame: number } {
   const playback = payload.playback;
   if (payload.assetKind === 'image') return { sourceFrame: 0, sourceTick: 0 };
@@ -129,9 +133,19 @@ function resolveSourceTiming(
     };
   }
   const win = resolvePlaybackWindow(payload, timing, meta.source);
-  const localTick = Math.max(0, tick - timing.range.startTick) + win.offsetTicks;
-  const elapsed = Math.floor(localTick * win.speed);
-  const offset = playback?.loop ? elapsed % win.length : clamp(elapsed, 0, win.length - 1);
+  // 明确的源区间直接取末端样本。隐式取段与循环先把片段终点映射为源出点，再退一个源刻度。
+  const localTick =
+    Math.max(0, (meta.held ? timing.range.endTick : tick) - timing.range.startTick) +
+    win.offsetTicks;
+  const elapsed = meta.held
+    ? Math.ceil(localTick * win.speed) - 1
+    : Math.floor(localTick * win.speed);
+  const explicitEnd = meta.held && payload.sourceRange && !payload.implicitPlaybackOrigin;
+  const offset = playback?.loop
+    ? elapsed % win.length
+    : explicitEnd
+      ? win.length - 1
+      : clamp(elapsed, 0, win.length - 1);
   const sourceTick = playback?.reverse ? win.end - 1 - offset : win.start + offset;
   return { sourceTick, sourceFrame: sourceFrameAt(sourceTick, meta.fps) };
 }
@@ -141,6 +155,7 @@ export interface EvaluateMediaInput {
   readonly work: PreparedWorkScenes;
   readonly clip: PreparedClip;
   readonly tick: number;
+  readonly held: boolean;
   readonly box: Box;
   readonly transform: Transform;
 }
@@ -153,7 +168,11 @@ export function evaluateMedia(input: EvaluateMediaInput): FrameMedia | undefined
     ? work.mediaSources[payload.assetId]
     : undefined;
   const fps = source?.fps ?? work.fps;
-  const { sourceTick, sourceFrame } = resolveSourceTiming(payload, timing, tick, { fps, source });
+  const { sourceTick, sourceFrame } = resolveSourceTiming(payload, timing, tick, {
+    fps,
+    source,
+    held: input.held,
+  });
   const size = {
     width: source?.widthPx ?? (work.aspectRatio === '16:9' ? 16 : 9),
     height: source?.heightPx ?? (work.aspectRatio === '16:9' ? 9 : 16),

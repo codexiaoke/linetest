@@ -124,12 +124,14 @@ it('视频定格在源出点前，后镜从入点按素材帧率继续播放', a
   }
 });
 
-it('短后镜把窗口截在作品末尾，末帧之后不再借用前镜', async () => {
+it('短后镜末帧完整可见，末帧之后不再借用前镜', async () => {
   const work = workFor(track('main', shot('a', 0, 60000), shot('b', 60000, 68000)));
   work.transitions = [transition('fade')];
   const prepared = await prepareWorkScenes(work, timelineFor(work));
-  expect(evalFrame(prepared, 32, wide).layers.map((l) => l.opacity)).toEqual([0.5, 0.5]);
-  expect(evalFrame(prepared, 33, wide).layers.map((l) => l.surface?.localFrame)).toEqual([29, 3]);
+  expect(evalFrame(prepared, 32, wide).layers[1]?.opacity).toBeCloseTo(23 / 27);
+  expect(evalFrame(prepared, 33, wide).layers).toMatchObject([
+    { clipId: 'b', opacity: 1, surface: { localFrame: 3 } },
+  ]);
   expect(evalFrame(prepared, 34, wide).layers).toEqual([]);
 });
 
@@ -143,7 +145,8 @@ it('连续顺接时短中段只在后一窗口定格，前一窗口不会多活�
   ];
   const prepared = await prepareWorkScenes(work, timelineFor(work));
   const at = (frame: number) => evalFrame(prepared, frame, wide).layers;
-  expect(at(33).map((l) => l.clipId)).toEqual(['a', 'b']);
+  expect(at(32).map((l) => l.clipId)).toEqual(['a', 'b']);
+  expect(at(33).map((l) => l.clipId)).toEqual(['b']);
   expect(at(34)).toMatchObject([
     { clipId: 'b', opacity: 1, surface: { localFrame: 3 } },
     { clipId: 'c', opacity: 0, surface: { localFrame: 0 } },
@@ -179,3 +182,79 @@ it.each([transition('cut'), transition('fade', 0)])(
     ]);
   },
 );
+
+it.each([
+  { reverse: false, startTick: 1, sourceTick: 60000, sourceFrame: 30 },
+  { reverse: true, startTick: 1999, sourceTick: 1999, sourceFrame: 0 },
+])(
+  '两倍速出点直接取源区间端点，倒放=$reverse',
+  async ({ reverse, startTick, sourceTick, sourceFrame }) => {
+    const a = clip(
+      'a',
+      {
+        kind: 'media',
+        stream: 'visual',
+        assetId: 'video',
+        sourceRange: { startTick, endTick: startTick + 60000 },
+        playback: { mode: 'play', speed: 2, loop: false, reverse },
+      },
+      0,
+      30000,
+    );
+    const work = workFor(track('main', a, shot('b', 30000, 90000)));
+    work.transitions = [transition('fade')];
+    const prepared = await prepareWorkScenes(work, timelineFor(work));
+    for (const index of [21, 15, 26, 21]) {
+      expect(evalFrame(prepared, index, wide).layers[0]?.media).toMatchObject({
+        sourceTick,
+        sourceFrame,
+      });
+    }
+  },
+);
+
+it('顺接后紧跟重叠转场时，乱序求值和交换转场顺序都不会复活已退场的镜头', async () => {
+  const c = shot('c', 68000, 130000);
+  c.transform = {
+    x: 0,
+    y: 0,
+    width: 1,
+    height: 1,
+    rotationDegrees: 0,
+    opacity: 0.6,
+    blendMode: 'normal',
+    fit: 'contain',
+  };
+  const work = workFor(track('main', shot('a', 0, 60000), shot('b', 60000, 84000), c));
+  work.transitions = [
+    transition('push'),
+    { ...transition('push', 8000), id: 'bc', fromClipId: 'b', toClipId: 'c' },
+  ];
+  const timeline = timelineFor(work);
+  const ordered = await prepareWorkScenes(work, timeline);
+  const reversed = await prepareWorkScenes(
+    { ...work, transitions: [...work.transitions].reverse() },
+    timeline,
+  );
+  const view = { ...wide, widthPx: 320, heightPx: 180 };
+  for (const index of [36, 38, 41, 34, 37, 36, 38]) {
+    const frame = evalFrame(ordered, index, view);
+    expect.soft(evalFrame(reversed, index, view)).toStrictEqual(frame);
+    if (index === 36) expect(frame.layers[1]).toMatchObject({ clipId: 'b', offsetX: -160 });
+    if (index >= 38) expect.soft(frame.layers).toMatchObject([{ clipId: 'c', opacity: 0.6 }]);
+  }
+});
+
+it.each([
+  { kind: 'fade', endTick: 62000, last: 30 },
+  { kind: 'dip_black', endTick: 64000, last: 31 },
+] as const)('$kind 极短末镜至少留一整帧完整画面', async ({ kind, endTick, last }) => {
+  const work = workFor(track('main', shot('a', 0, 60000), shot('b', 60000, endTick)));
+  work.transitions = [transition(kind)];
+  const timeline = timelineFor(work);
+  const prepared = await prepareWorkScenes(work, timeline);
+  const plain = await prepareWorkScenes({ ...work, transitions: [] }, timeline);
+  expect(evalFrame(prepared, last, wide)).toStrictEqual(evalFrame(plain, last, wide));
+  if (last === 31)
+    expect(evalFrame(prepared, 30, wide).layers.map((l) => l.opacity)).toEqual([1, 0]);
+});

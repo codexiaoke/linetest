@@ -1,4 +1,4 @@
-import type { TickRange, TransitionSpec } from '@linetest/contracts';
+import { transitionWindow, type RationalFps, type TransitionSpec } from '@linetest/contracts';
 import type {
   FrameElement,
   FrameLayer,
@@ -38,32 +38,15 @@ function sampleTransitionProgress(spec: Readonly<TransitionSpec>, elapsed: numbe
   return RAW_ENVELOPE_KINDS.has(spec.kind) ? elapsed : sampleEase('smooth', elapsed);
 }
 
-/** 顺接从后镜入点开始，避免提前取到尚未播放的空首帧。重叠仍只用交集，审片、导出和时间轴共用半开窗口。 */
-export function transitionWindow(
-  spec: Pick<TransitionSpec, 'kind' | 'durationTicks'>,
-  from: PreparedClip['timing'] | undefined,
-  to: PreparedClip['timing'] | undefined,
-): TickRange | undefined {
-  if (!from || !to || from.trackId !== to.trackId || spec.kind === 'cut' || !spec.durationTicks) {
-    return;
-  }
-  const a = from.range;
-  const { startTick, endTick } = to.range;
-  if (startTick > a.endTick || startTick < a.startTick) return;
-  const available = startTick === a.endTick ? a.endTick - a.startTick : a.endTick - startTick;
-  const duration = Math.min(spec.durationTicks, available, endTick - startTick);
-  return { startTick, endTick: startTick + duration };
-}
-
 /** 只从绝对刻度计算进度，跳帧和顺播共用同一条缓动曲线。 */
 export function transitionAt(
   spec: Readonly<TransitionSpec>,
   from: PreparedClip | undefined,
   to: PreparedClip | undefined,
-  tick: number,
+  { tick, fps }: { tick: number; fps: RationalFps },
 ): TransitionFrame | undefined {
   if (!from || !to) return;
-  const window = transitionWindow(spec, from.timing, to.timing);
+  const window = transitionWindow(spec, from.timing, to.timing, fps);
   if (!window || tick < window.startTick || tick >= window.endTick) return;
   const { startTick, endTick } = window;
   const progress = sampleTransitionProgress(spec, (tick - startTick) / (endTick - startTick));

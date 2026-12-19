@@ -217,7 +217,8 @@ it.each([
           },
         ],
       }),
-      clip('next', surface, 12_000, 14_000),
+      // F6 合成转场，预留 F7 验证回到完整后镜的直通路径。
+      clip('next', surface, 12_000, 16_000),
     );
     work.transitions.push({
       id: 'dip',
@@ -262,7 +263,7 @@ it.each([
       .map(([method, frameIndex]) => [method, frameIndex]);
     expect(frames).toEqual(
       preferFastCanvasEncode === false
-        ? [0, 1, 2, 3, 4, 5, 6].map((index) => ['addVideoFrame', index])
+        ? [0, 1, 2, 3, 4, 5, 6, 7].map((index) => ['addVideoFrame', index])
         : [
             ['addSurfaceVideoFrame', 0],
             ['addVideoFrame', 1],
@@ -272,10 +273,11 @@ it.each([
             ['addVideoFrame', 4],
             ['addSurfaceVideoFrame', 5],
             ['addVideoFrame', 6],
+            ['addSurfaceVideoFrame', 7],
           ],
     );
     expect(dispatch.mock.calls.filter(([method]) => method === 'renderSurfaceFrame')).toHaveLength(
-      preferFastCanvasEncode === false ? 8 : 5,
+      preferFastCanvasEncode === false ? 9 : 5,
     );
     expect(capture.mock.calls.some(([html]) => html.includes('停顿'))).toBe(true);
     expect(capture.mock.calls.some(([html]) => html.includes('字幕回退'))).toBe(true);

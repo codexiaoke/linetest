@@ -14,7 +14,7 @@ import {
   tickRangeToFrameBounds,
   timelineDuration,
 } from '@linetest/core';
-import { transitionWindow } from '@linetest/scene-runtime';
+import { reviewWindows, settledFrame } from './agent-preview-transitions.js';
 import { exportAspectRatio } from '../../domains/export/index.js';
 import type { StoryboardSample, StoryboardSampleRole } from './agent-preview-diagnostics.js';
 
@@ -79,56 +79,58 @@ function pickDistributedClips(clips: readonly ResolvedClip[], budget: number): R
   return selected;
 }
 
+interface ReviewClips {
+  visualClips: readonly ResolvedClip[];
+  windows: ReturnType<typeof reviewWindows>;
+}
+
 function addReviewSeamSamples(
-  work: WorkDocument,
-  visualClips: readonly ResolvedClip[],
+  { visualClips, windows }: ReviewClips,
+  rate: number,
   budget: number,
   collector: { count: () => number; push: SamplePush },
 ) {
-  const transitionByPair = new Map(
-    work.transitions.map((t) => [`${t.fromClipId}::${t.toClipId}`, t]),
-  );
-  const offset = Math.max(2, Math.round(fpsValue(work.fps) * 0.2));
   const sides: Parameters<SamplePush>[] = [];
+  const offset = Math.max(2, Math.round(rate * 0.2));
+  for (const { startFrame, endFrame, from, to } of windows) {
+    if (collector.count() >= budget) return;
+    collector.push(Math.floor((startFrame + endFrame) / 2), to.clipId, 'seam_mid');
+    if (startFrame > from.startFrame) sides.push([startFrame - 1, from.clipId, 'seam_before']);
+    if (endFrame < to.endFrame)
+      sides.push([Math.min(to.endFrame - 1, endFrame + offset), to.clipId, 'seam_after']);
+  }
   for (let i = 1; i < visualClips.length && collector.count() < budget; i++) {
     const prev = visualClips[i - 1];
     const next = visualClips[i];
-    if (!prev || !next) continue;
-    const trans = transitionByPair.get(`${prev.clipId}::${next.clipId}`);
-    const window = trans && transitionWindow(trans, prev, next);
-    const bounds = window && tickRangeToFrameBounds(window, work.fps);
-    const after = bounds?.endFrame ?? next.startFrame;
-    // 先覆盖每个接缝。半开窗口不足一帧时不能把窗外帧标成转场中点。
-    if (bounds && bounds.startFrame < after) {
-      collector.push(Math.floor((bounds.startFrame + after) / 2), next.clipId, 'seam_mid');
-      if (bounds.startFrame > prev.startFrame)
-        sides.push([bounds.startFrame - 1, prev.clipId, 'seam_before']);
-    } else {
-      collector.push(Math.max(prev.startFrame, prev.endFrame - 1), prev.clipId, 'seam_before');
-    }
-    if (after < next.endFrame)
-      sides.push([Math.min(next.endFrame - 1, after + offset), next.clipId, 'seam_after']);
+    if (
+      !prev ||
+      !next ||
+      prev.trackId !== next.trackId ||
+      windows.some((w) => w.from === prev && w.to === next)
+    )
+      continue;
+    collector.push(Math.max(prev.startFrame, prev.endFrame - 1), prev.clipId, 'seam_before');
+    sides.push([Math.min(next.endFrame - 1, next.startFrame + offset), next.clipId, 'seam_after']);
   }
   for (const sample of sides) {
-    if (collector.count() >= budget) break;
+    if (collector.count() >= budget) return;
     collector.push(...sample);
   }
 }
 
 function collectReviewSamples(
   work: WorkDocument,
-  visualClips: readonly ResolvedClip[],
+  { visualClips, windows }: ReviewClips,
   budget: number,
   collector: { count: () => number; push: SamplePush },
 ) {
   const rate = fpsValue(work.fps);
-  // 第 1 优先级：每幕动作落稳点（约 78%，避免错过尾拍印章/弹窗）
+  // 仍优先按全片分布抽取落稳帧，避开各轨的实际转场，避免接缝被误标成落稳。
   for (const clip of pickDistributedClips(visualClips, budget)) {
-    const span = Math.max(0, clip.endFrame - 1 - clip.startFrame);
-    collector.push(clip.startFrame + Math.floor(span * 0.78), clip.clipId, 'settled');
+    const frame = settledFrame(clip, windows);
+    if (frame !== undefined) collector.push(frame, clip.clipId, 'settled');
   }
-  // 优先检查实际转场中点及两侧，余量再用于长镜头前半段的静止检测。
-  addReviewSeamSamples(work, visualClips, budget, collector);
+  addReviewSeamSamples({ visualClips, windows }, rate, budget, collector);
   const longClips = [...visualClips].sort(
     (a, b) => b.endFrame - b.startFrame - (a.endFrame - a.startFrame),
   );
@@ -262,11 +264,7 @@ export function planStoryboardSamples(
   const push: SamplePush = (frameIndex, clipId, sampleRole = 'uniform') => {
     const safeFrame = Math.max(0, Math.min(Math.max(0, totalEndFrame - 1), Math.round(frameIndex)));
     const existing = samples.find((s) => s.frameIndex === safeFrame);
-    if (existing) {
-      // 短镜的落点可能恰在转场中点，去重时保留接缝诊断。
-      if (sampleRole === 'seam_mid' && existing.clipId === clipId) existing.sampleRole = sampleRole;
-      return;
-    }
+    if (existing) return;
     samples.push({
       frameIndex: safeFrame,
       timeSec: frameToSeconds(safeFrame, work.fps),
@@ -276,10 +274,15 @@ export function planStoryboardSamples(
     });
   };
   if (input.strategy !== 'uniform') {
-    collectReviewSamples(work, visualClips, input.sampleCount, {
-      count: () => samples.length,
-      push,
-    });
+    collectReviewSamples(
+      work,
+      { visualClips, windows: reviewWindows(work, timeline) },
+      input.sampleCount,
+      {
+        count: () => samples.length,
+        push,
+      },
+    );
     if (samples.length < input.sampleCount)
       collectUniformSamples(visualClips, input.sampleCount, (frame, id) => {
         if (samples.length < input.sampleCount) push(frame, id);

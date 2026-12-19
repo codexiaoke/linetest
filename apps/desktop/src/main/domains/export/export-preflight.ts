@@ -331,7 +331,12 @@ export async function runExportPreflight(
     sources: compositionSnapshot(cut ? sources : work, analysis),
     signal,
   });
-  const activeAssetIds = new Set<string>();
+  // 精华版与离屏读取共用选段的视觉素材集合，包括定格 HTML/SVG 可动态引用的图片与视频。
+  const activeAssetIds = new Set(
+    cut
+      ? sources.assets.filter((a) => a.kind === 'image' || a.kind === 'video').map((a) => a.id)
+      : [],
+  );
   if (cut && !overlay) collectCutAudioAssetIds(work, prepared, cut, activeAssetIds);
   const customSceneRuntimes = collectClipReferences(sources, cut, overlay, activeAssetIds);
   const issues = await verifyActiveAssets(work, directory, activeAssetIds, signal);

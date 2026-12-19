@@ -4,7 +4,7 @@ export { containerLayout, type ContainerLayout } from './compositor/container-la
 export { PrimitiveSceneSchema, type PrimitiveScene } from '@linetest/contracts';
 export { prepareWorkScenes, bindHtmlLayouts } from './compositor/prepare.js';
 export { evalFrame } from './compositor/eval-frame.js';
-export { transitionWindow } from './compositor/transitions.js';
+export { transitionWindow } from '@linetest/contracts';
 export {
   composeFrame,
   mergeMediaSources,

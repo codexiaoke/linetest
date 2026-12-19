@@ -6,6 +6,7 @@ import {
   inlineMediaImageKey,
   type InlineMediaRequest,
   type MediaSource,
+  type PreparedWorkScenes,
   type MediaClicks,
   type MediaFrameImages,
 } from '@linetest/scene-runtime';
@@ -34,10 +35,16 @@ export interface FrameMediaTarget {
   knownSizes: Record<string, MediaSource>;
 }
 
+/** 抠像源图与普通画面必须按同一帧率解释源帧号，缓存也以该帧率分隔。 */
+export function sourceFps(prepared: PreparedWorkScenes, assetId: string) {
+  return prepared.mediaSources[assetId]?.fps ?? prepared.fps;
+}
+
 /** 仅在视频已按当前权限登记时使用原件。代理抽检和无 FFmpeg 时保留原有的页面解码通道。 */
 export async function loadPortraitVideoSource(
   state: {
     work: WorkDocument;
+    prepared: PreparedWorkScenes;
     directory: string | undefined;
     signal: AbortSignal;
     ffmpeg: VerifiedFfmpeg | undefined;
@@ -58,7 +65,7 @@ export async function loadPortraitVideoSource(
   const result = await decodePortraitVideoFrame({
     file,
     ffmpeg,
-    fps: work.fps,
+    fps: sourceFps(state.prepared, assetId),
     sourceFrame,
     signal,
   });
@@ -66,16 +73,17 @@ export async function loadPortraitVideoSource(
   const { imageBytes, widthPx, heightPx } = result;
   (target.frameImages[assetId] ??= {})[sourceFrame] =
     'data:image/png;base64,' + imageBytes.toString('base64');
-  target.knownSizes[assetId] = {
-    widthPx,
-    heightPx,
-    ...(asset.durationTicks ? { durationTicks: asset.durationTicks } : {}),
-  };
+  target.knownSizes[assetId] = { widthPx, heightPx };
 }
 
 /** 在已解码的同帧上推理，源视频尚未就绪时交给缺帧检查统一诊断。 */
 export async function loadInlineMatte(
-  state: { work: WorkDocument; directory: string | undefined; signal: AbortSignal },
+  state: {
+    work: WorkDocument;
+    prepared: PreparedWorkScenes;
+    directory: string | undefined;
+    signal: AbortSignal;
+  },
   inline: InlineMediaRequest,
   target: FrameMediaTarget,
 ) {
@@ -97,7 +105,7 @@ export async function loadInlineMatte(
       directory: proxy ? undefined : state.directory,
       asset,
       sourceFrame,
-      fps: state.work.fps,
+      fps: sourceFps(state.prepared, asset.id),
       mode: inline.matte,
       quality: inline.matteQuality,
       ...portraitMatteSource(url),

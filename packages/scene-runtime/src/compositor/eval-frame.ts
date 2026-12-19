@@ -20,29 +20,33 @@ function resolveActiveTransitions(
   tick: number,
 ): TransitionFrame[] {
   const clips = new Map(prepared.clips.map((c) => [c.id, c]));
-  return prepared.transitions.flatMap((spec) => {
+  const retired = new Set<string>();
+  const transitions: TransitionFrame[] = [];
+  for (const spec of prepared.transitions) {
     const from = clips.get(spec.fromClipId);
     const to = clips.get(spec.toClipId);
-    const overlapped =
-      from &&
-      to &&
-      from.trackId === to.trackId &&
-      to.timing.range.startTick >= from.timing.range.startTick &&
-      to.timing.range.startTick < from.timing.range.endTick &&
-      tick >= to.timing.range.startTick;
-    if (overlapped) {
-      const duration = spec.kind === 'cut' ? 0 : spec.durationTicks;
-      if (tick >= Math.min(to.timing.range.startTick + duration, to.timing.range.endTick)) {
-        active.delete(from.id);
-      }
-    }
-    const t = transitionAt(spec, from, to, tick);
-    if (!t) return [];
-    // 顺接时前镜已离开自身的半开区间，只在转场窗口内补回它，不延长片段或改变音频。
-    active.add(t.from.id);
-    active.add(t.to.id);
-    return [t];
-  });
+    if (!from || !to || from.trackId !== to.trackId) continue;
+    const start = to.timing.range.startTick;
+    if (tick < start || start < from.timing.range.startTick || start > from.timing.range.endTick)
+      continue;
+    const frame = transitionAt(spec, from, to, { tick, fps: prepared.fps });
+    if (frame) transitions.push(frame);
+    else retired.add(from.id);
+  }
+  // 同一层先入后出。窗口同起点时按前镜起点和转场 ID 排序，避免存储顺序影响位移。
+  transitions.sort(
+    (a, b) =>
+      a.to.timing.range.startTick - b.to.timing.range.startTick ||
+      a.from.timing.range.startTick - b.from.timing.range.startTick ||
+      (a.spec.id < b.spec.id ? -1 : a.spec.id > b.spec.id ? 1 : 0),
+  );
+  // 从后往前传播退场：B 已被 C 接替时，A→B 既不能复活 B，也不能留下孤立的 A。
+  for (const t of transitions.toReversed()) {
+    if (retired.has(t.to.id)) retired.add(t.from.id);
+    else active.add(t.from.id);
+  }
+  for (const id of retired) active.delete(id);
+  return transitions;
 }
 
 function computeSubtitleReserveRatio(

@@ -5,7 +5,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { TICKS_PER_SECOND } from '@linetest/contracts';
+import { RationalFpsSchema, TICKS_PER_SECOND } from '@linetest/contracts';
 import { AppConfigStore } from '../../../infra/config/config-store.js';
 import { findVerifiedFfprobe, type VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
 import { wavFileDuration } from '../../../infra/media/wav.js';
@@ -137,6 +137,8 @@ const probeInfo = z.object({
   streams: z.array(
     streamInfo.extend({
       codec_type: z.string(),
+      avg_frame_rate: z.string().optional(),
+      r_frame_rate: z.string().optional(),
       tags: z.object({ DURATION: z.string().optional() }).optional(),
       disposition: z.object({ attached_pic: z.number().optional() }).optional(),
     }),
@@ -175,6 +177,15 @@ function resolveVideoEndTick(input: {
   return webm && start > 0 ? durationTicks : undefined;
 }
 
+function videoRate(video: z.infer<typeof probeInfo>['streams'][number] | undefined) {
+  for (const value of [video?.avg_frame_rate, video?.r_frame_rate]) {
+    if (!value) continue;
+    const [numerator, denominator] = value.split('/').map(Number);
+    const fps = RationalFpsSchema.safeParse({ numerator, denominator });
+    if (fps.success) return fps.data;
+  }
+}
+
 function parseProbedMetadata(stdout: string) {
   const { format, streams } = probeInfo.parse(JSON.parse(stdout));
   const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
@@ -195,7 +206,7 @@ function parseProbedMetadata(stdout: string) {
     videoTagDuration: video?.tags?.DURATION,
     durationTicks,
   });
-  return { kind, durationTicks, videoEndTick };
+  return { kind, durationTicks, videoEndTick, fps: videoRate(video) };
 }
 
 /** 一次探测同时读取真实流类型、容器时长和视频终点。封面图片不算视频，音轨尾巴不算画面。 */
@@ -206,6 +217,7 @@ export async function probeMedia(path: string, signal?: AbortSignal, ffmpeg?: Ve
         kind: 'audio' as const,
         durationTicks: wavFileDuration(path),
         videoEndTick: undefined,
+        fps: undefined,
       };
     } catch {
       /* 压缩 WAV 继续交给合规的探测器。 */
@@ -222,7 +234,7 @@ export async function probeMedia(path: string, signal?: AbortSignal, ffmpeg?: Ve
         '-protocol_whitelist',
         'file',
         '-show_entries',
-        'format=format_name,duration,start_time:stream=codec_type,duration,start_time:stream_disposition=attached_pic:stream_tags=DURATION',
+        'format=format_name,duration,start_time:stream=codec_type,duration,start_time,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_tags=DURATION',
         '-of',
         'json',
         path,

@@ -321,10 +321,14 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
       pack: { registry: input.scenePacks, frame: localFrame },
     });
   } else if (payload.kind === 'media') {
-    // 视频源帧率可能高于作品帧率，定格取出点前最后一个刻度，继续遵守变速、倒放和循环映射。
-    const mediaTick =
-      input.outputFrameIndex >= clip.timing.endFrame ? clip.timing.range.endTick - 1 : tick;
-    const media = evaluateMedia({ work, clip, tick: mediaTick, box, transform });
+    const media = evaluateMedia({
+      work,
+      clip,
+      tick,
+      box,
+      transform,
+      held: input.outputFrameIndex >= clip.timing.endFrame,
+    });
     if (!media) return;
     layer.media = media;
   } else if (payload.kind === 'custom_scene') {

@@ -1,6 +1,7 @@
 import {
   TICKS_PER_SECOND,
   TickSchema,
+  transitionWindow,
   type Clip,
   type ColorGradePresetId,
   type TickRange,
@@ -97,10 +98,13 @@ export function planInlineTransition(
     ...transitionOptions(input),
   };
   // 顺接从切点起定格前镜，重叠只占实际交集。重音跟随画面中点，原声交错仍相对切点。
-  const windowTicks =
-    from.range.endTick === cutTick
-      ? durationTicks
-      : Math.max(0, Math.min(durationTicks, from.range.endTick - cutTick));
+  const window = transitionWindow(
+    transition,
+    { trackId: track.id, range: from.range },
+    { trackId: track.id, range: to.range },
+    work.fps,
+  );
+  const windowTicks = window ? window.endTick - window.startTick : 0;
   return {
     commands: [{ type: existing ? 'update_transition' : 'add_transition', transition }],
     transitionStartTick: cutTick,

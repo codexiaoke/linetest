@@ -2,12 +2,18 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TICKS_PER_SECOND, type VideoProxyIndex } from '@linetest/contracts';
-import type { EvaluatedFrame, ProjectedWork } from '@linetest/scene-runtime';
+import {
+  evalFrame,
+  prepareWorkScenes,
+  type EvaluatedFrame,
+  type ProjectedWork,
+} from '@linetest/scene-runtime';
 import { AssetCache, AssetReaderContext } from '../../../shared/state';
 import { attachVideoProxyStore } from '../../../shared/state/video-proxies';
 import { useMediaFrames } from '../useMediaFrames';
 import { MEDIA_ERR_SRC_NOT_SUPPORTED } from '../video-frames';
 import {
+  createPreviewWork,
   flushMicrotasks,
   installReactDomShim,
   makeVideoWorkAndFrame,
@@ -357,3 +363,92 @@ it('HTML 代码图层通过 inlineMedia 内嵌 lt-asset:// 视频时，预览钩
     store.dispose();
   }
 });
+
+it.each([60, 120])(
+  '顺接时 React 预览从 F29 跳到 F30，%i fps 原件按源出点重新定位',
+  async (rate) => {
+    const { work, assetId } = await createPreviewWork('fast');
+    const track = work.tracks[0];
+    const first = track?.clips[0];
+    if (!track || !first) throw Error('缺少视频');
+    const a = {
+      ...first,
+      range: { startTick: 0, endTick: 60000 },
+      takes: [
+        {
+          id: first.activeTakeId,
+          label: 'A',
+          payload: {
+            kind: 'media' as const,
+            stream: 'visual' as const,
+            assetId,
+            sourceRange: { startTick: 0, endTick: 60000 },
+          },
+        },
+      ],
+    };
+    const b = {
+      ...first,
+      id: 'b',
+      range: { startTick: 60000, endTick: 120000 },
+      takes: [
+        {
+          id: first.activeTakeId,
+          label: 'B',
+          payload: {
+            kind: 'primitive_scene' as const,
+            objects: [],
+            actions: [],
+          },
+        },
+      ],
+    };
+    const doc = {
+      ...work,
+      tracks: [{ ...track, clips: [a, b] }],
+      transitions: [
+        { id: 't', kind: 'fade' as const, fromClipId: a.id, toClipId: b.id, durationTicks: 24000 },
+      ],
+    };
+    const prepared = await prepareWorkScenes(doc, {
+      clips: [a, b].map((c, i) => ({
+        clipId: c.id,
+        trackId: track.id,
+        range: c.range,
+        startFrame: 30 * i,
+        endFrame: 30 * i + 30,
+      })),
+      unresolved: [],
+    });
+    const { container, videos } = installReactDomShim({
+      onVideoSrcSet: (video) => queueMicrotask(() => video.emitLoaded()),
+    });
+    const cache = new AssetCache(vi.fn());
+    const root = createRoot(container);
+    const report = vi.fn();
+    try {
+      for (const frame of [29, 30, 36]) {
+        const evaluated = evalFrame(prepared, frame, {
+          aspectRatio: '16:9',
+          widthPx: 320,
+          heightPx: 180,
+        });
+        await act(async () => {
+          root.render(
+            <AssetReaderContext.Provider value={cache}>
+              <MediaFrameHarness work={doc} evaluated={evaluated} report={report} />
+            </AssetReaderContext.Provider>,
+          );
+          await flushMicrotasks();
+        });
+        expect(report).not.toHaveBeenCalled();
+        const seek = videos[0]?.currentTime ?? -1;
+        expect(Math.floor(seek * rate)).toBe(
+          frame === 29 ? Math.floor((29 * rate) / 30) : rate - 1,
+        );
+      }
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);

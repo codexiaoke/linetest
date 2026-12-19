@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { lstatSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { AssetRecord, RationalFps } from '@linetest/contracts';
@@ -7,80 +6,17 @@ import type { MediaSource } from '@linetest/scene-runtime';
 import { canonicalPath, workPath } from '../../../infra/acp-policy.js';
 import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
 import type { OffscreenControls } from '../../../infra/rasterizer-port.js';
-import { fileDigest, mediaMime, sameFileIdentity, type FileIdentity } from './asset-ingest.js';
+import {
+  fileDigest,
+  mediaMime,
+  probeMedia,
+  sameFileIdentity,
+  type FileIdentity,
+} from './asset-ingest.js';
 import { readReadyVideoProxy, verifyVideoProxyFileHash, type ProxyIndex } from './proxy-manager.js';
+import { readPngSize, runFfmpegPngPipe, splitPngStream } from './video-frame-png.js';
 
-const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const PNG_IEND = Buffer.from([
-  0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-]);
-
-/** 从标准 PNG 的 IHDR 块解析像素宽高，避免为每段视频额外启动 ffprobe。 */
-export function readPngSize(bytes: Buffer): { widthPx: number; heightPx: number } | undefined {
-  if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIG)) return undefined;
-  const widthPx = bytes.readUInt32BE(16);
-  const heightPx = bytes.readUInt32BE(20);
-  if (widthPx > 0 && heightPx > 0) return { widthPx, heightPx };
-  return undefined;
-}
-
-/** 将 FFmpeg image2pipe 连续输出的 PNG 字节流精确切分为逐帧 Buffer。 */
-export function splitPngStream(stream: Buffer): Buffer[] {
-  const frames: Buffer[] = [];
-  let offset = 0;
-  while (offset < stream.length) {
-    const start = stream.indexOf(PNG_SIG, offset);
-    if (start < 0) break;
-    const endMarker = stream.indexOf(PNG_IEND, start + PNG_SIG.length);
-    if (endMarker < 0) break;
-    const end = endMarker + PNG_IEND.length;
-    frames.push(stream.subarray(start, end));
-    offset = end;
-  }
-  return frames;
-}
-
-function runFfmpegPngPipe(
-  ffmpeg: VerifiedFfmpeg,
-  args: string[],
-  signal: AbortSignal,
-): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const child = spawn(ffmpeg.command, args, {
-      windowsHide: true,
-      env: ffmpeg.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const chunks: Buffer[] = [];
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-      stderr = (stderr + chunk).slice(-4096);
-    });
-    const onAbort = () => {
-      child.kill('SIGTERM');
-      setTimeout(() => child.kill('SIGKILL'), 300).unref();
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    child.on('error', (error) => {
-      signal.removeEventListener('abort', onAbort);
-      reject(error);
-    });
-    child.on('close', (code) => {
-      signal.removeEventListener('abort', onAbort);
-      if (signal.aborted) {
-        reject(signal.reason);
-        return;
-      }
-      if (code !== 0) {
-        reject(new Error('FFmpeg 抽帧失败：' + (stderr.trim() || String(code))));
-        return;
-      }
-      resolve(Buffer.concat(chunks));
-    });
-  });
-}
+export { readPngSize, splitPngStream };
 
 interface VerifiedVideoAsset {
   readonly asset: AssetRecord;
@@ -121,6 +57,7 @@ type CallPage = <K extends keyof OffscreenControls>(
 export interface DecodeVideoFrameRequest {
   readonly assetId: string;
   readonly sourceFrame: number;
+  readonly sourceTick?: number;
   readonly fps: Readonly<RationalFps>;
   readonly purpose: 'inspect' | 'export';
   readonly signal: AbortSignal;
@@ -203,15 +140,30 @@ export class OffscreenVideoDecoder {
     return this.videos.has(assetId);
   }
 
+  /** 仅探测已经授权并登记的文件。外部原件的质检只使用作品内代理索引，不能越权探测原件。 */
+  async prepareSources(
+    viewport: { widthPx: number; heightPx: number },
+    signal: AbortSignal,
+    ffmpeg?: VerifiedFfmpeg,
+  ): Promise<Record<string, MediaSource>> {
+    const sources: Record<string, MediaSource> = Object.create(null);
+    for (const [id, entry] of this.videos) {
+      signal.throwIfAborted();
+      const metadata = entry.proxy ? undefined : await probeMedia(entry.file, signal, ffmpeg);
+      const durationTicks =
+        entry.asset.durationTicks ?? metadata?.videoEndTick ?? metadata?.durationTicks;
+      sources[id] = {
+        widthPx: entry.size?.widthPx ?? viewport.widthPx,
+        heightPx: entry.size?.heightPx ?? viewport.heightPx,
+        ...(durationTicks ? { durationTicks } : {}),
+        ...(metadata?.fps ? { fps: metadata.fps } : {}),
+      };
+    }
+    return sources;
+  }
+
   knownSize(assetId: string): MediaSource | undefined {
-    const entry = this.videos.get(assetId);
-    if (!entry?.size) return undefined;
-    return {
-      ...entry.size,
-      ...(entry.asset.durationTicks !== undefined
-        ? { durationTicks: entry.asset.durationTicks }
-        : {}),
-    };
+    return this.videos.get(assetId)?.size;
   }
 
   private remember(key: string, dataUrl: string) {
@@ -362,15 +314,20 @@ export class OffscreenVideoDecoder {
     // 即使调用方复用同一解码器，质检和导出也不能混用外部原片与代理的缓存。
     const externalPurpose = entry.proxy ? 'inspect' : 'export';
     if (entry.asset.location.kind === 'external' && purpose !== externalPurpose) return undefined;
-    const key = assetId + ':' + sourceFrame;
+    // 代理保留原件逐帧时间戳；同一作品帧内的两个源时刻可能命中不同的高帧率样本。
+    const seconds = entry.proxy
+      ? proxyFrameSeconds(
+          entry.proxy.index,
+          request.sourceTick ?? frameToTickRange(sourceFrame, fps).startTick,
+        )
+      : (sourceFrame * fps.denominator) / fps.numerator;
+    const key = assetId + ':' + (entry.proxy ? seconds : sourceFrame);
     const cached = this.cache.get(key);
     if (cached) {
+      if (!proxyUnchanged(entry)) return undefined;
       this.remember(key, cached);
       return cached;
     }
-    const seconds = entry.proxy
-      ? proxyFrameSeconds(entry.proxy.index, frameToTickRange(sourceFrame, fps).startTick)
-      : (sourceFrame * fps.denominator) / fps.numerator;
     if (ffmpeg) {
       const decoded = await this.decodeWithFfmpeg(entry, seconds, key, { ...request, ffmpeg });
       if (decoded || !callPage) return decoded;

@@ -5,6 +5,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { findMainTrackGaps, formatMainTrackGapMessage } from '../../domains/export/index.js';
+import { reviewWindows } from './agent-preview-transitions.js';
 
 export type StoryboardSampleRole =
   'uniform' | 'settled' | 'seam_before' | 'seam_mid' | 'seam_after';
@@ -127,7 +128,7 @@ export function analyzeReviewDiagnostics(
   const mainClips = timeline.clips
     .filter((c) => trackKinds.get(c.trackId) === 'main')
     .sort((a, b) => a.startFrame - b.startFrame);
-  const nonCutTransitions = work.transitions.filter((t) => t.kind !== 'cut' && t.durationTicks > 0);
+  const nonCutTransitions = reviewWindows(work, timeline);
   const transitionOverlapSec =
     Math.round(
       (nonCutTransitions.reduce((sum, t) => sum + t.durationTicks, 0) / TICKS_PER_SECOND) * 100,

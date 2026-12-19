@@ -1,4 +1,4 @@
-import { EffectSpecSchema, NormalizedRectSchema } from '@linetest/contracts';
+import { EffectSpecSchema, NormalizedRectSchema, transitionWindow } from '@linetest/contracts';
 import { expect, it, vi } from 'vitest';
 import {
   allocateNonOverlappingTrack,
@@ -114,7 +114,7 @@ it('首镜、同起点、跨轨和超过 50 毫秒的间隙都不自动配对', 
   expect(planInlineTransition(edge, inline).commands).toHaveLength(1);
 });
 
-it('按挂靠后的可见顺序认领前镜，重音落在短后镜中点，J-cut 仍相对切点', () => {
+it('按挂靠后的可见顺序认领前镜，重音落在短后镜预留一帧后的窗口中点，J-cut 仍相对切点', () => {
   const next = shot('b', 0, 12_000);
   next.anchor = { targetClipId: 'line', cueId: 'second', offsetTicks: -55 };
   const doc = work(
@@ -125,7 +125,7 @@ it('按挂靠后的可见顺序认领前镜，重音落在短后镜中点，J-cu
   const plan = planInlineTransition(doc, { ...inline, durationSec: 5, audioLeadSec: 0.1 });
   expect(plan).toEqual({
     transitionStartTick: 60_000,
-    sfxPeakTick: 66_000,
+    sfxPeakTick: 64_749,
     commands: [
       {
         type: 'add_transition',
@@ -140,6 +140,18 @@ it('按挂靠后的可见顺序认领前镜，重音落在短后镜中点，J-cu
       },
     ],
   });
+  const command = plan.commands[0];
+  if (command?.type !== 'add_transition') throw Error('缺少转场命令');
+  const window = transitionWindow(
+    command.transition,
+    { trackId: 'm', range: { startTick: 20000, endTick: 60000 } },
+    { trackId: 'm', range: { startTick: 60000, endTick: 72000 } },
+    doc.fps,
+  );
+  expect(window).toEqual({ startTick: 60000, endTick: 69497 });
+  expect(plan.sfxPeakTick).toBe(
+    Math.round(((window?.startTick ?? 0) + (window?.endTick ?? 0)) / 2),
+  );
   expect(doc.transitions).toEqual([]);
 });
 

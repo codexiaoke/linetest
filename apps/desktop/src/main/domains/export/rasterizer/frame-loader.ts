@@ -5,7 +5,6 @@ import {
   composeFrame,
   evalFrame,
   inlineMediaImageKey,
-  mergeMediaSources,
   prepareWorkScenes,
   type EvaluatedFrame,
   type FrameViewport,
@@ -24,6 +23,7 @@ import {
   loadFrameAssets,
   loadInlineMatte,
   loadPortraitVideoSource,
+  sourceFps,
   type FrameMediaTarget,
 } from './frame-assets.js';
 import {
@@ -87,16 +87,16 @@ function assertExportCustomScene(state: FrameEvaluatorState, clipId: string): vo
 
 async function decodeVideoLayerFrame(
   state: FrameEvaluatorState,
-  media: { assetId: string; sourceFrame: number },
+  media: { assetId: string; sourceFrame: number; sourceTick: number },
   target: FrameMediaTarget,
 ): Promise<void> {
   const { assetId, sourceFrame } = media;
   if (target.frameImages[assetId]?.[sourceFrame] || !state.videoDecoder.has(assetId)) return;
-  const prevSize = state.videoDecoder.knownSize(assetId);
   const dataUrl = await state.videoDecoder.decodeFrame({
     assetId,
     sourceFrame,
-    fps: state.prepared.fps,
+    sourceTick: media.sourceTick,
+    fps: sourceFps(state.prepared, assetId),
     purpose: target.purpose,
     signal: state.signal,
     ffmpeg: state.ffmpeg,
@@ -105,12 +105,7 @@ async function decodeVideoLayerFrame(
   if (!dataUrl) return;
   target.frameImages[assetId] = { ...(target.frameImages[assetId] ?? {}), [sourceFrame]: dataUrl };
   const nextSize = state.videoDecoder.knownSize(assetId);
-  if (
-    nextSize &&
-    (!prevSize || prevSize.widthPx !== nextSize.widthPx || prevSize.heightPx !== nextSize.heightPx)
-  ) {
-    target.knownSizes[assetId] = nextSize;
-  }
+  if (nextSize) target.knownSizes[assetId] = nextSize;
 }
 
 async function decodeFrameLayerMedia(
@@ -169,15 +164,6 @@ function collectMissingMediaIssues(
   return extra;
 }
 
-function collectKnownVideoSizes(state: FrameEvaluatorState): Record<string, MediaSource> {
-  const knownSizes: Record<string, MediaSource> = Object.create(null);
-  for (const asset of state.work.assets) {
-    const known = state.videoDecoder.knownSize(asset.id);
-    if (known) knownSizes[asset.id] = known;
-  }
-  return knownSizes;
-}
-
 async function encodeDirectCanvasSurface(
   state: FrameEvaluatorState,
   frame: EvaluatedFrame,
@@ -208,9 +194,9 @@ async function evaluatePreparedFrame(
   callPage?: CallPage,
 ) {
   state.signal.throwIfAborted();
-  const knownSizes = collectKnownVideoSizes(state);
+  const knownSizes: Record<string, MediaSource> = Object.create(null);
   const initial = evalFrame(
-    mergeMediaSources(state.prepared, knownSizes),
+    state.prepared,
     frameIndex,
     state.viewport,
     state.clicks,
@@ -295,7 +281,9 @@ export async function prepareOffscreenFrames(
     allowExternal,
     stagedSources,
   });
-  const prepared = await prepareWorkScenes(work, timeline);
+  // 解码只补充像素尺寸，源时钟必须在首次求值前固定，否则倒放和循环会因跳帧顺序改变请求。
+  const mediaSources = await loaded.videoDecoder.prepareSources(viewport, signal, ffmpeg);
+  const prepared = await prepareWorkScenes(work, timeline, { mediaSources });
   const state: FrameEvaluatorState = {
     work,
     directory,

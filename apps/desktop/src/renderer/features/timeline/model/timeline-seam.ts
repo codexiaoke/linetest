@@ -13,7 +13,7 @@ export function transitionPreview(
   const seamTick = from
     ? Math.round((from.range.endTick + to.range.startTick) / 2)
     : to.range.startTick;
-  const window = transitionWindow(transition, from, to);
+  const window = transitionWindow(transition, from, to, view.fps);
   const duration = window ? window.endTick - window.startTick : 0;
   const center = window ? window.startTick + Math.round(duration / 2) : seamTick;
   const radius = Math.max(Math.round(TICKS_PER_SECOND * 0.6), Math.ceil(duration / 2));

@@ -228,7 +228,10 @@ it('同帧启动的白色遮罩保留此前正在过黑的全屏遮罩', async (
   const shot = (id: string, start: number) =>
     clip(id, { kind: 'primitive_scene', objects: [], actions: [] }, start, start + 120000);
   const work = workFor(
-    track('main', shot('a', 0), shot('b', 120000)),
+    track('main', shot('a', 0), {
+      ...shot('b', 120000),
+      range: { startTick: 120000, endTick: 242000 },
+    }),
     track('overlay', shot('c', 60000), shot('d', 180000)),
   );
   work.transitions = [

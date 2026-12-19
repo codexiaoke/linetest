@@ -1,3 +1,4 @@
+import { TICKS_PER_SECOND } from '@linetest/contracts';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { inlineMediaImageKey } from '@linetest/scene-runtime';
 import type {
@@ -38,7 +39,10 @@ interface FrameImages {
 const EMPTY: FrameImages = { pending: false, frames: {}, sizes: {} };
 const PENDING: FrameImages = { ...EMPTY, pending: true };
 
-type MediaRef = Pick<InlineMediaRequest, 'assetId' | 'sourceFrame' | 'matte' | 'matteQuality'>;
+type MediaRef = Pick<
+  InlineMediaRequest,
+  'assetId' | 'sourceFrame' | 'sourceTick' | 'matte' | 'matteQuality'
+>;
 type SignedRequest = Omit<MediaRef, 'sourceFrame'> & {
   frame: number;
   mode: 'asset' | 'proxy';
@@ -49,6 +53,7 @@ type SignedRequest = Omit<MediaRef, 'sourceFrame'> & {
 export interface MediaFrameRequest extends Pick<MediaRef, 'matte' | 'matteQuality'> {
   readonly asset: ProjectedWork['assets'][number];
   readonly frame: number;
+  readonly sourceTick?: number;
   readonly mode: 'asset' | 'proxy';
   readonly content: AssetContent;
 }
@@ -102,7 +107,11 @@ export async function loadMediaFrameBatch({
         ? await pool.decodeFrame({
             content,
             mode,
-            seconds: (frame * fps.denominator) / fps.numerator,
+            // 代理按逐帧时间戳查表，原件由浏览器按源视频时钟定位，避免先量化到作品帧率。
+            seconds:
+              request.sourceTick === undefined
+                ? (frame * fps.denominator) / fps.numerator
+                : request.sourceTick / TICKS_PER_SECOND,
             readIndex,
             signal,
           })
@@ -162,6 +171,7 @@ function buildMediaSignature(
     const readyRev = useProxy ? (proxySource.readyRevisions?.[ref.assetId] ?? 0) : 0;
     entries.push({
       assetId: ref.assetId,
+      sourceTick: asset?.kind === 'video' ? ref.sourceTick : 0,
       frame,
       mode: useProxy ? 'proxy' : 'asset',
       readyRev,

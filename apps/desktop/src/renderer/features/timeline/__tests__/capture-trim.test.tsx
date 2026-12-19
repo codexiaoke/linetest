@@ -1,3 +1,4 @@
+import { transitionWindow } from '@linetest/scene-runtime';
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { captureFixture } from '../../../shared/testing';
@@ -203,4 +204,40 @@ it('试看围绕顺接窗口中点，长转场不截尾，硬切仍围绕切点'
     endFrame: 138,
     window: undefined,
   });
+});
+
+it('短后镜的色带与成片窗口一致', () => {
+  const from = {
+    clipId: 'a',
+    trackId: 'main',
+    startFrame: 0,
+    endFrame: 30,
+    range: { startTick: 0, endTick: 60000 },
+  };
+  const to = {
+    clipId: 'b',
+    trackId: 'main',
+    startFrame: 30,
+    endFrame: 38,
+    range: { startTick: 60000, endTick: 76000 },
+  };
+  const spec = {
+    id: 't',
+    fromClipId: 'a',
+    toClipId: 'b',
+    kind: 'push',
+    durationTicks: 24000,
+  } as const;
+  const view = { fps: { numerator: 30, denominator: 1 }, span: 76000 };
+  const { window } = transitionPreview(spec, from, to, view);
+  expect.soft(window).toEqual({ startTick: 60000, endTick: 74000 });
+  expect(window).toEqual(transitionWindow(spec, from, to, view.fps));
+  expect(
+    transitionPreview(
+      spec,
+      from,
+      { ...to, endFrame: 31, range: { startTick: 60000, endTick: 62000 } },
+      view,
+    ).window,
+  ).toBeUndefined();
 });

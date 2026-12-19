@@ -13,6 +13,7 @@ export * from './shared/variables-schema.js';
 export * from './work/scene.js';
 export * from './work/payload.js';
 export * from './work/composition.js';
+export { transitionWindow } from './work/transition-window.js';
 export * from './work/provenance.js';
 export * from './work/variables-resolve.js';
 export * from './work/work-themes.js';

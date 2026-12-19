@@ -83,29 +83,35 @@ export function cutFrameSources(work: WorkDocument, timeline: ResolvedTimeline, 
     const from = times.get(transition.fromClipId);
     const to = times.get(transition.toClipId);
     if (!from || from.range.endTick !== to?.range.startTick) continue;
-    const window = transitionWindow(transition, from, to);
+    const window = transitionWindow(transition, from, to, work.fps);
     if (window && intersects(tickRangeToFrameBounds(window, work.fps))) clips.add(from.clipId);
   }
   const mediaIds = new Set<string>();
   let customSurface = false;
+  let markup = false;
   const tracks = work.tracks.map((track) => ({
     ...track,
     clips: track.clips.filter((clip) => {
       if (!clips.has(clip.id)) return false;
       const payload = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
       if (payload?.kind === 'media') mediaIds.add(payload.assetId);
-      // 手写表面能按 ID 使用登记图片和三维模型，不能仅凭画面轨推断这些依赖。
-      if (
-        payload?.kind === 'custom_scene' &&
-        !payload.templateId &&
-        (payload.runtime === 'canvas2d' || payload.runtime === 'three')
-      )
-        customSurface = true;
+      if (payload?.kind === 'custom_scene') {
+        if (payload.runtime === 'canvas2d' || payload.runtime === 'three') {
+          // 手写表面可以按 ID 使用登记图片和三维模型。
+          if (!payload.templateId) customSurface = true;
+        } else {
+          // HTML/SVG 可按帧通过 ctx.asset 动态选取登记图片或视频，不能只检查字面量。
+          markup = true;
+        }
+      }
       return true;
     }),
   }));
   const assets = work.assets.filter(
-    (a) => mediaIds.has(a.id) || (customSurface && (a.kind === 'image' || a.kind === 'model_3d')),
+    (a) =>
+      mediaIds.has(a.id) ||
+      (markup && (a.kind === 'image' || a.kind === 'video')) ||
+      (customSurface && (a.kind === 'image' || a.kind === 'model_3d')),
   );
   return { ...work, tracks, assets };
 }

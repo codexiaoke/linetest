@@ -1,6 +1,6 @@
 import type { ExportTimingRecorder } from '../export-timing.js';
 import type { FrameRasterizer, RawCaptureResult } from '../rasterizer/types.js';
-import { averageExposure, hasMotion, shutterOffsets } from './motion-blur.js';
+import { exposeMotion, hasMotion } from './motion-blur.js';
 import type { ExportScenes } from './types.js';
 
 /** FFmpeg 原始像素管道的异步写队列上限（帧数与字节数），实现截帧与写管流水线并行同时严控内存。 */
@@ -100,14 +100,14 @@ export interface WriteFramesInput {
 }
 
 async function evaluateFrameTimed(
-  scenes: ExportScenes,
+  { scenes, rasterizer: { callPage }, timing }: WriteFramesInput | WriteFramesRawInput,
   index: number,
-  callPage: FrameRasterizer['callPage'],
-  timing: ExportTimingRecorder | undefined,
+  exportCenter = false,
 ) {
+  const sample = exportCenter ? { offsetTicks: 0, exportCenter } : undefined;
   return timing
-    ? timing.measure('evalFrameMs', () => scenes.evaluateAt(index, 'export', callPage))
-    : scenes.evaluateAt(index, 'export', callPage);
+    ? timing.measure('evalFrameMs', () => scenes.evaluateAt(index, 'export', callPage, sample))
+    : scenes.evaluateAt(index, 'export', callPage, sample);
 }
 
 async function writeFrameTimed(
@@ -168,7 +168,7 @@ async function writeInstantFrames(input: WriteFramesInput) {
   let png: Buffer | undefined;
   for (let offset = 0; offset < total; offset++) {
     signal.throwIfAborted();
-    const frame = await evaluateFrameTimed(scenes, safeStart + offset, rasterizer.callPage, timing);
+    const frame = await evaluateFrameTimed(input, safeStart + offset);
     if (preferFast && safeStart === 0 && (await frame.encodeSurface())) {
       // 通用位图复用只覆盖连续的通用静帧；从直通切回时重新提交 PNG。
       previousHtml = undefined;
@@ -261,10 +261,19 @@ export async function writeFramesRaw(input: WriteFramesRawInput): Promise<void> 
   };
   for (let offset = 0; offset < total; offset++) {
     signal.throwIfAborted();
-    const frame = await evaluateFrameTimed(scenes, safeStart + offset, rasterizer.callPage, timing);
+    const frame = await evaluateFrameTimed(
+      input,
+      safeStart + offset,
+      Boolean(input.motionBlur && previous),
+    );
     const payload = await captureRawFrameStep(frame, captureRaw, cache, timing);
     const center = payload.bytes;
-    if (input.motionBlur && previous && hasMotion(previous, center, frame.frame.viewport.widthPx)) {
+    if (
+      input.motionBlur &&
+      previous &&
+      !frame.frame.transitionExposed &&
+      hasMotion(previous, center, frame.frame.viewport.widthPx)
+    ) {
       const sample = async (offsetTicks: number) => {
         signal.throwIfAborted();
         const sampled = await scenes.evaluateAt(safeStart + offset, 'export', rasterizer.callPage, {
@@ -280,9 +289,11 @@ export async function writeFramesRaw(input: WriteFramesRawInput): Promise<void> 
             e.parts.some((p) => p.kind === 'svg' && p.markup.includes('data-lt-pointer=')),
           ),
       );
-      const samples = [protectedLayers ? await sample(0) : center];
-      for (const ticks of shutterOffsets(scenes.prepared.fps)) samples.push(await sample(ticks));
-      payload.bytes = averageExposure(center, samples);
+      const base = protectedLayers ? await sample(0) : center;
+      payload.bytes = await exposeMotion(center, base, sample, {
+        fps: scenes.prepared.fps,
+        width: frame.frame.viewport.widthPx,
+      });
       payload.changed = true;
     }
     previous = center;

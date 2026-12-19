@@ -128,7 +128,7 @@
   - 视频（默认）提交后立即返回 `jobId`、`status` 和时间轴预计片长 `durationSec`。预检、编码和验片在作品队列内串行执行，其他 kind 保持同步。
   - 只读查询 `{"kind":"status","jobId":"…","waitSec":30}`，等待终态或到时返回，整数秒 0–30，默认 30。排队为 `queued`，运行中为 `running`，附 `progress`（0–1），有进度样本时估算剩余耗时 `estimatedRemainingSec`。进度到 1 仍须等终态。
   - `completed` 返回相对路径 `outputPath`、`preflight` 和可用的 `verification`（含实测片长和告警）、`overlay`。失败为 `failed` 并附 `message`，取消为 `cancelled`。查询只限当前作品运行期，保留在途任务和最近提交的 32 个终态。
-- 视频导出的顶层可选参数 `motionBlur` 默认为 `true`，传 `false` 仅关闭本次导出的运动模糊，不写入作品。MP4、精华版、透明 ProRes 和 `preview_canvas` 的 `video: true` 小样共用自适应采样。首帧和低差异帧只取中心，运动帧在中心前后各四分之一帧的区间内取九段中点，按预乘 alpha 在线性光空间平均。代码画面的 `frameIndex` 和 `localFrame` 保持整数，`timeSec` 和 `progress` 随采样时刻变化。字幕和界面复刻指针保留中心像素，抽帧、逐帧体检和工作台播放保持单次采样。
+- 视频导出的顶层可选参数 `motionBlur` 默认为 `true`，传 `false` 仅关闭本次导出的运动模糊，不写入作品。MP4、精华版、透明 ProRes 和 `preview_canvas` 的 `video: true` 小样共用自适应采样。首帧仅取中心。推进和滑入按半帧行程沿运动轴做高斯模糊（标准差上限 3 输出像素），甩镜和穿屏复用原有柔焦，含复刻指针时回退到时间采样。其他帧按相邻中心帧中越过一像素邻域的变化面积与对比度筛选，小幅循环跳过。时间采样从 180° 快门的 3、5 段中点逐级试采，间距过大时继续收窄曝光或截短外侧样本，最多合成 5 个位置，按预乘 alpha 在线性光空间平均。代码画面的 `frameIndex` 和 `localFrame` 保持整数，`timeSec` 和 `progress` 随采样时刻变化。字幕和界面复刻指针保留中心像素，抽帧、逐帧体检和工作台播放保持单次采样。
 
 ### 4. 内置导演专属联网查证（独立于剪辑工具）
 

@@ -1,4 +1,9 @@
-import { transitionWindow, type RationalFps, type TransitionSpec } from '@linetest/contracts';
+import {
+  TICKS_PER_SECOND,
+  transitionWindow,
+  type RationalFps,
+  type TransitionSpec,
+} from '@linetest/contracts';
 import type {
   FrameElement,
   FrameLayer,
@@ -17,6 +22,7 @@ export interface TransitionFrame {
   from: PreparedClip;
   to: PreparedClip;
   progress: number;
+  exposureTravel: number;
 }
 
 const RAW_ENVELOPE_KINDS: ReadonlySet<TransitionSpec['kind']> = new Set([
@@ -56,7 +62,15 @@ export function transitionAt(
   const progress = settled
     ? 1
     : sampleTransitionProgress(spec, (tick - startTick) / (endTick - startTick));
-  return { spec, from, to, progress };
+  // 在实际缓动曲线上量半帧行程，弹簧落定后不再产生拖影。
+  const half = (TICKS_PER_SECOND * fps.denominator) / (4 * fps.numerator);
+  const at = (dt: number) =>
+    sampleTransitionProgress(
+      spec,
+      Math.max(0, Math.min(1, (tick + dt - startTick) / (endTick - startTick))),
+    );
+  const exposureTravel = settled ? 0 : Math.abs(at(half) - at(-half));
+  return { spec, from, to, progress, exposureTravel };
 }
 
 function matchElements(from: FrameElement[], to: FrameElement[]) {
@@ -306,4 +320,23 @@ export function applyTransition(
     if (t.progress === 1) from.opacity = 0;
   }
   return overlay;
+}
+
+/** 用同方差高斯近似均匀曝光，限制标准差，避免大幅推移时淹没字形。
+ * 甩镜和穿屏已有自身柔焦包络，不再对它们叠一遍时间采样。 */
+export function exposeTransition(
+  t: TransitionFrame,
+  from: FrameLayer,
+  to: FrameLayer,
+  view: FrameViewport,
+) {
+  if (t.spec.kind === 'whip_pan' || t.spec.kind === 'zoom_through') return true;
+  if (t.spec.kind !== 'push' && t.spec.kind !== 'slide') return false;
+  const horizontal = t.spec.direction !== 'up' && t.spec.direction !== 'down';
+  const travel = t.exposureTravel * (horizontal ? view.widthPx : view.heightPx);
+  if (travel < 1.5) return true;
+  const sigma = Math.min(3, travel / Math.sqrt(12));
+  to.transitionBlur = horizontal ? { x: sigma, y: 0 } : { x: 0, y: sigma };
+  if (t.spec.kind === 'push') from.transitionBlur = to.transitionBlur;
+  return true;
 }

@@ -1,32 +1,97 @@
 import { TICKS_PER_SECOND, type RationalFps } from '@linetest/contracts';
 
-/** 180° 快门等分为九段，取各段中点。相对中心独立舍入，分数帧率也不累积误差。 */
-export function shutterOffsets(fps: RationalFps): number[] {
-  const ticks = (TICKS_PER_SECOND * fps.denominator) / fps.numerator;
-  return [-4, -3, -2, -1, 1, 2, 3, 4].map(
-    (i) => Math.sign(i) * Math.round((Math.abs(i) * ticks) / 18),
-  );
+/** 奇数段的中点对称取整。间距达到一刻度时不再细分。 */
+export function shutterOffsets(fps: RationalFps, count: number, divisor = 1): number[] {
+  const ticks = (TICKS_PER_SECOND * fps.denominator) / (fps.numerator * 2 * count * divisor);
+  const half = Math.floor(count / 2);
+  return Array.from({ length: count }, (_, i) => i - half)
+    .filter((i) => i !== 0)
+    .map((i) => Math.sign(i) * Math.round(Math.abs(i) * ticks));
 }
 
-/** 约 160×90 的中心帧采样网格。比较预乘颜色和覆盖率，透明背景上的黑色也能触发。 */
-export function hasMotion(previous: Buffer, current: Buffer, width: number): boolean {
-  if (previous === current) return false;
-  const step = Math.max(1, Math.floor(width / 160));
-  const stride = width * 4;
-  let delta = 0;
-  let count = 0;
-  for (let row = 0; row < current.length; row += stride * step) {
-    for (let i = row; i < row + stride; i += 4 * step) {
-      delta += Math.max(
-        Math.abs(previous.readUInt8(i) - current.readUInt8(i)),
-        Math.abs(previous.readUInt8(i + 1) - current.readUInt8(i + 1)),
-        Math.abs(previous.readUInt8(i + 2) - current.readUInt8(i + 2)),
-        Math.abs(previous.readUInt8(i + 3) - current.readUInt8(i + 3)),
-      );
-      count++;
+// 从变化最大的通道检查附近是否有对应颜色，预乘黑色也可由 alpha 检出。
+function changedChannel(a: Buffer, b: Buffer, i: number) {
+  let peak = 47,
+    channel = -1;
+  for (let k = i; k < i + 4; k++) {
+    const diff = Math.abs(a.readUInt8(k) - b.readUInt8(k));
+    if (diff > peak) {
+      peak = diff;
+      channel = k;
     }
   }
-  return delta > count * 0.25;
+  return channel;
+}
+
+function beyondEdge(a: Buffer, b: Buffer, i: number, stride: number) {
+  const target = b.readUInt8(i);
+  const sign = target > a.readUInt8(i) ? 1 : -1;
+  const x = i % stride;
+  if (x >= 4 && sign * (target - a.readUInt8(i - 4)) < 48) return false;
+  if (x + 4 < stride && sign * (target - a.readUInt8(i + 4)) < 48) return false;
+  if (i >= stride && sign * (target - a.readUInt8(i - stride)) < 48) return false;
+  return i + stride >= a.length || sign * (target - a.readUInt8(i + stride)) >= 48;
+}
+
+/** 整帧用面积门槛排除小循环。相邻子帧只容许少量抗锯齿误差，跨过整像素的边缘需细分。 */
+export function hasMotion(
+  previous: Buffer,
+  current: Buffer,
+  width: number,
+  probe = false,
+): boolean {
+  if (previous === current) return false;
+  const stride = width * 4;
+  const step = Math.max(1, Math.floor(width / (probe ? 480 : 240)));
+  // 中心帧阈值相当于约 3.5% 的画幅发生黑白翻转，弱对比变化按幅度折算。
+  const limit = (current.length / (4 * step * step)) * (probe ? 0.1 : 9);
+  const before = pixels(previous),
+    after = pixels(current);
+  let contrast = 0;
+  for (let row = 0; row < current.length; row += stride * step) {
+    for (let i = row; i < row + stride; i += 4 * step) {
+      if (before[i / 4] === after[i / 4]) continue;
+      const k = changedChannel(previous, current, i);
+      if (k < 0 || !beyondEdge(previous, current, k, stride)) continue;
+      contrast += Math.abs(previous.readUInt8(k) - current.readUInt8(k));
+      if (contrast > limit) return true;
+    }
+  }
+  return false;
+}
+
+/** 先试中心两侧最近的采样点。步幅过大先加密，再收窄快门。
+ * 硬切或离散脚本跳变无法插值，宁可保留中心也不混入分离轮廓。 */
+export async function exposeMotion(
+  center: Buffer,
+  base: Buffer,
+  sample: (ticks: number) => Promise<Buffer>,
+  options: { fps: RationalFps; width: number },
+) {
+  const { fps, width } = options;
+  // 最多试十档。达到五段后每档将快门减半，试探点不进入最终平均。
+  for (let level = 0; level < 10; level++) {
+    const count = level === 0 ? 3 : 5 * 2 ** (level - 1);
+    const size = Math.min(5, count);
+    const offsets = shutterOffsets(fps, size, count / size);
+    const samples = [base];
+    let right = base,
+      left = base;
+    // 加速或非连续动画可能只在快门外沿跳变，逐对验证，超限时对称截短。
+    for (const ticks of offsets.slice(Math.floor(size / 2))) {
+      if (!ticks) break;
+      const nextRight = await sample(ticks);
+      if (hasMotion(right, nextRight, width, true)) break;
+      const nextLeft = await sample(-ticks);
+      if (hasMotion(left, nextLeft, width, true)) break;
+      samples.push(nextLeft, nextRight);
+      left = nextLeft;
+      right = nextRight;
+    }
+    if (samples.length === 1) continue;
+    return averageExposure(center, samples);
+  }
+  return center;
 }
 
 // Electron 位图是预乘 BGRA。先还原 sRGB，再按覆盖率累加线性光，避免透明边缘变黑。

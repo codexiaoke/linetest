@@ -12,7 +12,12 @@ import { clamp } from '../motion/math-sampling.js';
 import { DEFAULT_SCENE_PACK_REGISTRY, type ScenePackRegistry } from '../packs/scene-packs.js';
 import { evaluateLayer, type EvaluateLayerInput } from './eval-layer.js';
 import { frameTick } from './media.js';
-import { applyTransition, transitionAt, type TransitionFrame } from './transitions.js';
+import {
+  exposeTransition,
+  applyTransition,
+  transitionAt,
+  type TransitionFrame,
+} from './transitions.js';
 
 function resolveActiveTransitions(
   prepared: PreparedWorkScenes,
@@ -163,11 +168,30 @@ function collectFrameLayers(ctx: {
   return layers;
 }
 
+function canExpose(
+  sample: ShutterSample | undefined,
+  transitions: readonly TransitionFrame[],
+  layers: FrameLayer[],
+) {
+  // 指针嵌在图层内，整层滤波会连它一起模糊，交给去指针的时间采样处理。
+  return (
+    Boolean(sample?.exportCenter) &&
+    transitions.length > 0 &&
+    !layers.some((l) =>
+      l.elements.some((e) =>
+        e.parts.some((p) => p.kind === 'svg' && p.markup.includes('data-lt-pointer=')),
+      ),
+    )
+  );
+}
+
 function applyFrameTransitions(
   transitions: readonly TransitionFrame[],
   layers: FrameLayer[],
   viewport: FrameViewport,
-): NonNullable<EvaluatedFrame['dipOverlays']> {
+  expose: boolean,
+) {
+  let exposed = false;
   const dipOverlays: NonNullable<EvaluatedFrame['dipOverlays']> = [];
   for (const t of transitions) {
     const from = layers.find((l) => l.clipId === t.from.id);
@@ -179,13 +203,16 @@ function applyFrameTransitions(
     }
     const overlay = applyTransition(t, from, to, viewport);
     if (overlay) dipOverlays.push(overlay);
+    if (expose && exposeTransition(t, from, to, viewport)) exposed = true;
   }
-  return dipOverlays;
+  return { dipOverlays, exposed };
 }
 
 /** 快门只采画面。字幕和复刻指针在中心帧单独保留，零偏移也能取得干净底图。 */
 export interface ShutterSample {
   readonly offsetTicks: Tick;
+  /** 导出中心保留字幕、指针，允许宿主直接按转场行程滤波。 */
+  readonly exportCenter?: boolean;
 }
 
 /** 既有帧号仍为整数，子帧仅改变连续动画的求值刻度。 */
@@ -230,7 +257,9 @@ export function evalFrame(...args: EvalFrameArgs): EvaluatedFrame {
   if (!Number.isSafeInteger(tick)) throw new RangeError('帧号超出安全刻度范围');
   const active = new Set(
     prepared.clips
-      .filter((c) => !sample || (c.trackKind !== 'voice' && c.trackKind !== 'cue'))
+      .filter(
+        (c) => !sample || sample.exportCenter || (c.trackKind !== 'voice' && c.trackKind !== 'cue'),
+      )
       .filter((c) => frameIndex >= c.timing.startFrame && frameIndex < c.timing.endFrame)
       .map((c) => c.id),
   );
@@ -238,7 +267,7 @@ export function evalFrame(...args: EvalFrameArgs): EvaluatedFrame {
   const layers = collectFrameLayers({
     prepared,
     active,
-    sample,
+    sample: sample?.exportCenter ? undefined : sample,
     frameIndex,
     tick,
     viewport,
@@ -248,13 +277,19 @@ export function evalFrame(...args: EvalFrameArgs): EvaluatedFrame {
   });
   // 同轨转场的来镜覆盖去镜，作品轨道按语义依次叠放，稳定排序保留同类轨的作者顺序。
   layers.sort((a, b) => TRACK_ORDER[a.trackKind] - TRACK_ORDER[b.trackKind]);
-  const dipOverlays = applyFrameTransitions(transitions, layers, viewport);
+  const { dipOverlays, exposed } = applyFrameTransitions(
+    transitions,
+    layers,
+    viewport,
+    canExpose(sample, transitions, layers),
+  );
   return {
     frameIndex,
     tick,
     viewport: { ...viewport },
     theme: prepared.theme,
     layers,
+    ...(exposed && { transitionExposed: true }),
     ...(dipOverlays.length > 0 && { dipOverlays }),
   };
 }

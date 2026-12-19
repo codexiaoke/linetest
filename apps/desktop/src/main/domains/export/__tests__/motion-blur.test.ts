@@ -3,7 +3,7 @@ import { VideoToolSchemas } from '@linetest/contracts';
 import { coreDomain } from '../../../infra/ports.js';
 import { prepareOffscreenFrames } from '../offscreen-renderer.js';
 import { writeFramesRaw } from '../video/frame-writer.js';
-import { averageExposure, hasMotion, shutterOffsets } from '../video/motion-blur.js';
+import { averageExposure, exposeMotion, hasMotion, shutterOffsets } from '../video/motion-blur.js';
 import { clip, createTempTracker } from './export-test-helpers.js';
 
 const tracker = createTempTracker();
@@ -66,14 +66,14 @@ it('静止帧只求值一次，开关前后逐像素相同', async () => {
   expect(hasMotion(Buffer.alloc(64 * 4), Buffer.alloc(64 * 4), 64)).toBe(false);
 });
 
-it('每帧平移 18 像素，半帧曝光覆盖 9 个位置，线性光平均后边缘单调', async () => {
+it('每帧平移 18 像素，收窄快门后覆盖 5 个位置，线性光平均后边缘单调', async () => {
   const on = await render(true, 18);
-  expect(on.count).toBe(19);
+  expect(on.count).toBe(15);
   const row = on.frames[1];
-  expect(row?.readUInt8(13 * 4)).toBe(0);
-  expect(row?.readUInt8(22 * 4)).toBe(255);
-  expect(Array.from({ length: 8 }, (_, i) => row?.readUInt8((14 + i) * 4))).toEqual([
-    94, 130, 156, 178, 197, 213, 228, 242,
+  expect(row?.readUInt8(15 * 4)).toBe(0);
+  expect(row?.readUInt8(20 * 4)).toBe(255);
+  expect(Array.from({ length: 4 }, (_, i) => row?.readUInt8((16 + i) * 4))).toEqual([
+    124, 170, 203, 231,
   ]);
   expect((await render(false, 18)).frames[1]).toEqual(square(18));
   expect((await render(true, 18)).frames).toEqual(on.frames);
@@ -88,8 +88,47 @@ it('透明红色按预乘覆盖率曝光，并保留中心字幕像素', () => {
 });
 
 it('分数帧率对称取整，关闭参数经工具契约保留', () => {
-  expect(shutterOffsets({ numerator: 24000, denominator: 1001 })).toEqual([
-    -556, -417, -278, -139, 139, 278, 417, 556,
+  expect(shutterOffsets({ numerator: 24000, denominator: 1001 }, 5)).toEqual([
+    -501, -250, 250, 501,
   ]);
   expect(VideoToolSchemas.export_work.input.parse({ motionBlur: false }).motionBlur).toBe(false);
+});
+
+it('每帧往复一像素的小循环不触发额外求值', async () => {
+  const slow = await render(true, 1);
+  expect(slow.count).toBe(3);
+  expect(hasMotion(square(1), square(0), 64)).toBe(false);
+});
+
+it('随速度加密并收窄快门，细线亮度沿运动方向连续且没有分离峰', async () => {
+  const counts: number[] = [];
+  for (const speed of [6, 10, 18, 144, 576]) {
+    const line = (ticks: number) => {
+      const bytes = Buffer.alloc(256 * 4);
+      bytes.writeUInt32LE(0xffffffff, 4 * (128 + Math.round((speed * ticks) / 2000)));
+      return bytes;
+    };
+    const center = line(0);
+    const sample = vi.fn(async (ticks: number) =>
+      Math.abs((speed * ticks) / 2000) > 127 ? Buffer.alloc(256 * 4) : line(ticks),
+    );
+    const frame = await exposeMotion(center, center, sample, { fps, width: 256 });
+    counts.push(sample.mock.calls.length);
+    const alpha = Array.from({ length: 64 }, (_, i) => frame.readUInt8(4 * (96 + i) + 3));
+    expect(alpha[32]).toBeGreaterThan(0);
+    expect(alpha[32]).toBeLessThan(255);
+    for (let i = 1; i <= 31; i++) {
+      expect(alpha[32 + i]).toBe(alpha[32 - i]);
+      expect(alpha[32 + i]).toBeLessThanOrEqual(alpha[33 - i] ?? -1);
+    }
+    expect(alpha.filter((a) => a > 0).length).toBeLessThanOrEqual(5);
+  }
+  expect(counts).toEqual([2, 5, 6, 9, 11]);
+});
+
+it('离散跳变即使收窄仍分离时只保留中心，试采次数有上限', async () => {
+  const center = square(8);
+  const sample = vi.fn(async () => square(40));
+  expect(await exposeMotion(center, center, sample, { fps, width: 64 })).toBe(center);
+  expect(sample.mock.calls.length).toBeLessThanOrEqual(10);
 });

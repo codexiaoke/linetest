@@ -306,6 +306,8 @@ export interface EvaluatedFrame {
   viewport: FrameViewport;
   theme: Readonly<WorkVisualTheme>;
   layers: FrameLayer[];
+  /** 导出已按宿主转场滤波，不再对整个合成帧重复曝光。 */
+  transitionExposed?: boolean;
   dipOverlays?: TransitionOverlay[];
 }
 /** 与帧质检工具返回的单条问题使用同一契约。 */

@@ -1,5 +1,6 @@
 ---
 name: lt-orbit
+category: 知识讲解
 description: 从星轨推近带环行星，沿着公转的轨迹引出一个问题，适合天文和科学故事。
 componentId: html_orbit
 styleKitId: style_orbit

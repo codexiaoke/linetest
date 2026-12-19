@@ -1,5 +1,6 @@
 ---
 name: lt-folded-hills
+category: 旅行人文
 description: 用一层层错开的纸景打开一段旅程。适合旅行片头、城市故事和节气短片。
 ---
 

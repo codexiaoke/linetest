@@ -1,5 +1,6 @@
 ---
 name: lt-citrus
+category: 产品展示
 description: 高亮果色衬着一罐挂满水珠的冰饮，切片印花在鼓点上合拢。适合夏日特饮和口味上新。
 componentId: html_citrus
 styleKitId: style_citrus

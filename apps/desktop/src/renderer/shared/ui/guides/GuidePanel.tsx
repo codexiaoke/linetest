@@ -1,13 +1,12 @@
-import { Copy01Icon, Delete02Icon } from '@hugeicons/core-free-icons';
-import { DropdownMenu } from '../overlays/DropdownMenu';
+import { GuideDetail } from './GuideDetail';
 import { useState } from 'react';
 import type { LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../../model/workbench-view';
 import { Button } from '../controls/Button';
-import { Disclosure } from '../overlays/Disclosure';
 import { Dialog } from '../overlays/Dialog';
+import { useGuideFilter } from './GuideFilter';
 import { GuideEditor } from './GuideEditor';
-import { GuideGallery, guideVideo } from './GuideGallery';
+import { GuideGallery } from './GuideGallery';
 import s from './GuidePicker.module.css';
 
 export type Panel =
@@ -42,7 +41,7 @@ type Choices = {
   active?: LibraryGuide | undefined;
   send: Send;
   back: () => void;
-  choose: (guide?: LibraryGuide) => Promise<boolean>;
+  choose: (guide?: LibraryGuide, prompt?: string) => Promise<boolean>;
 };
 
 /** 首页和工作台选择器各自只有一层弹窗。新建时直接在已有窗口中切换同样的内容。 */
@@ -57,100 +56,6 @@ export function GuideDialog({ initial, ...props }: Choices & { initial: Panel })
         origin={initial === 'gallery' ? 'work' : 'center'}
       />
     </Dialog>
-  );
-}
-
-function GuideDetail({
-  item,
-  show,
-  select,
-  back,
-}: {
-  item: LibraryGuide;
-  show: (next: Panel) => void;
-  select: () => void;
-  back: () => void;
-}) {
-  const [failed, fail] = useState(false);
-  const [portrait, setPortrait] = useState(false);
-  const video = guideVideo(item);
-  const media =
-    video && !failed ? (
-      <video
-        controls
-        playsInline
-        muted
-        autoPlay
-        loop
-        src={video}
-        poster={item.cover}
-        onLoadedMetadata={({ currentTarget }) =>
-          setPortrait(currentTarget.videoHeight > currentTarget.videoWidth)
-        }
-        onError={() => fail(true)}
-      />
-    ) : (
-      item.cover && (
-        <img
-          src={item.cover}
-          alt={item.name}
-          onLoad={({ currentTarget }) =>
-            setPortrait(currentTarget.naturalHeight > currentTarget.naturalWidth)
-          }
-        />
-      )
-    );
-  return (
-    <div className={s.detail}>
-      {media && (
-        <div className={s.stage} data-portrait={portrait}>
-          {media}
-        </div>
-      )}
-      <div className={s.copy}>
-        <h3>{item.name}</h3>
-        {failed && <small role="status">样片无法播放，仍可使用模板。</small>}
-        {item.description !== item.body && <small>{item.description}</small>}
-        {item.design ? (
-          <>
-            <p>
-              沿用模板的排版和动效，默认{item.design.aspectRatio === '9:16' ? '竖屏' : '横屏'}。
-              可以换字、换主图，也可以在新建作品时调整画幅。
-            </p>
-            <Disclosure title="查看创作指导和示例">
-              <p>{item.body}</p>
-            </Disclosure>
-          </>
-        ) : (
-          <>
-            {video && <small>样片供参考，导演会根据你的描述重新创作。</small>}
-            <p>{item.body}</p>
-          </>
-        )}
-        <div className={s.actions}>
-          {item.builtin ? (
-            <Button onClick={() => show({ copy: item })}>以此为底做模板</Button>
-          ) : (
-            <>
-              <Button onClick={() => show({ edit: item })}>编辑模板</Button>
-              <DropdownMenu
-                label="更多模板操作"
-                items={[
-                  { label: '复制模板', icon: Copy01Icon, run: () => show({ copy: item }) },
-                  { label: '从模板库删除', icon: Delete02Icon, run: () => show({ remove: item }) },
-                ]}
-              />
-            </>
-          )}
-        </div>
-        <div className={s.actions}>
-          <Button onClick={back}>返回</Button>
-          <Button className={s.right} size="md" variant="primary" onClick={select}>
-            使用模板
-          </Button>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -169,12 +74,14 @@ export function GuidePanel({
   show: (next: Panel) => void;
   origin?: 'creation' | 'center' | 'work';
 }) {
-  async function select(item?: LibraryGuide) {
-    if (await choose(item)) back();
+  const filter = useGuideFilter();
+  async function select(item?: LibraryGuide, prompt?: string) {
+    if (await choose(item, prompt)) back();
   }
   if (panel === 'gallery') {
     return (
       <GuideGallery
+        filter={filter}
         guides={guides}
         active={active}
         back={back}
@@ -208,7 +115,8 @@ export function GuidePanel({
       <GuideDetail
         item={panel.detail}
         show={show}
-        select={() => select(panel.detail)}
+        select={(prompt) => select(panel.detail, prompt)}
+        fromCenter={fromCenter}
         back={fromCenter ? back : () => show('gallery')}
       />
     );

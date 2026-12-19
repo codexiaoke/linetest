@@ -1,5 +1,6 @@
 ---
 name: lt-prism
+category: 产品展示
 description: 玻璃光带在暗场中扭转，掠过一束冷光后定格成雕塑，适合科技品牌和设计发布。
 componentId: html_prism
 styleKitId: style_prism

@@ -4,6 +4,7 @@ import type { GuideMediaDraft } from './guide-media-file';
 export type GuideDraft = {
   name: string;
   description: string;
+  category: LibraryGuide['category'];
   text: string;
   reference: string;
   remix: boolean;
@@ -40,6 +41,7 @@ export function startDraft(item: LibraryGuide | undefined, editing: boolean): Gu
   if (!item)
     return {
       name: '',
+      category: undefined,
       description: '',
       text: '',
       reference: '',
@@ -54,6 +56,7 @@ export function startDraft(item: LibraryGuide | undefined, editing: boolean): Gu
     (editing && !item.design ? { text: body, reference: '' } : { text: '', reference: body });
   return {
     ...fields,
+    category: item.category,
     name: editing ? item.name : item.name.slice(0, 55).replace(/[\uD800-\uDBFF]$/u, '') + ' · 副本',
     description:
       item.description !== summary(fields.text || fields.reference) ? item.description : '',
@@ -79,6 +82,7 @@ export function guideFromDraft(draft: GuideDraft, item: LibraryGuide | undefined
   const first = intro.split(/[。！？；，,.!?]/u).find((part) => part.trim()) ?? intro;
   const guide: LibraryGuide = {
     id,
+    ...(draft.category && { category: draft.category }),
     name: draft.name.trim() || Array.from(first.trim()).slice(0, 18).join(''),
     description: draft.description.trim() || intro,
     body,

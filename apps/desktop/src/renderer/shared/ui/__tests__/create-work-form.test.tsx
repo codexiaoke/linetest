@@ -253,3 +253,11 @@ it('从竖版样片开始默认选竖屏，手动指定横屏时不被模板覆�
   selectGuide(guide, '16:9');
   expect(render()).toMatch(/<button[^>]*aria-pressed="true"[^>]*>[^<]*<span[^>]*><\/span>横屏/);
 });
+
+it('模板选题只预填可编辑首句，确认前不创建作品或发送消息', () => {
+  const send = vi.fn<Send>();
+  const html = renderToStaticMarkup(<CreateWorkForm send={send} initialPrompt="找数字 13" />);
+  expect(html).toMatch(/<textarea[^>]*>找数字 13<\/textarea>/);
+  expect(html).toContain('开始创作');
+  expect(send).not.toHaveBeenCalled();
+});

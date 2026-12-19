@@ -1,5 +1,6 @@
 ---
 name: lt-folio
+category: 旅行人文
 description: 黑白孤树与朱红色纸叠印，翻页时掠过一条浓墨。适合文学书单和阅读栏目。
 componentId: html_folio
 styleKitId: style_folio

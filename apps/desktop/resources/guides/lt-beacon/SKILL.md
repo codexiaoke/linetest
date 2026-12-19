@@ -1,5 +1,6 @@
 ---
 name: lt-beacon
+category: 旅行人文
 description: 灯塔扫过暮色中的海岬，海鸟越过山脊，像一部旅行短片的开场。
 componentId: html_beacon
 styleKitId: style_beacon

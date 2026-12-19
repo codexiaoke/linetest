@@ -1,104 +1,18 @@
-import { useState, type ReactNode } from 'react';
-import { Film01Icon, PlusSignIcon, PlayCircleIcon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { type ReactNode } from 'react';
+import { Film01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import { sameCreativeGuide, type LibraryGuide } from '@linetest/contracts';
-import { videoMediaUrl } from '../../state/video-proxies';
+import { GuideCard } from './GuideCard';
 import { Button } from '../controls/Button';
 import { TextField } from '../controls/Field';
 import { Icon } from '../primitives/Icon';
+import { useGuideFilter, guideResults } from './GuideFilter';
 import s from './GuideGallery.module.css';
-
-function tint(id: string) {
-  let hash = 0;
-  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return Math.abs(hash) % 5;
-}
-
-export function guideVideo(guide: LibraryGuide) {
-  return guide.previewRevision === undefined
-    ? undefined
-    : videoMediaUrl('guide', guide.id, guide.previewRevision);
-}
-
-/** 卡片只按展示素材排版。悬停才装载有封面的预览，离开时卸载并回到静帧。 */
-function GuideCard({
-  guide,
-  selected,
-  starting = false,
-  open,
-}: {
-  guide: LibraryGuide;
-  selected: boolean;
-  starting?: boolean;
-  open: () => void;
-}) {
-  const [portrait, setPortrait] = useState(false);
-  const [playing, play] = useState(false);
-  const [failed, fail] = useState(false);
-  const src = guideVideo(guide);
-  const motion = src && !failed;
-  const covered = !!guide.cover || motion;
-  return (
-    <Button
-      className={s.card}
-      data-tint={tint(guide.id)}
-      data-portrait={portrait}
-      data-media={covered}
-      data-selected={selected}
-      aria-label={
-        (starting ? '基于模板 ' : '查看模板 ') + guide.name + (selected ? '，当前使用' : '')
-      }
-      onPointerEnter={() => play(true)}
-      onPointerLeave={() => play(false)}
-      onClick={() => {
-        play(false);
-        open();
-      }}
-    >
-      {guide.cover && (
-        <img
-          src={guide.cover}
-          alt=""
-          loading="lazy"
-          onLoad={({ currentTarget: img }) => setPortrait(img.naturalHeight > img.naturalWidth)}
-        />
-      )}
-      {motion && (playing || !guide.cover) && (
-        <video
-          key={playing ? 'loop' : 'still'}
-          src={src}
-          muted
-          loop
-          playsInline
-          autoPlay={playing}
-          preload="metadata"
-          onError={() => fail(true)}
-          onLoadedMetadata={({ currentTarget: video }) => {
-            if (!guide.cover) setPortrait(video.videoHeight > video.videoWidth);
-            if (!playing) video.currentTime = Math.min(video.duration / 4, 1);
-          }}
-        />
-      )}
-      <GuideCaption guide={guide} covered={!!covered} starting={starting} />
-      {selected ? (
-        <span className={s.check}>
-          <Icon icon={Tick02Icon} />
-        </span>
-      ) : (
-        motion &&
-        !playing && (
-          <span className={s.play}>
-            <Icon icon={PlayCircleIcon} size={21} />
-          </span>
-        )
-      )}
-    </Button>
-  );
-}
 
 /** 首页、作品新建和工作台共用一份画廊。作品独有的文字副本不伪装成本机可编辑的模板。 */
 export function GuideGallery({
   guides,
   heading,
+  filter,
   active,
   open,
   clear,
@@ -106,14 +20,14 @@ export function GuideGallery({
 }: {
   guides: readonly LibraryGuide[];
   heading?: ReactNode;
+  filter?: ReturnType<typeof useGuideFilter>;
   active?: LibraryGuide | undefined;
   open: (item?: LibraryGuide) => void;
   clear?: () => void;
   back?: () => void;
 }) {
-  const [query, search] = useState('');
-  const searchable = guides.length > 12;
-  const items = filterGuides(guides, searchable ? query : '');
+  const local = useGuideFilter();
+  const { items, tabs, searchable, query, search } = guideResults(guides, filter ?? local);
   const detached = active && !guides.some((guide) => sameCreativeGuide(guide, active));
   const write = (
     <Button size="md" variant="primary" onClick={() => open()}>
@@ -140,6 +54,7 @@ export function GuideGallery({
           {!!guides.length && write}
         </div>
       </div>
+      {tabs}
       {detached && (
         <div className={s.saved}>
           <strong>此作品使用的版本 · {active.name}</strong>
@@ -180,14 +95,15 @@ export function GuideGallery({
 export function GuideStart({
   guides,
   pick,
+  filter,
   cancel,
 }: {
   guides: readonly LibraryGuide[];
   pick: (item?: LibraryGuide) => void;
+  filter: ReturnType<typeof useGuideFilter>;
   cancel: () => void;
 }) {
-  const [query, search] = useState('');
-  const items = filterGuides(guides, query);
+  const { items, tabs, searchable, query, search } = guideResults(guides, filter);
   const builtin = items.filter((item) => item.builtin);
   const personal = items.filter((item) => !item.builtin);
   const card = (guide: LibraryGuide) => (
@@ -197,7 +113,7 @@ export function GuideStart({
     <section className={s.library} aria-label="选择起点">
       <div className={s.tools}>
         <h3>想从哪里开始？</h3>
-        {guides.length > 12 && (
+        {searchable && (
           <div className={s.actions}>
             <TextField
               type="search"
@@ -209,6 +125,7 @@ export function GuideStart({
           </div>
         )}
       </div>
+      {tabs}
       <div className={s.grid + ' ' + s.starts}>
         <Button autoFocus className={s.blank} onClick={() => pick()}>
           <Icon icon={PlusSignIcon} size={22} />
@@ -229,32 +146,5 @@ export function GuideStart({
         <small>从已有模板开始会创建副本，原模板保持不变。</small>
       </div>
     </section>
-  );
-}
-
-function filterGuides(guides: readonly LibraryGuide[], query: string) {
-  const term = query.trim().toLocaleLowerCase();
-  return !term
-    ? guides
-    : guides.filter(({ name, description, body }) =>
-        [name, description, body].some((text) => text.toLocaleLowerCase().includes(term)),
-      );
-}
-
-function GuideCaption({
-  guide,
-  covered,
-  starting,
-}: {
-  guide: LibraryGuide;
-  covered: boolean;
-  starting: boolean;
-}) {
-  return (
-    <span className={s.caption}>
-      <strong>{guide.name}</strong>
-      {!covered && <span>{guide.body}</span>}
-      {starting && <small>{guide.design ? '沿用排版和动效' : '只参考文字'}</small>}
-    </span>
   );
 }

@@ -1,5 +1,6 @@
 ---
 name: lt-notebook
+category: 知识讲解
 description: 在点阵纸上一步步画出推理过程。适合数学、编程和日常原理讲解。
 ---
 

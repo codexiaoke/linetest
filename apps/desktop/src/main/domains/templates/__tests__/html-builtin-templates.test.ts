@@ -447,8 +447,8 @@ it('默认内置注册表聚合全部画件与风格，assertTemplateSources 核
     htmlMaterializer: builtinHtmlMaterializer,
   });
   const catalog = await registry.refresh();
-  expect(catalog.components).toHaveLength(57);
-  expect(catalog.styleKits).toHaveLength(19);
+  expect(catalog.components).toHaveLength(63);
+  expect(catalog.styleKits).toHaveLength(25);
   const active = catalog.components
     .filter((item) => item.catalogTier !== 'legacy')
     .map((item) => item.id);

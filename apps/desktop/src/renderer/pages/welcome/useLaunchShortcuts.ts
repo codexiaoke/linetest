@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import type { Send } from '../../shared/model';
 import { isShortcutReserved } from '../../shared/ui';
 
-export type WelcomeDialog = 'create' | 'course' | { guideId: string } | null;
+export type WelcomeDialog =
+  'create' | 'course' | { guideId: string; prompt?: string | undefined } | null;
 
 /** 弹窗接管焦点时，首页不再响应快捷键。 */
 export function useLaunchShortcuts(

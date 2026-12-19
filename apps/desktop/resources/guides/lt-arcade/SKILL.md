@@ -1,5 +1,6 @@
 ---
 name: lt-arcade
+category: 影音娱乐
 description: 霓虹晚霞中，两排街灯迎面掠过，车尾灯沿网格冲向城市。适合游戏、直播与复古派对开场。
 componentId: html_arcade
 styleKitId: style_arcade

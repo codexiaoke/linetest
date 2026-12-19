@@ -25,6 +25,13 @@ import dv from './sources/dv.tpl.js?raw';
 import quote from './sources/quote.tpl.js?raw';
 import outro from './sources/outro.tpl.js?raw';
 
+import tech from './sources/tech/common.tpl.js?raw';
+import trace from './sources/tech/trace.tpl.js?raw';
+import diff from './sources/tech/diff.tpl.js?raw';
+import bisect from './sources/tech/bisect.tpl.js?raw';
+import queue from './sources/tech/queue.tpl.js?raw';
+import branch from './sources/tech/branch.tpl.js?raw';
+import retrieval from './sources/tech/retrieval.tpl.js?raw';
 import studio from './sources/studio/common.tpl.js?raw';
 import beacon from './sources/studio/beacon.tpl.js?raw';
 import citrus from './sources/studio/citrus.tpl.js?raw';
@@ -49,12 +56,23 @@ import radioPlate from './sources/studio/photos/radio.jpg?inline';
 import mosaicPlate from './sources/studio/photos/mosaic.jpg?inline';
 import arcadePlate from './sources/studio/photos/arcade.jpg?inline';
 
+// 每个技术图解只携带自身的演示逻辑，说明文字与演示数据保留为可编辑参数。
+function diagram(source: string) {
+  return [studio, tech, source].join('\n');
+}
+
 /** 只内嵌本画件的画面底片，随源码离线复制，作品不依赖安装路径或联网。 */
 function withPlate(body: string, plate: string) {
   return [studio, `const plate = ${JSON.stringify(plate)};`, body].join('\n');
 }
 
 const bodies: Record<BuiltinHtmlTemplateId, string> = {
+  html_trace: diagram(trace),
+  html_diff: diagram(diff),
+  html_bisect: diagram(bisect),
+  html_queue: diagram(queue),
+  html_branch: diagram(branch),
+  html_retrieval: diagram(retrieval),
   html_kinetic_headline: kinetic,
   html_beacon: withPlate(beacon, beaconPlate),
   html_citrus: withPlate(citrus, citrusPlate),

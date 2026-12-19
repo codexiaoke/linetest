@@ -41,10 +41,21 @@ export function isMp4Header(bytes: Uint8Array) {
   return bytes.length >= 12 && String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp';
 }
 
+/** 分类仅用于浏览本机模板库，顺序对应选择器，改分类不改变作品中的创作指导。 */
+export const GuideCategorySchema = z.enum([
+  '技术科普',
+  '知识讲解',
+  '产品展示',
+  '旅行人文',
+  '影音娱乐',
+  '活动宣传',
+]);
+
 /** 封面和预览只属于本机模板库，不接受磁盘路径和外部地址。 */
 export const LibraryGuideSchema = CreativeGuideSchema.extend({
   // 只读来源由宿主扫描目录时确定，不随作品或保存请求传入。
   builtin: z.literal(true).optional(),
+  category: GuideCategorySchema.optional(),
   previewRevision: z.number().int().nonnegative().optional(),
   cover: z
     .string()

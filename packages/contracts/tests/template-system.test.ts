@@ -57,7 +57,7 @@ const styleKitId = 'style_deep_space';
 
 it('旧模板、HTML 和个人模板共享安全标识及源码头，旧版枚举与舞台白名单保持独立', () => {
   expect(SCENE_TEMPLATE_IDS).toHaveLength(31);
-  expect(new Set(BUILTIN_HTML_TEMPLATE_IDS).size).toBe(26);
+  expect(new Set(BUILTIN_HTML_TEMPLATE_IDS).size).toBe(32);
   expect(BUILTIN_HTML_TEMPLATE_METAS.map((item) => item.id)).toEqual(BUILTIN_HTML_TEMPLATE_IDS);
   for (const item of BUILTIN_HTML_TEMPLATE_METAS) {
     expect(ComponentTemplateMetaSchema.parse(item).runtime).toBe('html');
@@ -134,6 +134,12 @@ it('全部内置风格均可独立检索，预览色与实际主题一致', () =
     style_radio: undefined,
     style_mosaic: undefined,
     style_gauge: undefined,
+    style_trace: undefined,
+    style_diff: undefined,
+    style_bisect: undefined,
+    style_queue: undefined,
+    style_branch: undefined,
+    style_retrieval: undefined,
   };
   expect(BUILTIN_STYLE_KITS.map(({ id }) => id)).toEqual(Object.keys(presets));
   for (const [id, preset] of Object.entries(presets)) {

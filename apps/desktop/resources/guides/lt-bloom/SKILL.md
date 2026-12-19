@@ -1,5 +1,6 @@
 ---
 name: lt-bloom
+category: 活动宣传
 description: 一朵沾露的深红玫瑰铺满画面，金线环绕邀请。也能换成象牙白雏菊版画，适合花市、婚礼和聚会。
 componentId: html_bloom
 styleKitId: style_bloom

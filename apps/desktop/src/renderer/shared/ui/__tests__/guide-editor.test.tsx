@@ -1,3 +1,4 @@
+import { filterGuides } from '../guides/GuideFilter';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { LibraryGuideSchema, type LibraryGuide } from '@linetest/contracts';
@@ -118,4 +119,44 @@ it('用户修改了分隔标题时按整篇文字编辑，不能丢弃后半段'
   const draft = startDraft(item, true);
   expect(draft.text).toEqual(item.body);
   expect(guideFromDraft(draft, item, item.id)).toEqual(item);
+});
+
+it('分类与搜索相交，计数随关键词变动，未分类和已归类的个人模板均可找回', () => {
+  const all: LibraryGuide[] = [
+    { ...source, category: '活动宣传' },
+    { ...source, id: 'diff', name: '代码改错', description: 'JS', category: '技术科普' },
+    { id: 'custom', name: '我的代码', description: 'JS', body: '前后对照', category: '技术科普' },
+    { id: 'travel', name: '旅行', description: '江南', body: '风景' },
+  ];
+  const result = filterGuides(all, '活动宣传', ' js ');
+  expect(result.items).toEqual([]);
+  expect(result.counts).toEqual([
+    { key: '全部', count: 2 },
+    { key: '技术科普', count: 2 },
+    { key: '活动宣传', count: 0 },
+    { key: '我的模板', count: 1 },
+  ]);
+  expect(filterGuides(all, '技术科普', '对照').items.map((x) => x.id)).toEqual(['custom']);
+  expect(filterGuides(all, '我的模板', '').items.map((x) => x.id)).toEqual(['custom', 'travel']);
+  expect(filterGuides([source], '我的模板', '').current).toBe('全部');
+  expect(filterGuides(all, '全部', '技术科普').items).toHaveLength(2);
+});
+
+it('改编继承模板分类，取消分类后仍能保存，只有中心的内置选题可以预填首句', () => {
+  const tech: LibraryGuide = {
+    ...source,
+    category: '技术科普',
+    body: '介绍\n\n换题示例\n\n- 找到数字 13\n- 解释比较次数',
+  };
+  const draft = startDraft(tech, false);
+  expect(guideFromDraft(draft, tech, 'second').category).toBe('技术科普');
+  draft.category = undefined;
+  const personal = guideFromDraft(draft, tech, 'second');
+  expect(personal).not.toHaveProperty('category');
+  const html = panel({ detail: tech });
+  expect(html).toContain('从一个选题开始');
+  expect(html).toMatch(/>找到数字 13<svg/);
+  expect(panel({ detail: personal })).not.toContain('从一个选题开始');
+  for (const origin of ['creation', 'work'] as const)
+    expect(panel({ detail: tech }, origin)).not.toContain('从一个选题开始');
 });

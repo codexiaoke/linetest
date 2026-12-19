@@ -1,5 +1,6 @@
 ---
 name: lt-mosaic
+category: 活动宣传
 description: 把一块彩色玻璃折成八瓣或十二瓣，光斑从花心铺向四周。适合艺术展和舞台开场。
 componentId: html_mosaic
 styleKitId: style_mosaic

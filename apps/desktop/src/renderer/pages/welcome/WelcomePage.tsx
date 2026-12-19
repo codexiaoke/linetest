@@ -80,8 +80,8 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
           guides={snapshot.creativeGuides}
           send={send}
           back={() => show(undefined)}
-          choose={async (guide) => {
-            if (guide) setDialog({ guideId: guide.id });
+          choose={async (guide, prompt) => {
+            if (guide) setDialog({ guideId: guide.id, prompt });
             return true;
           }}
         />
@@ -90,6 +90,7 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
         <CreateCourseDialog send={send} close={close} />
       ) : dialog ? (
         <CreateWorkForm
+          initialPrompt={typeof dialog === 'object' ? dialog.prompt : undefined}
           initialGuideId={typeof dialog === 'object' ? dialog.guideId : undefined}
           guides={snapshot.creativeGuides}
           send={send}

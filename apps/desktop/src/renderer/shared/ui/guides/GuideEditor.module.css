@@ -100,7 +100,13 @@ button.source[data-size] {
   color: var(--ui-muted);
   box-shadow: none;
 }
-.info input:first-child {
+.name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.name input:first-child {
   font-weight: 620;
   font-size: 22px;
   letter-spacing: -0.02em;

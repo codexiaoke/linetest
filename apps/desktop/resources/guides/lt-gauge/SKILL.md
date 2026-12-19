@@ -1,5 +1,6 @@
 ---
 name: lt-gauge
+category: 知识讲解
 description: 大字滚数与朱红百格同步展开，适合报告、成绩单和数据回顾。
 componentId: html_gauge
 styleKitId: style_gauge

@@ -38,6 +38,19 @@
 | 琉璃万花 · 艺术展讯 | `html_mosaic` | `style_mosaic` | 花瓣 eight / twelve             |
 | 百格数阵 · 数据快报 | `html_gauge`  | `style_gauge`  | 刻度 segments / line            |
 
+## 技术科普图解
+
+各套都能改 `title` 和 `kicker`，可用空字符串去掉副标题。换题时连同演示输入、说明、结论一起更新。长讲解可把同一画件分段复用，固定布局，一次只改变需要比较的条件。没有提供真实资料时，用明确标注的示例。
+
+| 内容     | 画件与配套风格                       | 演示参数与边界                                                                                                         |
+| -------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| 请求链路 | `html_trace` · `style_trace`         | `client, cache, origin` 是请求方、缓存层、源站。路径 `route` 选 compare 先回源后命中，或单独选 miss、hit。             |
+| 代码改错 | `html_diff` · `style_diff`           | `example` 是共用输入，`before, after` 是两行写法，`beforeResult, afterResult` 是相应结果。画件只展示文字，需核对结果。 |
+| 二分查找 | `html_bisect` · `style_bisect`       | 在 1 至 15 的升序数组中搜索整数 `target`，自动演算并高亮。其它数组或未命中的情况另画。                                 |
+| 消息队列 | `html_queue` · `style_queue`         | `task` 是任务名，`batch, capacity` 为本批入队量和本轮最多出队量，均取 1 至 10 的整数。出队不代表处理成功。             |
+| Git 分支 | `html_branch` · `style_branch`       | `base, branch` 是两条分支名，`outcome` 选 open 并行开发或 merge 产生合并提交。不能用它表示快进合并或变基。             |
+| AI 检索  | `html_retrieval` · `style_retrieval` | `question, evidence, answer` 依次填问题、命中原文和有依据的回答。只演示检索过程，不会代为检索。                        |
+
 ## L1-A 通用 HTML 画件
 
 主画面画件自动铺设氛围渐变底板，透明口播画件自动走构图避让（不传 `placement` 时自动避开人脸与主体）。辅助字段传 `""` 可干净隐藏对应槽位。

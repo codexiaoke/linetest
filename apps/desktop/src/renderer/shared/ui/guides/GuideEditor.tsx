@@ -3,6 +3,7 @@ import type { LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../../model/workbench-view';
 import { Button } from '../controls/Button';
 import { GuideMedia } from './GuideMedia';
+import { useGuideFilter } from './GuideFilter';
 import { GuideStart } from './GuideGallery';
 import { GuideFields } from './GuideFields';
 import { guideBody, guideFromDraft, startDraft, type GuideDraft } from './guide-draft';
@@ -21,6 +22,7 @@ type Props = {
 
 /** 返回选择页时保留各底稿的未保存修改。草稿只属于本次弹窗，不写入模板库。 */
 export function GuideEditor(props: Props) {
+  const filter = useGuideFilter();
   const [selecting, select] = useState(!props.initial);
   const [item, setItem] = useState(props.initial);
   const drafts = useRef(new Map<string, GuideDraft>());
@@ -34,7 +36,8 @@ export function GuideEditor(props: Props) {
     setDraft(drafts.current.get(next?.id ?? '') ?? startDraft(next, false));
     select(false);
   }
-  if (selecting) return <GuideStart guides={props.guides} pick={pick} cancel={props.cancel} />;
+  if (selecting)
+    return <GuideStart filter={filter} guides={props.guides} pick={pick} cancel={props.cancel} />;
   return (
     <EditorForm
       {...props}

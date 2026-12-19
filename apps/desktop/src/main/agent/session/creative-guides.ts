@@ -5,6 +5,7 @@ import {
   ACTIVE_BUILTIN_HTML_TEMPLATE_IDS,
   BuiltinStyleKitIdSchema,
   CreativeGuideSchema,
+  GuideCategorySchema,
   isMp4Header,
   GUIDE_PREVIEW_LIMIT,
   sameCreativeGuide,
@@ -54,12 +55,21 @@ function previewInfo(dir: string) {
 
 const designKeys = ['componentId', 'styleKitId', 'aspectRatio'] as const;
 
+// 手写模板可能带有其它分类，仍允许在全部和我的模板中找到它。
+function guideCategory(value: string | undefined) {
+  const category = GuideCategorySchema.safeParse(value);
+  return category.success ? { category: category.data } : {};
+}
+
 function readGuide(root: string, id: string, builtin: boolean): LibraryGuide {
   const dir = directory(root, id);
   if (!readDirectoryIdentity(dir)) throw new Error('模板已移除，请刷新后重选');
   const source = readMarkdown(join(dir, 'SKILL.md'));
   if (!source) throw new Error('找不到模板正文');
-  const { markdown, description, fields } = parseSkillDocument(source, id, designKeys);
+  const { markdown, description, fields } = parseSkillDocument(source, id, [
+    ...designKeys,
+    'category',
+  ]);
   const design = designKeys.some((key) => fields.has(key))
     ? Object.fromEntries(designKeys.map((key) => [key, fields.get(key)]))
     : undefined;
@@ -75,6 +85,7 @@ function readGuide(root: string, id: string, builtin: boolean): LibraryGuide {
   const image = readSkillBytes(join(dir, 'cover.jpg'));
   const preview = previewInfo(dir);
   return LibraryGuideSchema.parse({
+    ...guideCategory(fields.get('category')),
     ...(preview && { previewRevision: preview.revision }),
     id,
     name: heading?.[1] ?? id,
@@ -211,6 +222,7 @@ export class CreativeGuideLibrary {
     const markdown = [
       '---',
       'name: ' + id,
+      ...(input.category ? ['category: ' + input.category] : []),
       'description: ' + JSON.stringify(description),
       ...designKeys.flatMap((key) =>
         input.design ? [key + ': ' + JSON.stringify(input.design[key])] : [],

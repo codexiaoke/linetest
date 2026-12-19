@@ -36,9 +36,9 @@ function pause() {
 
 it('启动自动发布完整目录，个人目录刷新只公开元数据', async () => {
   await withMediaWork(async (host, _, root) => {
-    await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(57));
+    await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(63));
     const { templates } = host.getSnapshot();
-    expect(templates.styleKits).toHaveLength(19);
+    expect(templates.styleKits).toHaveLength(25);
     const dir = join(root, 'config', 'templates', 'styles');
     mkdirSync(dir, { recursive: true });
     const id = 'personal_swiss';
@@ -76,7 +76,7 @@ it('启动扫描尚未完成时，导演首轮检索和风格建项等待同一�
       } finally {
         gate.resume();
       }
-      await expect(search).resolves.toMatchObject({ templates: { total: 46 } });
+      await expect(search).resolves.toMatchObject({ templates: { total: 52 } });
       expect(lookup).toHaveBeenCalledOnce();
       await create;
       expect(currentWork(host).templateContext).toEqual({ styleKitId: neon });
@@ -334,7 +334,7 @@ it('目录刷新不等首帧，预热完成后广播 PNG，下一次复用缓存
       const catalog = host.getSnapshot().templates;
       expect(catalog.components.find((c) => c.id === headline)?.thumbnailDataUrl).toBe(url);
       await host.dispatch(refresh);
-      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(46);
+      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(52);
     },
     { renderTemplateThumbnail },
   );

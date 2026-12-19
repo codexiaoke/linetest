@@ -1,5 +1,6 @@
 ---
 name: lt-halftone
+category: 影音娱乐
 description: 番茄红的半调网点、会翻面的粗体字和踩着鼓点跳动的插画。适合演出海报、新歌片头和活动预告。
 componentId: html_halftone_poster
 styleKitId: style_riso

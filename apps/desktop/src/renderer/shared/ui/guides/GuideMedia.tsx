@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react';
 import type { LibraryGuide } from '@linetest/contracts';
 import { Button } from '../controls/Button';
-import { guideVideo } from './GuideGallery';
+import { guideVideo } from './GuideCard';
 import { SegmentedControl } from '../controls/SegmentedControl';
 import { Image02Icon, Delete02Icon } from '@hugeicons/core-free-icons';
 import { Icon } from '../primitives/Icon';

@@ -1,5 +1,6 @@
 ---
 name: lt-afterglow
+category: 产品展示
 description: 让一束光掠过产品细节，再退到全景。适合硬件新品、器物特写和品牌片头。
 ---
 

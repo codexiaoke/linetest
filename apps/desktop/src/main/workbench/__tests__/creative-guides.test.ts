@@ -258,10 +258,12 @@ it('随包创作模板可离线预览和选用，作品保存指导与设计引�
   await withMediaWork(
     async (host) => {
       const items = host.getSnapshot().creativeGuides;
-      expect(items).toHaveLength(16);
+      expect(items).toHaveLength(22);
+      expect(items.every((item) => item.category)).toBe(true);
+      expect(items.filter((item) => item.category === '技术科普' && item.design)).toHaveLength(6);
       const designs = items.flatMap(({ design }) => (design ? [design] : []));
-      expect(new Set(designs.map((item) => item.componentId)).size).toBe(13);
-      expect(new Set(designs.map((item) => item.styleKitId)).size).toBe(13);
+      expect(new Set(designs.map((item) => item.componentId)).size).toBe(19);
+      expect(new Set(designs.map((item) => item.styleKitId)).size).toBe(19);
       expect(currentWork(host).templateContext?.guide).toBeUndefined();
       const handle = createMediaProtocolHandler((kind, id, signal) =>
         host.resolveMediaStream(kind, id, signal),
@@ -407,5 +409,31 @@ it('用户模板只能引用当前可用的内置画件和风格，非法引用�
       ).rejects.toThrow('内置画件和风格');
     }
     expect(existsSync(join(root, 'config', 'templates', 'guides', guide.id))).toBe(false);
+  });
+});
+
+it('个人分类随模板保存，改分类和取消归类均不影响已选指导及审批状态', async () => {
+  await withMediaWork(async (host, _, root) => {
+    await host.dispatch(save({ ...guide, category: '技术科普' }));
+    await host.dispatch(select(guide.id));
+    const check = async (category?: LibraryGuide['category']) => {
+      await host.dispatch(refresh);
+      expect(host.getSnapshot().creativeGuides[0]?.category).toBe(category);
+      expect(currentWork(host).templateContext?.guide).toEqual(guide);
+      expect(host.getSnapshot().guideRequiresApproval).toBeUndefined();
+    };
+    await check('技术科普');
+    await host.dispatch(save({ ...guide, category: '产品展示' }, false));
+    await check('产品展示');
+    await host.dispatch(save(guide, false));
+    await check();
+    const path = join(root, 'config', 'templates', 'guides', guide.id, 'SKILL.md');
+    const source = readFileSync(path, 'utf8');
+    writeFileSync(path, source.replace('name: vlog', 'name: vlog\ncategory: 私人分类'));
+    await check();
+    expect(
+      DesktopRequestSchema.safeParse({ ...save(guide), guide: { ...guide, category: '我的模板' } })
+        .success,
+    ).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 ---
 name: lt-ink
+category: 旅行人文
 description: 山水从宣纸中浮起，白鹤掠过朱红落日与近处的竹叶或梅枝。适合节气和诗词片头。
 componentId: html_ink
 styleKitId: style_ink

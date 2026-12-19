@@ -138,3 +138,25 @@ button.workGuide[aria-expanded='true'] {
 .right {
   margin-inline-start: auto;
 }
+.topics {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.topics strong {
+  margin-bottom: 5px;
+}
+.topics button[data-size] {
+  padding: 9px 12px;
+  height: auto;
+  gap: 10px;
+  justify-content: space-between;
+  background: var(--ui-raised);
+  font-size: 13px;
+  text-align: left;
+  line-height: 1.55;
+  white-space: normal;
+}
+.topics button[data-size]:hover {
+  background: var(--ui-hover);
+}

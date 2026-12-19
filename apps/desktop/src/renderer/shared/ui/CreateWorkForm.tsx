@@ -16,15 +16,17 @@ export function CreateWorkForm({
   projectsDirectory,
   guides = [],
   initialGuideId,
+  initialPrompt = '',
 }: {
   send: Send;
   done?: () => void;
   projectsDirectory?: string | undefined;
   guides?: readonly LibraryGuide[];
   initialGuideId?: string | undefined;
+  initialPrompt?: string | undefined;
 }) {
   const [creating, setCreating] = useState(false);
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initialPrompt);
   const [location, setLocation] = useState({ directory: '', pickManually: false });
   const { directory, pickManually } = location;
   const [chosenAspect, setAspect] = useState<AspectRatio>();

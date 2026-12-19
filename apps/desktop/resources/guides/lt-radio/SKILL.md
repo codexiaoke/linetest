@@ -1,5 +1,6 @@
 ---
 name: lt-radio
+category: 影音娱乐
 description: 镀铬话筒从唱片般的圆窗里显现，跳动的声纹带出节目名。适合播客、访谈和栏目片头。
 componentId: html_radio
 styleKitId: style_radio

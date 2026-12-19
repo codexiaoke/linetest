@@ -297,3 +297,46 @@ button.card[data-portrait='true'] {
 .personal .caption small {
   color: inherit;
 }
+.categories {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-block: -4px;
+}
+.categories button[data-size] {
+  border-radius: 999px;
+  padding-inline: 13px;
+  height: 32px;
+  gap: 6px;
+  color: var(--ui-muted);
+}
+.categories button:is([aria-pressed='true'], :hover) {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.categories button[aria-pressed='true'] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--ui-border);
+}
+.categories span {
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* 四张竖片夹两张横片，等高排满一行，避免末尾孤立两张窄卡。 */
+@container (width >= 870px) {
+  .grid:has(> :nth-child(6):last-child):has(
+      > [data-portrait='false'] ~ [data-portrait='false']
+    ):has(
+      > [data-portrait='true']
+        ~ [data-portrait='true']
+        ~ [data-portrait='true']
+        ~ [data-portrait='true']
+    ) {
+    grid-template-columns: 1fr 1fr 1.54fr 1fr 1fr;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    aspect-ratio: 3.22;
+    --landscape-area: auto / 3;
+    --portrait-area: span 2 / auto;
+  }
+}

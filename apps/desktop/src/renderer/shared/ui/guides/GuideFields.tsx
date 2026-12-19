@@ -3,11 +3,13 @@ import { ArrowDown01Icon, Layers01Icon } from '@hugeicons/core-free-icons';
 import {
   BUILTIN_HTML_TEMPLATE_METAS,
   findBuiltinStyleKit,
+  GuideCategorySchema,
   type LibraryGuide,
   type AspectRatio,
 } from '@linetest/contracts';
 import { Button } from '../controls/Button';
 import { TextField, TextArea, FieldLabel } from '../controls/Field';
+import { Select } from '../Select';
 import { Switch } from '../controls/Switch';
 import { SegmentedControl } from '../controls/SegmentedControl';
 import { Icon } from '../primitives/Icon';
@@ -140,13 +142,26 @@ export function GuideFields({
         </Button>
       )}
       <div className={s.info}>
-        <TextField
-          aria-label="模板名称"
-          value={draft.name}
-          maxLength={60}
-          placeholder="模板名称（留空自动取名）"
-          onChange={(e) => change({ name: e.target.value })}
-        />
+        <div className={s.name}>
+          <TextField
+            aria-label="模板名称"
+            value={draft.name}
+            maxLength={60}
+            placeholder="模板名称（留空自动取名）"
+            onChange={(e) => change({ name: e.target.value })}
+          />
+          <Select
+            aria-label="模板分类"
+            value={draft.category ?? ''}
+            options={[
+              { value: '', label: '未分类' },
+              ...GuideCategorySchema.options.map((value) => ({ value, label: value })),
+            ]}
+            onChange={(value) =>
+              change({ category: value ? GuideCategorySchema.parse(value) : undefined })
+            }
+          />
+        </div>
         <TextField
           aria-label="简介"
           value={draft.description}

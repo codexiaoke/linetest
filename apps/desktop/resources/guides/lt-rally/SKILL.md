@@ -1,5 +1,6 @@
 ---
 name: lt-rally
+category: 活动宣传
 description: 黑白扣篮定格与荧光斜线撞在一起，也能换成球场上的网球特写。适合赛事预告和集锦。
 componentId: html_rally
 styleKitId: style_rally

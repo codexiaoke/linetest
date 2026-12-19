@@ -1,3 +1,4 @@
+export { presetLicense } from './audio/sfx-library.js';
 export { availableAudioTrack, type AudioTrackQuery } from './audio/audio-track-planning.js';
 export { bgmPresetBeatTicks, synthesizeBgmPreset } from './audio/bgm-synth.js';
 export { synthesizeSfxPreset } from './audio/sfx-synth.js';

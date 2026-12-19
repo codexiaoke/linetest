@@ -1,11 +1,13 @@
 ---
 name: voice-audio
-description: 当用户要写旁白、合成或修改配音、配乐、混音或处理现场声时读。
+description: 当用户要写旁白、合成或修改配音、配乐、音效、混音或处理现场声时读。
 ---
 
 # 配音与声音
 
 先判断什么声音带着观众走。采访看 `inspect_media` 的原话和 `cleanSegments`，用 `place_media` 的 `keepAudio: true` 保留说话人的节奏。需要真人补录才用 `ask_user` 的 `record_voice`。无旁白的段落可让动作、读字或音乐决定镜头长度。
+
+音效用 `inspect_work` 的 `sfxQuery` 找，例如「脚步」「环境 鸟」「转场」。用 `set_audio.sfx` 铺底或给动作打点，具体写法见 `references/audio.md`。
 
 ## 旁白与配音
 

@@ -125,8 +125,34 @@
   display: grid;
   gap: 6px;
 }
+.sfxSearch {
+  position: sticky;
+  /* 抵消抽屉上内边距，滚动时不让上一行从搜索框上方透出。 */
+  top: -10px;
+  z-index: 1;
+  padding-block: 8px;
+  background: var(--ui-panel);
+}
+.sfxSearch + h3 {
+  scroll-margin-top: 108px;
+}
+.sfxFilters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+.sfxFilters button {
+  padding-inline: 2px;
+  min-width: 0;
+  color: var(--ui-muted);
+}
+.sfxFilters button[aria-pressed='true'] {
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+}
 .sfxGrid {
-  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 226px), 1fr));
 }
 .bgmCard,
 .sfxCard {
@@ -177,36 +203,40 @@
   white-space: nowrap;
 }
 .sfxCard {
-  position: relative;
   display: grid;
-  padding: 0 5px 5px;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 7px;
+  scroll-margin-top: 104px;
 }
-.sfxCard .sfxInfo {
+.sfxCard:hover {
+  background: var(--ui-raised);
+}
+.sfxCard .audioAction {
+  grid-column: 1;
+  grid-row: 1;
+}
+.sfxInfo {
   display: grid;
-  justify-items: start;
-  justify-content: stretch;
-  gap: 5px;
-  width: 100%;
-  min-height: 51px;
-  padding: 5px 0 8px;
-  text-align: left;
-  border-radius: inherit;
+  gap: 3px;
+  min-width: 0;
 }
-.sfxInfo strong {
-  width: 100%;
+.sfxInfo strong,
+.sfxInfo small {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
-  font-weight: 550;
+  white-space: nowrap;
+}
+.sfxInfo strong {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ui-text);
 }
 .sfxInfo small {
   color: var(--ui-muted);
-  font: 10px/1.2 var(--ui-mono);
-}
-.sfxCard .audioAction {
-  position: absolute;
-  right: 4px;
-  top: 23px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .previewError {
   margin: 0 0 8px;

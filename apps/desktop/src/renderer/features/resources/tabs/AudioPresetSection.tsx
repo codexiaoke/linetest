@@ -1,7 +1,14 @@
-import { BGM_PRESET_CATALOG, SFX_PRESET_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
+import { useRef, useState } from 'react';
+import {
+  BGM_PRESET_CATALOG,
+  searchSfx,
+  SFX_CATEGORIES,
+  type SfxPreset,
+  TICKS_PER_SECOND,
+} from '@linetest/contracts';
 import { PlayIcon, StopIcon } from '@hugeicons/core-free-icons';
 import { clearActiveTimelineDrag, writeTimelineDrag } from '../../../shared/model';
-import { Button, Icon } from '../../../shared/ui';
+import { Button, Icon, TextField } from '../../../shared/ui';
 import { SuggestButton } from '../components/GalleryCard';
 import type { useAudioPreview } from '../model/useAudioPreview';
 import s from './AudioTab.module.css';
@@ -89,7 +96,7 @@ function SfxPresetCard({
   preview,
   editable,
 }: {
-  preset: (typeof SFX_PRESET_CATALOG)[number];
+  preset: SfxPreset;
   preview: AudioPreviewHandle;
   editable: boolean;
 }) {
@@ -109,9 +116,21 @@ function SfxPresetCard({
       }}
       onDragEnd={() => clearActiveTimelineDrag()}
     >
-      <div className={s.sfxInfo} data-sfx-id={preset.id} title={preset.description}>
+      <div
+        className={s.sfxInfo}
+        data-sfx-id={preset.id}
+        title={[
+          preset.label,
+          preset.description,
+          preset.mood,
+          '强度' + preset.intensity,
+          '峰值 ' + (preset.peakTick / TICKS_PER_SECOND).toFixed(3) + ' 秒',
+        ].join(' · ')}
+      >
         <strong>{preset.label}</strong>
-        <small>{seconds.toFixed(2)}s</small>
+        <small>
+          {preset.source} · {Number(seconds.toFixed(2))} 秒
+        </small>
       </div>
       <AudioPreviewButton
         preview={preview}
@@ -125,7 +144,7 @@ function SfxPresetCard({
   );
 }
 
-/** 内置底乐与微音效试听图库，支持直接拖入时间轴音轨。 */
+/** 内置底乐与音效试听图库，支持直接拖入时间轴音轨。 */
 export function AudioPresetSection({
   kind,
   preview,
@@ -135,6 +154,13 @@ export function AudioPresetSection({
   preview: AudioPreviewHandle;
   editable: boolean;
 }) {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('全部');
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  function resetResults() {
+    preview.stop();
+    resultHeading.current?.scrollIntoView({ block: 'nearest' });
+  }
   if (kind === 'bgm') {
     return (
       <>
@@ -147,11 +173,59 @@ export function AudioPresetSection({
       </>
     );
   }
+  const matches = searchSfx(query).filter(
+    (sfx) => category === '全部' || sfx.category === category,
+  );
   return (
     <>
-      <h3>内置微音效</h3>
+      <div className={s.sfxSearch}>
+        <TextField
+          type="search"
+          aria-label="搜索音效"
+          placeholder="搜音效、场景或情绪"
+          value={query}
+          onChange={(event) => {
+            resetResults();
+            setQuery(event.target.value);
+          }}
+        />
+        <div className={s.sfxFilters} role="group" aria-label="音效分类">
+          {['全部', ...SFX_CATEGORIES].map((name) => (
+            <Button
+              key={name}
+              size="xs"
+              aria-pressed={name === category}
+              onClick={() => {
+                if (name === category) return;
+                resetResults();
+                setCategory(name);
+              }}
+            >
+              {name}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <h3 ref={resultHeading} aria-live="polite">
+        内置音效 · {matches.length}
+      </h3>
+      {!matches.length && (
+        <div className={s.emptyBox}>
+          <p>没找到匹配的音效</p>
+          <Button
+            size="xs"
+            variant="subtle"
+            onClick={() => {
+              setCategory('全部');
+              setQuery('');
+            }}
+          >
+            清除筛选
+          </Button>
+        </div>
+      )}
       <div className={s.sfxGrid}>
-        {SFX_PRESET_CATALOG.map((preset) => (
+        {matches.map((preset) => (
           <SfxPresetCard key={preset.id} preset={preset} preview={preview} editable={editable} />
         ))}
       </div>

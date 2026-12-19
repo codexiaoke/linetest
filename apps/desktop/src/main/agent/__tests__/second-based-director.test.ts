@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi, onTestFinished } from 'vitest';
-import { VideoToolSchemas, type WorkCommand } from '@linetest/contracts';
+import { SFX_PRESET_CATALOG, VideoToolSchemas, type WorkCommand } from '@linetest/contracts';
 import * as composition from '../../domains/media/engine/shot-composition.js';
 import { stripToolOutputImages } from '../acp/acp-stream-utils.js';
 import { addAuthorizedFolder } from '../../domains/work/index.js';
@@ -37,6 +37,8 @@ function register(kind: 'audio' | 'video' | 'image'): WorkCommand {
     },
   };
 }
+
+const popPeak = SFX_PRESET_CATALOG.find((s) => s.id === 'pop')?.peakTick ?? 0;
 
 it('同卡连续排片，变速按源片算时长，内联转场配对、提前原声和贴音效，允许撤除修饰', async () => {
   const f = await openWork();
@@ -87,7 +89,10 @@ it('同卡连续排片，变速按源片算时长，内联转场配对、提前�
     { fromClipId: video.id, toClipId: last.id, audioOffsetTicks: 6000 },
   ]);
   const audio = work.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips);
-  expect(audio.map((c) => c.range.startTick).sort((a, b) => a - b)).toEqual([60000, 231000]);
+  expect(audio.map((c) => c.range.startTick).sort((a, b) => a - b)).toEqual([
+    60000,
+    240000 - popPeak,
+  ]);
   const updated = await f.edit({
     ops: [
       {
@@ -140,11 +145,19 @@ it.skipIf(!testFfmpeg)('静态图分析完成后，素材清单、场记、缓�
   const info = await f.call('inspect_work', {
     listSkills: true,
     templateQuery: '深空',
+    sfxQuery: '溪水 实录',
     includeOutline: true,
   });
   expect(info.outline?.inventory?.assets[0]).toMatchObject({
     imageSize: { widthPx: 1, heightPx: 1 },
     visualNote,
+  });
+  expect(info.soundEffects?.[0]).toMatchObject({
+    sfxId: 'stream',
+    category: '环境',
+    source: '实录',
+    durationSec: 8,
+    peakSec: 113249 / 60000,
   });
   expect(info.templates?.total).toBeGreaterThan(0);
   expect(info.markdown).toBeTruthy();
@@ -215,7 +228,9 @@ it('手写画面默认顺接，片头音效同卡，叠加自动避让，按秒�
     expect.objectContaining({
       type: 'add_clip',
       trackId: 'audio',
-      clip: expect.objectContaining({ range: expect.objectContaining({ startTick: 231000 }) }),
+      clip: expect.objectContaining({
+        range: expect.objectContaining({ startTick: 240000 - popPeak }),
+      }),
     }),
   );
   const result = await f.call('preview_canvas', {

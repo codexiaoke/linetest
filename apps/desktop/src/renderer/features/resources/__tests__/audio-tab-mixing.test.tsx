@@ -73,7 +73,7 @@ it('三个音频分段只显示当前内容，支持筛选、试听和导入', (
   function show(label: string) {
     const html = draw();
     const panelTags = html.match(/<section aria-label="[^"]+"[^>]*>/g);
-    for (const name of ['音频素材', '氛围底乐', '微音效']) {
+    for (const name of ['音频素材', '氛围底乐', '内置音效']) {
       const panel = panelTags?.find((entry) => entry.includes('aria-label="' + name + '"'));
       expect(panel).toBe(
         name === label
@@ -108,7 +108,7 @@ it('三个音频分段只显示当前内容，支持筛选、试听和导入', (
     }
 
     choose('音频分段', 'sfx');
-    expect(show('微音效').match(/data-sfx-id=/g)).toHaveLength(SFX_PRESET_CATALOG.length);
+    expect(show('内置音效').match(/data-sfx-id=/g)).toHaveLength(SFX_PRESET_CATALOG.length);
     for (const preset of SFX_PRESET_CATALOG) {
       click('试听：' + preset.label);
       expect(preview.togglePreset).toHaveBeenLastCalledWith('sfx', preset.id);

@@ -63,7 +63,7 @@ function transitionOptions(input: InlineTransitionInput) {
 export function planInlineTransition(
   work: ProjectedWork,
   input: InlineTransitionInput,
-): { commands: WorkCommand[]; transitionStartTick?: number; sfxSuggestedStartTick?: number } {
+): { commands: WorkCommand[]; transitionStartTick?: number; sfxPeakTick?: number } {
   const { track, clip } = locateClip(work, input.toClipId);
   const { ranges } = resolveClipRanges(work);
   const to = { clip, range: ranges.get(clip.id) ?? clip.range };
@@ -100,7 +100,7 @@ export function planInlineTransition(
   return {
     commands: [{ type: existing ? 'update_transition' : 'add_transition', transition }],
     transitionStartTick: cutTick < from.range.endTick ? cutTick : cutTick - durationTicks,
-    sfxSuggestedStartTick: Math.max(0, cutTick - secToTicks(0.15)),
+    sfxPeakTick: cutTick,
   };
 }
 

@@ -1,7 +1,12 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { SFX_PRESET_CATALOG, SfxPresetIdSchema } from '@linetest/contracts';
+import {
+  SFX_PRESET_CATALOG,
+  SFX_CATEGORIES,
+  searchSfx,
+  SfxPresetIdSchema,
+} from '@linetest/contracts';
 import { synthesizeSfxPreset } from '../../speech/audio/sfx-synth.js';
 import { wavFileDuration } from '../../../infra/media/wav.js';
 import {
@@ -25,11 +30,11 @@ const legacyHashes: Readonly<Record<string, string>> = {
   chime: 'ffdd25f78c456b9a9dff5151f425494b33d2d909ca5345e1fb4307b37dcc5359',
 };
 
-it('17 种微音效逐字节确定，48kHz 单声道 PCM16 首尾平滑，时长与元数据一致', () => {
-  expect(SFX_PRESET_CATALOG).toHaveLength(17);
+it('200 种音效逐字节确定，48kHz 单声道 PCM16 首尾平滑，时长与元数据一致', () => {
+  expect(SFX_PRESET_CATALOG).toHaveLength(200);
   expect(SFX_PRESET_CATALOG.map(({ id }) => id)).toEqual(SfxPresetIdSchema.options);
   expect(
-    Object.fromEntries(SFX_PRESET_CATALOG.slice(9).map((m) => [m.id, m.durationTicks])),
+    Object.fromEntries(SFX_PRESET_CATALOG.slice(9, 17).map((m) => [m.id, m.durationTicks])),
   ).toEqual({
     marker: 19_200,
     paper_flip: 16_800,
@@ -61,14 +66,86 @@ it('17 种微音效逐字节确定，48kHz 单声道 PCM16 首尾平滑，时长
     expect(Math.abs(first.wav.readInt16LE(46))).toBeLessThan(32);
     expect(Math.abs(first.wav.readInt16LE(first.wav.length - 4))).toBeLessThan(32);
     // 校验柔和峰值电平，避免转场风声或提示音盖过人声旁白。
-    let peak = 0;
+    let peak = 0,
+      peakTick = 0;
     for (let offset = 44; offset + 2 <= first.wav.length; offset += 2) {
-      peak = Math.max(peak, Math.abs(first.wav.readInt16LE(offset)) / 32767);
+      const level = Math.abs(first.wav.readInt16LE(offset)) / 32767;
+      if (level > peak) {
+        peak = level;
+        peakTick = Math.round((((offset - 44) / 2) * 60000) / 48000);
+      }
     }
+    expect(meta.peakTick, meta.id).toBe(peakTick);
     expect(peak).toBeGreaterThan(0.03);
     expect(peak).toBeLessThanOrEqual(meta.id === 'whoosh' || meta.id === 'swoosh' ? 0.18 : 0.32);
   }
-  expect(hashes.size).toBe(17);
+  expect(hashes.size).toBe(200);
+}, 20000);
+
+it('音效按名称、场景、强度和来源检索，内置标识唯一', () => {
+  expect(new Set(SFX_PRESET_CATALOG.map((item) => item.id)).size).toBe(200);
+  expect(
+    SFX_CATEGORIES.map((cat) => SFX_PRESET_CATALOG.filter((item) => item.category === cat).length),
+  ).toEqual([35, 30, 25, 20, 25, 35, 30]);
+  expect(searchSfx('实录')).toHaveLength(66);
+  expect(searchSfx('环境  溪水 实录')[0]?.id).toBe('stream');
+  expect(searchSfx('陶碗')[0]?.id).toBe('bowl');
+  expect(searchSfx('转场 轻').map((item) => item.id)).toContain('whoosh');
+  expect(
+    searchSfx('转场 轻').every((item) => item.category === '转场' && item.intensity === '轻'),
+  ).toBe(true);
+  expect(searchSfx('没有这种声音')).toEqual([]);
+  expect(SfxPresetIdSchema.safeParse('../unknown').success).toBe(false);
+});
+
+it('片头按重音对齐时裁掉多余前奏，实录随卡转正后保留来源和原始时长', async () => {
+  await withMediaWork(async (host) => {
+    await acceptEdit(host, 'edit_timeline', {
+      summary: '镜头穿越，接木地板脚步',
+      ops: [
+        {
+          op: 'set_audio',
+          sfx: [
+            { sfxId: 'flythrough', atSec: 0.1, align: 'peak' },
+            { sfxId: 'steps_wood', atSec: 1 },
+          ],
+        },
+      ],
+    });
+    const work = currentWork(host);
+    const clips = work.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips);
+    const cue = clips.find((c) => c.title?.includes('穿越'));
+    const offset = synthesizeSfxPreset('flythrough').meta.peakTick - 6000;
+    expect(cue?.range.startTick).toBe(0);
+    expect(cue?.takes[0]?.payload).toMatchObject({ sourceRange: { startTick: offset } });
+    expect(clips.find((c) => c.title?.includes('脚步'))?.range.startTick).toBe(60000);
+    expect(work.assets.find((a) => a.licenseStatus === 'licensed')).toMatchObject({
+      sourceUrl: 'https://freesound.org/s/119913/',
+      durationTicks: 4237 * 60,
+    });
+  });
+});
+
+it('拖入实录按文件指纹复用，与试听用同一份声音，撤销后仍可再次拖入', async () => {
+  await withMediaWork(async (host, directory) => {
+    const item = { type: 'insert_sfx', sfxId: 'steps_wood', startTick: 0 } as const;
+    const preview = synthesizeSfxPreset(item.sfxId);
+    await host.dispatch(item);
+    await host.dispatch({ type: 'undo' });
+    await host.dispatch(item);
+    await host.dispatch({ ...item, startTick: 300000 });
+    const work = currentWork(host);
+    const used = work.assets.filter((asset) => asset.sha256 === preview.sha256);
+    expect(used).toHaveLength(1);
+    expect(used[0]).toMatchObject({
+      licenseStatus: 'licensed',
+      sourceUrl: 'https://freesound.org/s/119913/',
+    });
+    expect(work.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips)).toHaveLength(2);
+    const location = used[0]?.location;
+    if (location?.kind !== 'archived') throw Error('实录未归档');
+    expect(readFileSync(join(directory, location.path)).equals(preview.wav)).toBe(true);
+  });
 });
 
 it('鼠标点击在 80 毫秒内有分开的按下和弹起声，峰值接近敲键声', () => {

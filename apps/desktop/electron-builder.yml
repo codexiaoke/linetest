@@ -12,6 +12,9 @@ files:
 extraResources:
   - from: ../../LICENSE
     to: LICENSE.linetest.txt
+  - from: resources/sfx
+    to: sfx
+    filter: ['*.wav', 'SOURCES.md']
   - from: resources/guides
     to: guides
     filter:

@@ -32,7 +32,7 @@
 | `readCustomScene(scenePath)` / `readCustomSceneSource(scenePath)` | `workbench:custom-scene` / `workbench:custom-scene-source`              | 读取编译后或源码态自定义画面                                                                       |
 | `readHtmlLayout(request)`                                         | `workbench:custom-scene`                                                | 按布局摘要读取 `html` 运行时离屏元素坐标测量结果                                                   |
 | `previewSpeechProfile(profileId, sampleText?)`                    | `workbench:preview-speech-profile`                                      | 试听已配置配音档（返回 44 字节头标准 WAV 或宿主归类失败原因）                                      |
-| `previewAudioPreset(kind, presetId)`                              | `workbench:preview-audio-preset`                                        | 试听内置底乐（`bgm`）或微音效（`sfx`）预设                                                         |
+| `previewAudioPreset(kind, presetId)`                              | `workbench:preview-audio-preset`                                        | 试听内置底乐（`bgm`）或音效（`sfx`）预设                                                         |
 | `recognizeVoice(input)`                                           | `workbench:recognize-voice`                                             | 执行“对导演说话”录音识别（优先本地 MCP，云端须经显式授权）                                         |
 | `intakeComposerFiles(input)` / `savePastedImageAsset(input)`      | `workbench:intake-composer-files` / `workbench:save-pasted-image-asset` | 接入对话拖入文件或剪贴板参考图                                                                     |
 | `preflightExport(aspectRatios?)`                                  | `workbench:preflight-export`                                            | 执行导出前检查（排版、遮挡、模板版本、素材授权与构图告警）                                         |
@@ -95,10 +95,12 @@
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `place_media`                              | `assetId` 指定素材。按需带 `inSec`、`outSec`、`durationSec`、`atSec`、`track`、`keepAudio`、`zoom`、`colorGrade`、`transitionIn`。静态图片默认 `ken_burns` 焦点缓推，`zoom: { scale: 1.12, target: "face" }` 可对焦人脸，`"subject"` 对焦主体。 |
 | `update_clip`、`split_clip`、`remove_clip` | 修改、拆分、删除片段。删除时可用 `ripple: true` 让后续片段前移闭合空档。                                                                                                                                                                        |
-| `set_audio`                                | 一项可包含 `bgm`、`sfx: [{ sfxId, atSec }]` 与 `ducking: true` 人声闪避。                                                                                                                                                                       |
+| `set_audio`                                | 一项可包含 `bgm`、`sfx: [{ sfxId, atSec, align? }]` 与 `ducking: true` 人声闪避。`align` 默认 `start`，选 `peak` 让重音落在指定时刻。                                                                                                                                                                       |
 | `set_style`                                | 设置画幅、`styleKitId`、整片 `colorGrade` 或 `defaultTransition`。整片调整自动跳过定稿片段。                                                                                                                                                    |
 
-`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），在切点前 0.15 秒对齐所选音效峰值。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
+`inspect_work` 传 `sfxQuery` 可按分类、名称、使用场景、来源或情绪搜索音效，空格分隔多个关键词。`soundEffects` 最多返回 35 条，含 `sfxId`、`durationSec` 和实测 `peakSec`。
+
+`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在切点。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
 
 **`speak_narration`** 接收 `{ items: [{ text, secondaryText?, atSec?, clipId?, emotion?, speed? }], voice?, syncVisualTrack? }`。一步新建或修改旁白、合成语音并对齐词戳。`clipId` 指向原句，`syncVisualTrack` 可使主画随实长调整。以回执核对实际区间与失败句。
 

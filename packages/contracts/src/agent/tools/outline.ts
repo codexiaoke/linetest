@@ -150,7 +150,7 @@ const filters = TemplateToolSchemas.search_templates.input.shape;
 /** 未选片段、源码、技能或模板时，宿主默认返回带素材清单的大纲。指定查询时可显式并读。 */
 export const inspectWorkTool = {
   description:
-    '开工传 {} 取大纲和素材。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板。可加 includeOutline 并读。',
+    '开工传 {} 取大纲和素材。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
   input: z.object({
     includeOutline: z.boolean().optional(),
     includeAssets: z.boolean().default(true),
@@ -165,6 +165,7 @@ export const inspectWorkTool = {
     listSkills: z.boolean().optional(),
     skill: z.union([z.string(), skill.partial({ name: true })]).optional(),
     skills: z.array(skill).min(1).max(12).optional(),
+    sfxQuery: z.string().trim().min(1).max(96).optional(),
     templateQuery: filters.query,
     templateKind: filters.kind,
     templateGenre: filters.genre,
@@ -178,6 +179,21 @@ export const inspectWorkTool = {
     sceneSource: sceneSource.optional(),
     provenance: provenanceMatches.optional(),
     markdown: z.string().optional(),
+    soundEffects: z
+      .array(
+        z.strictObject({
+          sfxId: IdSchema,
+          label: z.string(),
+          category: z.string(),
+          mood: z.string(),
+          intensity: z.string(),
+          source: z.string(),
+          description: z.string(),
+          durationSec: sec,
+          peakSec: sec,
+        }),
+      )
+      .optional(),
     templates: TemplateToolSchemas.search_templates.output.optional(),
     template: TemplateToolSchemas.inspect_template.output.optional(),
   }),

@@ -23,6 +23,12 @@ import { ModificationCardSchema, PlanTitleSchema } from '../../work/modification
 
 export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type SfxPresetId };
 
+/** 工具目录只传字符串类型，避免每种转场重复展开整库。宿主仍逐项校验完整枚举。 */
+export const SoundEffectKey = z
+  .string()
+  .pipe(SfxPresetIdSchema)
+  .describe('用 inspect_work.sfxQuery 查到的 sfxId');
+
 export const sourceJpeg = FrameImageSchema.extend({ mimeType: z.literal('image/jpeg') });
 
 /** 导出前预检返回的单条阻塞错误或提醒项。 */
@@ -142,7 +148,7 @@ export const InlineTransitionSpecSchema = z.object({
   durationSec: durationSec.max(5).optional(),
   direction: TransitionDirectionSchema.optional(),
   easing: TransitionEasingSchema.optional(),
-  sfx: SfxPresetIdSchema.optional(),
+  sfx: SoundEffectKey.optional(),
   soundAssetId: IdSchema.optional(),
   audioLeadSec: z.number().min(-5).max(5).optional(),
   fromClipId: IdSchema.optional(),

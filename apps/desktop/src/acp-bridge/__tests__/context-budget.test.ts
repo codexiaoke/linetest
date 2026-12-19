@@ -27,7 +27,20 @@ it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套�
   const timeline = mcpInputSchemaFor('edit_timeline');
   expect(timeline.properties).toHaveProperty('ops');
   expect(timeline.properties).toHaveProperty('withdrawCardId');
-  expect(JSON.stringify(timeline)).toContain('"paper_flip"');
+  // 通过检索发现音效，避免在每个转场和混音项里重复携带整库。落点仍列出所有可选值。
+  expect(mcpInputSchemaFor('inspect_work').properties?.sfxQuery).toMatchObject({ type: 'string' });
+  const edit = JSON.stringify(timeline);
+  expect(edit).toContain('inspect_work.sfxQuery');
+  expect(edit).toContain('"enum":["start","peak"]');
+  expect(edit).not.toContain('"paper_flip"');
+  const canInsert = (sfxId: string) =>
+    VideoToolSchemas.edit_timeline.input.safeParse({
+      summary: '环境音效',
+      ops: [{ op: 'set_audio', sfx: [{ sfxId, atSec: 1 }] }],
+    }).success;
+  expect(canInsert('paper_flip')).toBe(true);
+  expect(canInsert('stream')).toBe(true);
+  expect(canInsert('unknown_sound')).toBe(false);
   expect(JSON.stringify(timeline)).toContain('"transitionIn"');
   expect(timeline.properties?.ops).toHaveProperty(
     'items.anyOf.1.properties.zoom.anyOf.0.anyOf.1.properties.target.anyOf.1.properties.width',

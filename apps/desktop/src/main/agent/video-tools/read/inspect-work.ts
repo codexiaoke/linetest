@@ -1,4 +1,9 @@
-import { TemplateToolSchemas, type VideoToolInput } from '@linetest/contracts';
+import {
+  searchSfx,
+  TICKS_PER_SECOND,
+  TemplateToolSchemas,
+  type VideoToolInput,
+} from '@linetest/contracts';
 import { builtInDirectorSkills } from '../../session/skills-loader.js';
 import type { ToolContext } from '../tool-context.js';
 import { inspectTemplateTool } from '../templates/inspect-template.js';
@@ -59,6 +64,16 @@ export async function inspectWorkTool(ctx: ToolContext, input: Input) {
   const markdown = readSkills(ctx, input);
   const result = {
     ...readTemplates(ctx, input),
+    ...(input.sfxQuery && {
+      soundEffects: searchSfx(input.sfxQuery)
+        .slice(0, 35)
+        .map(({ id, durationTicks, peakTick, ...info }) => ({
+          ...info,
+          sfxId: id,
+          durationSec: durationTicks / TICKS_PER_SECOND,
+          peakSec: peakTick / TICKS_PER_SECOND,
+        })),
+    }),
     ...(clips.length && { clips }),
     ...(path && {
       sceneSource: { path, source: readSceneSource(ctx.editor.repo.directory, path) },

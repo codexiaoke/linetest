@@ -23,7 +23,7 @@ import {
   proposalOptions,
   proposedCard,
   sec,
-  SfxPresetIdSchema,
+  SoundEffectKey,
 } from './shared.js';
 
 const rect = NormalizedRectSchema.strip();
@@ -90,7 +90,15 @@ const setAudio = z.object({
     })
     .nullish(),
   sfx: z
-    .array(z.object({ sfxId: SfxPresetIdSchema, atSec: sec, gainDb, trackId: IdSchema.optional() }))
+    .array(
+      z.object({
+        sfxId: SoundEffectKey,
+        atSec: sec,
+        align: z.enum(['start', 'peak']).optional(),
+        gainDb,
+        trackId: IdSchema.optional(),
+      }),
+    )
     .max(64)
     .optional(),
   ducking: z
@@ -149,7 +157,7 @@ export const TimelineOpSchema = z.discriminatedUnion('op', [
 /** 撤回和提案分开处理。底层命令也必须通过智能体提案校验，不能借此取得创作者权限。 */
 export const editTimelineTool = {
   description:
-    'ops 按序放素材、改片段、混音或设风格。inSec/outSec 取原片，atSec 定位置。撤回请单传 withdrawCardId 和 reason，已接受卡须审阅撤销。',
+    'ops 按序放素材、改片段、混音或设风格。inSec/outSec 取原片，atSec 定位置。音效用 inspect_work.sfxQuery 选，set_audio.sfx 的 align="peak" 对齐动作重音，省略时按起点。撤回请单传 withdrawCardId 和 reason，已接受卡须审阅撤销。',
   input: z
     .object({
       withdrawCardId: IdSchema.optional(),

@@ -12,7 +12,11 @@ import {
   secToTicks,
   timelineDuration,
 } from '@linetest/core';
-import { synthesizeBgmPreset, synthesizeSfxPreset } from '../../../domains/speech/index.js';
+import {
+  presetLicense,
+  synthesizeBgmPreset,
+  synthesizeSfxPreset,
+} from '../../../domains/speech/index.js';
 import { pendingAudioPath } from '../../../infra/media/draft-audio.js';
 import type { EditDraft, TimelineOp } from './edit-draft.js';
 
@@ -43,7 +47,7 @@ function draftAudio(
         durationTicks: audio.durationTicks,
         kind: 'audio',
         location: { kind: 'archived', path },
-        licenseStatus: 'owned',
+        ...presetLicense(audio.sha256),
       },
     ],
   };
@@ -52,7 +56,14 @@ function draftAudio(
 
 function appendAudio(
   draft: EditDraft,
-  input: { id: string; label: string; assetId: string; range: TickRange; loop: boolean },
+  input: {
+    id: string;
+    label: string;
+    assetId: string;
+    range: TickRange;
+    sourceRange?: TickRange;
+    loop: boolean;
+  },
   style: Bgm,
 ) {
   const { id, label, assetId, range, loop } = input;
@@ -85,6 +96,7 @@ function appendAudio(
           kind: 'media',
           assetId,
           stream: 'audio',
+          ...(input.sourceRange && { sourceRange: input.sourceRange }),
           ...(loop && { playback: { mode: 'play', speed: 1, reverse: false, loop } }),
         },
       },
@@ -97,11 +109,12 @@ function appendAudio(
   draft.add({ type: 'add_clip', trackId, clip });
 }
 
-/** 点击音效裁到镜头出点，其他音效在片内时裁到片尾。 */
+/** 峰值早于可用前奏时只裁掉片头外的采样，保留原文件与指纹。默认仍按起点插入。 */
 export function addSound(
   draft: EditDraft,
   cue: {
     sfxId: SfxPresetId;
+    align?: 'start' | 'peak' | undefined;
     startTick: number;
     gainDb?: number | undefined;
     trackId?: string | undefined;
@@ -110,15 +123,18 @@ export function addSound(
   prefix = '',
 ) {
   const effect = synthesizeSfxPreset(cue.sfxId);
-  const { startTick } = cue;
-  const end = startTick + effect.durationTicks;
+  const onset = cue.startTick - (cue.align === 'peak' ? effect.meta.peakTick : 0);
+  const startTick = Math.max(0, onset);
+  const end = onset + effect.durationTicks;
+  const endTick = startTick < workEnd ? Math.min(end, workEnd) : end;
   appendAudio(
     draft,
     {
       id: prefix + randomUUID(),
       label: '音效 · ' + effect.meta.label,
       assetId: draftAudio(draft, effect),
-      range: { startTick, endTick: startTick < workEnd ? Math.min(end, workEnd) : end },
+      range: { startTick, endTick },
+      ...(onset < 0 && { sourceRange: { startTick: -onset, endTick: endTick - onset } }),
       loop: false,
     },
     cue,
@@ -219,10 +235,10 @@ export function transitionIn(
     ...(fromClipId && { fromClipId }),
   });
   draft.add(...plan.commands);
-  if (sfx && plan.sfxSuggestedStartTick !== undefined)
+  if (sfx && plan.sfxPeakTick !== undefined)
     addSound(
       draft,
-      { sfxId: sfx, startTick: plan.sfxSuggestedStartTick },
+      { sfxId: sfx, startTick: plan.sfxPeakTick, align: 'peak' },
       timelineDuration(resolveTimeline(draft.work)),
     );
 }

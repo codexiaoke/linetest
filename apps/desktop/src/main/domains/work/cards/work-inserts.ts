@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
-  AssetRecordSchema,
   BGM_PRESET_CATALOG,
   ClipSchema,
   NarrationPayloadSchema,
@@ -18,6 +17,7 @@ import {
   narrationCommands,
   retimeNarration,
   synthesizeBgmPreset,
+  presetLicense,
   synthesizeSfxPreset,
 } from '../../speech/index.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
@@ -58,7 +58,7 @@ interface CommitAudioInput {
   readonly placement: (assetId: string) => WorkCommand[];
 }
 
-/** 自录口播按指纹复用登记，归档与入轨共用一次提交和撤销。 */
+/** 录音、底乐与音效按指纹复用登记，归档与入轨共用一次提交和撤销。 */
 function commitAudio(editor: WorkEditor, input: CommitAudioInput) {
   const { wav, digest, durationTicks, relativePath, placement } = input;
   const { repo } = editor;
@@ -78,7 +78,7 @@ function commitAudio(editor: WorkEditor, input: CommitAudioInput) {
     kind: 'audio',
     durationTicks,
     sha256: digest,
-    licenseStatus: 'owned',
+    ...presetLicense(digest),
     location: { kind: 'archived', path: relativePath },
   };
   const commands = placement(asset.id);
@@ -88,7 +88,12 @@ function commitAudio(editor: WorkEditor, input: CommitAudioInput) {
     editor.command(commands, () => {
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat) {
-        if (!stat.isFile() || stat.nlink !== 1 || sha256(readFileSync(path)) !== digest)
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          stat.size !== wav.byteLength ||
+          sha256(readFileSync(path)) !== digest
+        )
           throw new Error('音频归档路径已被其他内容占用：' + asset.location.path);
         return;
       }
@@ -296,7 +301,7 @@ function resolveSfxTrack(
   return existingTrack;
 }
 
-/** 拖入内置微音效：相同指纹复用已登记素材，缺省音频轨时新建音效轨，被占用时顺延到空位。 */
+/** 拖入内置音效：相同指纹复用已登记素材，缺省音频轨时新建音效轨，被占用时顺延到空位。 */
 export function insertSfxPreset(
   editor: WorkEditor,
   req: Extract<DesktopRequest, { type: 'insert_sfx' }>,
@@ -313,52 +318,32 @@ export function insertSfxPreset(
       track: { id: trackId, kind: 'audio', title: '音效轨' },
     });
   }
-  const existingAsset = before.assets.find(
-    (asset) => asset.kind === 'audio' && asset.sha256 === digest,
-  );
-  const assetId = existingAsset?.id ?? 'sfx-' + meta.id + '-' + digest.slice(0, 8);
-  const relativePath = SFX_ASSET_PREFIX + meta.id + '-' + digest.slice(0, 8) + '.wav';
-  const needsWrite = !existingAsset;
-  if (needsWrite) {
-    commands.push({
-      type: 'register_asset',
-      asset: AssetRecordSchema.parse({
-        id: assetId,
-        kind: 'audio',
-        sha256: digest,
-        durationTicks,
-        location: { kind: 'archived', path: relativePath },
-        licenseStatus: 'owned',
-      }),
-    });
-  }
   const startTick = existingTrack
     ? nextAvailableStartTick(editor, before, existingTrack.id, {
         startTick: req.startTick,
         durationTicks,
       })
     : req.startTick;
-  const clip = ClipSchema.parse({
-    id: randomUUID(),
-    title: '音效 · ' + meta.label,
-    range: { startTick, endTick: startTick + durationTicks },
-    activeTakeId: 'original',
-    takes: [
-      { id: 'original', label: meta.label, payload: { kind: 'media', assetId, stream: 'audio' } },
-    ],
+  commitAudio(editor, {
+    wav,
+    digest,
+    durationTicks,
+    relativePath: `${SFX_ASSET_PREFIX}${meta.id}-${digest.slice(0, 8)}.wav`,
+    placement: (assetId) => {
+      const clip = ClipSchema.parse({
+        id: randomUUID(),
+        title: '音效 · ' + meta.label,
+        range: { startTick, endTick: startTick + durationTicks },
+        activeTakeId: 'original',
+        takes: [
+          {
+            id: 'original',
+            label: meta.label,
+            payload: { kind: 'media', assetId, stream: 'audio' },
+          },
+        ],
+      });
+      return [...commands, { type: 'add_clip', trackId, clip }];
+    },
   });
-  commands.push({ type: 'add_clip', trackId, clip });
-  const fullPath = workPath(repo.directory, relativePath);
-  let written = false;
-  try {
-    editor.command(commands, () => {
-      if (!needsWrite) return;
-      mkdirSync(dirname(fullPath), { recursive: true });
-      createFileAtomic(fullPath, wav);
-      written = true;
-    });
-  } catch (error) {
-    if (written && repo.work === before) unlinkSync(fullPath);
-    throw error;
-  }
 }

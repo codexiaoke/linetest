@@ -235,8 +235,10 @@ export function AudioTab({
       <section aria-label="氛围底乐" hidden={section !== 'bgm'}>
         <AudioPresetSection kind="bgm" preview={preview} editable={editable} />
       </section>
-      <section aria-label="微音效" hidden={section !== 'sfx'}>
-        <AudioPresetSection kind="sfx" preview={preview} editable={editable} />
+      <section aria-label="内置音效" hidden={section !== 'sfx'}>
+        {section === 'sfx' && (
+          <AudioPresetSection kind="sfx" preview={preview} editable={editable} />
+        )}
       </section>
     </>
   );

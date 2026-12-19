@@ -1,5 +1,5 @@
 import { BGM_PRESET_CATALOG, SFX_PRESET_CATALOG } from '@linetest/contracts';
-import { isValidElement, type ComponentProps } from 'react';
+import { useState, isValidElement, type ComponentProps } from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { ScriptTab } from '../tabs/ScriptTab';
 import { TransitionsTab } from '../tabs/TransitionsTab';
 import { resourceProps } from './resource-fixture';
 
+vi.mock('react', { spy: true });
 vi.mock('react/jsx-dev-runtime', { spy: true });
 vi.mock('../model/useAudioPreview', () => ({
   useAudioPreview: () => ({
@@ -69,6 +70,7 @@ it.each([
   };
   const api = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const factory = vi.mocked(jsxDEV).mockClear();
+  if (name === '音频') vi.mocked(useState).mockImplementationOnce(() => ['sfx', vi.fn()]);
   const html = renderToStaticMarkup(
     <DirectorComposerContext value={api}>
       <Panel {...props} view={view} clip={clip} onOpenCapture={vi.fn()} />
@@ -79,9 +81,7 @@ it.each([
   expect(html.includes('draggable="true"')).toBe(supportsDrag);
   let buttons = 0;
   for (const { value } of factory.mock.results) {
-    if (!isValidElement<ComponentProps<'button'>>(value) || typeof value.type !== 'string')
-      continue;
-    if (value.type !== 'button') continue;
+    if (!isValidElement<ComponentProps<'button'>>(value) || value.type !== 'button') continue;
     buttons++;
     if (!value.props.disabled && value.props.onClick)
       Reflect.apply(value.props.onClick, undefined, []);

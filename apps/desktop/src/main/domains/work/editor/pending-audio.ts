@@ -11,7 +11,12 @@ import type { AssetRecord, EditProposal, Take, WorkDocument } from '@linetest/co
 import { workPath } from '../../../infra/acp-policy.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { narrationPcm } from '../../../infra/media/wav.js';
-import { MAX_VOICE_BYTES, prepareVoiceExtract, voiceExtractId } from '../../speech/index.js';
+import {
+  presetLicense,
+  MAX_VOICE_BYTES,
+  prepareVoiceExtract,
+  voiceExtractId,
+} from '../../speech/index.js';
 import {
   audioPackageDraftId,
   cardAudioIds,
@@ -243,7 +248,7 @@ function resolvePackageAudioAsset(
       kind: 'audio',
       sha256: digest,
       durationTicks: narrationPcm(bytes).durationTicks,
-      licenseStatus: 'owned',
+      ...presetLicense(digest),
       location: { kind: 'archived', path },
     };
     assetId = asset.id;

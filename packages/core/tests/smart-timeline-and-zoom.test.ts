@@ -114,7 +114,7 @@ it('首镜、同起点、跨轨和超过 50 毫秒的间隙都不自动配对', 
   expect(planInlineTransition(edge, inline).commands).toHaveLength(1);
 });
 
-it('按挂靠后的可见顺序认领前镜，转场受短镜限制，音效从切点前 150 毫秒开始', () => {
+it('按挂靠后的可见顺序认领前镜，转场受短镜限制，音效峰值跟随后镜切点', () => {
   const next = shot('b', 0, 12_000);
   next.anchor = { targetClipId: 'line', cueId: 'second', offsetTicks: -55 };
   const doc = work(
@@ -125,7 +125,7 @@ it('按挂靠后的可见顺序认领前镜，转场受短镜限制，音效从�
   const plan = planInlineTransition(doc, { ...inline, durationSec: 5, audioLeadSec: 0.1 });
   expect(plan).toEqual({
     transitionStartTick: 48_000,
-    sfxSuggestedStartTick: 51_000,
+    sfxPeakTick: 60_000,
     commands: [
       {
         type: 'add_transition',
@@ -186,11 +186,11 @@ it('已有转场沿用 ID 更新，L-cut 为正偏移，硬切移除且重复硬
   expect(idFactory).not.toHaveBeenCalled();
 });
 
-it('重叠转场从后镜入点开始，前镜更短时限制时长，音效不越过零点', () => {
+it('重叠转场从后镜入点开始，前镜更短时限制时长，音效跟随实际切点', () => {
   const doc = work(track('m', 'main', shot('a', 0, 8_000), shot('b', 5_000, 60_000)));
   expect(planInlineTransition(doc, inline)).toMatchObject({
     transitionStartTick: 5_000,
-    sfxSuggestedStartTick: 0,
+    sfxPeakTick: 5_000,
     commands: [{ transition: { durationTicks: 8_000 } }],
   });
 });

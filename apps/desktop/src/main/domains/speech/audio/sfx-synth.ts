@@ -1,3 +1,8 @@
+import { playfulScores } from './sfx-playful.js';
+import { Voices } from './sfx-voices.js';
+import { motionScores } from './sfx-motion.js';
+import { accentScores } from './sfx-accent.js';
+import { readRecording } from './sfx-library.js';
 import { createHash } from 'node:crypto';
 import { SFX_PRESET_CATALOG, TICKS_PER_SECOND, type SfxPresetId } from '@linetest/contracts';
 
@@ -87,7 +92,7 @@ function sampleGlitch({ i, t, u, rand, state }: SampleContext): number {
   return (0.06 * Math.sin(tone) + 0.02 * Math.sin(3 * tone) + 0.11 * state.lp) * gate;
 }
 
-const SFX_GENERATORS: Record<SfxPresetId, SfxSampleGenerator> = {
+const SFX_GENERATORS: Partial<Record<SfxPresetId, SfxSampleGenerator>> = {
   pop({ t, u, state }) {
     const freq = 260 + 540 * Math.pow(u, 0.55);
     state.phase += (2 * Math.PI * freq) / SAMPLE_RATE;
@@ -220,27 +225,52 @@ const SFX_GENERATORS: Record<SfxPresetId, SfxSampleGenerator> = {
   },
 };
 
-/**
- * 根据内置音效预设 ID 确定性合成 16-bit 48kHz PCM WAV，零外部依赖。
- * 电平统一按人声旁白配音（约 -16 LUFS）留出安全动态余量：转场气流类（whoosh/swoosh）峰值克制在约 -16 dBFS 以下，
- * 点缀提示音与拟物音效峰值克制在约 -10 dBFS 以下，避免盖过解说人声。
- */
+const scores: Partial<Record<SfxPresetId, (v: Voices) => void>> = {
+  ...motionScores,
+  ...accentScores,
+  ...playfulScores,
+};
+
+/** 统一提供 48kHz PCM16 WAV，实录只读随包文件。新合成按强度留人声余量，旧音色保留原有指纹。 */
 export function synthesizeSfxPreset(sfxId: SfxPresetId) {
   const meta = SFX_PRESET_CATALOG.find((entry) => entry.id === sfxId);
   if (!meta) throw new Error('未知内置音效预设：' + sfxId);
 
+  if (meta.source === '实录') return readRecording(meta);
   const durationSec = meta.durationTicks / TICKS_PER_SECOND;
   const count = Math.max(1, Math.round(durationSec * SAMPLE_RATE));
-  const out = new Float32Array(count);
+
   const rand = makeNoise(sfxId.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7));
+  const score = scores[sfxId];
+  if (score) {
+    const voice = new Voices(count, rand);
+    score(voice);
+    const room = {
+      操作: 0.04,
+      生活: 0.092,
+      趣味: 0.056,
+      电影: 0.132,
+      科技: 0.046,
+      转场: 0.093,
+      环境: 0,
+    }[meta.category];
+    const level = { 轻: 0.145, 中: 0.211, 强: 0.287 }[meta.intensity];
+    return finish(meta, voice.render(meta.category === '转场' ? level * 0.77 : level, room));
+  }
+  const out = new Float32Array(count);
   const state: SynthState = { lp: 0, lp2: 0, phase: 0, phase2: 0 };
   const generate = SFX_GENERATORS[sfxId];
 
+  if (!generate) throw new Error('缺少内置音效：' + sfxId);
   for (let i = 0; i < count; i++) {
     const fadeEdge = Math.min(1, i / 120) * Math.min(1, (count - 1 - i) / 240);
     out[i] = generate({ i, t: i / SAMPLE_RATE, u: i / count, rand, state }) * fadeEdge;
   }
 
+  return finish(meta, out);
+}
+
+function finish(meta: (typeof SFX_PRESET_CATALOG)[number], out: Float32Array) {
   const wav = encodeMonoPcm16Wav(out);
   const sha256 = createHash('sha256').update(wav).digest('hex');
   return { meta, wav, durationTicks: meta.durationTicks, sha256 };

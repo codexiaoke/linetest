@@ -1,3 +1,4 @@
+import { SFX_PRESET_CATALOG } from '../catalogs/sfx-presets.js';
 import { z } from 'zod';
 import { IdSchema } from '../shared/fields.js';
 import { SceneTemplateIdSchema, type SceneTemplateId } from './scene-template-meta.js';
@@ -8,26 +9,8 @@ import { WorkVisualThemeSchema } from '../work/work.js';
 
 export { SceneTemplateIdSchema, type SceneTemplateId };
 
-/** 内置零依赖程序化微音效预设标识。 */
-export const SfxPresetIdSchema = z.enum([
-  'pop',
-  'whoosh',
-  'ding',
-  'check',
-  'type',
-  'click',
-  'swoosh',
-  'stamp',
-  'chime',
-  'marker',
-  'paper_flip',
-  'impact',
-  'riser',
-  'alert',
-  'glitch',
-  'bubble',
-  'shutter',
-]);
+/** 从同一份试听目录构造枚举，拒绝未知 ID 和路径。 */
+export const SfxPresetIdSchema = z.enum(SFX_PRESET_CATALOG.map((item) => item.id));
 export type SfxPresetId = z.infer<typeof SfxPresetIdSchema>;
 
 /** 内置标准化 AI 导演风格套件标识（同时作为未来扩展模板包商店的标准清单契约）。 */

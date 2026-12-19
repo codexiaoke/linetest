@@ -117,8 +117,7 @@ it('音频抽屉默认分离音乐音效与 TTS 配音，导入仅登记素材',
   expect(html).toContain('0:02');
   click('导入音频');
   expect(props.send).toHaveBeenCalledExactlyOnceWith({ type: 'import_asset' });
-  expect(html).toContain('内置微音效');
-  expect(html).toContain('弹出气泡');
+  expect(html).not.toContain('data-sfx-id=');
 });
 
 const thumbnailDataUrl = 'data:image/webp;base64,AQID';

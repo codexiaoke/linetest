@@ -199,7 +199,7 @@ it('目录与物化器一一对应，字段默认值与无参物化相同', () =
 });
 
 it.each(BUILTIN_HTML_COMPONENTS)(
-  '$id 在两种画幅和七种风格下，纯帧、净化、合成与字幕排版一致',
+  '$id 在两种画幅和全部内置风格下，纯帧、净化、合成与字幕排版一致',
   async (meta) => {
     const { source } = buildBuiltinHtmlTemplate(meta.id);
     for (const view of views) {
@@ -389,6 +389,13 @@ it.skipIf(!electron)(
       await bundleMeasurement(root);
       const scenes = [
         ...BUILTIN_HTML_COMPONENTS,
+        metaWithProps('html_beacon', {
+          title: '等一班晚渡',
+          kicker: '厦门夜游',
+          variant: 'crescent',
+        }),
+        metaWithProps('html_citrus', { title: '青浪', kicker: '青柠苏打', variant: 'lime' }),
+        metaWithProps('html_ink', { title: '冬日初雪映梅枝', kicker: '' }),
         metaWithProps('html_halftone_poster', { title: '爵士音乐节', subject: 'sax' }),
         metaWithProps('html_halftone_poster', { title: '声场 WAVE', kicker: 'LIVE' }),
       ];
@@ -432,14 +439,14 @@ it.skipIf(!electron)(
   40000,
 );
 
-it('默认内置注册表聚合 45 套画件与 7 套风格，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
+it('默认内置注册表聚合全部画件与风格，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
   const registry = new TemplateRegistry({
     providers: [createBuiltinTemplateProvider()],
     htmlMaterializer: builtinHtmlMaterializer,
   });
   const catalog = await registry.refresh();
-  expect(catalog.components).toHaveLength(45);
-  expect(catalog.styleKits).toHaveLength(7);
+  expect(catalog.components).toHaveLength(57);
+  expect(catalog.styleKits).toHaveLength(19);
   const active = catalog.components
     .filter((item) => item.catalogTier !== 'legacy')
     .map((item) => item.id);
@@ -557,4 +564,35 @@ it('海报复用同一源码，换题、改字和时长不丢落版，两个画�
   expect(art.size).toBe(5);
   for (const props of [{ subject: 'other' }, { bpm: 20 }, { title: '字'.repeat(33) }])
     expect(validateBuiltinHtmlTemplateProps(id, props).ok).toBe(false);
+});
+
+const posters = BUILTIN_HTML_COMPONENTS.filter((meta) =>
+  meta.propsFields.some((field) => field.key === 'variant'),
+);
+
+it.each(posters)('$id 可在同一源码上切换图案、替换标题和移除副题，两种画幅都保留尾帧', (meta) => {
+  const options = meta.propsFields.find((field) => field.key === 'variant')?.options ?? [];
+  expect(options.length).toBeGreaterThan(1);
+  const { source } = buildBuiltinHtmlTemplate(meta.id);
+  const title = meta.id === 'html_gauge' ? '72.5%' : '新题 <SPRING>';
+  for (const view of views) {
+    const images = new Set<string>();
+    for (const variant of options) {
+      const props = { title, kicker: '', variant };
+      expect(buildBuiltinHtmlTemplate(meta.id, props).source).toBe(source);
+      const scene = {
+        ...metaWithProps(meta.id, props),
+        defaultDurationTicks: 4 * TICKS_PER_SECOND,
+      };
+      const frame = (index: number) =>
+        evaluateHtmlCustomScene(source, context(scene, view, DEFAULT_WORK_VISUAL_THEME, index)).svg;
+      const end = frame(119);
+      expect(end).toContain(title === '72.5%' ? title : '&lt;SPRING&gt;');
+      expect(end).not.toContain(String(meta.defaultProps.kicker));
+      expect(frame(109)).toBe(end);
+      expect(frame(27)).not.toBe(end);
+      images.add(end);
+    }
+    expect(images.size).toBe(options.length);
+  }
 });

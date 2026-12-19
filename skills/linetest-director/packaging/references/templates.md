@@ -5,7 +5,7 @@
 - 画件用 `write_scene` 传 `templateId` 和 `props`，返修指定 `clipId`。参数、画幅和可用性以查询结果为准。
 - 风格包用 `edit_timeline` 的 `set_style` 传 `styleKitId`。下表列的是预设搭配，可结合实际镜头调整。
 
-## L2 风格包速查（7 套）
+## L2 通用风格包速查
 
 | 风格包                        | 气质与适用                        | 默认转场调色板                                | 底乐 / 闪避        |
 | ----------------------------- | --------------------------------- | --------------------------------------------- | ------------------ |
@@ -17,7 +17,26 @@
 | `style_swiss_minimal`         | 极简瑞士白，产品发布与评测对比    | `whip_pan` / `blur_dissolve` / `fade`         | `-12 dB` / `-9 dB` |
 | `style_neon_pulse`            | 高燃暗黑霓虹，9:16 快剪与口播重音 | `zoom_through` / `whip_pan` / `film_flash`    | `-12 dB` / `-9 dB` |
 
-## L1-A 潮流 HTML 画件（12 套活跃）
+## 主题画件与配套风格
+
+下列主画件都可切换横竖版。按用户原话换掉 `title` 和 `kicker`，不需要副题时明确传空字符串；`variant` 控制画面元素。示例数字、品牌、日期不能当成用户提供的事实。使用数据快报时把原值和单位放在标题，指标名放在副题。
+
+| 内容                | 画件          | 配套风格       | variant                         |
+| ------------------- | ------------- | -------------- | ------------------------------- |
+| 海岬灯火 · 旅行片头 | `html_beacon` | `style_beacon` | 天象 moon / crescent / stars    |
+| 气泡果园 · 饮品广告 | `html_citrus` | `style_citrus` | 切片 orange / lime / grapefruit |
+| 像素街机 · 游戏开场 | `html_arcade` | `style_arcade` | 座驾 car / bike                 |
+| 流体棱镜 · 品牌发布 | `html_prism`  | `style_prism`  | 曲面 knot / loop / twist        |
+| 弧线破场 · 赛事预告 | `html_rally`  | `style_rally`  | 球种 basketball / tennis        |
+| 墨染金枝 · 东方节气 | `html_ink`    | `style_ink`    | 枝叶 bamboo / plum              |
+| 繁花来信 · 活动邀请 | `html_bloom`  | `style_bloom`  | 花型 rose / daisy               |
+| 星图测绘 · 科普解说 | `html_orbit`  | `style_orbit`  | 天体 rings / eclipse            |
+| 套色装帧 · 读书推荐 | `html_folio`  | `style_folio`  | 装帧 sun / waves                |
+| 声波现场 · 播客片头 | `html_radio`  | `style_radio`  | 声纹 bars / lines               |
+| 琉璃万花 · 艺术展讯 | `html_mosaic` | `style_mosaic` | 花瓣 eight / twelve             |
+| 弧光计量 · 数据快报 | `html_gauge`  | `style_gauge`  | 刻度 segments / line            |
+
+## L1-A 通用 HTML 画件
 
 主画面画件自动铺设氛围渐变底板，透明口播画件自动走构图避让（不传 `placement` 时自动避开人脸与主体）。辅助字段传 `""` 可干净隐藏对应槽位。
 

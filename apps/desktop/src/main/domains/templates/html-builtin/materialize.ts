@@ -25,8 +25,34 @@ import dv from './sources/dv.tpl.js?raw';
 import quote from './sources/quote.tpl.js?raw';
 import outro from './sources/outro.tpl.js?raw';
 
+import studio from './sources/studio/common.tpl.js?raw';
+import beacon from './sources/studio/beacon.tpl.js?raw';
+import citrus from './sources/studio/citrus.tpl.js?raw';
+import arcade from './sources/studio/arcade.tpl.js?raw';
+import prism from './sources/studio/prism.tpl.js?raw';
+import rally from './sources/studio/rally.tpl.js?raw';
+import ink from './sources/studio/ink.tpl.js?raw';
+import bloom from './sources/studio/bloom.tpl.js?raw';
+import orbit from './sources/studio/orbit.tpl.js?raw';
+import folio from './sources/studio/folio.tpl.js?raw';
+import radio from './sources/studio/radio.tpl.js?raw';
+import mosaic from './sources/studio/mosaic.tpl.js?raw';
+import gauge from './sources/studio/gauge.tpl.js?raw';
+
 const bodies: Record<BuiltinHtmlTemplateId, string> = {
   html_kinetic_headline: kinetic,
+  html_beacon: studio + '\n' + beacon,
+  html_citrus: studio + '\n' + citrus,
+  html_arcade: studio + '\n' + arcade,
+  html_prism: studio + '\n' + prism,
+  html_rally: studio + '\n' + rally,
+  html_ink: studio + '\n' + ink,
+  html_bloom: studio + '\n' + bloom,
+  html_orbit: studio + '\n' + orbit,
+  html_folio: studio + '\n' + folio,
+  html_radio: studio + '\n' + radio,
+  html_mosaic: studio + '\n' + mosaic,
+  html_gauge: studio + '\n' + gauge,
   html_halftone_poster: halftone,
   html_bento_showcase: bento,
   html_talking_editorial_card: editorial,

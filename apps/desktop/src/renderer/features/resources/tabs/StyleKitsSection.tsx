@@ -13,8 +13,13 @@ export function StyleKitsSection({
   onUseTemplateWithDirector,
 }: Partial<ResourcePanelProps>) {
   if (!templates?.styleKits.length) return null;
+  // 目录较长时优先展示画件，折叠标题仍然告诉创作者正在使用的配色。
+  const selected = templates.styleKits.find(
+    (kit) => kit.id === view?.work.templateContext?.styleKitId,
+  );
+  const title = selected ? '成片风格包 · ' + selected.name : '成片风格包';
   return (
-    <Disclosure title="成片风格包" defaultOpen>
+    <Disclosure title={title} defaultOpen={templates.styleKits.length <= 8}>
       <div className={s.grid}>
         {templates.styleKits.map((kit) => {
           const current = view?.work.templateContext?.styleKitId === kit.id;

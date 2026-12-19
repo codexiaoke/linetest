@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { studioComponents } from './studio/themes.js';
 import { TICKS_PER_SECOND } from '../shared/time.js';
 import { HTML_BUILTIN_RUNTIME_VERSION } from './scene-template-meta.js';
 import { ComponentTemplateMetaSchema, type ComponentTemplateMeta } from './template-system.js';
@@ -158,6 +159,7 @@ const htmlComponents = [
     trackPreference: 'main',
     seconds: 6,
   },
+  ...studioComponents,
 ] as const;
 
 /** HTML 画件独立登记，不扩大旧物化器的 31 个可刷新标识。 */
@@ -177,7 +179,7 @@ export function isRetiredBuiltinHtmlTemplateId(id: string): boolean {
   return RETIRED_HTML_SET.has(id);
 }
 
-/** 当前对外可创作的活跃内置 HTML 画件标识列表（12 项）。 */
+/** 当前对外可创作的活跃内置 HTML 画件标识列表。 */
 export const ACTIVE_BUILTIN_HTML_TEMPLATE_IDS: readonly BuiltinHtmlTemplateId[] = Object.freeze(
   BUILTIN_HTML_TEMPLATE_IDS.filter((id) => !RETIRED_HTML_SET.has(id)),
 );

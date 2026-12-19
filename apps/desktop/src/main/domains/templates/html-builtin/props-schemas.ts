@@ -7,15 +7,8 @@ import { z } from 'zod';
 
 // 编辑器和沙箱物化共用同一份字段声明。变量仅允许替代文字、数值或列表项内的标量字段。
 function line(key: string, label: string, defaultValue: string, max: number): TemplatePropField {
-  return {
-    key,
-    label,
-    type: 'string',
-    defaultValue,
-    required: defaultValue !== '',
-    min: defaultValue === '' ? 0 : 1,
-    max,
-  };
+  const field = optLine(key, label, defaultValue, max);
+  return defaultValue ? { ...field, required: true, min: 1 } : field;
 }
 
 function optLine(key: string, label: string, defaultValue: string, max: number): TemplatePropField {
@@ -82,7 +75,27 @@ const stepObjectSchema = z.strictObject({
   detail: textOrVar(0, 28).optional(),
 });
 
+function poster(title: string, kicker: string, label: string, options: [string, ...string[]]) {
+  return [
+    line('title', '主标题', title, 32),
+    optLine('kicker', '副标题', kicker, 48),
+    choice('variant', label, options[0], options),
+  ];
+}
+
 export const fields: Record<BuiltinHtmlTemplateId, TemplatePropField[]> = {
+  html_beacon: poster('灯塔来信', 'LETTERS FROM THE CAPE', '天象', ['moon', 'crescent', 'stars']),
+  html_citrus: poster('柚子气泡', 'POMELO SODA', '切片', ['orange', 'lime', 'grapefruit']),
+  html_arcade: poster('夜行玩家', 'NIGHT DRIVE', '座驾', ['car', 'bike']),
+  html_prism: poster('PRISM', '光的另一面', '曲面', ['knot', 'loop', 'twist']),
+  html_rally: poster('决胜一刻', 'FULL COURT', '球种', ['basketball', 'tennis']),
+  html_ink: poster('白露', '秋从今夜起', '枝叶', ['bamboo', 'plum']),
+  html_bloom: poster('花园来信', '夏日相聚', '花型', ['rose', 'daisy']),
+  html_orbit: poster('行星的引力', 'GRAVITY', '天体', ['rings', 'eclipse']),
+  html_folio: poster('失重的午后', '一页一世界', '装帧', ['sun', 'waves']),
+  html_radio: poster('深夜电台', 'ON AIR', '声纹', ['bars', 'lines']),
+  html_mosaic: poster('万象生长', 'KALEIDOSCOPE', '花瓣', ['eight', 'twelve']),
+  html_gauge: poster('36%', '能耗下降', '刻度', ['segments', 'line']),
   html_halftone_poster: [
     line('title', '主标题', '声场', 32),
     optLine('kicker', '副标题', '', 32),

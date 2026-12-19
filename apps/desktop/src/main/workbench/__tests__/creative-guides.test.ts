@@ -258,9 +258,10 @@ it('随包创作模板可离线预览和选用，作品保存指导与设计引�
   await withMediaWork(
     async (host) => {
       const items = host.getSnapshot().creativeGuides;
-      expect(items.map(({ id }) => id)).toEqual(
-        expect.arrayContaining(['lt-afterglow', 'lt-folded-hills', 'lt-halftone', 'lt-notebook']),
-      );
+      expect(items).toHaveLength(16);
+      const designs = items.flatMap(({ design }) => (design ? [design] : []));
+      expect(new Set(designs.map((item) => item.componentId)).size).toBe(13);
+      expect(new Set(designs.map((item) => item.styleKitId)).size).toBe(13);
       expect(currentWork(host).templateContext?.guide).toBeUndefined();
       const handle = createMediaProtocolHandler((kind, id, signal) =>
         host.resolveMediaStream(kind, id, signal),
@@ -276,6 +277,11 @@ it('随包创作模板可离线预览和选用，作品保存指导与设计引�
         previewRevision,
       } of items) {
         expect(builtin).toBe(true);
+        if (design) {
+          expect(body).toContain('画面怎么排');
+          expect(body).toContain('节奏怎么走');
+          expect(body).toContain('换题示例');
+        }
         expect(cover).toMatch(/^data:image\/jpeg;base64,/u);
         expect(previewRevision).toEqual(expect.any(Number));
         const range = await handle(

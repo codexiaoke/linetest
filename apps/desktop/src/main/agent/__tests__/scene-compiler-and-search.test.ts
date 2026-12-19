@@ -133,8 +133,9 @@ it('inspect_work 未装配目录时优先全匹配，否则按命中词数排序
     total: 1,
     items: [{ id: 'style_swiss_minimal' }],
   });
+  expect(await search('数据快报')).toMatchObject({ total: 1, items: [{ id: 'style_gauge' }] });
   expect(await search('数据 评测 缺失')).toMatchObject({
-    total: 2,
+    total: 3,
     items: [{ id: 'style_swiss_minimal' }],
   });
 });

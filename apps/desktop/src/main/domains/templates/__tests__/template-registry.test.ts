@@ -120,7 +120,7 @@ it('31 套旧模板逐套沿用构建器名称、参数、时长和源码，含 
   const snapshot = await registry.refresh();
   expect(snapshot.components).toHaveLength(31);
   expect(snapshot.components.map((item) => item.id)).toEqual(SCENE_TEMPLATE_IDS);
-  expect(snapshot.styleKits).toHaveLength(7);
+  expect(snapshot.styleKits).toHaveLength(19);
   expect(snapshot.styleKits).toEqual(BUILTIN_STYLE_KITS);
   expect(Object.isFrozen(snapshot.components[0]?.defaultProps)).toBe(true);
   expect(Object.isFrozen(snapshot.styleKits[0]?.visualTheme)).toBe(true);
@@ -179,7 +179,7 @@ it('来源由提供器决定，同名条目按个人、模板包、内置、远�
   const results = registry.search({});
   expect(results.items).toHaveLength(5);
   // 8 个退居历史兼容集的内置旧画件不参与新建搜索，但仍可通过 resolveComponent/inspect 识别打开旧工程。
-  expect(results.total).toBe(32);
+  expect(results.total).toBe(44);
   expect(results.items[0]).toMatchObject({ id: component.id, userPriority: true, source: 'user' });
   expect(results.items[1]?.userPriority).toBe(false);
   expect(results.items[0]).not.toHaveProperty('defaultProps');
@@ -209,7 +209,7 @@ it('来源由提供器决定，同名条目按个人、模板包、内置、远�
   expect(registry.search({ source: 'user', genre: 'news' }).total).toBe(0);
   expect(registry.search({ kind: 'style_kit', limit: 1, aspectRatio: '16:9' })).toMatchObject({
     items: [{ kind: 'style_kit' }],
-    total: 7,
+    total: BUILTIN_STYLE_KITS.length,
   });
 });
 

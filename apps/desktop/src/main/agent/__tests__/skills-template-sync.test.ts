@@ -49,7 +49,7 @@ it('所有导演技能文档不包含已退役模板 ID 或旧虚拟技能 style
   }
 });
 
-it('packaging/references/templates.md 完整覆盖 7 套风格包与全部 34 套活跃画件', () => {
+it('packaging/references/templates.md 完整覆盖 全部风格包和活跃画件', () => {
   const doc = readFileSync(join(skillsRoot, 'packaging', 'references', 'templates.md'), 'utf8');
   for (const kit of BUILTIN_STYLE_KITS) expect(doc, kit.id).toContain(kit.id);
   for (const id of [...ACTIVE_BUILTIN_HTML_TEMPLATE_IDS, ...ACTIVE_SCENE_TEMPLATE_IDS]) {

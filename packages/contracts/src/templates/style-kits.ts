@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { studioStyles } from './studio/themes.js';
 import { CREATIVE_AUDIO_DEFAULTS } from '../shared/audio-mix-defaults.js';
 import { WORK_VISUAL_THEME_PRESETS, type VisualThemePresetId } from '../work/work-themes.js';
 import type { DirectorPackId } from './director-packs.js';
@@ -220,6 +221,7 @@ const styles = [
     ],
     pacing: { introSeconds: 1, beatSeconds: 2, outroSeconds: 1, silentReadingCpm: 240 },
   },
+  ...studioStyles,
 ] as const;
 
 /** 内置标识与风格定义同源，避免检索命中缺失的风格。 */

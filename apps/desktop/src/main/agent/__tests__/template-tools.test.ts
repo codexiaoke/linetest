@@ -116,10 +116,13 @@ it('空参仅取大纲，未装配目录时检索内置风格包，先过滤再�
   expect(Object.keys(await call('inspect_work', {}))).toEqual(['outline']);
   const { templates } = await call('inspect_work', { templateQuery: '' });
   expect(templates?.items).toHaveLength(5);
-  expect(templates?.total).toBe(7);
+  expect(templates?.total).toBe(BUILTIN_STYLE_KITS.length);
   expect(
     (await call('inspect_work', { templateGenre: 'explainer', templateLimit: 1 })).templates,
-  ).toMatchObject({ total: 2, items: [{ id: styleKitId }] });
+  ).toMatchObject({
+    total: BUILTIN_STYLE_KITS.filter((kit) => kit.genres.includes('explainer')).length,
+    items: [{ id: styleKitId }],
+  });
   expect(
     (
       await call('inspect_work', {

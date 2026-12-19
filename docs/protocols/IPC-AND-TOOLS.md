@@ -21,6 +21,8 @@
 
 ### 2. 只读媒体、分析与试听查询
 
+`renderFilmPreview({svg, aspectRatio})` 经 `workbench:film-preview` 把含内置字体的合成帧送入独立离屏页。该页等待随包 WOFF2 就绪，返回 PNG 数据地址供无脚本沙箱显示。画布宿主在执行代码画面前也会等待字体。
+
 | 方法                                                              | IPC 通道                                                                | 说明                                                                                               |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `readAsset(assetId)`                                              | `workbench:asset`                                                       | 读取小体量音频/图片资产二进制                                                                      |
@@ -82,6 +84,8 @@
 `folderId` 与 `relativePath` 配合读取授权文稿。`importFrom` 导入授权本地或插件素材，也可经生成插件生图入库。入库与放上时间轴是两步，授权和生成确认仍由宿主执行。
 
 ### 2. 画面、剪辑与声音
+
+`inspect_work` 的 `outline.fonts[]` 返回 `id/name/usage/weight/fallback`。用 `edit_timeline` 的 `{ "op": "set_style", "visualTheme": { "fontFamily": "smiley-sans" } }` 选择。可用 ID 见[字体目录](../../packages/contracts/src/work/film-fonts.ts)。ID 就是 CSS 族名。HTML、SVG、Canvas 2D、Three.js 的 `ctx.theme.fontFamily` 与 `ctx.fonts["smiley-sans"]` 提供含回退的 CSS 字体栈，例如 `ctx.ctx2d.font = "400 48px " + ctx.fonts.inter`。直接写 CSS 时请带上回退族。
 
 **`write_scene`** 用 `{ runtime, code, props?, track?, atSec?, durationSec?, clipId?, transitionIn? }` 提交原创画面。也可传 `templateId` 和 `props` 复用画件。返修指定 `clipId`，文件名与候选 ID 由宿主分配。`main` 省略 `atSec` 顺接末尾，`overlay` 避碰分轨。
 

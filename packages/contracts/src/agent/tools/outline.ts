@@ -1,3 +1,4 @@
+import { FilmFontSchema } from '../../work/film-fonts.js';
 import { z } from 'zod';
 import { UserRequestFields } from '../acp.js';
 import { PronunciationRuleSchema } from '../../media/speech.js';
@@ -91,6 +92,7 @@ const outline = z
       )
       .default([]),
     visualTheme: WorkVisualThemeSchema,
+    fonts: z.array(FilmFontSchema).readonly(),
     templateContext: WorkDocumentSchema.shape.templateContext,
     audioMix: WorkAudioMixConfigSchema.optional(),
     pronunciationDict: z.array(PronunciationRuleSchema).default([]),

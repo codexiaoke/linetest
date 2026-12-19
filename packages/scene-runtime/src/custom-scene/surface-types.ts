@@ -59,6 +59,8 @@ export interface Canvas2DSetupEnv {
   readonly height: number;
   readonly fps: Readonly<RationalFps>;
   readonly totalFrames: number;
+  /** 内置字体 ID 到含中文回退的 CSS 字体栈。 */
+  readonly fonts: Readonly<Record<string, string>>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion: MotionToolkit;
@@ -85,6 +87,8 @@ export interface Canvas2DFrameContext {
   readonly width: number;
   readonly height: number;
   readonly fps: Readonly<RationalFps>;
+  /** 内置字体 ID 到含中文回退的 CSS 字体栈。 */
+  readonly fonts: Readonly<Record<string, string>>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion: MotionToolkit;
@@ -108,6 +112,8 @@ export interface ThreeSetupEnv {
   readonly height: number;
   readonly fps: Readonly<RationalFps>;
   readonly totalFrames: number;
+  /** 内置字体 ID 到含中文回退的 CSS 字体栈。 */
+  readonly fonts: Readonly<Record<string, string>>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion: MotionToolkit;
@@ -132,6 +138,8 @@ export interface ThreeFrameContext {
   readonly width: number;
   readonly height: number;
   readonly fps: Readonly<RationalFps>;
+  /** 内置字体 ID 到含中文回退的 CSS 字体栈。 */
+  readonly fonts: Readonly<Record<string, string>>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion: MotionToolkit;

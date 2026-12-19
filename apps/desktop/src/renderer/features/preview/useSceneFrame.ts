@@ -17,6 +17,7 @@ import {
 } from './hooks/scene-frame-eval';
 import { STALE_FRAME_HOLD_MS, useFrameRetention } from './hooks/useFrameRetention';
 import { useHtmlLayoutProbes } from './hooks/useHtmlLayoutProbes';
+import { useFilmPreview } from './hooks/useFilmPreview';
 import { useMediaFrames } from './useMediaFrames';
 import { useSurfaceFrames } from './useSurfaceFrames';
 
@@ -185,13 +186,15 @@ export function useSceneFrame({
     if (evalError) report(evalError.value);
   }, [evalError, report]);
 
-  const busy = media.pending || surface.pending || measuring;
+  const pending = media.pending || surface.pending || measuring;
+  const preview = useFilmPreview(extractRendered(result), v, report, pending);
+  const busy = pending || preview.waiting;
   const waiting = scene === undefined || customScenesPending || busy;
   const { displayed, displayedScene } = useFrameRetention({
     scene,
     frame,
     waiting,
-    rendered: extractRendered(result),
+    rendered: preview.rendered,
   });
   useSyncSamplingLock({ playing, busy, scene, frame, sampling, setSampling });
   return formatSceneFrameOutput(displayed, displayedScene, Boolean(evalError));

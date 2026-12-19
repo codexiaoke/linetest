@@ -7,6 +7,7 @@ import type {
   SurfaceFrameImages,
 } from '@linetest/scene-runtime';
 import { SurfaceHost } from '@linetest/scene-runtime/browser';
+import { ensureFilmFonts } from '../../shared/media/film-fonts';
 import { AssetReaderContext, type AssetCache } from '../../shared/state';
 
 interface SurfaceResult {
@@ -137,6 +138,7 @@ export function useSurfaceFrames({
       for (const { surface, source } of requests) {
         if (!active) return;
         try {
+          await ensureFilmFonts();
           frames[surface.clipId] = await host.renderFrame(surface, source, renderOptions);
         } catch (error) {
           if (active) report(error);

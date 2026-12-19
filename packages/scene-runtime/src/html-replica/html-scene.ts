@@ -206,7 +206,7 @@ export function evaluateHtmlCustomScene(
       ? {
           required: resolved.required || localBands.length > 0,
           scrolls: resolved.scrolls,
-          svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(frame.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(scene.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
         }
       : undefined;
   return {

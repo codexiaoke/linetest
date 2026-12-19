@@ -10,7 +10,11 @@ import type { CustomSceneSources } from '@linetest/scene-runtime';
 
 type SceneApi = Pick<
   DesktopBridgeApi,
-  'readHtmlLayout' | 'readCustomScene' | 'readCustomSceneSource' | 'preflightExport'
+  | 'renderFilmPreview'
+  | 'readHtmlLayout'
+  | 'readCustomScene'
+  | 'readCustomSceneSource'
+  | 'preflightExport'
 >;
 
 /** 同一作品内按路径缓存自定义画面已转译源码（含同步命中表），并提供原始源码读取与导出前预检入口。 */
@@ -19,6 +23,12 @@ export class SceneBridge {
   private readonly resolved = new Map<string, string>();
   private readonly layouts = new Map<string, Promise<HtmlLayout | null>>();
   constructor(private readonly api: SceneApi) {}
+
+  /** 只在当前桌面宿主上栅格化，避免把代码画面直接挂进工作台文档。 */
+  renderFilmPreview(svg: string, aspectRatio: AspectRatio) {
+    if (!this.api.renderFilmPreview) return Promise.reject(new Error('当前宿主缺少成片字体预览'));
+    return this.api.renderFilmPreview({ svg, aspectRatio });
+  }
 
   /** 预览只用本次作品或试看的布局快照。相同的净化界面即使光标与镜头在动也只往返一次。 */
   readHtmlLayout(key: string, request: HtmlLayoutRequest) {

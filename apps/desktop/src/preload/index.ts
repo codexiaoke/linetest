@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AspectRatioSchema,
+  FilmPreviewRequestSchema,
   HtmlLayoutRequestSchema,
   HtmlLayoutResponseSchema,
   AssetBinarySchema,
@@ -36,6 +37,19 @@ function parseWav(raw: unknown) {
 const flushPendingSnapshots = new Set<() => void>();
 
 const bridge: DesktopBridgeApi = {
+  async renderFilmPreview(request) {
+    const png: unknown = await ipcRenderer.invoke(
+      'workbench:film-preview',
+      FilmPreviewRequestSchema.parse(request),
+    );
+    if (
+      typeof png !== 'string' ||
+      !png.startsWith('data:image/png;base64,') ||
+      /[^A-Za-z0-9+/=]/.test(png.slice(22))
+    )
+      throw new Error('成片预览位图无效');
+    return png;
+  },
   getPathForFile(file) {
     return webUtils.getPathForFile(file);
   },

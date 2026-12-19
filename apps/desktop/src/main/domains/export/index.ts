@@ -1,3 +1,4 @@
+export { createFilmPreview } from './rasterizer/film-preview.js';
 export { exportAspectRatio } from './cut-export.js';
 export {
   publishUnique,

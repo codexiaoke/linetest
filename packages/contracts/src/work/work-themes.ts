@@ -1,3 +1,4 @@
+import { FilmFontIdSchema } from './film-fonts.js';
 import { z } from 'zod';
 import { IdSchema } from '../shared/fields.js';
 
@@ -28,7 +29,9 @@ export const WorkVisualThemeSchema = z.strictObject({
   surface: color.optional(),
   foreground: color,
   accent: color,
-  fontFamily: IdSchema,
+  fontFamily: FilmFontIdSchema.or(IdSchema).describe(
+    '成片字体可用大纲 fonts 中的 id 或旧字体名称。',
+  ),
   presetId: VisualThemePresetIdSchema.optional(),
   surfacePattern: WorkSurfacePatternSchema.optional(),
   subtitleStyle: WorkSubtitleStyleSchema.optional(),

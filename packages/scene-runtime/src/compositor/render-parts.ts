@@ -1,3 +1,4 @@
+import { FILM_FONT_STACKS } from '@linetest/contracts';
 import { escapeMarkup as escape } from '../core/escape-markup.js';
 import type {
   Box,
@@ -38,6 +39,7 @@ export function blur(id: string, content: string, radius: number | string): stri
 
 /** 引号、控制符和 CSS 元字符转义后只作为一个字体家族名使用。 */
 export function fontName(value: string): string {
+  if (Object.hasOwn(FILM_FONT_STACKS, value)) return FILM_FONT_STACKS[value] ?? value;
   if (
     /^(sans-serif|serif|monospace|system-ui|ui-monospace|ui-serif|ui-sans-serif|cursive|fantasy|math|emoji|fangsong)$/i.test(
       value,
@@ -64,7 +66,10 @@ function renderText(
   let x = p.box.x;
   if (anchor === 'middle') x += p.box.width / 2;
   if (anchor === 'end') x += p.box.width;
-  const family = p.fontFamily ? ` font-family="${FONT_STACKS[p.fontFamily]}"` : '';
+  const family =
+    p.fontFamily && !Object.hasOwn(FILM_FONT_STACKS, theme.fontFamily)
+      ? ` font-family="${FONT_STACKS[p.fontFamily]}"`
+      : '';
   const weight = p.fontWeight ? ` font-weight="${p.fontWeight}"` : '';
   const stroke = outline
     ? ` stroke="#080b12" stroke-width="${p.fontPx * (outline === 'kinetic_bold' ? 0.125 : 0.085)}" stroke-linejoin="round" paint-order="stroke fill" style="filter:drop-shadow(0 ${p.fontPx * 0.045}px ${p.fontPx * 0.1}px #080b12)"`

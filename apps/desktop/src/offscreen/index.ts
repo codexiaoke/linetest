@@ -1,3 +1,4 @@
+import { ensureFilmFonts } from '../renderer/shared/media/film-fonts.js';
 import { measureHtmlLayout } from '@linetest/scene-runtime/browser';
 import { detectComposition, loadCompositionModels } from './composition.js';
 import {
@@ -54,20 +55,36 @@ window.addEventListener('beforeunload', () => {
 });
 
 window.__linetestOffscreen = {
-  measureHtmlLayout,
+  async measureHtmlLayout(...args) {
+    await ensureFilmFonts();
+    return measureHtmlLayout(...args);
+  },
   loadPortraitMatteModel,
   computePortraitMatte,
   loadCompositionModels,
   detectComposition,
-  renderSceneHtml,
+  async renderSceneHtml(...args) {
+    await ensureFilmFonts();
+    return renderSceneHtml(...args);
+  },
   loadCompiledScene,
-  prepareSceneFrame,
+  async prepareSceneFrame(...args) {
+    await ensureFilmFonts();
+    return prepareSceneFrame(...args);
+  },
   commitPreparedScene,
-  renderSceneWithSurfaces,
+  async renderSceneWithSurfaces(...args) {
+    await ensureFilmFonts();
+    return renderSceneWithSurfaces(...args);
+  },
   inspectImage,
   loadSurfaceAsset,
-  renderSurfaceFrame,
-  inspectTransitionSurface(surface, compiledSource) {
+  async renderSurfaceFrame(...args) {
+    await ensureFilmFonts();
+    return renderSurfaceFrame(...args);
+  },
+  async inspectTransitionSurface(surface, compiledSource) {
+    await ensureFilmFonts();
     return ensureSurfaceHost().withRenderedFrame(surface, compiledSource, (canvas, fallback) => ({
       image: canvas.toDataURL('image/png'),
       fallback,
@@ -81,7 +98,10 @@ window.__linetestOffscreen = {
   loadAudioSourceChunk: (...args) => currentEncoder().loadAudioSourceChunk(...args),
   addAudioClip: (...args) => currentEncoder().addAudioClip(...args),
   addVideoFrame: (...args) => currentEncoder().addVideoFrame(...args),
-  addSurfaceVideoFrame: (...args) => currentEncoder().addSurfaceVideoFrame(...args),
+  async addSurfaceVideoFrame(...args) {
+    await ensureFilmFonts();
+    return currentEncoder().addSurfaceVideoFrame(...args);
+  },
   finishMp4: () => currentEncoder().finishMp4(),
   readMp4Chunk: (...args) => currentEncoder().readMp4Chunk(...args),
 };

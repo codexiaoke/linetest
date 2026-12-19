@@ -19,6 +19,8 @@ export interface CustomSceneContext {
   readonly width: number;
   readonly height: number;
   readonly fps: Readonly<RationalFps>;
+  /** 内置字体 ID 到含中文回退的 CSS 字体栈。 */
+  readonly fonts?: Readonly<Record<string, string>>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   /** 作品已探测视觉素材的宽高、帧率与时长只读映射。 */

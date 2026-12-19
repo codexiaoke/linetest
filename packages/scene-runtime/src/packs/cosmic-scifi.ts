@@ -1,3 +1,4 @@
+import { FILM_FONT_STACKS } from '@linetest/contracts';
 import { escapeMarkup } from '../core/escape-markup.js';
 import { textEm } from '../core/geometry.js';
 import { clamp } from '../motion/math-sampling.js';
@@ -35,10 +36,15 @@ interface LabelStyle {
   readonly weight?: number;
 }
 
-function label(value: string, style: LabelStyle) {
+function label(context: ScenePackWidgetContext, value: string, style: LabelStyle) {
   if (!value) return '';
   const font = Math.min(style.maxFont, 352 / Math.max(1, textEm(value)));
-  const family = style.serif ? 'serif' : 'system-ui, sans-serif';
+  const id = context.theme.fontFamily;
+  const family = Object.hasOwn(FILM_FONT_STACKS, id)
+    ? FILM_FONT_STACKS[id]
+    : style.serif
+      ? 'serif'
+      : 'system-ui, sans-serif';
   return `<text x="210" y="${style.y}" text-anchor="middle" dominant-baseline="central" font-family="${family}" font-size="${font}" font-weight="${style.weight ?? 500}" fill="${style.ink}">${escapeMarkup(value)}</text>`;
 }
 
@@ -107,7 +113,7 @@ const wireSphere: ScenePackWidgetRenderer = ({ params, label: widgetLabel }, ctx
     ctx,
     ink,
     `<circle cx="210" cy="125" r="101" fill="${ink}" fill-opacity=".045" stroke="${ink}" stroke-opacity=".22" stroke-dasharray="2 8"/><ellipse cx="210" cy="125" rx="124" ry="40" transform="rotate(-22 210 125)" fill="none" stroke="${GOLD}" stroke-opacity=".32"/>
-    ${longitude.join('')}${latitude.join('')}${label(string(params.label, widgetLabel), { y: 232, maxFont: 24, ink: TEXT, weight: 650 })}${label(string(params.sublabel), { y: 261, maxFont: 15, ink: SOFT })}`,
+    ${longitude.join('')}${latitude.join('')}${label(ctx, string(params.label, widgetLabel), { y: 232, maxFont: 24, ink: TEXT, weight: 650 })}${label(ctx, string(params.sublabel), { y: 261, maxFont: 15, ink: SOFT })}`,
   );
 };
 
@@ -139,10 +145,10 @@ const dialGauge: ScenePackWidgetRenderer = ({ params, label: widgetLabel }, ctx)
   return card(
     ctx,
     GOLD,
-    `${label(string(params.title, widgetLabel), { y: 47, maxFont: 21, ink: TEXT, weight: 650 })}
+    `${label(ctx, string(params.title, widgetLabel), { y: 47, maxFont: 21, ink: TEXT, weight: 650 })}
     ${arc({ radius: 105, from: 0, to: safe, ink: CYAN })}${arc({ radius: 105, from: safe, to: 1, ink: GOLD })}${ticks}
     ${wire(`M210 176 L${dialPoint(84, needle)}`, needleColor, 0.85, 6)}<circle cx="210" cy="176" r="11" fill="#162638" stroke="${needleColor}" stroke-width="2"/>
-    ${label(`${Math.round(needle * 100)}%`, { y: 209, maxFont: 26, ink: needleColor, weight: 700 })}${label(string(params.warningText), { y: 247, maxFont: 15, ink: needle > safe ? GOLD : SOFT })}`,
+    ${label(ctx, `${Math.round(needle * 100)}%`, { y: 209, maxFont: 26, ink: needleColor, weight: 700 })}${label(ctx, string(params.warningText), { y: 247, maxFont: 15, ink: needle > safe ? GOLD : SOFT })}`,
   );
 };
 
@@ -186,7 +192,7 @@ const terrainPeak: ScenePackWidgetRenderer = ({ params, label: widgetLabel }, ct
   return card(
     ctx,
     ink,
-    `${mesh}<circle cx="${peak.x}" cy="${peak.y}" r="7" fill="none" stroke="${GOLD}" stroke-opacity=".68"/><circle cx="${peak.x}" cy="${peak.y}" r="2.5" fill="${GOLD}"/>${label(string(params.title, widgetLabel), { y: 238, maxFont: 22, ink: TEXT, weight: 650 })}${label(string(params.subtitle), { y: 263, maxFont: 14, ink: SOFT })}`,
+    `${mesh}<circle cx="${peak.x}" cy="${peak.y}" r="7" fill="none" stroke="${GOLD}" stroke-opacity=".68"/><circle cx="${peak.x}" cy="${peak.y}" r="2.5" fill="${GOLD}"/>${label(ctx, string(params.title, widgetLabel), { y: 238, maxFont: 22, ink: TEXT, weight: 650 })}${label(ctx, string(params.subtitle), { y: 263, maxFont: 14, ink: SOFT })}`,
   );
 };
 
@@ -198,9 +204,9 @@ const formulaCard: ScenePackWidgetRenderer = ({ params, label: widgetLabel }, ct
     `<path d="M41 85L56 70H364L379 85V215L364 230H56L41 215Z" fill="${ink}" fill-opacity=".07" stroke="${ink}" stroke-opacity=".28"/>
     ${wire('M41 113V85L56 70H83M337 230H364L379 215V187', ink, 0.94, 2)}
     ${wire('M91 192H329', ink, 0.34)}
-    ${label(string(params.eyebrow, widgetLabel), { y: 102, maxFont: 16, ink, weight: 700 })}
-    ${label(string(params.formula), { y: 153, maxFont: 46, ink: TEXT, serif: true })}
-    ${label(string(params.caption), { y: 257, maxFont: 15, ink: SOFT })}`,
+    ${label(ctx, string(params.eyebrow, widgetLabel), { y: 102, maxFont: 16, ink, weight: 700 })}
+    ${label(ctx, string(params.formula), { y: 153, maxFont: 46, ink: TEXT, serif: true })}
+    ${label(ctx, string(params.caption), { y: 257, maxFont: 15, ink: SOFT })}`,
   );
 };
 

@@ -42,6 +42,8 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src'),
+    // 两个渲染入口共享同一份离线字体，构建后随 out/renderer 一起装入 asar。
+    publicDir: resolve('resources/fonts'),
     build: {
       rolldownOptions: {
         onLog(level, log, forward) {

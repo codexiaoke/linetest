@@ -1,3 +1,4 @@
+import { FILM_FONT_STACKS, filmTheme } from '@linetest/contracts';
 import * as THREE from 'three';
 import type { FrameSurface } from '../core/frame-types.js';
 import { drawVectorIconCanvas, VECTOR_ICON_NAMES } from '../core/vector-icons.js';
@@ -203,7 +204,8 @@ export class SurfaceHost {
       height: surface.height,
       fps: Object.freeze({ ...surface.fps }),
       totalFrames: surface.totalFrames,
-      theme: Object.freeze({ ...surface.theme }),
+      fonts: FILM_FONT_STACKS,
+      theme: filmTheme(surface.theme),
       props: Object.freeze({ ...surface.props }),
       motion: MOTION_TOOLKIT,
       rand: createDeterministicRng(`setup:${surface.clipId}:${surface.path}`),
@@ -348,7 +350,7 @@ export class SurfaceHost {
     const renderH = Math.max(1, Math.round(surface.height * scale));
     const meta: FrozenFrameMeta = {
       fps: Object.freeze({ ...surface.fps }),
-      theme: Object.freeze({ ...surface.theme }),
+      theme: filmTheme(surface.theme),
       props: Object.freeze({ ...surface.props }),
       frameRand: createDeterministicRng(`frame:${surface.clipId}:${surface.localFrame}`),
     };

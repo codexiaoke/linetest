@@ -1,5 +1,7 @@
 # Linetest 开发者文档中心
 
+成片内置字体采用 SIL Open Font License 1.1。见[七款字体的来源、版本、SHA-256 与许可原文](../apps/desktop/resources/fonts/FONT_NOTICES.txt)。构建时运行 `node scripts/fonts/verify-fonts.mjs` 核验。
+
 本文档体系按 **Diátaxis** 架构组织（教程 Tutorials / 操作指南 How-to / 技术参考 Reference / 架构解释 Explanation），服务于核心贡献者、外部扩展开发者与发行维护者。
 
 > 产品需求唯一依据见 [产品规格书（PRODUCT-SPEC.md）](PRODUCT-SPEC.md)；协作红线与 AI 开发约定见仓库根目录 [AGENTS.md](../AGENTS.md)。

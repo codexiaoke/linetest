@@ -1,5 +1,10 @@
 import { expect, it } from 'vitest';
-import { ProposedCommandSchema, VideoToolSchemas, WorkCommandSchema } from '../src/index.js';
+import {
+  FILM_FONTS,
+  ProposedCommandSchema,
+  VideoToolSchemas,
+  WorkCommandSchema,
+} from '../src/index.js';
 import { asset, card, clip, work } from './fixtures.js';
 
 const workOutput = VideoToolSchemas.inspect_work.output.shape;
@@ -59,6 +64,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
     totalDurationTicks: clip.range.endTick,
     totalDurationSec: 0.11,
     visualTheme,
+    fonts: FILM_FONTS,
   };
   expect(output.parse(outline)).toEqual({
     ...outline,
@@ -83,6 +89,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
     { totalDurationSec: -1 },
     { totalDurationTicks: -1 },
     { totalDurationTicks: 0.5 },
+    { fonts: [{ id: 'missing-metadata' }] },
     { visualTheme: { ...visualTheme, accent: 'blue' } },
     { audioMix: { duckingEnabled: true, duckingGainDb: -25 } },
     { pronunciationDict: [{ ...rule, reading: ' ' }] },

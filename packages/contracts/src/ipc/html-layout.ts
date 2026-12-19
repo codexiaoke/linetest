@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { IdSchema } from '../shared/fields.js';
-import { FrameIndexSchema } from '../shared/time.js';
+import { AspectRatioSchema, FrameIndexSchema } from '../shared/time.js';
+
+/** 仅把合成器产出的完整帧交给隔离的光栅化器，不接受文件路径或任意窗口参数。 */
+export const FilmPreviewRequestSchema = z.strictObject({
+  aspectRatio: AspectRatioSchema,
+  svg: z.string().startsWith('<svg class="linetest-frame"').endsWith('</svg>'),
+});
+export type FilmPreviewRequest = z.infer<typeof FilmPreviewRequestSchema>;
 
 /** 工作台按当前投影片段请求界面坐标，使用当前画幅的 1080p 视口。 */
 export const HtmlLayoutQuerySchema = z.strictObject({

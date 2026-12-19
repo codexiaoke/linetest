@@ -17,6 +17,7 @@ export { transitionWindow } from './work/transition-window.js';
 export * from './work/provenance.js';
 export * from './work/variables-resolve.js';
 export * from './work/work-themes.js';
+export * from './work/film-fonts.js';
 export * from './work/work.js';
 export * from './work/course.js';
 export * from './work/commands.js';

@@ -1,3 +1,4 @@
+import { FILM_FONT_STACKS, filmTheme } from '@linetest/contracts';
 import type { CustomSceneRuntime } from '@linetest/contracts';
 import { buildInlineAssetUrl } from '../core/inline-media.js';
 import { renderVectorIconSvg, VECTOR_ICON_NAMES } from '../core/vector-icons.js';
@@ -172,7 +173,8 @@ export function freezeCustomSceneContext(ctx: CustomSceneContext) {
     ...ctx,
     timeSec,
     fps: Object.freeze({ ...ctx.fps }),
-    theme: Object.freeze({ ...ctx.theme }),
+    fonts: FILM_FONT_STACKS,
+    theme: filmTheme(ctx.theme),
     props: Object.freeze({ ...ctx.props }),
     mediaSources: Object.freeze({ ...(ctx.mediaSources ?? {}) }),
     asset: ctx.asset ?? buildInlineAssetUrl,

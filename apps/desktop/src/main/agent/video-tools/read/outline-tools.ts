@@ -8,6 +8,7 @@ import type {
   WorkDocument,
 } from '@linetest/contracts';
 import {
+  FILM_FONTS,
   UNCONFIGURED_SPEECH_ENGINE,
   clipVariableReferences,
   formatShortCardId,
@@ -141,6 +142,7 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'insp
       ...(cut.aspectRatio && { aspectRatio: cut.aspectRatio }),
     })),
     visualTheme: work.visualTheme,
+    fonts: FILM_FONTS,
     ...(work.templateContext && { templateContext: work.templateContext }),
     ...(work.audioMix && { audioMix: work.audioMix }),
     pronunciationDict: work.pronunciationDict,

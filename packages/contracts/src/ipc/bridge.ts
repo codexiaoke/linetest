@@ -5,7 +5,7 @@ import type { AssetUnderstandingDetail } from '../media/analysis.js';
 import type { CaptureEvents, CaptureWindow } from '../media/capture.js';
 import type { SpeechFailureSchema } from '../media/speech.js';
 import type { AspectRatio } from '../shared/time.js';
-import type { HtmlLayout, HtmlLayoutRequest } from './html-layout.js';
+import type { FilmPreviewRequest, HtmlLayout, HtmlLayoutRequest } from './html-layout.js';
 import type {
   AssetMatteRequest,
   ComposerIntakeResult,
@@ -39,6 +39,8 @@ export interface DesktopBridgeApi {
   reportProxyDecodeFailure?(report: ProxyDecodeFailureReport): Promise<void>;
   readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   readCustomScene?(scenePath: string): Promise<string>;
+  /** 沙箱无法读取子文档字体状态，内置字体帧由导出页等待字体后返回 PNG。 */
+  renderFilmPreview?(request: FilmPreviewRequest): Promise<string>;
   readHtmlLayout?(request: HtmlLayoutRequest): Promise<HtmlLayout | null>;
   readCustomSceneSource?(scenePath: string): Promise<string>;
   preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;

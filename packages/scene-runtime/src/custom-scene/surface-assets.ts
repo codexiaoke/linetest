@@ -1,3 +1,4 @@
+import { FILM_FONT_STACKS } from '@linetest/contracts';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -40,6 +41,7 @@ export function buildCommonFrameFields(
     width: surface.width,
     height: surface.height,
     fps: meta.fps,
+    fonts: FILM_FONT_STACKS,
     theme: meta.theme,
     props: meta.props,
     motion: MOTION_TOOLKIT,

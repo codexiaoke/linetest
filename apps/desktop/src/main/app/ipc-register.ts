@@ -1,5 +1,6 @@
 import { ipcMain, nativeTheme, session, type IpcMainInvokeEvent, type Session } from 'electron';
 import { LINETEST_MEDIA_SCHEME } from '@linetest/contracts';
+import { createFilmPreview } from '../domains/export/index.js';
 import { createMediaProtocolHandler } from '../domains/media/index.js';
 import type { AppConfigStore } from '../infra/config/config-store.js';
 import type { WorkbenchHostController } from '../workbench/workbench-controller.js';
@@ -83,7 +84,11 @@ export function registerWorkbenchIpc(options: RegisterWorkbenchIpcOptions): () =
       host.resolveMediaStream(kind, assetId, signal),
     ),
   );
-  const handlers = buildIpcHandlers(host, config);
+  const preview = createFilmPreview();
+  const handlers = [
+    ...buildIpcHandlers(host, config),
+    ['workbench:film-preview', preview.render] as const,
+  ];
   for (const [channel, fn] of handlers) {
     const wrapped: IpcHandlerFn = (event, ...args) => {
       authorize(event);
@@ -95,6 +100,7 @@ export function registerWorkbenchIpc(options: RegisterWorkbenchIpcOptions): () =
   return () => {
     if (disposed) return;
     disposed = true;
+    preview.dispose();
     for (const [channel] of handlers) ipcMain.removeHandler(channel);
     workbenchSession.protocol.unhandle(LINETEST_MEDIA_SCHEME);
   };

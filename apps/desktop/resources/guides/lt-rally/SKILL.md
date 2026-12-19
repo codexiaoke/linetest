@@ -1,6 +1,6 @@
 ---
 name: lt-rally
-description: 球体冲过倾斜的场地线，在醒目的荧光笔触前急停。适合球赛预告、训练和集锦。
+description: 黑白扣篮定格与荧光斜线撞在一起，也能换成球场上的网球特写。适合赛事预告和集锦。
 componentId: html_rally
 styleKitId: style_rally
 aspectRatio: '9:16'

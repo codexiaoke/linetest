@@ -1,6 +1,6 @@
 ---
 name: lt-radio
-description: 老式金属麦克风亮起，声纹沿两侧铺开。适合播客、访谈和声音栏目。
+description: 镀铬话筒从唱片般的圆窗里显现，跳动的声纹带出节目名。适合播客、访谈和栏目片头。
 componentId: html_radio
 styleKitId: style_radio
 aspectRatio: '16:9'

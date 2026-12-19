@@ -1,38 +1,35 @@
+// 每一瓣共用一块透光玻璃，沿折边成对反射。光源从中心向外扫过。
 function layout(ctx, g) {
-  const { key, bg, mid, fg, variant, t, open } = phase(ctx);
-  const n = variant === 'eight' ? 8 : 12;
-  const jewel = ctx.motion.mixHex(mid, '#2ccdd7', 0.7);
-  const petal =
-    path('M0 -64Q-205 -265 0 -480Q205 -265 0 -64Z', mid, `stroke="${key}" stroke-width="5"`) +
-    path('M0 -139L-78 -290L0 -425L78 -290Z', jewel) +
-    path('M0 -139V-426L78 -290Z', bg) +
-    path('M0 -216L-36 -290L0 -374L36 -290Z', fg) +
-    dot(0, -290, 28, key) +
-    stroke('M0 -137L-78 -290L0 -429L78 -290Z', key, 5) +
-    spark(0, -453, 16, fg);
-  const flower = (size, angle) =>
-    group(
-      `rotate(${round(angle)}) scale(${size})`,
-      repeat(n, (i) => group(`rotate(${(360 * i) / n}) scale(${n === 12 ? 0.7 : 1} 1)`, petal)),
-    );
-  const dial = group(
-    g.tall ? 'translate(541 1079)' : 'translate(1358 540) scale(.86)',
-    flower(1.41, 7 * t) +
-      flower(0.83 + open * 0.25, -10 * t) +
-      flower(0.54, 16 * t) +
-      dot(0, 0, 84, key) +
-      dot(0, 0, 72, mid) +
-      spark(0, 0, 70, fg),
+  const { w, h, tall } = g;
+  const { p, t, key, bg, variant, open } = phase(ctx);
+  const count = variant === 'eight' ? 8 : 12;
+  const r = 1390;
+  const x = tall ? 540 : 1392,
+    y = tall ? 1200 : 540;
+  const angle = PI / count;
+  const edge = round(r * Math.tan(angle));
+  const shutter = ctx.motion.smoothstep(0.45, 0.86, p);
+  const mask = path(`M0 0V-${r}H${edge + 3}Z`, 'white');
+  const texture = `<defs><image id="tile" href="${plate}" x="-1390" y="-1390" width="2780" height="2780"/>
+ <clipPath id="mirror">${mask}</clipPath>
+ <g id="pair"><g clip-path="url(#mirror)"><use href="#tile" transform="rotate(${round(16 * cos(t) + 24 * p)}) translate(${round(380 * (1 - open))} ${round(431 * sin(t))})"/></g></g>
+ <g id="facet"><use href="#pair"/><use href="#pair" transform="scale(-1 1)"/>${stroke('M0 0V-1390', key, 2, 0.75)}</g></defs>`;
+  const pattern = repeat(
+    count,
+    (i) => `<use href="#facet" transform="rotate(${(i * 360) / count})"/>`,
   );
-  const border = repeat(
-    2,
-    (i) =>
-      `<rect x="${36 + i * 11}" y="${36 + i * 11}" width="${g.w - 72 - i * 22}" height="${g.h - 72 - i * 22}" stroke="${key}" stroke-width="2" fill="none"/>`,
+  const jewel = group(
+    `translate(${x} ${y}) rotate(${round(72 * (1 - open) + 28 * p)})`,
+    pattern + dot(0, 0, 18, key) + spark(0, 0, 29 + 95 * (1 - shutter), 'white'),
   );
-  return poster(ctx, g, dial + border, {
-    rect: g.tall ? [90, 159, 849, 235] : [127, 329, 742, 291],
-    tracking: 0.04,
-    style: 'font-family:serif;font-weight:650',
-    small: 'color:var(--key)',
+  const shade = tall ? 'x2="0" y2="1"' : '';
+  const wash = `<defs>${ramp('shade', [bg, bg, hexAlpha(bg, 0.58), hexAlpha(bg, 0), hexAlpha(bg, 0)], shade)}</defs>`;
+  return poster(ctx, g, texture + jewel + wash + block(0, 0, w, h, 'url(#shade)'), {
+    rect: tall ? [93, 202, 832, 295] : [133, 332, 823, 331],
+    align: 'left',
+    tracking: 0.06,
+    style: 'font-family:Songti SC,serif;font-weight:600',
+    small: 'font-family:Georgia,serif;color:var(--key);letter-spacing:.19em;font-weight:400',
+    reveal: 0.05 + 0.95 * ctx.motion.smoothstep(0.14, 0.47, p),
   });
 }

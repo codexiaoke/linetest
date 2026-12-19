@@ -133,7 +133,9 @@ function auditSource(meta: ComponentTemplateMeta, source: string, ctx: HtmlScene
   expect(frame.diagnostics).toEqual([]);
   expect(frame.issues).toEqual([]);
   expect(frame.svg).toMatch(/^<foreignObject .*<\/foreignObject>$/s);
-  expect(frame.svg).not.toMatch(/NaN|undefined|Infinity/);
+  // 内嵌 JPEG 的 Base64 字母可随机拼出 NaN，数值检查覆盖除完整图片载荷外的所有标记。
+  const svg = frame.svg.replace(/data:image\/jpeg;base64,[A-Za-z0-9+/]+=*(?=")/g, '');
+  expect(svg).not.toMatch(/NaN|undefined|Infinity/);
   expect(frame.svg).toContain(ctx.theme.accent);
   expect(frame.svg).toContain(ctx.theme.background);
   expect(frame.elements).toEqual(evaluateCustomSceneElements(source, ctx, 'html'));

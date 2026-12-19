@@ -1,6 +1,6 @@
 ---
 name: lt-ink
-description: 一笔墨圈收住日色，白鹤掠过竹梢或梅枝。适合节气、诗词和东方美学短片。
+description: 山水从宣纸中浮起，白鹤掠过朱红落日与近处的竹叶或梅枝。适合节气和诗词片头。
 componentId: html_ink
 styleKitId: style_ink
 aspectRatio: '16:9'

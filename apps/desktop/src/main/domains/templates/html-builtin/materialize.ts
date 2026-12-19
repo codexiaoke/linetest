@@ -39,19 +39,34 @@ import radio from './sources/studio/radio.tpl.js?raw';
 import mosaic from './sources/studio/mosaic.tpl.js?raw';
 import gauge from './sources/studio/gauge.tpl.js?raw';
 
+import beaconPlate from './sources/studio/photos/beacon.jpg?inline';
+import citrusPlate from './sources/studio/photos/citrus.jpg?inline';
+import rallyPlate from './sources/studio/photos/rally.jpg?inline';
+import inkPlate from './sources/studio/photos/ink.jpg?inline';
+import bloomPlate from './sources/studio/photos/bloom.jpg?inline';
+import folioPlate from './sources/studio/photos/folio.jpg?inline';
+import radioPlate from './sources/studio/photos/radio.jpg?inline';
+import mosaicPlate from './sources/studio/photos/mosaic.jpg?inline';
+import arcadePlate from './sources/studio/photos/arcade.jpg?inline';
+
+/** 只内嵌本画件的画面底片，随源码离线复制，作品不依赖安装路径或联网。 */
+function withPlate(body: string, plate: string) {
+  return [studio, `const plate = ${JSON.stringify(plate)};`, body].join('\n');
+}
+
 const bodies: Record<BuiltinHtmlTemplateId, string> = {
   html_kinetic_headline: kinetic,
-  html_beacon: studio + '\n' + beacon,
-  html_citrus: studio + '\n' + citrus,
-  html_arcade: studio + '\n' + arcade,
+  html_beacon: withPlate(beacon, beaconPlate),
+  html_citrus: withPlate(citrus, citrusPlate),
+  html_arcade: withPlate(arcade, arcadePlate),
   html_prism: studio + '\n' + prism,
-  html_rally: studio + '\n' + rally,
-  html_ink: studio + '\n' + ink,
-  html_bloom: studio + '\n' + bloom,
+  html_rally: withPlate(rally, rallyPlate),
+  html_ink: withPlate(ink, inkPlate),
+  html_bloom: withPlate(bloom, bloomPlate),
   html_orbit: studio + '\n' + orbit,
-  html_folio: studio + '\n' + folio,
-  html_radio: studio + '\n' + radio,
-  html_mosaic: studio + '\n' + mosaic,
+  html_folio: withPlate(folio, folioPlate),
+  html_radio: withPlate(radio, radioPlate),
+  html_mosaic: withPlate(mosaic, mosaicPlate),
   html_gauge: studio + '\n' + gauge,
   html_halftone_poster: halftone,
   html_bento_showcase: bento,

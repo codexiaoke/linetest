@@ -1,6 +1,6 @@
 ---
 name: lt-beacon
-description: 海岬上的灯塔扫过夜色，浪尖跟着亮起，给沿海旅行和夜航故事留一点余韵。
+description: 灯塔扫过暮色中的海岬，海鸟越过山脊，像一部旅行短片的开场。
 componentId: html_beacon
 styleKitId: style_beacon
 aspectRatio: '16:9'

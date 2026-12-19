@@ -19,12 +19,14 @@
 
 ## 主题画件与配套风格
 
-下列主画件都可切换横竖版。按用户原话换掉 `title` 和 `kicker`，不需要副题时明确传空字符串；`variant` 控制画面元素。示例数字、品牌、日期不能当成用户提供的事实。使用数据快报时把原值和单位放在标题，指标名放在副题。
+下列主画件都可切换横竖版。按用户原话换掉 `title` 和 `kicker`，不需要副题时明确传空字符串；`variant` 控制画面元素。示例数字、品牌、日期不能当成用户提供的事实。使用数据快报时把原值和单位放在标题，指标名放在副题。只有 0 到 100 的百分比才按比例填格，不能擅自补百分号。
+
+海岬、银罐、城市、篮球运动员、远山、玫瑰、孤树、麦克风和彩玻璃使用固定底片。标题可以换，底片中的地点、人物和包装是虚构的。需要实拍身份或品牌细节时，用用户提供的素材，不能把示例当作实拍。
 
 | 内容                | 画件          | 配套风格       | variant                         |
 | ------------------- | ------------- | -------------- | ------------------------------- |
 | 海岬灯火 · 旅行片头 | `html_beacon` | `style_beacon` | 天象 moon / crescent / stars    |
-| 气泡果园 · 饮品广告 | `html_citrus` | `style_citrus` | 切片 orange / lime / grapefruit |
+| 气泡果园 · 饮品广告 | `html_citrus` | `style_citrus` | 口味 orange / lime / grapefruit |
 | 像素街机 · 游戏开场 | `html_arcade` | `style_arcade` | 座驾 car / bike                 |
 | 流体棱镜 · 品牌发布 | `html_prism`  | `style_prism`  | 曲面 knot / loop / twist        |
 | 弧线破场 · 赛事预告 | `html_rally`  | `style_rally`  | 球种 basketball / tennis        |
@@ -34,7 +36,7 @@
 | 套色装帧 · 读书推荐 | `html_folio`  | `style_folio`  | 装帧 sun / waves                |
 | 声波现场 · 播客片头 | `html_radio`  | `style_radio`  | 声纹 bars / lines               |
 | 琉璃万花 · 艺术展讯 | `html_mosaic` | `style_mosaic` | 花瓣 eight / twelve             |
-| 弧光计量 · 数据快报 | `html_gauge`  | `style_gauge`  | 刻度 segments / line            |
+| 百格数阵 · 数据快报 | `html_gauge`  | `style_gauge`  | 刻度 segments / line            |
 
 ## L1-A 通用 HTML 画件
 

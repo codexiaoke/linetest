@@ -1,6 +1,6 @@
 ---
 name: lt-mosaic
-description: 彩窗转出多层对称花瓣，金色描边逐圈点亮。适合艺术展、手作和舞台篇章。
+description: 把一块彩色玻璃折成八瓣或十二瓣，光斑从花心铺向四周。适合艺术展和舞台开场。
 componentId: html_mosaic
 styleKitId: style_mosaic
 aspectRatio: '9:16'

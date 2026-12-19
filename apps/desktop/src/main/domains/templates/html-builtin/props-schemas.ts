@@ -85,7 +85,7 @@ function poster(title: string, kicker: string, label: string, options: [string, 
 
 export const fields: Record<BuiltinHtmlTemplateId, TemplatePropField[]> = {
   html_beacon: poster('灯塔来信', 'LETTERS FROM THE CAPE', '天象', ['moon', 'crescent', 'stars']),
-  html_citrus: poster('柚子气泡', 'POMELO SODA', '切片', ['orange', 'lime', 'grapefruit']),
+  html_citrus: poster('橙子气泡', 'ORANGE SODA', '口味', ['orange', 'lime', 'grapefruit']),
   html_arcade: poster('夜行玩家', 'NIGHT DRIVE', '座驾', ['car', 'bike']),
   html_prism: poster('PRISM', '光的另一面', '曲面', ['knot', 'loop', 'twist']),
   html_rally: poster('决胜一刻', 'FULL COURT', '球种', ['basketball', 'tennis']),

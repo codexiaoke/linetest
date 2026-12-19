@@ -1,6 +1,6 @@
 ---
 name: lt-bloom
-description: 花朵从信笺四角层层舒展，围住手写般的邀请。适合花市、婚礼和小型聚会。
+description: 一朵沾露的深红玫瑰铺满画面，金线环绕邀请。也能换成象牙白雏菊版画，适合花市、婚礼和聚会。
 componentId: html_bloom
 styleKitId: style_bloom
 aspectRatio: '9:16'

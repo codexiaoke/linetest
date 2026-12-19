@@ -1,67 +1,63 @@
-function blossom(phaseAngle, colors, daisy) {
-  const [a, b, c] = colors;
-  const petal = daisy
-    ? 'M0 0C-27 -54 -33 -132 0 -142C33 -132 27 -54 0 0'
-    : 'M0 14C-73 -6 -106 -100 -57 -123Q-24 -154 3 -134Q74 -144 82 -91Q98 -37 0 14';
-  const whorl = (n, color, size) =>
+// 选雏菊时全版改成植物版画，避免玫瑰底片透出。
+function daisies(ctx, g) {
+  const { t, open, bg, fg, key } = phase(ctx);
+  const petals = repeat(21, (i) =>
     group(
-      `scale(${size})`,
-      repeat(n, (i) =>
-        group(
-          `rotate(${round((i * 360) / n)})`,
-          path(petal, color) + stroke('M0 -18Q-8 -49 -2 -103', a, 3, 0.34),
-        ),
+      `rotate(${(360 * i) / 21})`,
+      path('M0 3C-62 -188 -11 -357 17 -301Q50 -227 0 3', fg) +
+        stroke('M2 -68Q9 -129 1 -262', bg, 2, 0.27),
+    ),
+  );
+  const seeds = repeat(116, (i) =>
+    dot(Math.sqrt(i) * 7 * cos(2.4 * i), Math.sqrt(i) * 7 * sin(2.4 * i), 5, i % 3 ? key : bg),
+  );
+  const flower = petals + dot(0, 0, 81, key) + seeds;
+  return (
+    block(0, 0, g.w, g.h, bg) +
+    repeat(3, (i) =>
+      group(
+        `translate(${[0.06, 0.87, 0.61][i] * g.w} ${[0.22, 0.81, 0.01][i] * g.h}) rotate(${round(24 * sin(t + i) + i * 80)}) scale(${[1.44, 1.29, 0.48][i] * (0.4 + 0.6 * open)})`,
+        flower,
       ),
-    );
-  return group(
-    `rotate(${phaseAngle})`,
-    whorl(10, b, 1) +
-      whorl(7, a, 0.72) +
-      whorl(6, b, 0.44) +
-      dot(0, 0, 28, c) +
-      repeat(11, (i) => dot(cos((tau * i) / 11) * 17, sin((tau * i) / 11) * 17, 3, b)),
+    )
   );
 }
 function layout(ctx, g) {
-  const { key, bg, fg, mid, t, open, variant } = phase(ctx);
   const { w, h, tall } = g;
-  const sprig =
-    path('M-36 0Q91 -217 376 -53Q176 61 -36 0', fg) +
-    stroke('M-12 -8Q179 -96 316 -55', bg, 4, 0.68) +
-    repeat(6, (i) => stroke(`M${35 + i * 39} -53l38 -32`, bg, 2, 0.53));
-  const stems =
-    group('rotate(-10)', sprig) +
-    group('rotate(84)', sprig) +
-    group('rotate(39) scale(.73)', sprig);
-  const flower = blossom(round(13 * sin(t)), [mid, key, fg], variant === 'daisy');
-  const corners = repeat(4, (i) => {
-    const x = i % 2 ? w - 122 : 122,
-      y = i < 2 ? 137 : h - 137;
-    return group(
-      `translate(${x} ${y}) scale(${i % 2 ? -1 : 1} ${i < 2 ? 1 : -1})`,
-      group('scale(1.32)', stems) +
-        group(`translate(326 31) scale(${0.33 + 0.35 * open})`, flower) +
-        group(`translate(0 356) scale(${0.23 + 0.26 * open})`, flower) +
-        group(`scale(${0.25 + open + 0.04 * cos(t + i)})`, flower),
-    );
+  const { bg, key, p, t, variant } = phase(ctx);
+  const rose = variant === 'rose';
+  const sheet = rose
+    ? `<image width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" href="${plate}"/>`
+    : daisies(ctx, g);
+  const blinds = repeat(9, (i) => {
+    const u = ctx.motion.smoothstep(i * 0.028, 0.26 + i * 0.028, p);
+    return block((w * i) / 9, i % 2 ? 0 : h * u, w / 9 + 1, h * (1 - u), i % 3 ? bg : key);
   });
-  const line = repeat(
-    2,
-    (i) =>
-      `<rect x="${55 + i * 18}" y="${55 + i * 18}" width="${w - 110 - 36 * i}" height="${h - 110 - 36 * i}" rx="124" stroke="${key}" stroke-width="${i ? 2 : 5}" fill="none"/>`,
+  const dew = rose
+    ? repeat(16, (i) =>
+        dot(
+          (i * 479 + 80) % w,
+          ((i * 347 + 35) % h) - 69 * p,
+          1 + (i % 3),
+          hexAlpha('#ffecd2', 0.43 + 0.35 * sin(t + i)),
+        ),
+      )
+    : '';
+  const angle = tall ? 60 : 25;
+  const arc = group(
+    `translate(${w / 2} ${h / 2}) rotate(${angle + 9 * sin(t)})`,
+    repeat(
+      2,
+      (i) =>
+        `<ellipse rx="${715 + i * 13}" ry="${328 + i * 14}" fill="none" stroke="${key}" stroke-opacity=".68" stroke-width="${1 + i}" stroke-dasharray="${3340 * ctx.motion.smoothstep(0.15, 0.8, p)} 3700"/>`,
+    ) + spark(715 * cos(t + 0.5), 328 * sin(t + 0.5), 17, key),
   );
-  const ornament = repeat(2, (i) =>
-    group(
-      `translate(${w / 2} ${h / 2 + (i ? 1 : -1) * (tall ? 326 : 238)}) rotate(${180 * i})`,
-      group('translate(0 -52) scale(.4)', stems) +
-        group('translate(0 -52) scale(-.4 .4)', stems) +
-        group('scale(.46)', flower),
-    ),
-  );
-  return poster(ctx, g, line + corners + ornament, {
-    rect: tall ? [112, 820, 822, 272] : [440, 389, 1040, 281],
-    tracking: 0.035,
-    style: 'font-family:serif;font-weight:600',
-    small: 'color:var(--key);font-family:serif;letter-spacing:.19em',
+  const shade = rose ? block(0, 0, w, h, hexAlpha(bg, 0.21)) : '';
+  return poster(ctx, g, sheet + shade + dew + arc + blinds, {
+    rect: tall ? [91, 764, 844, 337] : [300, 372, 1320, 336],
+    tracking: 0.1,
+    style: 'font-family:Songti SC,Georgia,serif;font-weight:400;text-shadow:0 2px 25px #21070888',
+    small: 'letter-spacing:.45em;font-weight:400',
+    reveal: 0.06 + 0.94 * ctx.motion.smoothstep(0.29, 0.58, p),
   });
 }

@@ -1,47 +1,44 @@
 function layout(ctx, g) {
-  const { key, fg, mid, bg, t, open, variant } = phase(ctx);
-  const defs = `<defs>${ramp('steel', [mid, fg, '#fffdf2', fg, mid, fg, mid])}</defs>`;
-  const waves = repeat(65, (i) => {
-    const x = 38 * i - 1216;
-    const amp = 48 + 139 * (0.55 + 0.45 * sin(3 * i + t * 3)) * open;
-    return variant === 'bars'
-      ? stroke(`M${x} ${round(-amp)}v${round(2 * amp)}`, key, 21)
-      : stroke(`M${x} ${round(sin(i * 0.27 + t) * amp)}q19 -103 38 0`, key, 9);
-  });
-  const grille =
-    `<rect x="-190" y="-317" width="380" height="543" rx="163" fill="url(#steel)" stroke="${bg}" stroke-width="7"/>` +
-    repeat(9, (i) =>
-      stroke(
-        `M${-159 + Math.abs(i - 4) ** 2 * 2} ${-225 + i * 46}H${159 - Math.abs(i - 4) ** 2 * 2}`,
-        bg,
-        26,
-      ),
-    ) +
-    path('M-23 -279H23V177H-23Z', 'url(#steel)') +
-    dot(0, -65, 64, mid) +
-    dot(0, -65, 50, bg) +
-    dot(0, -65, 32, key) +
-    spark(0, -65, 23, fg);
-  const stand =
-    stroke('M0 317V637M-237 -47V56Q-237 307 0 307Q237 307 237 56V-47', 'url(#steel)', 46) +
-    dot(-234, -49, 38, fg) +
-    dot(234, -49, 38, fg);
-  const radio = group(
-    g.tall ? 'translate(542 1020) scale(1.18)' : 'translate(1372 525) scale(1.14)',
-    dot(0, 0, 412, mid) +
-      dot(0, 0, 393, bg) +
-      dot(0, 0, 353, key) +
-      group(`rotate(${round(-21 + 14 * open + 3 * sin(t))})`, stand + grille),
+  const { w, h, tall } = g;
+  const { t, p, open, bg, key, fg, variant } = phase(ctx);
+  const x = tall ? 540 : 1461,
+    y = tall ? 1221 : 539;
+  const radius = 434 + 294 * (1 - open);
+  const cut = ctx.motion.smoothstep(0.38, 0.5, p) - ctx.motion.smoothstep(0.54, 0.68, p);
+  // 广播声纹是装饰。波形由帧进度驱动，不声称是原音频频谱。
+  const mic = `<clipPath id="disc">${dot(x, y, radius, 'white')}</clipPath><g clip-path="url(#disc)"><image x="${x - 798}" y="${y - 540}" width="1620" height="1080" href="${plate}"/></g>`;
+  const pulse = group(
+    `translate(${x} ${y})`,
+    repeat(
+      20,
+      (i) =>
+        `<circle r="${452 + i * 18 + 8 * sin(t + i * 0.15)}" stroke="${key}" fill="none" stroke-width="${i % 4 === 0 ? 4 : 1}" opacity="${0.9 - i * 0.04}"/>`,
+    ),
   );
-  const band = group(g.tall ? 'translate(540 1040)' : 'translate(978 540)', waves);
-  const plate = g.tall ? '' : path('M0 212H928V862H0Z', bg);
-  return poster(ctx, g, defs + band + plate + radio, {
-    align: g.tall ? 'center' : 'left',
+  const wave = repeat(48, (i) => {
+    const height =
+      16 + 118 * Math.pow(Math.sin(i * 0.23 + t), 2) * (0.62 + 0.38 * cos(i * 8 + 7 * t));
+    return block(17 * i, -height / 2, variant === 'lines' ? 3 : 11, height, i < 14 ? fg : key);
+  });
+  const strip = group(tall ? 'translate(107 596)' : 'translate(133 775)', wave);
+  const side = block(0, 0, tall ? w : 955, tall ? 714 : h, bg);
+  const push = dot(x - 241, y - 284, 109 + 85 * cut, key);
+  const split = block(tall ? 0 : 955, 0, tall ? w : 10, tall ? 12 : h, key);
+  const bands = repeat(9, (i) =>
+    block(
+      0,
+      (i * h) / 9,
+      w * (1 - ctx.motion.smoothstep(i * 0.016, 0.21 + i * 0.016, p)),
+      1 + h / 9,
+      i % 2 ? bg : key,
+    ),
+  );
+  return poster(ctx, g, pulse + mic + side + split + push + strip + bands, {
+    rect: tall ? [98, 176, 829, 318] : [128, 211, 790, 437],
+    align: 'left',
     before: true,
-    small:
-      'background:var(--key);color:var(--base);align-self:' +
-      (g.tall ? 'center' : 'flex-start') +
-      ';padding:0 .42em;font-weight:800',
-    style: 'letter-spacing:-.03em',
+    style: 'letter-spacing:-.05em;-webkit-text-stroke:.02em',
+    small: 'letter-spacing:.16em;color:var(--key);font-weight:800',
+    reveal: 0.06 + 0.94 * open,
   });
 }

@@ -28,7 +28,7 @@ const motionResult = z.strictObject({
       truncated: z.boolean().optional(),
     })
     .describe(
-      '逐帧体检结果。jumps 是片段内或转场中一帧之内的大面积突变，按 clipId 和 localSec 回到画面代码修正；cuts 是没有转场的片段切点，属于有意硬切。',
+      '逐帧体检结果。jumps 是片段内或转场中一帧之内的大面积突变，按 clipId 和 localSec 回到画面代码修正；cuts 是没有转场的片段接口，changedPct 越大说明前后画面越接不上；除非两帧本来就是同一个镜头，否则给后一段加 transitionIn。',
     ),
 });
 
@@ -104,7 +104,7 @@ export const previewCanvasTool = {
         .boolean()
         .optional()
         .describe(
-          '逐帧检查画面是否在一帧之内突然出现、消失或跳变。配合 clipId 或 rangeSec，单次最多 30 秒，不与抽帧、分镜或视频参数同用。',
+          '逐帧检查画面是否在一帧之内突然出现、消失或跳变。配合 clipId 或 rangeSec，按 clipId 检查时包含它和前后片段的两个接口，单次最多 30 秒，不与抽帧、分镜或视频参数同用。',
         ),
       atSec: z.array(sec).min(1).max(16).optional(),
       clipId: IdSchema.optional(),

@@ -100,7 +100,7 @@
 
 `inspect_work` 传 `sfxQuery` 可按分类、名称、使用场景、来源或情绪搜索音效，空格分隔多个关键词。`soundEffects` 最多返回 35 条，含 `sfxId`、`durationSec` 和实测 `peakSec`。
 
-`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在切点。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
+`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在画面转场的中点。顺接转场从切点开始，后镜从第一帧起正常播放，前镜停在最后一帧；J-cut 与 L-cut 的声画偏移仍相对切点计算。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
 
 **`speak_narration`** 接收 `{ items: [{ text, secondaryText?, atSec?, clipId?, emotion?, speed? }], voice?, syncVisualTrack? }`。一步新建或修改旁白、合成语音并对齐词戳。`clipId` 指向原句，`syncVisualTrack` 可使主画随实长调整。以回执核对实际区间与失败句。
 
@@ -108,7 +108,7 @@
 
 ### 3. 试看、协作与交付
 
-- **`preview_canvas`** 传 `atSec: [1, 5.5]`、`clipId` 或 `rangeSec: [0, 12]` 看高清画布帧或分镜胶片，检查排版、遮挡和切点。`video: true` 生成不超过 30 秒的带混音 MP4 小样。
+- **`preview_canvas`** 传 `atSec: [1, 5.5]`、`clipId` 或 `rangeSec: [0, 12]` 看高清画布帧或分镜胶片，检查排版、遮挡和切点。`video: true` 生成不超过 30 秒的带混音 MP4 小样。`motionCheck: true` 配合 `clipId` 或 `rangeSec` 逐帧低分辨率体检（单次最多 30 秒，需单独调用），返回 `motion.jumps`（片段内或转场中的单帧突变，含作品秒数、片段内秒数和变化面积）与 `motion.cuts`（无转场的硬切）；有突变时质量信号带 `motion_jump`。
 - **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice` 或关键方向选择 `form`。请求卡完成后回执给导演。
 - **`export_work`** 用 `kind: "preflight"` 预检。`video` 输出成片 MP4 或 `layer: "overlay"` 的透明 ProRes 4444 MOV，`subtitles` 输出 SRT/VTT，`cover` 按 `atSec` 生成 PNG 封面，`publish_text` 输出文案与按 `atSec` 标记的章节。只按用户要求生成文件。
 

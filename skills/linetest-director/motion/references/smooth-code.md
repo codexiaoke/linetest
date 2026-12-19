@@ -104,17 +104,16 @@ const bob = Math.sin(t * Math.PI) * 3 * (1 - 0.7 * busy);
 
 ## 片段的首帧与尾帧
 
-宿主的转场发生在上一段的最后几帧，下一段在转场期间显示它的首帧。
+宿主转场从切点开始，下一段从第 0 帧起正常播放，上一段停在它的最后一帧。
 
 ```js
-// 首帧完整：背景、标题区和主体从第 0 帧就在，转场推进来的是一张完整画面
+// 开头：背景先在，主体随转场一起入场，在转场结束前到位
 const TRANSITION_IN = 0.5; // 本片段前面那个转场的时长
-const subject = 1; // 主体不做入场，或与上一段尾帧位置一致
-const details = enter(TRANSITION_IN + 0.1); // 次要元素等转场结束后再入场
+const subject = enter(0, TRANSITION_IN); // 主体与转场同步进入
+const details = enter(TRANSITION_IN, 0.4); // 次要元素在转场结束后跟进
 
-// 尾帧停稳：给下一个转场留出时间，最后这段不再开始新动作
-const TRANSITION_OUT = 0.6; // 本片段后面那个转场的时长
-const settled = t >= total - TRANSITION_OUT; // 这段时间里的画面应已落定
+// 结尾：最后一帧会定格整个转场时长，最后 0.3 秒内所有动作都已落定
+const LAST_MOTION_END = total - 0.3; // 最后一个动作的结束时刻不晚于这里
 ```
 
 需要让同一个对象跨越两个片段时，让它在上一段尾帧和下一段首帧处于同一位置、同一大小，转场用 `cut` 或短 `fade`，看起来就是一个连续的镜头。

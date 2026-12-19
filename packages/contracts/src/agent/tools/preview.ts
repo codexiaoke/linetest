@@ -27,7 +27,9 @@ const motionResult = z.strictObject({
       cuts: z.array(motionEvent.extend({ fromClipId: IdSchema, toClipId: IdSchema })),
       truncated: z.boolean().optional(),
     })
-    .describe('逐帧体检结果。'),
+    .describe(
+      '逐帧体检结果。jumps 是片段内或转场中一帧之内的大面积突变，按 clipId 和 localSec 回到画面代码修正；cuts 是没有转场的片段切点，属于有意硬切。',
+    ),
 });
 
 /** 事件秒数以变化后的首帧为准，变化面积按整幅画面的百分比表示。 */
@@ -95,10 +97,15 @@ const defaults = { sampleCount: 9, maxEdge: 640, fps: 15 };
 /** 预览时间相对作品。待审投影只接受一种身份，避免误把单卡和整片方案叠加。 */
 export const previewCanvasTool = {
   description:
-    'atSec 按秒抽帧，或选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。',
+    'atSec 按秒抽帧，或选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。motionCheck=true 配合 clipId 或 rangeSec 逐帧查跳变，需单独调用。',
   input: z
     .object({
-      motionCheck: z.boolean().optional().describe('是否逐帧体检。'),
+      motionCheck: z
+        .boolean()
+        .optional()
+        .describe(
+          '逐帧检查画面是否在一帧之内突然出现、消失或跳变。配合 clipId 或 rangeSec，单次最多 30 秒，不与抽帧、分镜或视频参数同用。',
+        ),
       atSec: z.array(sec).min(1).max(16).optional(),
       clipId: IdSchema.optional(),
       rangeSec: z

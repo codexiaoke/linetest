@@ -47,6 +47,6 @@ Canvas 2D 和 Three.js 在异步 `setup` 里用 `await env.assets.loadImage(asse
 
 ## 每一帧都能独立重现
 
-根据 `ctx.width`、`ctx.height`、`ctx.progress`、`ctx.timeSec` 和固定种子计算当前帧，跳到任一帧再回来结果应相同。用 `ctx.motion` 或自己的数学函数算动效。宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
+根据 `ctx.width`、`ctx.height`、`ctx.progress`、`ctx.timeSec` 和固定种子计算当前帧，跳到任一帧再回来结果应相同。用 `ctx.motion` 或自己的数学函数算动效。段落切换、状态变化和进出场的流畅写法见 `motion`。宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
 
 按焦点、动线与字幕安排层次。用 `preview_canvas` 看首尾、关键动作和切点，核对实际裁切、字体、遮挡与画面连续性。配色和运镜示例见 `styles.md`，Canvas 2D 与 Three.js 示例见 `recipes.md`。

@@ -108,7 +108,7 @@
 
 ### 3. 试看、协作与交付
 
-- **`preview_canvas`** 传 `atSec: [1, 5.5]`、`clipId` 或 `rangeSec: [0, 12]` 看高清画布帧或分镜胶片，检查排版、遮挡和切点。`video: true` 生成不超过 30 秒的带混音 MP4 小样。`motionCheck: true` 配合 `clipId` 或 `rangeSec` 逐帧低分辨率体检（单次最多 30 秒，需单独调用），返回 `motion.jumps`（片段内或转场中的单帧突变，含作品秒数、片段内秒数和变化面积）与 `motion.cuts`（无转场的硬切）；有突变时质量信号带 `motion_jump`。
+- **`preview_canvas`** 传 `atSec: [1, 5.5]`、`clipId` 或 `rangeSec: [0, 12]` 看高清画布帧或分镜胶片，检查排版、遮挡和切点。`video: true` 生成不超过 30 秒的带混音 MP4 小样。`motionCheck: true` 配合 `clipId` 或 `rangeSec` 逐帧低分辨率体检（需单独调用）。片段或指定范围最多检查 30 秒。按片段检查时，在作品内额外读取前后各一帧，截断时只补前帧，`rangeSec` 和 `checkedFrames` 包含补帧。目标片段的主轨无转场接口变化面积达到 10% 就计入硬切。返回 `motion.jumps`（片段内或转场中的单帧突变，含作品秒数、片段内秒数和变化面积）与 `motion.cuts`（无转场的硬切）；有突变时质量信号带 `motion_jump`。
 - **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice` 或关键方向选择 `form`。请求卡完成后回执给导演。
 - **`export_work`** 用 `kind: "preflight"` 预检。`video` 输出成片 MP4 或 `layer: "overlay"` 的透明 ProRes 4444 MOV，`subtitles` 输出 SRT/VTT，`cover` 按 `atSec` 生成 PNG 封面，`publish_text` 输出文案与按 `atSec` 标记的章节。只按用户要求生成文件。
 

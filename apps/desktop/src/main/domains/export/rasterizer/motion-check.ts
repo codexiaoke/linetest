@@ -41,7 +41,6 @@ export function updateLuma(previous: Uint8Array, bgra: Buffer): number {
 
 function isJump(ratios: readonly number[], index: number) {
   const ratio = ratios[index] ?? 0;
-  if (ratio < MIN_CHANGED_RATIO) return false;
   // 首尾只取范围内已有的邻居，排除待判定帧对本身。只有两帧时按绝对面积判断。
   const neighbors = ratios
     .slice(Math.max(0, index - NEIGHBOR_PAIRS), index)
@@ -88,10 +87,13 @@ export function classifyMotion(
   const seconds = (frame: number) => (frame * work.fps.denominator) / work.fps.numerator;
   const visual = work.clips.filter((c) => c.trackKind !== 'audio');
   ratios.forEach((ratio, index) => {
-    if (!isJump(ratios, index)) return;
+    if (ratio < MIN_CHANGED_RATIO) return;
     const frame = input.startFrame + index + 1;
     const event = { atSec: seconds(frame), changedPct: Math.round(ratio * 10000) / 100 };
     const cut = hardCutAt(work, frame);
+    // 片段接口只有单侧邻居，持续运动会掩盖真实切点。因此仅对目标片段的主轨硬切免去倍数判断。
+    const boundaryCut = cut && (cut.fromClipId === input.clipId || cut.toClipId === input.clipId);
+    if (!boundaryCut && !isJump(ratios, index)) return;
     if (cut) {
       cuts.push({ ...event, ...cut });
       return;

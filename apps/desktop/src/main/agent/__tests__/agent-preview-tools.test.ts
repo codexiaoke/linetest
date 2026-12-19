@@ -29,7 +29,7 @@ import { WorkRepository } from '../../domains/work/storage/work-repository.js';
 const dirs: string[] = [];
 const repos: WorkRepository[] = [];
 
-function createTestWork(fps = { numerator: 30, denominator: 1 }) {
+function createTestWork(fps = { numerator: 30, denominator: 1 }, addTail = false) {
   const dir = mkdtempSync(join(tmpdir(), 'lt-agent-preview-'));
   dirs.push(dir);
   const work = coreDomain.create('动态审片测试', '16:9');
@@ -91,6 +91,16 @@ function createTestWork(fps = { numerator: 30, denominator: 1 }) {
       ],
     }),
   );
+
+  if (addTail) {
+    mainTrack.clips.push(
+      ClipSchema.parse({
+        ...mainTrack.clips[1],
+        id: 'scene-3',
+        range: { startTick: 7 * TICKS_PER_SECOND, endTick: 8 * TICKS_PER_SECOND },
+      }),
+    );
+  }
 
   voiceTrack.clips.push(
     ClipSchema.parse({
@@ -445,6 +455,40 @@ it('体检只建一个低分辨率窗口，逐帧检查作品区间，文本通�
   ).toEqual([]);
 });
 
+it.each([
+  ['scene-1', 0, 91, [3]],
+  ['scene-2', 89, 211, [3, 7]],
+  ['scene-3', 209, 240, [7]],
+] as const)('按片段体检 %s 覆盖作品内相邻切点', async (clipId, start, end, times) => {
+  const { editor, queue } = createTestWork(undefined, true);
+  let frame = start;
+  const frames = new OffscreenFrameInspector(() => ({
+    capture: vi.fn(),
+    captureRaw: async () => {
+      const index = frame++;
+      return Buffer.alloc(192 * 108 * 4, index >= 90 && index < 210 ? 255 : 0);
+    },
+    dispose() {},
+  }));
+  const result = await videoTool({
+    editor,
+    queue,
+    frames,
+    request: new AbortController().signal,
+    name: 'preview_canvas',
+    input: { motionCheck: true, clipId },
+  });
+  expect(frame).toBe(end);
+  expect(result).toMatchObject({
+    motion: {
+      rangeSec: [start / 30, end / 30],
+      checkedFrames: end - start,
+      jumps: [],
+      cuts: times.map((atSec) => ({ atSec, changedPct: 100 })),
+    },
+  });
+});
+
 it('长片段按待审投影截断到 30 秒，将暂存画面源码传给体检，正式作品不变', async () => {
   const { editor, queue } = createTestWork();
   const inspectMotion = vi.fn<NonNullable<FrameInspectorPort['inspectMotion']>>(async () => ({
@@ -474,9 +518,9 @@ it('长片段按待审投影截断到 30 秒，将暂存画面源码传给体检
     });
     expect(result).toEqual({
       motion: {
-        rangeSec: [7, 37],
+        rangeSec: ['clipId' in target ? 209 / 30 : 7, 37],
         fps: 30,
-        checkedFrames: 900,
+        checkedFrames: 'clipId' in target ? 901 : 900,
         truncated: true,
         jumps: [],
         cuts: [],
@@ -485,7 +529,7 @@ it('长片段按待审投影截断到 30 秒，将暂存画面源码传给体检
     });
   }
   const window = inspectMotion.mock.calls[0]?.[1];
-  expect(window).toMatchObject({ startFrame: 210, endFrame: 1110, clipId: scene.clipId });
+  expect(window).toMatchObject({ startFrame: 209, endFrame: 1110, clipId: scene.clipId });
   expect(window?.stagedSources?.get(scene.stagingPath)).toBe(code);
   expect(call.frames.inspect).not.toHaveBeenCalled();
   await expect(

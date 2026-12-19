@@ -121,7 +121,14 @@ function motionWindow(
   const startFrame = bounds.startFrame;
   const endFrame = Math.min(total, bounds.endFrame, startFrame + limit);
   if (endFrame <= startFrame) throw new Error('体检范围内没有可播放的帧');
-  return { startFrame, endFrame, truncated: endFrame < bounds.endFrame };
+  const truncated = endFrame < bounds.endFrame;
+  if (args.rangeSec) return { startFrame, endFrame, truncated };
+  // 先限制片段本身，再补接口帧。截断处仍在片段内部，没有离开接口。
+  return {
+    startFrame: Math.max(0, startFrame - 1),
+    endFrame: truncated ? endFrame : Math.min(total, endFrame + 1),
+    truncated,
+  };
 }
 
 function inspectMotionTool(ctx: ToolContext, args: VideoToolInput<'preview_canvas'>) {

@@ -92,3 +92,28 @@ it('同一主轨的硬切单列，有转场的交界仍计入跳变', async () =
     cuts: [],
   });
 });
+
+it('片段进出硬切按面积识别，单侧持续运动不掩盖切点，指定范围仍要求突变', async () => {
+  const work = await prepared();
+  for (const [clipId, startFrame, ratios] of [
+    ['a', 27, [0.1, 0.1, 0.23]],
+    ['b', 29, [0.23, 0.1, 0.1]],
+  ] as const) {
+    expect(classifyMotion(work, { startFrame, clipId }, ratios)).toEqual({
+      jumps: [],
+      cuts: [{ atSec: 1, fromClipId: 'a', toClipId: 'b', changedPct: 23 }],
+    });
+    expect(classifyMotion(work, { startFrame }, ratios).cuts).toEqual([]);
+  }
+  expect(classifyMotion(work, { startFrame: 29, clipId: 'b' }, [0.099]).cuts).toEqual([]);
+});
+
+it('转场接口的突变归变化后的片段，进入和离开体检均从后段零秒定位', async () => {
+  const work = await prepared(true);
+  for (const clipId of ['a', 'b']) {
+    expect(classifyMotion(work, { startFrame: 29, clipId }, [0.4])).toEqual({
+      jumps: [{ atSec: 1, clipId: 'b', localSec: 0, changedPct: 40 }],
+      cuts: [],
+    });
+  }
+});

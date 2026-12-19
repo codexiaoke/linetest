@@ -18,7 +18,8 @@ export function frameTick(frame: number, fps: RationalFps): number {
   );
 }
 
-function sourceFrameAt(tick: number, fps: RationalFps): number {
+/** 绝对刻度所属的帧，供媒体定位与转场末帧共用同一种取整。 */
+export function sourceFrameAt(tick: number, fps: RationalFps): number {
   // 源帧边界向上取整，包含该整数刻度的帧号直接下取整。
   return Number(
     (BigInt(tick) * BigInt(fps.numerator)) / (BigInt(TICKS_PER_SECOND) * BigInt(fps.denominator)),

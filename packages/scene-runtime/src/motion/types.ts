@@ -1,3 +1,5 @@
+import type { SpringConfig, SpringOptions, SpringPopOptions } from './spring.js';
+export type { SpringConfig, SpringOptions, SpringPopOptions, SpringPreset } from './spring.js';
 /** 确定性缓动曲线名称，均在闭区间 [0, 1] 上按纯函数采样。 */
 export type MotionEaseName =
   | 'linear'
@@ -74,13 +76,6 @@ export type CameraKeyframe = Omit<Camera2DKeyframe, 'rotate'>;
 /** 可直接交给 HTML 镜头的归一化焦点和倍率。 */
 export type CameraPosition = Pick<Camera2DState, 'x' | 'y' | 'zoom'>;
 
-/** 弹入的弹簧刚度、阻尼和质量。 */
-export interface SpringPopOptions {
-  readonly stiffness?: number;
-  readonly damping?: number;
-  readonly mass?: number;
-}
-
 /** 非焦点元素的不透明度下限及单侧淡变秒数。 */
 export interface SpotlightDimOptions {
   readonly dimOpacity?: number;
@@ -142,6 +137,12 @@ export interface SquashStretchOptions {
   readonly jumpHeight?: number;
 }
 
+/** 缓动可统一指定或逐段指定，默认线性。 */
+export interface InterpolateOptions {
+  readonly ease?: MotionEaseName | readonly MotionEaseName[];
+  readonly clamp?: boolean;
+}
+
 /** 注入所有自定义画面运行时的冻结动效标准库，全部为无副作用纯函数。 */
 export interface MotionToolkit {
   readonly clamp: (value: number, min?: number, max?: number) => number;
@@ -187,9 +188,19 @@ export interface MotionToolkit {
   };
   readonly envelope: (progress: number, enterEnd?: number, exitStart?: number) => number;
   readonly ease: (name: MotionEaseName, progress: number) => number;
-  readonly spring: (
-    elapsedMs: number,
-    options?: { stiffness?: number; damping?: number; mass?: number },
+  /** 保留旧模板毫秒调用，传起始秒数时使用支持时长与值域的弹簧。 */
+  readonly spring: {
+    (elapsedMs: number, options?: SpringPopOptions): number;
+    (timeSec: number, startSec: number, options?: SpringOptions): number;
+  };
+  /** 自然落定秒数按误差包络计算，与帧率无关。 */
+  readonly measureSpring: (config?: SpringConfig) => number;
+  /** 输入严格递增。默认夹住两端，关闭后沿首尾段线性外推。 */
+  readonly interpolate: (
+    value: number,
+    inputRange: readonly number[],
+    outputRange: readonly number[],
+    options?: InterpolateOptions,
   ) => number;
   readonly createRng: (seed: string | number) => DeterministicRng;
   readonly noise2D: (x: number, y: number, seed?: number) => number;

@@ -1,3 +1,4 @@
+import { measureSpring, spring } from './spring.js';
 import { easeCubicInOut } from 'd3-ease';
 import { clamp, mix, sampleSpring } from './math-sampling.js';
 import {
@@ -23,6 +24,10 @@ import {
 import type { MotionEaseName, MotionToolkit, RemapArgs } from './types.js';
 
 export type {
+  InterpolateOptions,
+  SpringConfig,
+  SpringOptions,
+  SpringPreset,
   Camera2DKeyframe,
   Camera2DState,
   CameraKeyframe,
@@ -57,6 +62,45 @@ export {
   springPop,
   stagger,
 } from './camera-curves.js';
+
+// 先校验全部节点，即使本帧只命中第一段，也要及时暴露后续的非法区间。
+function interpolationSegment(
+  value: number,
+  input: readonly number[],
+  output: readonly number[],
+  ease: MotionEaseName | readonly MotionEaseName[],
+) {
+  if (
+    input.length < 2 ||
+    input.length !== output.length ||
+    (typeof ease !== 'string' && ease.length !== input.length - 1)
+  ) {
+    throw new RangeError('插值需要至少两个等长的输入输出节点，每段对应一个缓动');
+  }
+  let segment = 0;
+  let previous = -Infinity;
+  for (const [index, point] of input.entries()) {
+    if (!Number.isFinite(point) || point <= previous || !Number.isFinite(output[index])) {
+      throw new RangeError('插值节点必须有限且输入严格递增');
+    }
+    previous = point;
+    if (value >= point && index < input.length - 1) segment = index;
+  }
+  return segment;
+}
+
+const interpolate: MotionToolkit['interpolate'] = (value, input, output, options) => {
+  const { ease = 'linear', clamp: bounded = true } = options ?? {};
+  const segment = interpolationSegment(value, input, output, ease);
+  const left = input[segment] ?? 0;
+  const right = input[segment + 1] ?? 0;
+  const a = output[segment] ?? 0;
+  const b = output[segment + 1] ?? 0;
+  const u = (value - left) / (right - left);
+  if (u <= 0) return bounded ? a : mix(a, b, u);
+  if (u >= 1) return bounded ? b : mix(a, b, u);
+  return mix(a, b, sampleMotionEase(typeof ease === 'string' ? ease : ease[segment], u));
+};
 
 /** 全局冻结的确定性动效工具集，安全暴露给 SVG / HTML / Canvas 2D / Three.js 自定义画面。 */
 export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
@@ -112,9 +156,9 @@ export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
   ease(name: MotionEaseName, progress: number) {
     return sampleMotionEase(name, progress);
   },
-  spring(elapsedMs: number, options?: { stiffness?: number; damping?: number; mass?: number }) {
-    return sampleSpring(elapsedMs, options);
-  },
+  spring,
+  measureSpring,
+  interpolate,
   createRng: createDeterministicRng,
   noise2D: valueNoise2D,
   fbm2D,

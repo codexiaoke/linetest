@@ -100,6 +100,14 @@
 
 `inspect_work` 传 `sfxQuery` 可按分类、名称、使用场景、来源或情绪搜索音效，空格分隔多个关键词。`soundEffects` 最多返回 35 条，含 `sfxId`、`durationSec` 和实测 `peakSec`。
 
+代码画面的 `ctx.motion` 按绝对时间采样，跳帧不依赖前一帧。
+
+- `spring(timeSec, startSec, { preset?, stiffness?, damping?, mass?, durationSec?, from?, to? }?)` 默认从 0 到 1。预设 `gentle / snappy / bouncy` 的刚度均为 100，质量均为 1，阻尼依次为 20、16、10，默认 `snappy`。显式物理参数须为有限正数，逐项覆盖预设。省略时长时按物理曲线继续采样，指定非负秒数时将落定时间缩放到该时长，到点保持终值，零秒立即切换。旧版 `spring(elapsedMs, config?)` 保持毫秒语义。
+- `measureSpring({ preset?, stiffness?, damping?, mass? }?)` 返回自然落定秒数，取误差包络进入行程 ±0.5% 后不再超出的保守时间。
+- `interpolate(value, inputRange, outputRange, { ease?, clamp? }?)` 要求两组等长有限数值，至少两个节点，输入严格递增。`ease` 默认线性，可传一个缓动名或每段一个名称的数组。默认夹住两端，`clamp: false` 沿首尾段线性外推。
+
+转场显式指定 `easing: "spring"` 时按实际窗口归一，最后一个可见帧取 1。`push / slide / whip_pan / zoom_through` 用 `snappy` 弹簧（约 1.52% 过冲），其余用临界阻尼 `gentle`。省略时 `whip_pan / blur_dissolve / light_leak / film_flash / zoom_through` 保留各自包络，其余沿用 `smooth`。显式 `easing: "snappy"` 仍是三次缓出。
+
 `place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在画面转场的中点。顺接转场从切点开始，后镜从第一帧起正常播放，前镜若是手写代码画面，转场窗口内 `localFrame` 与 `timeSec` 继续递增，`progress` 保持为 1，`totalFrames` 不变，模板和其他前镜仍停在最后一帧；J-cut 与 L-cut 的声画偏移仍相对切点计算。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
 
 **`speak_narration`** 接收 `{ items: [{ text, secondaryText?, atSec?, clipId?, emotion?, speed? }], voice?, syncVisualTrack? }`。一步新建或修改旁白、合成语音并对齐词戳。`clipId` 指向原句，`syncVisualTrack` 可使主画随实长调整。以回执核对实际区间与失败句。

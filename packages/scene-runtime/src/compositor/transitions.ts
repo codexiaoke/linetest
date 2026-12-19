@@ -8,7 +8,9 @@ import type {
 } from '../core/frame-types.js';
 import { mixBox, relativeBox } from '../core/geometry.js';
 import { cameraBox, fromStageBox, stageBox } from '../core/placement.js';
-import { mix, sampleEase, sampleSpring } from '../motion/math-sampling.js';
+import { frameTick, sourceFrameAt } from './media.js';
+import { spring } from '../motion/spring.js';
+import { mix, sampleEase } from '../motion/math-sampling.js';
 
 export interface TransitionFrame {
   spec: Readonly<TransitionSpec>;
@@ -30,10 +32,9 @@ function sampleTransitionProgress(spec: Readonly<TransitionSpec>, elapsed: numbe
   if (spec.easing === 'snappy') return sampleEase('snappy', elapsed);
   if (spec.easing === 'smooth') return sampleEase('smooth', elapsed);
   if (spec.easing === 'spring') {
-    // 确定性弹簧采样（总程 650ms 等效映射），末帧严格落稳到 1。
-    return elapsed >= 0.999
-      ? 1
-      : Math.max(0, Math.min(1.06, sampleSpring(elapsed * 650, { stiffness: 170, damping: 20 })));
+    // 仅位移允许回弹。遮罩、亮度和混合权重必须单调，否则已退出的画面会重新出现。
+    const travel = ['push', 'slide', 'whip_pan', 'zoom_through'].includes(spec.kind);
+    return spring(elapsed, 0, { durationSec: 1, preset: travel ? 'snappy' : 'gentle' });
   }
   return RAW_ENVELOPE_KINDS.has(spec.kind) ? elapsed : sampleEase('smooth', elapsed);
 }
@@ -49,7 +50,12 @@ export function transitionAt(
   const window = transitionWindow(spec, from.timing, to.timing, fps);
   if (!window || tick < window.startTick || tick >= window.endTick) return;
   const { startTick, endTick } = window;
-  const progress = sampleTransitionProgress(spec, (tick - startTick) / (endTick - startTick));
+  // 窗口右开，末帧起点可能早于结束刻度。只将这一帧落定，其余帧仍按实际窗口比例采样。
+  const settled =
+    spec.easing === 'spring' && tick >= frameTick(sourceFrameAt(endTick - 1, fps), fps);
+  const progress = settled
+    ? 1
+    : sampleTransitionProgress(spec, (tick - startTick) / (endTick - startTick));
   return { spec, from, to, progress };
 }
 
@@ -121,6 +127,12 @@ function applyDissolveTransition(
   return undefined;
 }
 
+// 弹簧本身已给出位移，再套四次缓动会抹掉回弹。其他曲线保留原来的加速掠过效果。
+function cinematicTravel({ progress: p, spec }: TransitionFrame): number {
+  if (spec.easing === 'spring') return p;
+  return p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
+}
+
 function applySlideLikeTransition(
   t: TransitionFrame,
   from: FrameLayer,
@@ -136,9 +148,9 @@ function applySlideLikeTransition(
     (direction === 'left' || direction === 'up' ? -1 : 1);
   let travel = p;
   if (t.spec.kind === 'whip_pan') {
-    // 四次缓入缓出使两镜在窗口中点同速掠过，模糊轴始终与画布上的运动方向一致。
-    travel = p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
-    const peak = Math.sin(Math.PI * p) ** 2;
+    // 模糊轴跟随运动方向，回弹阶段不能再次出现模糊。
+    travel = cinematicTravel(t);
+    const peak = Math.sin(Math.PI * Math.min(p, 1)) ** 2;
     const radius = Math.round(Math.min(view.widthPx, view.heightPx) * 0.028 * peak);
     for (const layer of [from, to]) {
       layer.transitionBlur = horizontal ? { x: radius, y: 0 } : { x: 0, y: radius };
@@ -147,6 +159,11 @@ function applySlideLikeTransition(
   }
   if (t.spec.kind !== 'slide') from[offset] = travel * distance;
   to[offset] = (travel - 1) * distance;
+  // 居中缩放在两侧各补半个增量，抵消回弹时入画镜头边缘的空隙。
+  if (travel > 1) {
+    to.transitionScale *= 1 + 2 * (travel - 1);
+    from.opacity = 0;
+  }
 }
 
 function applyZoomThroughTransition(
@@ -156,15 +173,17 @@ function applyZoomThroughTransition(
   view: FrameViewport,
 ): void {
   const p = t.progress;
-  // 四次缓入缓出让前镜顺势放大、后镜同向加速入画并磁吸落稳，中段伴随柔焦掩盖接缝。
-  const travel = p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
-  const peak = Math.sin(Math.PI * p) ** 2;
+  // 两镜共用位移进度，中段伴随柔焦掩盖接缝。
+  const travel = cinematicTravel(t);
+  const peak = Math.sin(Math.PI * Math.min(p, 1)) ** 2;
   const radius = Math.round(Math.min(view.widthPx, view.heightPx) * 0.014 * peak);
   const reverse = t.spec.direction === 'down' || t.spec.direction === 'right';
   from.transitionScale *= mix(1, reverse ? 0.84 : 1.24, travel);
-  to.transitionScale *= mix(reverse ? 1.22 : 0.84, 1, travel);
-  from.opacity *= 1 - travel;
-  to.opacity *= travel;
+  // 反向穿越时避免后镜回弹缩到画幅以内，混合权重也不能随位移越界。
+  const weight = Math.min(1, travel);
+  to.transitionScale *= mix(reverse ? 1.22 : 0.84, 1, reverse ? weight : travel);
+  from.opacity *= 1 - weight;
+  to.opacity *= weight;
   if (radius > 0) {
     from.transitionBlur = { x: radius, y: radius };
     to.transitionBlur = { x: radius, y: radius };

@@ -27,11 +27,13 @@ export function CreateWorkForm({
   const [prompt, setPrompt] = useState('');
   const [location, setLocation] = useState({ directory: '', pickManually: false });
   const { directory, pickManually } = location;
-  const [aspect, setAspect] = useState<AspectRatio>('16:9');
+  const [chosenAspect, setAspect] = useState<AspectRatio>();
   const [guideId, setGuideId] = useState(initialGuideId);
   const [panel, show] = useState<Panel>();
   const idea = useRef<HTMLTextAreaElement>(null);
   const guide = guides.find((item) => item.id === guideId);
+  // 只有在用户尚未指定画幅时才跟随所选样片。
+  const aspect = chosenAspect ?? guide?.design?.aspectRatio ?? '16:9';
   const trimmedDir = directory.trim();
 
   function back() {

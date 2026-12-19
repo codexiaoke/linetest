@@ -60,8 +60,8 @@ export interface ScenePackPlugin {
 `TemplateRegistry` 管理画件和风格包。用自然语言编写的[创作模板](DIRECTOR-SKILLS.md)独立存储，按作品选用。
 
 1. **目录**
-   - **画件（`ComponentTemplate`）** 包含 13 套内置 HTML 画件、31 套场景画件，以及个人画件（`<configDir>/templates/components/<id>/`）。
-   - **风格包（`StyleKit`）** 包含 6 套内置风格以及个人风格（`<configDir>/templates/styles/<id>.json`）。通过受定稿锁保护的 `apply_style_kit` 命令切换风格。
+   - **画件（`ComponentTemplate`）** 包含 14 套内置 HTML 画件、31 套场景画件，以及个人画件（`<configDir>/templates/components/<id>/`）。
+   - **风格包（`StyleKit`）** 包含 7 套内置风格以及个人风格（`<configDir>/templates/styles/<id>.json`）。通过受定稿锁保护的 `apply_style_kit` 命令切换风格。
 2. **保存与交换**
    - 创作者可将通过校验的 `custom_scene` 片段存为个人画件，或将当前作品的配色、字幕与人声闪避设置存为个人风格包。保存风格包不要求主轨已有片段。
    - `.ltpack` 为纯声明式标准 ZIP（只允许 `pack.json`、`components/<id>/{manifest.json,scene.ts}`、`styles/<id>.json` 与可选 PNG 缩略图，**零主进程可执行代码**，不改动 `@linetest/plugin-sdk` 表面）。导入时在隔离工作线程完成双画幅三帧确定性、透明度一致性与安全预审，拒绝 Zip Slip / 软链 / 压缩炸弹 / EOCD 注释 / 碰撞内置 ID，且**默认禁止静默覆盖已有个人模板**。

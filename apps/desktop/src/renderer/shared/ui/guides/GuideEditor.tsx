@@ -50,6 +50,7 @@ export function GuideEditor({
       name: name.trim() || Array.from(first.trim()).slice(0, 18).join(''),
       description: description.trim() || summary,
       body: body.trim(),
+      ...(item?.design && { design: item.design }),
       ...(cover && { cover }),
     };
     setBusy(true);

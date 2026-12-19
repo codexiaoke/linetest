@@ -83,6 +83,20 @@ const stepObjectSchema = z.strictObject({
 });
 
 export const fields: Record<BuiltinHtmlTemplateId, TemplatePropField[]> = {
+  html_halftone_poster: [
+    line('title', '主标题', '声场', 32),
+    optLine('kicker', '副标题', '', 32),
+    choice('subject', '主视觉', 'vinyl', ['vinyl', 'sax', 'synth', 'book', 'custom']),
+    {
+      key: 'bpm',
+      label: '每分钟拍数',
+      type: 'number',
+      min: 40,
+      max: 240,
+      required: false,
+      defaultValue: 116,
+    },
+  ],
   html_kinetic_headline: [
     optLine('eyebrow', '眉题', '核心观点', 26),
     list('lines', '标题分行', ['等一束光', '落在', '快门之前'], [2, 4]),

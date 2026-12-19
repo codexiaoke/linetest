@@ -57,7 +57,7 @@ const styleKitId = 'style_deep_space';
 
 it('旧模板、HTML 和个人模板共享安全标识及源码头，旧版枚举与舞台白名单保持独立', () => {
   expect(SCENE_TEMPLATE_IDS).toHaveLength(31);
-  expect(new Set(BUILTIN_HTML_TEMPLATE_IDS).size).toBe(13);
+  expect(new Set(BUILTIN_HTML_TEMPLATE_IDS).size).toBe(14);
   expect(BUILTIN_HTML_TEMPLATE_METAS.map((item) => item.id)).toEqual(BUILTIN_HTML_TEMPLATE_IDS);
   for (const item of BUILTIN_HTML_TEMPLATE_METAS) {
     expect(ComponentTemplateMetaSchema.parse(item).runtime).toBe('html');
@@ -113,7 +113,7 @@ it('画件拒绝额外字段、错误版本和非图片缩略图', () => {
     expect(TemplatePropFieldSchema.safeParse({ ...field, defaultValue }).success).toBe(false);
 });
 
-it('六套内置风格均可独立检索，预览色与实际主题一致', () => {
+it('七套内置风格均可独立检索，预览色与实际主题一致', () => {
   const presets = {
     style_deep_space: 'cyber_dark',
     style_warm_editorial: 'editorial_warm',
@@ -121,6 +121,7 @@ it('六套内置风格均可独立检索，预览色与实际主题一致', () =
     style_engineering_blueprint: 'blueprint',
     style_swiss_minimal: undefined,
     style_neon_pulse: undefined,
+    style_riso: undefined,
   };
   expect(BUILTIN_STYLE_KITS.map(({ id }) => id)).toEqual(Object.keys(presets));
   for (const [id, preset] of Object.entries(presets)) {

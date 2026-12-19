@@ -17,9 +17,9 @@ const title = '青岛三日游 Vlog';
 const create = { type: 'create_work', title, aspectRatio: '16:9', useDefaultLibrary: true };
 const text = '  海边的镜头放开头。\n配轻快的音乐。  ';
 
-function selectGuide(guide: LibraryGuide) {
+function selectGuide(guide: LibraryGuide, aspect?: '16:9' | '9:16') {
   // 静态渲染回放新建表单内已选的模板 ID，不给正式入口添加预设模板。
-  for (const value of [false, '', { directory: '', pickManually: false }, '16:9', guide.id]) {
+  for (const value of [false, '', { directory: '', pickManually: false }, aspect, guide.id]) {
     vi.mocked(React.useState).mockImplementationOnce(() => [value, vi.fn()]);
   }
 }
@@ -218,4 +218,21 @@ it('内置模板可选用或另存副本，个人模板仍可编辑和删除', (
   expect(detail(true)).not.toContain('从模板库删除');
   expect(detail(false)).toContain('从模板库删除');
   expect(detail(false)).toContain('编辑模板');
+});
+
+it('从竖版样片开始默认选竖屏，手动指定横屏时不被模板覆盖', () => {
+  const guide: LibraryGuide = {
+    id: 'poster',
+    name: '海报',
+    description: '音乐会',
+    body: '大字',
+    design: { componentId: 'html_halftone_poster', styleKitId: 'style_riso', aspectRatio: '9:16' },
+  };
+  const render = () =>
+    renderToStaticMarkup(
+      <CreateWorkForm send={vi.fn<Send>()} guides={[guide]} initialGuideId={guide.id} />,
+    );
+  expect(render()).toMatch(/<button[^>]*aria-pressed="true"[^>]*>[^<]*<span[^>]*><\/span>竖屏/);
+  selectGuide(guide, '16:9');
+  expect(render()).toMatch(/<button[^>]*aria-pressed="true"[^>]*>[^<]*<span[^>]*><\/span>横屏/);
 });

@@ -133,7 +133,7 @@ export function createBuiltinLegacyProvider(
   };
 }
 
-/** 聚合全部 31 套场景画件、13 套 HTML 画件与 6 套风格包。 */
+/** 聚合全部 31 套场景画件、14 套 HTML 画件与 7 套风格包。 */
 export function createBuiltinTemplateProvider(): TemplateCatalogProvider {
   return createBuiltinLegacyProvider({
     htmlComponents: BUILTIN_HTML_COMPONENTS,

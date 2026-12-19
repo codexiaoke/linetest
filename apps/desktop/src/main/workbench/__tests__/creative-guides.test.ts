@@ -254,7 +254,7 @@ it('预览不接受路径或非 MP4 数据，磁盘文件被软链替换时拒�
   });
 });
 
-it('随包创作模板可离线预览和选用，作品只保存指导文字，默认不启用', async () => {
+it('随包创作模板可离线预览和选用，作品保存指导与设计引用，默认不启用', async () => {
   await withMediaWork(
     async (host) => {
       const items = host.getSnapshot().creativeGuides;
@@ -265,7 +265,16 @@ it('随包创作模板可离线预览和选用，作品只保存指导文字，�
       const handle = createMediaProtocolHandler((kind, id, signal) =>
         host.resolveMediaStream(kind, id, signal),
       );
-      for (const { id, name, body, description, builtin, cover, previewRevision } of items) {
+      for (const {
+        id,
+        name,
+        body,
+        description,
+        design,
+        builtin,
+        cover,
+        previewRevision,
+      } of items) {
         expect(builtin).toBe(true);
         expect(cover).toMatch(/^data:image\/jpeg;base64,/u);
         expect(previewRevision).toEqual(expect.any(Number));
@@ -275,7 +284,13 @@ it('随包创作模板可离线预览和选用，作品只保存指导文字，�
         expect(range.status).toBe(206);
         expect(await range.text()).toBe('ftyp');
         await host.dispatch(select(id));
-        expect(currentWork(host).templateContext?.guide).toEqual({ id, name, body, description });
+        expect(currentWork(host).templateContext?.guide).toEqual({
+          id,
+          name,
+          body,
+          description,
+          design,
+        });
       }
     },
     { builtinGuidesDir: join(desktopPackageRoot(), 'resources', 'guides') },
@@ -306,5 +321,85 @@ it('内置模板只读，个人目录同名时优先使用个人版，删除个�
     library.remove(guide.id);
     expect(library.resolve(guide.id)).toEqual(guide);
     expect(readFileSync(join(dir, 'SKILL.md'), 'utf8')).toBe(source);
+  });
+});
+
+it('样片设计随指导快照和个人副本保留。显式画幅和风格优先，移除模板不改画面', async () => {
+  await withMediaWork(
+    async (host, _, root) => {
+      const guideId = 'lt-halftone';
+      await host.dispatch({
+        type: 'create_work',
+        title: '即兴',
+        guideId,
+        directory: join(root, 'poster'),
+      });
+      const work = currentWork(host);
+      const copy = work.templateContext?.guide;
+      if (!copy?.design) throw Error('缺少随包设计');
+      expect(copy.design).toEqual({
+        componentId: 'html_halftone_poster',
+        styleKitId: 'style_riso',
+        aspectRatio: '9:16',
+      });
+      expect(copy.body).toContain('画面怎么排');
+      expect(copy.body).toContain('陶艺市集');
+      expect(work).toMatchObject({
+        aspectRatio: '9:16',
+        templateContext: { styleKitId: 'style_riso' },
+        visualTheme: { accent: '#fa3824' },
+      });
+      await expect(callDirector(host, 'inspect_work', {})).resolves.toMatchObject({
+        outline: { templateContext: { guide: copy } },
+      });
+      for (const message of channels(host)(true)) {
+        expect(message).not.toContain('陶艺市集');
+        expect(message).toContain('outline.templateContext.guide');
+      }
+      const personal = { ...copy, id: 'my-poster', body: copy.body + '\n节奏放慢。' };
+      await host.dispatch(save(personal));
+      await host.dispatch(refresh);
+      await host.dispatch({
+        type: 'create_work',
+        title: '横版',
+        guideId: personal.id,
+        aspectRatio: '16:9',
+        styleKitId: 'style_neon_pulse',
+        directory: join(root, 'second-poster'),
+      });
+      const second = currentWork(host);
+      expect(second.aspectRatio).toBe('16:9');
+      expect(second.templateContext).toEqual({ guide: personal, styleKitId: 'style_neon_pulse' });
+      await host.dispatch(
+        save({ ...personal, design: { ...copy.design, aspectRatio: '16:9' } }, false),
+      );
+      expect(host.getSnapshot().guideRequiresApproval).toBe(true);
+      await host.dispatch(select(null));
+      expect(currentWork(host)).toEqual({
+        ...second,
+        templateContext: { styleKitId: 'style_neon_pulse' },
+      });
+    },
+    { builtinGuidesDir: join(desktopPackageRoot(), 'resources', 'guides') },
+  );
+});
+
+it('用户模板只能引用当前可用的内置画件和风格，非法引用不写入目录', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const design = {
+      componentId: 'html_halftone_poster',
+      styleKitId: 'style_riso',
+      aspectRatio: '9:16',
+    } as const;
+    for (const invalid of [
+      { componentId: 'my_code' },
+      { componentId: 'html_vlog_dv_finder' },
+      { styleKitId: 'unknown' },
+    ]) {
+      await expect(
+        host.dispatch(save({ ...guide, design: { ...design, ...invalid } })),
+      ).rejects.toThrow('内置画件和风格');
+    }
+    expect(existsSync(join(root, 'config', 'templates', 'guides', guide.id))).toBe(false);
   });
 });

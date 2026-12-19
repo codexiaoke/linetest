@@ -187,6 +187,39 @@ const styles = [
     ],
     pacing: { introSeconds: 2, beatSeconds: 2.5, outroSeconds: 2, silentReadingCpm: 275 },
   },
+  {
+    id: 'style_riso',
+    name: '撞色套印',
+    tagline: '番茄红、炭黑与米白纸',
+    description: '海报大字和半调网点，鼓点和纸张落版声强调节拍。',
+    genres: ['kinetic', 'general'],
+    tags: ['印刷', '音乐', '海报'],
+    visualTheme: {
+      background: '#fff0cb',
+      surface: '#f5dba9',
+      foreground: '#141313',
+      accent: '#fa3824',
+      fontFamily: 'sans-serif',
+      surfacePattern: 'paper',
+      subtitleStyle: 'pill',
+      subtitleHighlightColor: '#fa3824',
+    },
+    audioPackage: {
+      bgmPresetId: 'editorial_groove',
+      bgmGainDb,
+      duckingEnabled: true,
+      duckingGainDb,
+      introSfxId: 'paper_flip',
+      accentSfxId: 'impact',
+    },
+    preferredTransition: { type: 'whip_pan', durationTicks: 18_000 },
+    transitionPalette: [
+      { type: 'whip_pan', durationTicks: 18_000 },
+      { type: 'film_flash', durationTicks: 15_000 },
+      { type: 'fade', durationTicks: 15_000 },
+    ],
+    pacing: { introSeconds: 1, beatSeconds: 2, outroSeconds: 1, silentReadingCpm: 240 },
+  },
 ] as const;
 
 /** 内置标识与风格定义同源，避免检索命中缺失的风格。 */

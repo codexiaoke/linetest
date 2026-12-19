@@ -1,9 +1,18 @@
 import { z } from 'zod';
 import { TemplateIdSchema } from './scene-template-meta.js';
+import { AspectRatioSchema } from '../shared/time.js';
 
-/** 作品只保存选用时的文字，不依赖模板库路径或封面，也不注册全局导演技能。 */
+/** 作品只存标识，模板库选用时由宿主核对随包画件和风格。模板文件不能携带可执行源码、资产路径或工具授权。 */
+const designSchema = z.strictObject({
+  componentId: TemplateIdSchema,
+  styleKitId: TemplateIdSchema,
+  aspectRatio: AspectRatioSchema,
+});
+
+/** 作品保存选用时的完整指导和可选设计引用，实际画件经修改卡确认后独立落盘。 */
 export const CreativeGuideSchema = z.strictObject({
   id: TemplateIdSchema,
+  design: designSchema.optional(),
   name: z
     .string()
     .trim()
@@ -47,5 +56,13 @@ export type LibraryGuide = z.infer<typeof LibraryGuideSchema>;
 
 /** 只比较实际交给导演的内容，修改封面不使作品副本过期。 */
 export function sameCreativeGuide(a: CreativeGuide, b: CreativeGuide) {
-  return a.id === b.id && a.name === b.name && a.description === b.description && a.body === b.body;
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.description === b.description &&
+    a.body === b.body &&
+    a.design?.componentId === b.design?.componentId &&
+    a.design?.styleKitId === b.design?.styleKitId &&
+    a.design?.aspectRatio === b.design?.aspectRatio
+  );
 }

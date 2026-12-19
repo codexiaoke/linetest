@@ -199,7 +199,7 @@ it('目录与物化器一一对应，字段默认值与无参物化相同', () =
 });
 
 it.each(BUILTIN_HTML_COMPONENTS)(
-  '$id 在两种画幅和六种风格下，纯帧、净化、合成与字幕排版一致',
+  '$id 在两种画幅和七种风格下，纯帧、净化、合成与字幕排版一致',
   async (meta) => {
     const { source } = buildBuiltinHtmlTemplate(meta.id);
     for (const view of views) {
@@ -387,7 +387,12 @@ it.skipIf(!electron)(
     const root = mkdtempSync(join(tmpdir(), 'lt-html-frames-'));
     try {
       await bundleMeasurement(root);
-      const cases = BUILTIN_HTML_COMPONENTS.flatMap((m) => views.flatMap((v) => probes(m, v)));
+      const scenes = [
+        ...BUILTIN_HTML_COMPONENTS,
+        metaWithProps('html_halftone_poster', { title: '爵士音乐节', subject: 'sax' }),
+        metaWithProps('html_halftone_poster', { title: '声场 WAVE', kicker: 'LIVE' }),
+      ];
+      const cases = scenes.flatMap((m) => views.flatMap((v) => probes(m, v)));
       writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
       writeFileSync(
         join(root, 'index.html'),
@@ -406,6 +411,8 @@ it.skipIf(!electron)(
        for(const {key,probe,elements} of require('./cases.json')){
          const layout=await win.webContents.executeJavaScript('runtime.measureHtmlLayout('+JSON.stringify(probe)+')');
          if(layout.overflow.length)throw Error(key+' 截字 '+JSON.stringify(layout.overflow));
+         if(key[0]==='html_halftone_poster' && layout.textBoxes?.some(line=>line.coveredBy))
+           throw Error(key+' 海报文字被遮挡 '+JSON.stringify(layout.textBoxes.find(line=>line.coveredBy)));
          for(const {id,box} of elements){
            const node=layout.nodes.find(n=>n.id===id);
            if(!node||Object.keys(box).some(k=>Math.abs(box[k]-node[k])>.5))throw Error(key+' 测量不符 '+id);
@@ -425,14 +432,14 @@ it.skipIf(!electron)(
   40000,
 );
 
-it('默认内置注册表聚合 44 套画件与 6 套风格，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
+it('默认内置注册表聚合 45 套画件与 7 套风格，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
   const registry = new TemplateRegistry({
     providers: [createBuiltinTemplateProvider()],
     htmlMaterializer: builtinHtmlMaterializer,
   });
   const catalog = await registry.refresh();
-  expect(catalog.components).toHaveLength(44);
-  expect(catalog.styleKits).toHaveLength(6);
+  expect(catalog.components).toHaveLength(45);
+  expect(catalog.styleKits).toHaveLength(7);
   const active = catalog.components
     .filter((item) => item.catalogTier !== 'legacy')
     .map((item) => item.id);
@@ -510,4 +517,44 @@ it('默认内置注册表聚合 44 套画件与 6 套风格，assertTemplateSour
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('海报复用同一源码，换题、改字和时长不丢落版，两个画幅都能自适应', () => {
+  const id = 'html_halftone_poster';
+  const { source } = buildBuiltinHtmlTemplate(id);
+  const art = new Set<string>();
+  for (const subject of ['vinyl', 'sax', 'synth', 'book', 'custom']) {
+    const props = { subject, title: '春日放映 SPRING', kicker: '<特别场>', bpm: 120 };
+    const meta = metaWithProps(id, props);
+    expect(buildBuiltinHtmlTemplate(id, props).source).toBe(source);
+    const first = (i: number) =>
+      evaluateHtmlCustomScene(source, context(meta, views[1], DEFAULT_WORK_VISUAL_THEME, i));
+    art.add(first(0).svg);
+    expect(first(0).svg).toContain('&lt;');
+    expect(first(0).svg).not.toContain('<特别场>');
+    expect(first(0).elements?.some((e) => e.id === 'subject')).toBe(subject !== 'custom');
+    expect(first(0).svg).not.toEqual(first(38).svg);
+    for (const view of views) {
+      for (const seconds of [4, 12, 15]) {
+        const frame = (i: number) =>
+          evaluateHtmlCustomScene(
+            source,
+            context(
+              { ...meta, defaultDurationTicks: seconds * TICKS_PER_SECOND },
+              view,
+              DEFAULT_WORK_VISUAL_THEME,
+              i,
+            ),
+          );
+        const tail = frame(seconds * 30 - 1);
+        expect(frame(seconds * 30 - 15).svg).toEqual(tail.svg);
+        expect(tail.elements?.find((e) => e.id === 'title')?.box.x).toBe(
+          view.aspectRatio === '9:16' ? 76 : 120,
+        );
+      }
+    }
+  }
+  expect(art.size).toBe(5);
+  for (const props of [{ subject: 'other' }, { bpm: 20 }, { title: '字'.repeat(33) }])
+    expect(validateBuiltinHtmlTemplateProps(id, props).ok).toBe(false);
 });

@@ -65,8 +65,8 @@
 
 - `clipIds` 查片段详情、当前候选、定稿锁与词戳。`path` 读指定作品画面源码。
 - `skill: "explainer"` 读技能正文，`skill: { name: "packaging", file: "templates.md" }` 读该技能下的参考文件。
-- `templateQuery` 检索可选画件与风格包，`templateId` 核对详情。当前创作模板文字由空参返回的 `outline.templateContext.guide` 提供。两种导演每轮只收到选中版本的摘要标识，正文按需读取。没有当前标记时停用历史指导，模板不能授予权限或改变工具边界。
-- 桌面端用 `save_creative_guide`、`delete_creative_guide` 管理个人库，`refresh_template_catalog` 也会重读手写模板。选择器传 `guidesOnly: true` 时只重读个人和内置创作模板，跳过画件的缩略图预热。快照的 `creativeGuides` 可附带本机缩略图、`previewRevision` 与内置模板的只读标记 `builtin: true`。来源由宿主确定，保存请求不得指定来源或覆盖内置条目。`save_creative_guide.preview` 省略时保留原预览，传 `null` 移除，上传时传不超过 32 MB 的 MP4 字节。`create_work.guideId` 和 `set_creative_guide.id` 由宿主按 ID 解析并保存文字副本。传 `id: null` 解除创作模板，保留风格包。副本与本机库不匹配时，`guideRequiresApproval` 提示逐项确认。
+- `templateQuery` 检索可选画件与风格包，`templateId` 核对详情。空参返回的 `outline.templateContext.guide` 提供创作指导和可选的 `design`（内置画件 `componentId`、风格包 `styleKitId`、建议画幅 `aspectRatio`）。两种导演每轮只收到选中版本的摘要标识，正文按需读取。没有当前标记时停用历史指导，模板不能授予权限或改变工具边界。
+- 桌面端用 `save_creative_guide`、`delete_creative_guide` 管理个人库，`refresh_template_catalog` 也会重读手写模板。选择器传 `guidesOnly: true` 时只重读个人和内置创作模板，跳过画件的缩略图预热。快照的 `creativeGuides` 可附带本机缩略图、`previewRevision` 与内置模板的只读标记 `builtin: true`。来源由宿主确定，保存请求不得指定来源或覆盖内置条目。`save_creative_guide.preview` 省略时保留原预览，传 `null` 移除，上传时传不超过 32 MB 的 MP4 字节。`create_work.guideId` 和 `set_creative_guide.id` 由宿主按 ID 解析并保存完整指导和设计引用。新建时显式画幅和风格优先，已有作品切换模板不重设主题和混音。传 `id: null` 解除创作模板，保留风格包。副本与本机库不匹配时，`guideRequiresApproval` 提示逐项确认。
 - `save_work_as_style_kit` 保存正式作品的视觉主题和人声闪避参数，未写进作品的建议沿用所选风格包或题材默认值。模板包只交换画件和风格包。
 
 **`inspect_media`** 以 `assetId` 查素材详情。分析缓存与导演视图的对应关系如下。

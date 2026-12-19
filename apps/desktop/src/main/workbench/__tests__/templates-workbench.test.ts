@@ -36,9 +36,9 @@ function pause() {
 
 it('启动自动发布完整目录，个人目录刷新只公开元数据', async () => {
   await withMediaWork(async (host, _, root) => {
-    await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(44));
+    await vi.waitFor(() => expect(host.getSnapshot().templates.components).toHaveLength(45));
     const { templates } = host.getSnapshot();
-    expect(templates.styleKits).toHaveLength(6);
+    expect(templates.styleKits).toHaveLength(7);
     const dir = join(root, 'config', 'templates', 'styles');
     mkdirSync(dir, { recursive: true });
     const id = 'personal_swiss';
@@ -76,7 +76,7 @@ it('启动扫描尚未完成时，导演首轮检索和风格建项等待同一�
       } finally {
         gate.resume();
       }
-      await expect(search).resolves.toMatchObject({ templates: { total: 33 } });
+      await expect(search).resolves.toMatchObject({ templates: { total: 34 } });
       expect(lookup).toHaveBeenCalledOnce();
       await create;
       expect(currentWork(host).templateContext).toEqual({ styleKitId: neon });
@@ -329,12 +329,12 @@ it('目录刷新不等首帧，预热完成后广播 PNG，下一次复用缓存
       ).toBeUndefined();
       gate.resume();
       const url = 'data:image/png;base64,' + png.toString('base64');
-      // 33 张首帧逐张让出事件循环，除约 528 毫秒等待外还要为渲染、落盘和刷新留出时间。
+      // 首帧逐张让出事件循环，除逐帧等待外还要为渲染、落盘和刷新留出时间。
       await vi.waitFor(() => expect(onRefresh).toHaveBeenCalledWith(url), { timeout: 3000 });
       const catalog = host.getSnapshot().templates;
       expect(catalog.components.find((c) => c.id === headline)?.thumbnailDataUrl).toBe(url);
       await host.dispatch(refresh);
-      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(33);
+      expect(renderTemplateThumbnail).toHaveBeenCalledTimes(34);
     },
     { renderTemplateThumbnail },
   );

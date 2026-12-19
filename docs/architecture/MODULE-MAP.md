@@ -93,7 +93,7 @@ linetest/
   - `media/`：媒体入库与内容寻址归档（`ingest/`）、FFmpeg 引擎与 720p 代理（`engine/`）、素材理解队列/构图/画质/全局分析缓存（`analysis/`）。
   - `export/`：离屏光栅化与 HTML 布局测量（`rasterizer/`）、FFmpeg / WebCodecs / ProRes 4444 / 字幕 / 封面 / 发布文案导出（`video/`）。
   - `speech/`：11 种云端、长驻复用池 `mcp_speech` 与本机模型配音网关（`tts/`）、无 GPL `sherpa-onnx` 常驻离线推理工作器（`local-runtime/`）、推荐模型目录/安全解压/导入迁移管理（`models/`）、本地模型/MCP/云端 ASR 识别与对导演说话（`recognition/`）、确定性底乐/微音效与混音（`audio/`）。
-  - `templates/`：统一多源 `TemplateRegistry` 与 `RemoteJsonTemplateCatalogProvider`（`registry/`）、离屏首帧缩略图缓存（`thumbnails/`）、13 套内置 HTML 画件（`html-builtin/`）、个人模板沉淀与隔离预审工作线程（`capture/`）、声明式 `.ltpack` ZIP 安全导入导出（`packs/`）、既有 31 套舞台/原理/实拍包装模板（`stage/` / `principle/` / `overlay/`）及版本刷新检测（`versioning/`）。
+  - `templates/`：统一多源 `TemplateRegistry` 与 `RemoteJsonTemplateCatalogProvider`（`registry/`）、离屏首帧缩略图缓存（`thumbnails/`）、14 套内置 HTML 画件（`html-builtin/`）、个人模板沉淀与隔离预审工作线程（`capture/`）、声明式 `.ltpack` ZIP 安全导入导出（`packs/`）、既有 31 套舞台/原理/实拍包装模板（`stage/` / `principle/` / `overlay/`）及版本刷新检测（`versioning/`）。
   - `plugins/`：`PluginHost`、外部资源授权与内置插件清单/实现（`builtin/`）。
   - `capture/`：macOS 单窗口录屏会话调度与点击事件旁车管理。
   - `update/`：GitHub Releases / Generic HTTPS 更新检查器。

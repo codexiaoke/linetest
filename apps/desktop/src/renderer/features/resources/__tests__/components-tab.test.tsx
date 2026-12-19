@@ -161,7 +161,7 @@ it('风格包按作品标记当前，展示四色，换肤和请导演换肤各�
   );
   expect(html.match(/data-current="true"/g)).toHaveLength(1);
   expect(html).toMatch(/温暖胶片 <span[^>]*>当前/);
-  expect(templates.styleKits).toHaveLength(6);
+  expect(templates.styleKits).toHaveLength(7);
   for (const kit of templates.styleKits) {
     for (const color of Object.values(kit.palettePreview))
       expect(html).toContain('background-color:' + color);
@@ -179,7 +179,7 @@ it('风格包按作品标记当前，展示四色，换肤和请导演换肤各�
       label: '风格：深空流光',
     },
   );
-  expect(props.send).toHaveBeenCalledTimes(6);
+  expect(props.send).toHaveBeenCalledTimes(templates.styleKits.length);
 });
 
 it('个人模板置顶、按创作意图分组且自动隐藏历史退役项，全部活跃画件可拖拽并附带结构化芯片', () => {
@@ -190,7 +190,7 @@ it('个人模板置顶、按创作意图分组且自动隐藏历史退役项，�
   );
   expect(html).toMatch(/我的模板.*手写版.*标题与章节.*口播与人物.*数据与产品.*素材容器/);
   expect(html).toContain('src="' + thumbnailDataUrl + '"');
-  expect(ACTIVE_BUILTIN_HTML_TEMPLATE_IDS).toHaveLength(11);
+  expect(ACTIVE_BUILTIN_HTML_TEMPLATE_IDS).toHaveLength(12);
   expect(html).not.toContain('data-kind="html_vlog_film_diary"');
   expect(html).not.toContain('data-kind="html_vlog_dv_finder"');
   for (const item of templates.components.filter((c) => c.catalogTier !== 'legacy')) {

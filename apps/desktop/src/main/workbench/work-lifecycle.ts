@@ -87,11 +87,12 @@ async function initialWork(
 ): Promise<WorkDocument> {
   const domain = ctx.options.domain ?? coreDomain;
   const guide = req.guideId ? ctx.creativeGuides.resolve(req.guideId) : undefined;
-  const work = domain.create(req.title, req.aspectRatio ?? '16:9');
+  const work = domain.create(req.title, req.aspectRatio ?? guide?.design?.aspectRatio ?? '16:9');
   if (guide) work.templateContext = { guide };
-  if (req.styleKitId) {
+  const styleKitId = req.styleKitId ?? guide?.design?.styleKitId;
+  if (styleKitId) {
     await ensureTemplatesLoaded(ctx);
-    const kit = requireStyleKit(ctx, req.styleKitId);
+    const kit = requireStyleKit(ctx, styleKitId);
     work.visualTheme = kit.visualTheme;
     work.audioMix = styleAudioMix(kit);
     work.templateContext = { ...work.templateContext, styleKitId: kit.id };

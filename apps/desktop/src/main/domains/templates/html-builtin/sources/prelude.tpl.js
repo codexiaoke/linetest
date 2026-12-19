@@ -195,6 +195,7 @@ function unpackLayout(raw) {
   if (Array.isArray(raw)) return { items: raw.filter(Boolean) };
   return {
     items: (raw.items || []).filter(Boolean),
+    backdrop: raw.backdrop,
     camera: raw.camera,
     highlights: raw.highlights,
     pointerStyle: raw.pointerStyle,
@@ -213,14 +214,14 @@ export function renderFrame(ctx) {
   const g = grid(ctx);
   const sx = ctx.width / g.w;
   const sy = ctx.height / g.h;
-  const { items, camera, highlights, pointerStyle } = unpackLayout(layout(ctx, g));
+  const { items, backdrop = '', camera, highlights, pointerStyle } = unpackLayout(layout(ctx, g));
   const body = items
     .map(
       (t) =>
         `<section data-lt-id="${t.id}" style="left:${t.x}px;top:${t.y}px;width:${t.width}px;height:${t.height}px;transform:scale(${t.scale});${t.style}">${t.body}</section>`,
     )
     .join('');
-  const html = `<main style="width:${g.w}px;height:${g.h}px;transform:scale(${sx},${sy});background:${opaqueBackdrop ? 'var(--stock)' : 'transparent'}">${body}</main>`;
+  const html = `<main style="width:${g.w}px;height:${g.h}px;transform:scale(${sx},${sy});background:${opaqueBackdrop ? 'var(--stock)' : 'transparent'}">${backdrop}${body}</main>`;
   return {
     html,
     css: palette(ctx),

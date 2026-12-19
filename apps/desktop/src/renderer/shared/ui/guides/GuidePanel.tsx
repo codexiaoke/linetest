@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../../model/workbench-view';
 import { Button } from '../controls/Button';
+import { Disclosure } from '../overlays/Disclosure';
 import { Dialog } from '../overlays/Dialog';
 import { GuideEditor } from './GuideEditor';
 import { GuideGallery, guideVideo } from './GuideGallery';
@@ -98,7 +99,22 @@ function GuideDetail({
         <h3>{item.name}</h3>
         {failed && <small role="status">预览无法播放，仍可使用模板。</small>}
         {item.description !== item.body && <small>{item.description}</small>}
-        <p>{item.body}</p>
+        {item.design ? (
+          <>
+            <p>
+              沿用样片的排版和动效。告诉导演你的主题，可以换字、换主图，也可以改成
+              {item.design.aspectRatio === '9:16' ? '横屏' : '竖屏'}。
+            </p>
+            <Disclosure title="查看创作指导和示例">
+              <p>{item.body}</p>
+            </Disclosure>
+          </>
+        ) : (
+          <>
+            {video && <small>样片供参考，导演会根据你的描述重新创作。</small>}
+            <p>{item.body}</p>
+          </>
+        )}
         <div className={s.actions}>
           <Button onClick={() => show({ edit: item })}>
             {item.builtin ? '另存为我的模板' : '编辑模板'}

@@ -29,6 +29,7 @@ const ADVANCED_GROUPS: readonly GalleryGroup[] = ['principle', 'stage'];
 
 const HEADLINE_IDS = new Set([
   'html_kinetic_headline',
+  'html_halftone_poster',
   'html_quote_spotlight',
   'html_outro_cta_card',
 ]);

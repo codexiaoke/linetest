@@ -147,6 +147,17 @@ const htmlComponents = [
     trackPreference: 'main',
     seconds: 3,
   },
+  {
+    id: 'html_halftone_poster',
+    name: '撞色网点海报',
+    category: 'kinetic',
+    genres: ['kinetic', 'general'],
+    tagline: '套色印刷与节拍动效',
+    description:
+      '带网点、纸纹、星芒与重拍翻版的动态海报。主视觉可选黑胶、萨克斯、合成器、书本，或留空叠加自绘主体。',
+    trackPreference: 'main',
+    seconds: 6,
+  },
 ] as const;
 
 /** HTML 画件独立登记，不扩大旧物化器的 31 个可刷新标识。 */
@@ -166,7 +177,7 @@ export function isRetiredBuiltinHtmlTemplateId(id: string): boolean {
   return RETIRED_HTML_SET.has(id);
 }
 
-/** 当前对外可创作的活跃内置 HTML 画件标识列表（11 项）。 */
+/** 当前对外可创作的活跃内置 HTML 画件标识列表（12 项）。 */
 export const ACTIVE_BUILTIN_HTML_TEMPLATE_IDS: readonly BuiltinHtmlTemplateId[] = Object.freeze(
   BUILTIN_HTML_TEMPLATE_IDS.filter((id) => !RETIRED_HTML_SET.has(id)),
 );

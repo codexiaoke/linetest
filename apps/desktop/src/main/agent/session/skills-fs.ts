@@ -159,7 +159,7 @@ function combineFieldValue(raw: string, continuation: readonly string[]): string
   return continuation.length ? [raw, ...continuation].join(' ') : raw;
 }
 
-function parseFrontmatterFields(body: string): Map<string, string> {
+function parseFrontmatterFields(body: string, extra: readonly string[]): Map<string, string> {
   const fields = new Map<string, string>();
   const lines = body.split(/\r?\n/u);
   for (let i = 0; i < lines.length; i++) {
@@ -169,7 +169,7 @@ function parseFrontmatterFields(body: string): Map<string, string> {
     if (!field?.[1] || fields.has(field[1])) throw new SkillFileError('frontmatter 字段格式错误');
     const { continuation, nextIndex } = collectContinuationLines(lines, i);
     i = nextIndex;
-    if (!['name', 'description'].includes(field[1])) continue;
+    if (!['name', 'description', ...extra].includes(field[1])) continue;
     const combined = combineFieldValue(field[2]?.trim() ?? '', continuation);
     fields.set(field[1], unquoteFrontmatterValue(combined).trim());
   }
@@ -177,12 +177,22 @@ function parseFrontmatterFields(body: string): Map<string, string> {
 }
 
 export function parseSkill(markdown: string, directory: string): ParsedSkill {
+  const { description, markdown: body } = parseSkillDocument(markdown, directory, []);
+  return { description, markdown: body };
+}
+
+/** 扩展字段由调用者逐个声明，创作模板元数据不能改变全局技能的解析规则。 */
+export function parseSkillDocument(markdown: string, directory: string, extra: readonly string[]) {
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(markdown);
   if (!header) throw new SkillFileError('缺少有效的 frontmatter');
-  const fields = parseFrontmatterFields(header[1] ?? '');
+  const fields = parseFrontmatterFields(header[1] ?? '', extra);
   const description = fields.get('description');
   if (fields.get('name') !== directory || !description) {
     throw new SkillFileError('frontmatter 需要与目录同名的 name 和有效 description');
   }
-  return { description, markdown: truncateSkillText(markdown.slice(header[0].length).trim()) };
+  return {
+    fields,
+    description,
+    markdown: truncateSkillText(markdown.slice(header[0].length).trim()),
+  };
 }

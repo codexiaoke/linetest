@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { BUILTIN_HTML_COMPONENTS } from './catalog.js';
 import { propsSchema } from './props-schemas.js';
 import prelude from './sources/prelude.tpl.js?raw';
+import halftone from './sources/halftone.tpl.js?raw';
 import kinetic from './sources/kinetic.tpl.js?raw';
 import bento from './sources/bento.tpl.js?raw';
 import editorial from './sources/editorial.tpl.js?raw';
@@ -26,6 +27,7 @@ import outro from './sources/outro.tpl.js?raw';
 
 const bodies: Record<BuiltinHtmlTemplateId, string> = {
   html_kinetic_headline: kinetic,
+  html_halftone_poster: halftone,
   html_bento_showcase: bento,
   html_talking_editorial_card: editorial,
   html_talking_punch_banner: punch,

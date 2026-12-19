@@ -78,7 +78,7 @@ export function cutFrameSources(work: WorkDocument, timeline: ResolvedTimeline, 
     );
   const clips = new Set(timeline.clips.filter(intersects).map((c) => c.clipId));
   const times = new Map(timeline.clips.map((c) => [c.clipId, c]));
-  // 重叠时两镜本就同时在场。顺接只有切点后的转场帧需要额外读取前镜末帧。
+  // 重叠时两镜本就同时在场。顺接只有切点后的转场帧需要额外加载前镜。
   for (const transition of work.transitions) {
     const from = times.get(transition.fromClipId);
     const to = times.get(transition.toClipId);

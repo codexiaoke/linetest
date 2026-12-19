@@ -11,6 +11,7 @@ export type { HtmlScenePointerContext } from '../html-replica/types.js';
 /** 传入自定义画面纯函数的确定性帧上下文，不含挂钟时间、真随机数或宿主窗口句柄。 */
 export interface CustomSceneContext {
   readonly frameIndex: number;
+  /** 仅顺接转场的前镜可超出原时长。localFrame 和 timeSec 继续驱动动画，totalFrames 不变，progress 封顶为 1 以免插值越界。 */
   readonly localFrame: number;
   readonly totalFrames: number;
   readonly progress: number;

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { composeFrame } from '@linetest/scene-runtime';
 import { afterEach, expect, it } from 'vitest';
 import { testFfmpeg } from '../../../__tests__/fixtures/asset-analysis-fixtures.js';
 import { findVerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
@@ -123,7 +124,7 @@ it.skipIf(!testFfmpeg).each([
 );
 
 it.each(['html', 'svg'])(
-  '精华版从切点开始，预检和离屏导出都包含定格 %s 的内嵌图片',
+  '精华版从切点开始，预检和离屏导出都包含延续播放的 %s 的内嵌图片',
   async (runtime) => {
     const path = 'scenes/a.ts';
     const { work, directory, cut, selected, signal } = transitionCut({
@@ -188,3 +189,63 @@ it.each(['html', 'svg'])(
     ).toBe(true);
   },
 );
+
+it.each(['html', 'svg'])('%s 选段直出、抽帧与预览在转场内使用同一原片时钟', async (runtime) => {
+  const path = 'scenes/a.ts';
+  const { work, directory, cut, signal } = transitionCut({
+    kind: 'custom_scene',
+    runtime,
+    path,
+    props: {},
+  });
+  const tag = runtime === 'html' ? 'div' : 'text';
+  const source = `export function renderFrame(ctx) {
+    const clock = [ctx.localFrame, ctx.timeSec, ctx.progress, ctx.totalFrames].join('/');
+    return { ${runtime}: '<${tag}>' + clock + '</${tag}>' };
+  }`;
+  mkdirSync(join(directory, 'scenes'));
+  writeFileSync(join(directory, path), source);
+  const frames = await prepareOffscreenFrames(work, preset, signal, { directory, cut });
+  for (const index of [6, 0, 11, 6]) {
+    const frameIndex = cut.sourceFrame(index);
+    const preview = composeFrame({
+      prepared: frames.prepared,
+      frameIndex,
+      viewport: preset,
+      customScenes: { [path]: source },
+      normalizeTimeMetadata: true,
+    });
+    const exported = await frames.at(frameIndex, 'export');
+    expect(exported.html).toContain(`${frameIndex}/${frameIndex / 30}/1/30`);
+    expect(exported).toStrictEqual(preview);
+    expect((await frames.at(frameIndex, 'inspect')).html).toBe(exported.html);
+  }
+});
+
+it('前镜越界时只回退该层，抽帧向导演报告转场阶段和片段', async () => {
+  const path = 'scenes/a.ts';
+  const { work, directory, cut, signal } = transitionCut({
+    kind: 'custom_scene',
+    runtime: 'svg',
+    path,
+    props: {},
+  });
+  mkdirSync(join(directory, 'scenes'));
+  writeFileSync(
+    join(directory, path),
+    `export function renderFrame(ctx) {
+    if (ctx.localFrame >= ctx.totalFrames) throw Error('越界');
+    return '<text>frame-' + ctx.localFrame + '</text>';
+  }`,
+  );
+  const frames = await prepareOffscreenFrames(work, preset, signal, { directory, cut });
+  const result = await frames.at(36, 'inspect');
+  expect(result.html).toContain('frame-29');
+  expect(result.frame.layers.map((l) => l.clipId)).toEqual(['a', 'b']);
+  expect(result.issues).toContainEqual({
+    kind: 'transition_fallback',
+    elementIds: ['a'],
+    message: expect.stringContaining('转场延续阶段（第 36 帧）'),
+  });
+  expect((await frames.at(36, 'export')).html).toEqual(result.html);
+});

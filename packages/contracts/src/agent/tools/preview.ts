@@ -6,7 +6,7 @@ import { LayoutIssueSchema, sec, durationSec } from './shared.js';
 
 // 素材占位由宿主在解码后报告，不属于纯画面运行时的排版问题。
 const previewIssueSchema = LayoutIssueSchema.extend({
-  kind: LayoutIssueSchema.shape.kind.or(z.literal('media_decode_failed')),
+  kind: LayoutIssueSchema.shape.kind.or(z.enum(['media_decode_failed', 'transition_fallback'])),
 });
 
 /** ACP 图片输入与模型能力必须同时可用；纯文本通道收到同一条明确说明。 */

@@ -57,7 +57,10 @@ export interface SmokeRenderSurfaceRequest {
 
 /** 单帧排版及素材解码诊断项。 */
 export type FrameInspectionIssue = Omit<ReturnType<typeof LayoutIssueSchema.parse>, 'kind'> & {
-  kind: ReturnType<typeof LayoutIssueSchema.parse>['kind'] | 'media_decode_failed';
+  kind:
+    | ReturnType<typeof LayoutIssueSchema.parse>['kind']
+    | 'media_decode_failed'
+    | 'transition_fallback';
 };
 
 /** 离屏按帧号抽检入参。 */

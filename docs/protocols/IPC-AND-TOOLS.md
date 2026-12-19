@@ -100,7 +100,7 @@
 
 `inspect_work` 传 `sfxQuery` 可按分类、名称、使用场景、来源或情绪搜索音效，空格分隔多个关键词。`soundEffects` 最多返回 35 条，含 `sfxId`、`durationSec` 和实测 `peakSec`。
 
-`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在画面转场的中点。顺接转场从切点开始，后镜从第一帧起正常播放，前镜停在最后一帧；J-cut 与 L-cut 的声画偏移仍相对切点计算。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
+`place_media` 和 `write_scene` 都可在新镜上给 `transitionIn`。例如 `{ kind: "whip_pan", durationSec: 0.4, sfx: "whoosh", audioLeadSec: 0.3 }`。宿主配对同轨前镜，按声画偏移处理 J-cut（后声先入）或 L-cut（前声延续），按每条音效的实测峰值提前起音，让重音落在画面转场的中点。顺接转场从切点开始，后镜从第一帧起正常播放，前镜若是手写代码画面，转场窗口内 `localFrame` 与 `timeSec` 继续递增，`progress` 保持为 1，`totalFrames` 不变，模板和其他前镜仍停在最后一帧；J-cut 与 L-cut 的声画偏移仍相对切点计算。可按转场选择 `direction`，其他类型包括 `blur_dissolve`、`zoom_through`、`fade` 与 `light_leak`。
 
 **`speak_narration`** 接收 `{ items: [{ text, secondaryText?, atSec?, clipId?, emotion?, speed? }], voice?, syncVisualTrack? }`。一步新建或修改旁白、合成语音并对齐词戳。`clipId` 指向原句，`syncVisualTrack` 可使主画随实长调整。以回执核对实际区间与失败句。
 

@@ -86,6 +86,7 @@ export interface SurfaceRenderContext {
   readonly customScenes: Record<string, string>;
   readonly uploader: SurfaceUploader;
   readonly timing: ExportTimingRecorder | undefined;
+  readonly onTransitionFallback: (clipId: string) => void;
   readonly purpose: 'inspect' | 'export';
   readonly callPage: CallPage | undefined;
 }
@@ -152,6 +153,13 @@ export async function renderFallbackSurfaceImages(
     }
     await ctx.uploader.uploadAssets(ctx.callPage);
     const callPage = ctx.callPage;
+    if (ctx.purpose === 'inspect' && surface.localFrame >= surface.totalFrames) {
+      const result = await callPage('inspectTransitionSurface', surface, compiled);
+      surfaceImages[layer.clipId] = result.image;
+      if (result.fallback) ctx.onTransitionFallback(layer.clipId);
+      hasSurfaceImage = true;
+      continue;
+    }
     surfaceImages[layer.clipId] = ctx.timing
       ? await ctx.timing.measure('surfaceRenderMs', () =>
           callPage('renderSurfaceFrame', surface, compiled),

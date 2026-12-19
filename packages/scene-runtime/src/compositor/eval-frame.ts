@@ -10,7 +10,7 @@ import type { CustomSceneSources } from '../custom-scene/custom-scene.js';
 import { computeSubtitleOccupiedBounds } from '../subtitles/bounds.js';
 import { clamp } from '../motion/math-sampling.js';
 import { DEFAULT_SCENE_PACK_REGISTRY, type ScenePackRegistry } from '../packs/scene-packs.js';
-import { evaluateLayer } from './eval-layer.js';
+import { evaluateLayer, type EvaluateLayerInput } from './eval-layer.js';
 import { frameTick } from './media.js';
 import { applyTransition, transitionAt, type TransitionFrame } from './transitions.js';
 
@@ -79,6 +79,26 @@ function computeSubtitleReserveRatio(
   return bilingual ? 0.12 : 0.095;
 }
 
+/** 出点后仍在活动集合中的片段只能是转场前镜，只有手写画面继续按输出帧求值。 */
+function evaluateActiveLayer(input: EvaluateLayerInput): FrameLayer | undefined {
+  const { clip, outputFrameIndex } = input;
+  // 模板可能依赖固定帧表，仍与普通素材一样采样末帧。
+  if (
+    clip.payload.kind !== 'custom_scene' ||
+    clip.payload.templateId ||
+    outputFrameIndex < clip.timing.endFrame
+  )
+    return evaluateLayer(input);
+  try {
+    return evaluateLayer({ ...input, frameIndex: outputFrameIndex });
+  } catch {
+    // 旧画面可能按总帧数查表。只在延续阶段重算合法末帧，不能依赖播放顺序。
+    const held = evaluateLayer(input);
+    if (held) held.transitionFallback = true;
+    return held;
+  }
+}
+
 function collectFrameLayers(ctx: {
   readonly prepared: PreparedWorkScenes;
   readonly active: ReadonlySet<string>;
@@ -98,10 +118,10 @@ function collectFrameLayers(ctx: {
     if (!active.has(clip.id)) continue;
     if (viewport.overlayClipIds && !viewport.overlayClipIds.has(clip.id)) continue;
     const { range, startFrame, endFrame } = clip.timing;
-    // 定格必须重算最后一帧，不能依赖上一帧缓存。原语、特效和内嵌视频沿用末帧的采样刻度。
+    // 原语、特效和内嵌视频沿用末帧刻度。代码画面另取输出帧，不改变素材采样。
     const sampleFrame = Math.min(frameIndex, Math.max(startFrame, endFrame - 1));
     const sampleTick = sampleFrame === frameIndex ? tick : frameTick(sampleFrame, prepared.fps);
-    const layer = evaluateLayer({
+    const layer = evaluateActiveLayer({
       work: prepared,
       clip,
       frameIndex: sampleFrame,

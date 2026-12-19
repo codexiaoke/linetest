@@ -30,7 +30,7 @@ it.each([
   'dip_black',
   'dip_white',
   'semantic_morph',
-] as const)('%s 顺接只冻结前镜，后镜在切点、中点和末帧按原时钟播放', async (kind) => {
+] as const)('%s 顺接时两段代码画面各自连续播放', async (kind) => {
   const work = workFor(track('main', shot('a', 20000, 60000), shot('b', 60000, 120000)));
   work.transitions = [transition(kind)];
   const timeline = timelineFor(work);
@@ -46,7 +46,12 @@ it.each([
     const { frame } = at(30 + i);
     expect(frame.layers.map((layer) => layer.clipId)).toEqual(['a', 'b']);
     const [a, b] = frame.layers;
-    expect(a?.surface).toStrictEqual(last);
+    expect(a?.surface).toStrictEqual({
+      ...last,
+      frameIndex: 30 + i,
+      localFrame: 20 + i,
+      timeSec: (20 + i) / 30,
+    });
     expect(b?.surface).toStrictEqual(original(30 + i).layers[0]?.surface);
     expect(b?.surface).toMatchObject({ localFrame: i, timeSec: i / 30, totalFrames: 30 });
     if (i === 0) {
@@ -60,7 +65,7 @@ it.each([
   expect(at(36)).toStrictEqual(middle);
 });
 
-it('语义变形以定格末帧和后镜当前帧的元素位置配对', async () => {
+it('语义变形以两镜当前帧的元素位置配对', async () => {
   const path = 'scenes/moving.ts';
   const moving = (id: string, start: number, x: number) =>
     clip(id, { kind: 'custom_scene', runtime: 'svg', path, props: { x } }, start, start + 60000);
@@ -78,10 +83,10 @@ it('语义变形以定格末帧和后镜当前帧的元素位置配对', async (
     evalFrame(prepared, i, wide, {}, sources).layers.map(
       (layer) => layer.elements.find((e) => e.id === 'moving')?.box.x,
     );
-  expect(at(30)).toEqual([29, 29]);
-  expect(at(36)).toEqual([67.5, 67.5]);
+  expect(at(30)).toEqual([30, 30]);
+  expect(at(36)).toEqual([71, 71]);
   expect(at(42)).toEqual([112]);
-  expect(at(36)).toEqual([67.5, 67.5]);
+  expect(at(36)).toEqual([71, 71]);
 });
 
 it('非整帧切点按绝对刻度判定窗口，后镜从实际可见首帧计数', async () => {
@@ -91,8 +96,8 @@ it('非整帧切点按绝对刻度判定窗口，后镜从实际可见首帧计�
   const prepared = await prepareWorkScenes(work, timelineFor(work));
   const at = (frame: number) => evalFrame(prepared, frame, wide).layers;
   expect(at(23).map((l) => l.clipId)).toEqual(['a']);
-  expect(at(24).map((l) => l.surface?.localFrame)).toEqual([23, 0]);
-  expect(at(27).map((l) => l.surface?.localFrame)).toEqual([23, 3]);
+  expect(at(24).map((l) => l.surface?.localFrame)).toEqual([24, 0]);
+  expect(at(27).map((l) => l.surface?.localFrame)).toEqual([27, 3]);
   expect(at(28)).toMatchObject([{ clipId: 'b', surface: { localFrame: 4 } }]);
 });
 
@@ -135,7 +140,7 @@ it('短后镜末帧完整可见，末帧之后不再借用前镜', async () => {
   expect(evalFrame(prepared, 34, wide).layers).toEqual([]);
 });
 
-it('连续顺接时短中段只在后一窗口定格，前一窗口不会多活一帧', async () => {
+it('连续顺接时短中段在后一窗口继续播放，前一窗口不会多活一帧', async () => {
   const work = workFor(
     track('main', shot('a', 0, 60000), shot('b', 60000, 68000), shot('c', 68000, 128000)),
   );
@@ -148,9 +153,10 @@ it('连续顺接时短中段只在后一窗口定格，前一窗口不会多活�
   expect(at(32).map((l) => l.clipId)).toEqual(['a', 'b']);
   expect(at(33).map((l) => l.clipId)).toEqual(['b']);
   expect(at(34)).toMatchObject([
-    { clipId: 'b', opacity: 1, surface: { localFrame: 3 } },
+    { clipId: 'b', opacity: 1, surface: { localFrame: 4, totalFrames: 4, progress: 1 } },
     { clipId: 'c', opacity: 0, surface: { localFrame: 0 } },
   ]);
+  expect(at(36)[0]?.surface).toMatchObject({ localFrame: 6, timeSec: 0.2, progress: 1 });
   expect(at(36).map((l) => l.opacity)).toEqual([0.5, 0.5]);
   expect(at(38)).toMatchObject([{ clipId: 'c', surface: { localFrame: 4 } }]);
 });
@@ -258,3 +264,65 @@ it.each([
   if (last === 31)
     expect(evalFrame(prepared, 30, wide).layers.map((l) => l.opacity)).toEqual([1, 0]);
 });
+
+it('模板按原时长定格，普通代码画面仅在有转场时延续', async () => {
+  const first = clip(
+    'a',
+    {
+      kind: 'custom_scene',
+      runtime: 'canvas2d',
+      path: 'scenes/t.ts',
+      templateId: 'overlay_part_callout',
+      props: {},
+    },
+    0,
+    60000,
+  );
+  const work = workFor(track('main', first, shot('b', 60000, 120000)));
+  work.transitions = [transition('fade')];
+  const prepared = await prepareWorkScenes(work, timelineFor(work));
+  expect(evalFrame(prepared, 36, wide).layers[0]?.surface).toStrictEqual(
+    evalFrame(prepared, 29, wide).layers[0]?.surface,
+  );
+});
+
+it.each(['canvas2d', 'three'] as const)(
+  '%s 测量与绘制共享延续时钟，旧测量代码越界仅回退前镜',
+  async (runtime) => {
+    const path = 'scenes/a.ts';
+    const first = clip('a', { kind: 'custom_scene', runtime, path, props: {} }, 0, 60000);
+    const work = workFor(track('main', first, shot('b', 60000, 120000)));
+    const timeline = timelineFor(work);
+    const plain = await prepareWorkScenes(work, timeline);
+    expect(evalFrame(plain, 30, wide).layers.map((l) => l.clipId)).toEqual(['b']);
+    const prepared = await prepareWorkScenes(
+      { ...work, transitions: [transition('fade')] },
+      timeline,
+    );
+    const at = (guard: string) =>
+      evalFrame(
+        prepared,
+        36,
+        wide,
+        {},
+        {
+          [path]: `export function renderFrame(){}
+      export function measureElements(ctx){
+        ${guard}
+        return [{id:'x',box:{x:ctx.localFrame,y:0,width:10,height:10}}];
+      }`,
+        },
+      ).layers[0];
+    expect(at('')?.elements[1]?.box.x).toBe(36);
+    expect(at('')?.surface).toMatchObject({
+      localFrame: 36,
+      totalFrames: 30,
+      timeSec: 1.2,
+      progress: 1,
+    });
+    expect(at("if(ctx.localFrame>=ctx.totalFrames) throw Error('越界')")).toMatchObject({
+      transitionFallback: true,
+      surface: { localFrame: 29 },
+    });
+  },
+);

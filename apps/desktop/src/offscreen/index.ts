@@ -16,6 +16,7 @@ import {
 import type { OffscreenControls } from './protocol.js';
 import {
   disposeSurfaceResources,
+  ensureSurfaceHost,
   loadCompiledScene,
   loadSurfaceAsset,
   renderSurfaceFrame,
@@ -66,6 +67,12 @@ window.__linetestOffscreen = {
   inspectImage,
   loadSurfaceAsset,
   renderSurfaceFrame,
+  inspectTransitionSurface(surface, compiledSource) {
+    return ensureSurfaceHost().withRenderedFrame(surface, compiledSource, (canvas, fallback) => ({
+      image: canvas.toDataURL('image/png'),
+      fallback,
+    }));
+  },
   loadVideoAsset,
   decodeVideoFrame,
   async encodeMp4WebCodecs(input) {

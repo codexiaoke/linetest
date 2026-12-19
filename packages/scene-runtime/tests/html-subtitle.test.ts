@@ -44,7 +44,7 @@ const ctx: HtmlSceneContext = {
 };
 const layout: HtmlLayout = { nodes: [], overflow: [], textBoxes: [line] };
 
-it('转场定格 HTML 及其内嵌视频，测量和字幕遮挡仍按当前输出帧检查', async () => {
+it('转场延续 HTML 动画并保持内嵌视频末帧，测量和字幕遮挡仍按当前输出帧检查', async () => {
   const scene = (id: string, start: number) =>
     clip(id, { kind: 'custom_scene', runtime: 'html', path, props: {} }, start, start + 60000);
   const speech = clip('speech', { kind: 'narration', text: '旁白', words: [] }, 60000, 120000);
@@ -60,7 +60,7 @@ it('转场定格 HTML 及其内嵌视频，测量和字幕遮挡仍按当前输�
   const mid = evalFrame(prepared, 36, wide, {}, sources);
   const [from, to, voice] = mid.layers;
   if (!last || !from || !to) throw Error('缺少转场图层');
-  expect(from.elements).toStrictEqual(last.elements);
+  expect(from.htmlProbe?.svg).toContain('36/36');
   expect(from.inlineMedia).toStrictEqual(last.inlineMedia);
   expect(from.inlineMedia).toMatchObject([{ sourceTick: 58000, sourceFrame: 29 }]);
   expect(to.inlineMedia).toMatchObject([{ sourceTick: 12000, sourceFrame: 6 }]);

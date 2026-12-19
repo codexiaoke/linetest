@@ -86,12 +86,28 @@ export class SurfaceHost {
   withRenderedFrame<T>(
     surface: FrameSurface,
     compiledSource: string,
-    consume: (canvas: HTMLCanvasElement) => T | Promise<T>,
+    consume: (canvas: HTMLCanvasElement, transitionFallback: boolean) => T | Promise<T>,
     resolutionScale = 1,
   ): Promise<T> {
     const task = this.queue.then(async () => {
-      const canvas = await this.renderFrameInternal(surface, compiledSource, resolutionScale);
-      return consume(canvas);
+      const render = (frame: FrameSurface) =>
+        this.renderFrameInternal(frame, compiledSource, resolutionScale);
+      let canvas: HTMLCanvasElement;
+      try {
+        canvas = await render(surface);
+      } catch (error) {
+        if (surface.localFrame < surface.totalFrames) throw error;
+        // 只重算越界的前镜，随机种子和时间一并回到末帧。读出或编码失败不能触发重试。
+        const localFrame = surface.totalFrames - 1;
+        canvas = await render({
+          ...surface,
+          localFrame,
+          frameIndex: surface.frameIndex - surface.localFrame + localFrame,
+          timeSec: (localFrame * surface.fps.denominator) / surface.fps.numerator,
+        });
+        return consume(canvas, true);
+      }
+      return consume(canvas, false);
     });
     // 吞掉前序错误以免阻塞后续帧的渲染队列，当前调用方仍获得原始拒绝。
     this.queue = task.catch(() => undefined);
@@ -150,11 +166,13 @@ export class SurfaceHost {
     return { backing: this.webglBacking, renderer: this.webglRenderer };
   }
 
+  // setup 可按帧率和原时长预计算，播放头越过出点不应重建，裁剪或改帧率后必须重建。
   private instanceKey(surface: FrameSurface, compiledSource: string): string {
     return [
       surface.clipId,
       surface.runtime,
       surface.path,
+      `${surface.totalFrames}@${surface.fps.numerator}/${surface.fps.denominator}`,
       `${surface.width}x${surface.height}`,
       JSON.stringify(surface.theme),
       JSON.stringify(surface.props),
@@ -193,7 +211,7 @@ export class SurfaceHost {
     };
     if (surface.runtime === 'canvas2d') {
       const env: Canvas2DSetupEnv = Object.freeze({ ...shared, icons: VECTOR_ICON_NAMES });
-      const state = mod.setup ? await mod.setup(env) : undefined;
+      const state = await mod.setup?.(env);
       return { key, runtime: 'canvas2d', mod, state, resources, assets };
     }
     if (!renderer) throw new Error('Three.js 渲染器尚未初始化');
@@ -217,7 +235,7 @@ export class SurfaceHost {
       createComposer,
       ...shared,
     });
-    const state = mod.setup ? await mod.setup(env) : undefined;
+    const state = await mod.setup?.(env);
     return { key, runtime: 'three', mod, state, resources, scene, camera, assets };
   }
 

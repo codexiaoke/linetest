@@ -85,6 +85,11 @@ export interface OffscreenControls {
   loadSurfaceAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
   /** 在离屏页内复用持久化 SurfaceHost 渲染单帧 Canvas 2D / Three.js 无损 PNG。 */
   renderSurfaceFrame(surface: FrameSurface, compiledSource: string): Promise<string>;
+  /** 抽帧需同时返回前镜是否回退到末帧，供导演定位越界的画面代码。 */
+  inspectTransitionSurface(
+    surface: FrameSurface,
+    compiledSource: string,
+  ): Promise<{ image: string; fallback: boolean }>;
   /** 仅在无外部 FFmpeg 时将视频素材加载进离屏页解码精确源帧。 */
   loadVideoAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
   decodeVideoFrame(

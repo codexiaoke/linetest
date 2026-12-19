@@ -39,6 +39,8 @@ export interface EvaluateLayerInput {
   readonly scenePacks: ScenePackRegistry;
 }
 
+/** 只有顺接窗口会让前镜越过出点。局部帧和秒数继续驱动循环动画，
+ * 总帧数仍取片段原长，进度停在 1，防止已完成的插值继续外推。 */
 interface CustomTiming {
   readonly localFrame: number;
   readonly totalFrames: number;
@@ -282,7 +284,7 @@ function createEmptyLayer(
   };
 }
 
-/** 按轨道类型与载荷对单个可见片段求值，同步填充元素、媒体、表面与特效。 */
+/** 图层时钟可延续，特效和内嵌素材仍按片段内的采样刻度求值。 */
 export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined {
   const { work, clip, frameIndex, tick, view } = input;
   const { payload, trackKind } = clip;
@@ -290,9 +292,9 @@ export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined
   const { box, transform } = clipLayout(clip, view);
   const layer = createEmptyLayer(clip, box, transform);
   const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
-  const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
+  const localFrame = Math.max(0, frameIndex - clip.timing.startFrame);
   // 首末可见帧对应进度两端，单帧场景直接展示完整信息。
-  const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
+  const progress = totalFrames <= 1 ? 1 : clamp(localFrame / (totalFrames - 1));
   if (trackKind === 'voice' || trackKind === 'cue') {
     layer.elements = evaluateSubtitle({
       clip,

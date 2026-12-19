@@ -260,6 +260,8 @@ export interface FrameSurface {
   readonly props: Readonly<Record<string, unknown>>;
 }
 export interface FrameLayer {
+  /** 旧代码在转场延续阶段越界时重算末帧，供抽帧审片提示导演。 */
+  transitionFallback?: boolean;
   /** HTML 显式声明 false 时，叠加轨的全幅外壳不遮蔽下层目标，前景盒仍逐个质检。 */
   opaqueBackdrop?: boolean;
   /** 首轮求值仅提供未推近的净化界面；有离屏结果后再按纯函数合成镜头和排版问题。 */

@@ -187,6 +187,14 @@ async function encodeDirectCanvasSurface(
   return false;
 }
 
+function transitionIssue(clipId: string, frameIndex: number): InspectionIssues[number] {
+  return {
+    kind: 'transition_fallback',
+    elementIds: [clipId],
+    message: `片段「${clipId}」在转场延续阶段（第 ${frameIndex} 帧）执行失败，已回退到末帧，请检查 localFrame 超出原时长时的画面代码`,
+  };
+}
+
 async function evaluatePreparedFrame(
   state: FrameEvaluatorState,
   frameIndex: number,
@@ -228,7 +236,11 @@ async function evaluatePreparedFrame(
     ...collectMissingMediaIssues(state, frame, frameImages, purpose),
   ];
   const surfaceImages: Record<string, string> = Object.create(null);
+  const onTransitionFallback = (clipId: string) => issues.push(transitionIssue(clipId, frameIndex));
+  for (const layer of frame.layers)
+    if (layer.transitionFallback) onTransitionFallback(layer.clipId);
   const surfaceCtx = {
+    onTransitionFallback,
     customScenes: state.customScenes,
     uploader: state.uploader,
     timing: state.timing,

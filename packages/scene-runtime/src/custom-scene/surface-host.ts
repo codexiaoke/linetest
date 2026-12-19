@@ -2,6 +2,7 @@ import { FILM_FONT_STACKS, filmTheme } from '@linetest/contracts';
 import * as THREE from 'three';
 import type { FrameSurface } from '../core/frame-types.js';
 import { drawVectorIconCanvas, VECTOR_ICON_NAMES } from '../core/vector-icons.js';
+import { heldSurface } from './held-surface.js';
 import { createDeterministicRng, MOTION_TOOLKIT } from '../motion/motion-toolkit.js';
 import { compileCustomSceneModule } from './custom-scene.js';
 import {
@@ -98,15 +99,8 @@ export class SurfaceHost {
         canvas = await render(surface);
       } catch (error) {
         if (surface.localFrame < surface.totalFrames) throw error;
-        // 只重算越界的前镜，随机种子和时间一并回到末帧。读出或编码失败不能触发重试。
-        const localFrame = surface.totalFrames - 1;
-        canvas = await render({
-          ...surface,
-          localFrame,
-          frameIndex: surface.frameIndex - surface.localFrame + localFrame,
-          timeSec: (localFrame * surface.fps.denominator) / surface.fps.numerator,
-        });
-        return consume(canvas, true);
+        // 只重算越界的前镜。读出或编码失败不能触发重试。
+        return consume(await render(heldSurface(surface)), true);
       }
       return consume(canvas, false);
     });

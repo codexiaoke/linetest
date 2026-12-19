@@ -16,6 +16,8 @@ concurrency:
 jobs:
   package-mac:
     name: Package Linetest (darwin-arm64)
+    # 指定标签由维护者本机打包，依赖此作业的自动发布也随之跳过，避免覆盖本机产物。
+    if: github.ref_type != 'tag' || github.ref_name != vars.LINETEST_LOCAL_MAC_TAG
     runs-on: macos-15
     steps:
       - name: Checkout repository

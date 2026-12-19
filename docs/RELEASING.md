@@ -35,17 +35,23 @@
 
 ## 2. 触发方式
 
-### 2.1 手动触发（验证或预构建，不自动发 Release）
+### 2.1 手动触发（选分支做预构建，不自动发 Release）
 
-1. 打开 `codexiaoke/linetest` → **Actions** → **Windows x64 Package**；
+1. 打开 `codexiaoke/linetest` → **Actions** → **Release Desktop App**；
 2. 点击 **Run workflow**，选择目标分支后触发；
-3. 完成后在本次运行页面的 **Artifacts** 下载 `linetest-win-x64`（保留 30 天）与 `ffmpeg-win32-x64`（保留 7 天）。
+3. 完成后在本次运行页面的 **Artifacts** 下载 `linetest-mac-arm64`、`linetest-win-x64`（保留 30 天）与 `ffmpeg-win32-x64`（保留 7 天）。
 
 ### 2.2 标签触发（正式/测试版本发布）
 
 1. 先确认 `apps/desktop/package.json` 的 `version` 与待打标签一致（例如 `0.1.3` 对应标签 `v0.1.3`）；
 2. 推送形如 `v*` 的标签（如 `git tag v0.1.3 && git push origin v0.1.3`）；
-3. `Windows x64 Package` 工作流自动运行，生成与标签版本一致的安装包。
+3. 默认由 `Release Desktop App` 工作流自动打包双平台并发布。
+
+### 2.3 本机打包 macOS，Actions 打包 Windows
+
+1. 推送标签前将仓库 Actions 变量 `LINETEST_LOCAL_MAC_TAG` 设为完整标签名（含 `v`）。仅匹配该标签的运行跳过 `package-mac` 和依赖它的 `publish-release`，Windows 构建和校验照常执行。
+2. 在同一提交的干净 Apple Silicon 工作区按第 1 节校验 FFmpeg、录屏工具和语音运行库，执行 `CSC_IDENTITY_AUTO_DISCOVERY=false pnpm --filter @linetest/desktop pack:mac:dmg`。检查 DMG 与包内组件，下载对应提交的 `linetest-win-x64`。
+3. 按 `publish-release` 的文件清单生成并核对 `SHA256SUMS.txt`，将本机 DMG、blockmap、Windows 产物与校验文件一并上传至主仓库的对应 Release。核对附件后发布并清除本次临时变量。清除后若重新触发该标签的完整工作流，云端产物会覆盖同名附件。
 
 ---
 

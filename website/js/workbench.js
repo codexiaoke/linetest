@@ -5,7 +5,7 @@
   const REPO_SLUG = 'codexiaoke/linetest';
   const DOWNLOAD_PREFIX = `https://github.com/${REPO_SLUG}/releases/download/`;
   const RELEASE_TAG_PREFIX = `https://github.com/${REPO_SLUG}/releases/tag/`;
-  const DEFAULT_VERSION = '0.7.0';
+  const DEFAULT_VERSION = '0.8.0';
 
   /** 最新桌面端发行版下载配置（静态回退与 codexiaoke/linetest Releases 保持同步，在线时自动拉取最新版本）。 */
   const releaseState = {

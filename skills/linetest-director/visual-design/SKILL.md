@@ -55,7 +55,16 @@ description: 当要写图解、字卡、包装或界面画面，需要先按题�
 | 标签、读数 | 不小于 36px       | 不小于 44px       |
 | 注释、出处 | 不小于 28px       | 不小于 34px       |
 
-- 字体跟着文字气质走。没有合适的专门字体时，中文用系统字体栈，例如 `-apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif`。
+- 字体跟着画面方案的文字气质走。成片内置了几款字体，`inspect_work` 的 `outline.fonts` 列出 ID 和适合的气质：
+  - `noto-sans-sc`：思源黑体，通用正文。
+  - `noto-serif-sc`：思源宋体，编辑、人文、历史。
+  - `lxgw-wenkai`：霞鹜文楷，手写、温和、教育。
+  - `smiley-sans`：得意黑，潮流、有冲击力的标题。
+  - `zcool-kuaile`：站酷快乐体，童趣、轻松。
+  - `inter`：拉丁字母和数字读数。
+  - `jetbrains-mono`：代码和等宽数字。
+- 全片一般用一款正文字体，最多再加一款标题或数字字体。主字体用 `set_style` 的 `visualTheme.fontFamily` 写进作品主题，字幕也会跟着换。代码画面里用 `ctx.theme.fontFamily` 取主字体，其他字体用 `ctx.fonts["smiley-sans"]` 这样取出带中文回退的字体栈，CSS 的 `font-family` 和画布的 `ctx2d.font` 都能直接用。
+- 得意黑、霞鹜文楷和站酷快乐体只有一种字重，不要再设粗体。得意黑字库较小，生僻字会回退到思源黑体。
 - 会变化的数字等宽排列，滚动时宽度不跳。
 - 全片用一套固定的字号阶梯，不为每个画面临时调整。
 

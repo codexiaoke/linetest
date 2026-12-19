@@ -57,9 +57,13 @@ description: 当要给图解、字卡、包装或界面画面设计动效、段�
 
 - 入场用 `easeOutCubic` 或 `easeOutQuart`：快速进入、轻轻停住。退场用 `easeInOutCubic`，比入场短。
 - 从一处移动到另一处用 `easeInOutCubic`。大幅度、长距离的运动用 `easeInOutQuart` 或 `easeInOutExpo`，起止更沉稳。
-- 弹性的 `easeOutBack` 和 `springPop` 只给需要强调的小元素，一屏最多一个，过冲不超过 10%。
+- 物体从一处到另一处、卡片入场、镜头落位，优先用 `spring`：起步快、收尾有惯性，比固定曲线更像真实物体。给 `durationSec` 让它在指定时间内严格落定，方便对齐旁白。
+  - `preset: "gentle"` 不回弹，适合大部分移动和镜头。
+  - `preset: "snappy"` 回弹约 1.5%，适合卡片、标签入场。
+  - `preset: "bouncy"` 回弹约 16%，只给需要强调的小元素，一屏最多一个。
+- `easeOutBack`、`springPop` 同属强调用的弹性，规则同 `bouncy`。
 - `linear` 只用于本来就匀速的过程：进度、流动、计时、匀速平移。
-- 同一个属性只由一条曲线驱动。需要「推近再拉回」时用 `keyframes` 或 `cameraSequence` 写成一条关键帧序列，不把几段缓动相加相减。
+- 同一个属性只由一条曲线驱动。需要「推近再拉回」时用 `keyframes`、`interpolate` 或 `cameraSequence` 写成一条关键帧序列，不把几段缓动相加相减。
 
 ## 镜头与连续性
 
@@ -74,10 +78,15 @@ description: 当要给图解、字卡、包装或界面画面设计动效、段�
 - 写下一个片段时，同时决定它和上一段怎么接，二选一：
   - **接得上**：下一段第一帧和上一段最后一帧的背景相同，同一主体在同一位置、同一大小，看起来是同一个镜头。这时可以直接切。
   - **接不上**：给下一段的 `write_scene` 传 `transitionIn`，按这次转换的意思选转场。已经写好的片段用 `edit_timeline` 的 `update_clip` 补 `transitionIn`，不必重写画面。场景、背景、景别或主体有任何一项明显变化，都算接不上。
-- 拿不准时用 `fade` 或 `blur_dissolve`，0.5–0.7 秒，`easing: "smooth"`。沿流程推进用同方向的 `push` 或 `slide`，钻进细节用 `zoom_through`。完整对照表见 `packaging` 的 `effects.md`。
+- 拿不准时用 `fade` 或 `blur_dissolve`，0.5–0.7 秒。沿流程推进用同方向的 `push` 或 `slide`，钻进细节用 `zoom_through`，这几种移动类转场传 `easing: "spring"`，推得更有惯性。完整对照表见 `packaging` 的 `effects.md`。
+- 一部片里的转场按每次转换的意思选，不要每个接口都用同一种。
 - 转场期间，上一段如果是代码画面，会越过自己的时长继续往后算：`ctx.timeSec` 接着增长，`ctx.progress` 停在 1。电波、加载圈、待机微动这类按时间循环的动画自然延续，不会冻住。讲解性的动作仍要在最后 0.3 秒前落定，转场中不再出现新的变化。视频、图片和模板画面在转场期间停在最后一帧。
 - 代码里不要假设时间不会超过片段时长，比如按帧号查表、用 `t >= 总时长` 触发新内容。
 - 下一段可以从第 0 帧直接入场，入场动画和转场同时展开。
+
+## 运动模糊
+
+导出成片时自动加运动模糊：快速移动、推拉、甩镜和转场会带上顺着运动方向的拖影，不需要为了避免「一顿一顿」刻意放慢动作。逐帧抽图和 `motionCheck` 看到的是不带模糊的清晰帧，加 `video: true` 的小样带模糊。用户明确要求关掉时，导出传 `motionBlur: false`。
 
 ## 和声音对齐
 
@@ -92,6 +101,8 @@ description: 当要给图解、字卡、包装或界面画面设计动效、段�
 - `ease(name, p)`：按缓动名称把 0–1 的进度映射成曲线值。可用名称有 `linear`、`snappy`、`smooth`、`easeOutCubic`、`easeInOutCubic`、`easeOutQuart`、`easeInOutQuart`、`easeOutExpo`、`easeInOutExpo`、`easeOutBack`、`easeOutElastic`。
 - `beat(t, startSec, durationSec, easeName?)`：从某一秒开始、持续一段时间的 0→1 进度，适合大多数入场。
 - `stagger(index, t, startSec, stepSec, durationSec, ease?)`：错峰入场进度。
+- `spring(t, startSec, { preset?, durationSec?, from?, to? })`：弹簧进度，默认从 0 到 1；给了 `durationSec` 就在 `startSec + durationSec` 严格落定。`measureSpring({ preset })` 返回不指定时长时自然落定要几秒。
+- `interpolate(value, [输入节点], [输出节点], { ease?, clamp? })`：多段映射，例如 `interpolate(t, [0, 1, 2.5], [0, 120, 80])`。输入节点必须递增，默认两端夹住。
 - `springPop(t, startSec, { stiffness, damping })`：弹性出场。
 - `keyframes(t, [{ at, value, ease? }])`：标量关键帧，适合一个属性的多段变化。
 - `cameraSequence(t, [{ at, x, y, zoom, ease? }])`：关键帧镜头，返回 `{ x, y, zoom }`。

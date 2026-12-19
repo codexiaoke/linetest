@@ -60,7 +60,9 @@ export const exportWorkTool = {
       motionBlur: z
         .boolean()
         .optional()
-        .describe('视频导出默认开启自适应运动模糊，传 false 关闭。'),
+        .describe(
+          '默认开启，快速移动、推拉和转场会带自然拖影。只有用户明确要求关闭运动模糊时才传 false。',
+        ),
       normalizeLoudness: z
         .boolean()
         .optional()

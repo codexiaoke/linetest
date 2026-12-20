@@ -115,6 +115,8 @@ export const SpeechProfileSchema = z.strictObject({
 /** 工作台只接收公开字段和主进程计算的状态，误传凭据或任意请求参数时拒绝整个摘要。 */
 export const SpeechProfileSummarySchema = z.strictObject({
   ...publicSpeechProfileFields,
+  /** 来自内置预设；缺省表示未知音色，不代表性别。 */
+  voiceLabel: z.string().optional(),
   enabled: z.boolean(),
   configured: z.boolean(),
   hasSecret: z.boolean(),

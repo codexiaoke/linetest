@@ -1,4 +1,5 @@
 import {
+  SPEECH_VOICE_PRESETS,
   SpeechProfileSummarySchema,
   type PronunciationRule,
   type SpeechProfile,
@@ -174,12 +175,15 @@ export function summarizeSpeechProfileForAcp(
     return credential.test(cleaned) ? mask : cleaned;
   };
   const provider = getSpeechProvider(profile.driver);
+  const voice = clean(profile.voice);
+  const voiceLabel = SPEECH_VOICE_PRESETS[profile.driver]?.find(({ id }) => id === voice)?.label;
   return SpeechProfileSummarySchema.parse({
     id: profile.id,
     name: clean(profile.name, 80),
     driver: profile.driver,
     enabled: profile.enabled,
-    voice: clean(profile.voice),
+    voice,
+    ...(voiceLabel && !credential.test(voiceLabel) && { voiceLabel }),
     model: clean(profile.model),
     speed: profile.speed,
     emotion: clean(profile.emotion),

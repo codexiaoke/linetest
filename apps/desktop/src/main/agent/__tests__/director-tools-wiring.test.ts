@@ -352,3 +352,21 @@ it('大纲和单段、批量详情都给出从原始刻度独立换算的秒数'
     clips: [{ clip: expected }],
   });
 });
+
+it('inspect_work 只按当前驱动的内置音色 ID 返回名称，克隆音色和其他驱动的 ID 不推断', async () => {
+  const f = await openWork();
+  const preset = 'Chinese_casual_instructor_nv1';
+  const apiKey = 'synthetic-minimax-secret';
+  for (const voice of [preset, 'clone-nv1', 'alloy']) {
+    await f.host.dispatch({
+      type: 'save_speech_profile',
+      profile: { id: 'mini', name: '讲解', driver: 'minimax_tts', enabled: true, apiKey, voice },
+    });
+    const summary = (await f.outline()).inventory?.speechProfiles.find(({ id }) => id === 'mini');
+    expect(summary).toMatchObject({ voice, hasSecret: true });
+    expect(summary).not.toHaveProperty('apiKey');
+    expect(JSON.stringify(summary)).not.toContain(apiKey);
+    if (voice === preset) expect(summary).toHaveProperty('voiceLabel', '轻松讲解（男 · 推荐）');
+    else expect(summary).not.toHaveProperty('voiceLabel');
+  }
+});

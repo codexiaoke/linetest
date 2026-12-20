@@ -1,5 +1,7 @@
 import {
   SPEECH_DRIVER_LABELS,
+  SPEECH_VOICE_PRESETS,
+  type VoicePreset,
   SpeechDriverKindSchema,
   type CustomHttpResponseMode,
   type SpeechDriverKind,
@@ -32,10 +34,7 @@ export const FIELD_PLACEHOLDERS: Partial<Record<SpeechProfileField, string>> = {
   responseAudioPath: '例如 data.audio',
 };
 
-export interface VoicePreset {
-  readonly id: string;
-  readonly label: string;
-}
+export type { VoicePreset } from '@linetest/contracts';
 
 type DriverMeta = {
   readonly label: string;
@@ -44,7 +43,7 @@ type DriverMeta = {
   readonly defaultName: string;
   readonly defaultVoice?: string;
   readonly voicePlaceholder?: string;
-  readonly voicePresets?: readonly VoicePreset[];
+  readonly voicePresets?: readonly VoicePreset[] | undefined;
   readonly primaryFields: readonly SpeechProfileField[];
   readonly optionalFields: readonly SpeechProfileField[];
 };
@@ -66,12 +65,7 @@ export const SPEECH_DRIVERS = {
     defaultName: '阿里百炼配音',
     defaultVoice: 'longxiaochun',
     voicePlaceholder: '例如 longxiaochun',
-    voicePresets: [
-      { id: 'longxiaochun', label: '龙小淳（知性女声）' },
-      { id: 'longwan', label: '龙婉（温柔女声）' },
-      { id: 'longcheng', label: '龙橙（阳光男声）' },
-      { id: 'longshu', label: '龙书（沉稳讲解）' },
-    ],
+    voicePresets: SPEECH_VOICE_PRESETS.dashscope_cosyvoice,
     primaryFields: ['apiKey'],
     optionalFields: ['model', 'baseUrl'],
   },
@@ -82,20 +76,7 @@ export const SPEECH_DRIVERS = {
     defaultName: 'MiniMax 配音',
     defaultVoice: 'Chinese_casual_instructor_nv1',
     voicePlaceholder: '例如 Chinese_casual_instructor_nv1 或自克隆音色 ID',
-    voicePresets: [
-      { id: 'Chinese_casual_instructor_nv1', label: '轻松讲解（男 · 推荐）' },
-      { id: 'male-qn-daxuesheng-jingpin', label: '青年大学生 · 精品（自然聊天）' },
-      { id: 'male-qn-jingying-jingpin', label: '精英青年 · 精品（干练科技）' },
-      { id: 'Chinese (Mandarin)_Sincere_Adult', label: '真诚青年（男 · 带温度）' },
-      { id: 'Chinese (Mandarin)_Unrestrained_Young_Man', label: '不羁青年（男 · 强反转感）' },
-      { id: 'Chinese (Mandarin)_Radio_Host', label: '电台男主播（纪录片叙事）' },
-      { id: 'Chinese (Mandarin)_Gentleman', label: '温润男声（磁性耐听）' },
-      { id: 'Chinese (Mandarin)_Reliable_Executive', label: '沉稳高管（商业深度）' },
-      { id: 'Chinese (Mandarin)_Warm_Bestie', label: '温暖闺蜜（女 · 亲切口语）' },
-      { id: 'Chinese (Mandarin)_Wise_Women', label: '阅历姐姐（女 · 知性解说）' },
-      { id: 'female-yujie-jingpin', label: '御姐 · 精品（女 · 利落气场）' },
-      { id: 'Chinese (Mandarin)_Crisp_Girl', label: '清脆少女（女 · 明快轻科普）' },
-    ],
+    voicePresets: SPEECH_VOICE_PRESETS.minimax_tts,
     primaryFields: ['apiKey', 'groupId'],
     optionalFields: ['model', 'emotion', 'baseUrl'],
   },
@@ -115,13 +96,7 @@ export const SPEECH_DRIVERS = {
     defaultName: 'OpenAI 配音',
     defaultVoice: 'alloy',
     voicePlaceholder: '例如 alloy',
-    voicePresets: [
-      { id: 'alloy', label: 'Alloy' },
-      { id: 'nova', label: 'Nova' },
-      { id: 'shimmer', label: 'Shimmer' },
-      { id: 'echo', label: 'Echo' },
-      { id: 'onyx', label: 'Onyx' },
-    ],
+    voicePresets: SPEECH_VOICE_PRESETS.openai_compat,
     primaryFields: ['apiKey'],
     optionalFields: ['baseUrl', 'model'],
   },
@@ -131,11 +106,7 @@ export const SPEECH_DRIVERS = {
     defaultName: 'Azure 配音',
     defaultVoice: 'zh-CN-XiaoxiaoNeural',
     voicePlaceholder: '例如 zh-CN-XiaoxiaoNeural',
-    voicePresets: [
-      { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓（女）' },
-      { id: 'zh-CN-YunxiNeural', label: '云希（男）' },
-      { id: 'zh-CN-XiaoyiNeural', label: '晓伊（亲切）' },
-    ],
+    voicePresets: SPEECH_VOICE_PRESETS.azure_speech,
     primaryFields: ['apiKey', 'region'],
     optionalFields: ['language', 'baseUrl'],
   },
@@ -153,11 +124,7 @@ export const SPEECH_DRIVERS = {
     defaultName: 'Google 配音',
     defaultVoice: 'cmn-CN-Wavenet-A',
     voicePlaceholder: '例如 cmn-CN-Wavenet-A',
-    voicePresets: [
-      { id: 'cmn-CN-Wavenet-A', label: '普通话女声 A' },
-      { id: 'cmn-CN-Wavenet-B', label: '普通话男声 B' },
-      { id: 'en-US-Neural2-F', label: '美式英文 F' },
-    ],
+    voicePresets: SPEECH_VOICE_PRESETS.google_tts,
     primaryFields: ['apiKey'],
     optionalFields: ['language', 'sampleRate', 'baseUrl'],
   },

@@ -66,6 +66,7 @@
 ### 1. 看作品与素材
 
 **`inspect_work`** 空参返回画幅、各轨秒级片段、已登记素材（时长、尺寸、可用时附一句 `visualNote`）、授权目录、音色与批注。
+仅当音色 ID 匹配该驱动的内置预设且名称可安全公开时，`outline.inventory.speechProfiles[]` 才返回 `voiceLabel`。缺省时不能从 ID 推断性别。
 
 - `clipIds` 查片段详情、当前候选、定稿锁与词戳。`path` 读指定作品画面源码。
 - `skill: "explainer"` 读技能正文，`skill: { name: "packaging", file: "templates.md" }` 读该技能下的参考文件。

@@ -42,6 +42,7 @@ export * from './templates/director-packs.js';
 export * from './catalogs/scene-templates.js';
 export * from './catalogs/sfx-presets.js';
 export * from './media/speech.js';
+export * from './media/speech-voices.js';
 export * from './media/local-models.js';
 export * from './media/recognition.js';
 export * from './media/analysis.js';

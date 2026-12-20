@@ -32,6 +32,7 @@ const BUILTIN_SKILL_META: Record<string, { label: string; category: 'genre' | 'c
   'screen-capture': { label: '录屏精剪', category: 'capability' },
   review: { label: '成片自检与打磨', category: 'capability' },
   'timeline-basics': { label: '时间轴精细编辑', category: 'capability' },
+  script: { label: '写稿', category: 'capability' },
   storyboard: { label: '分镜与结构', category: 'capability' },
   'opening-hook': { label: '开场钩子', category: 'capability' },
   closing: { label: '片尾收束', category: 'capability' },

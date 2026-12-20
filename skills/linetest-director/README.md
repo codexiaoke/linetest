@@ -17,12 +17,13 @@
    - 仿真手机与 App 界面：`ui-replica`
    - 秒级编排、修改卡、失败恢复：`timeline-basics`
    - 安全区与字幕带数值：`visual-design`；叠层避让实拍主体：`packaging/SKILL.md`
+   - 旁白稿的重点、推进与口语：`script`
    - 主线、分段与逐拍表：`storyboard`
    - 开场：`opening-hook`；收尾：`closing`
    - 原理图解手法：`concept-visual`
    - 字号、配色、信息量与安全区：`visual-design`
    - 动效时长、缓动与节奏：`motion`
-   - 旁白语速：`voice-audio`
+   - 旁白语速与念法：`voice-audio`
 4. **不写具体案例**：通用技能里不放某个行业、事件或剧情的案例；示例用中性内容，文案走 `props`。
 5. **篇幅克制**：写正向、可执行的方法，不堆「严禁/绝不」；字段枚举以工具 Schema 为准，不在文档里复述。
 6. 文件为 UTF-8，非空，末尾保留单个换行。

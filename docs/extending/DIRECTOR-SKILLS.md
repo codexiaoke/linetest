@@ -17,6 +17,7 @@ skills/linetest-director/
 ├── product/                   # 题材技能：产品介绍
 ├── explainer/                 # 题材技能：科普与技术讲解
 ├── course/                    # 题材技能：多集课程
+├── script/                    # 手艺技能：旁白稿的重点、推进与口语
 ├── storyboard/                # 手艺技能：主线、分段与逐拍表
 ├── opening-hook/              # 手艺技能：开场钩子
 ├── closing/                   # 手艺技能：片尾收束

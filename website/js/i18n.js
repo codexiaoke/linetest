@@ -6,6 +6,13 @@
   const DICT = {
     zh: {
       'meta.title': 'Linetest | 会说话，就会做视频',
+      'nav.templates': '模板',
+      'templates.title': '22 套模板，<span>换个题目就能用</span>',
+      'templates.desc':
+        '每一套都是 Linetest 现场渲染的动画，选中后告诉导演你的题目，画面、旁白和配乐跟着换。',
+      'templates.all': '全部',
+      'templates.close': '关闭样片',
+      'templates.download': '下载 Linetest 试试',
       'nav.stack': '能力',
       'nav.download': '下载',
       'hero.title': '会说话，<br />就会做视频。',
@@ -135,6 +142,13 @@
     },
     en: {
       'meta.title': 'Linetest | If you can talk, you can make videos',
+      'nav.templates': 'Templates',
+      'templates.title': '22 templates. <span>Just add your topic.</span>',
+      'templates.desc':
+        'Linetest renders each animation in real time. Pick a template and give the director a topic to tailor the visuals, voiceover, and music.',
+      'templates.all': 'All',
+      'templates.close': 'Close preview',
+      'templates.download': 'Download Linetest to try it',
       'nav.stack': 'Features',
       'nav.download': 'Download',
       'hero.title': 'If you can talk,<br />you can make videos.',

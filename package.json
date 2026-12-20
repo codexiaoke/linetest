@@ -10,6 +10,7 @@
   "scripts": {
     "prepare": "node scripts/setup-git-hooks.mjs",
     "hooks:install": "node scripts/setup-git-hooks.mjs",
+    "website:templates": "node scripts/website/sync-website-templates.mjs",
     "dev": "tsc -b && pnpm --filter @linetest/desktop dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

@@ -26,9 +26,13 @@
     <link rel="stylesheet" href="./css/base.css" />
     <link rel="stylesheet" href="./css/hero.css" />
     <link rel="stylesheet" href="./css/sections.css" />
+    <link rel="stylesheet" href="./css/templates.css" />
     <script defer src="./js/i18n.js"></script>
     <script defer src="./js/stage-canvas.js"></script>
     <script defer src="./js/workbench.js"></script>
+    <script defer src="./js/templates-data.js"></script>
+    <script defer src="./js/templates-en.js"></script>
+    <script defer src="./js/templates.js"></script>
   </head>
   <body>
     <!-- 顶栏 -->
@@ -93,6 +97,7 @@
             </div>
           </div>
 
+          <a class="nav-link" href="#templates" data-i18n="nav.templates">模板</a>
           <a class="nav-link hide-sm" href="#stack" data-i18n="nav.stack">能力</a>
           <a class="nav-link hide-sm" href="#open" data-i18n="footer.open">怎么改片</a>
           <a class="nav-link" href="#download" data-i18n="nav.download">下载</a>
@@ -912,7 +917,74 @@
         </div>
       </section>
 
-      <!-- 第二屏：自带你的 AI 订阅（6 格真实集成能力横条 + 光标追光） -->
+      <!-- 模板库：按随包画幅展示封面，访客操作后才加载样片 -->
+      <section class="section" id="templates" aria-labelledby="templates-title">
+        <div class="container">
+          <div class="reveal">
+            <h2 class="sec-title" id="templates-title" data-i18n-html="templates.title">
+              22 套模板，<span>换个题目就能用</span>
+            </h2>
+            <p class="sec-desc" data-i18n="templates.desc">
+              每一套都是 Linetest 现场渲染的动画，选中后告诉导演你的题目，画面、旁白和配乐跟着换。
+            </p>
+            <div class="template-filters" role="group" aria-labelledby="templates-title"></div>
+          </div>
+          <div class="template-grid"></div>
+        </div>
+
+        <template id="template-card">
+          <button class="template-card" type="button" aria-haspopup="dialog">
+            <span class="template-media"><img loading="lazy" alt="" /></span>
+            <span class="template-copy">
+              <span class="template-meta">
+                <span class="template-category"></span>
+                <span class="template-format mono" aria-hidden="true"></span>
+              </span>
+              <strong class="template-title"></strong>
+              <span class="template-description"></span>
+            </span>
+          </button>
+        </template>
+
+        <dialog
+          class="template-dialog"
+          aria-labelledby="template-title"
+          aria-describedby="template-description"
+        >
+          <div class="template-detail">
+            <button type="button" class="template-close" autofocus>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                aria-hidden="true"
+              >
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+            <video
+              controls
+              muted
+              playsinline
+              preload="none"
+              aria-labelledby="template-title"
+            ></video>
+            <div class="template-copy">
+              <span class="template-category"></span>
+              <h3 class="template-title" id="template-title"></h3>
+              <p class="template-description" id="template-description"></p>
+              <a class="btn-blue btn-sm" href="#download" data-i18n="templates.download"
+                >下载 Linetest 试试</a
+              >
+            </div>
+          </div>
+        </dialog>
+      </section>
+
+      <!-- 自带你的 AI 订阅（6 格真实集成能力横条 + 光标追光） -->
       <section class="section reveal" id="stack">
         <div class="container">
           <h2 class="sec-title" data-i18n="stack.title">不卖积分，用你已有的 AI。</h2>
@@ -1098,7 +1170,7 @@
         </div>
       </section>
 
-      <!-- 第三屏：开放工程与真实目录结构 -->
+      <!-- 开放工程与真实目录结构 -->
       <section class="section reveal" id="open">
         <div class="container">
           <h2 class="sec-title" data-i18n="open.title">拍一次，改到满意为止。</h2>
@@ -1248,7 +1320,7 @@
         </div>
       </section>
 
-      <!-- 第四屏：极简居中收尾 CTA -->
+      <!-- 极简居中收尾 CTA -->
       <section class="cta-section reveal" id="download">
         <div class="container">
           <h2 class="cta-title" data-i18n-html="cta.title">有想讲的事，<br />就把它做成视频。</h2>

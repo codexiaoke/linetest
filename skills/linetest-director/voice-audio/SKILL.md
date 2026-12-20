@@ -34,4 +34,4 @@ description: 当用户要写旁白、合成或修改配音、配乐、音效、�
 
 ## 混音
 
-用 `edit_timeline` 的 `set_audio` 配乐与闪避，参考 `audio.md`。用 `preview_canvas` 生成带混音小样，检查字头字尾、原声重复、音乐抢话和段尾突断。只能看帧时说明未试听。
+用 `edit_timeline` 的 `set_audio` 配乐与闪避，参考 `audio.md`。底乐按片子的情绪选，不按片种选。用 `preview_canvas` 生成带混音小样，检查字头字尾、原声重复、音乐抢话和段尾突断。只能看帧时说明未试听。

@@ -8,10 +8,10 @@
 {
   "op": "set_style",
   "visualTheme": {
-    "background": "#efe6d4",
-    "foreground": "#2b2118",
-    "accent": "#c2410c",
-    "surface": "#fbf6ec",
+    "background": "<底色 #rrggbb>",
+    "foreground": "<文字色 #rrggbb>",
+    "accent": "<强调色 #rrggbb>",
+    "surface": "<卡片或物体表面色 #rrggbb>",
     "fontFamily": "sans-serif"
   }
 }
@@ -19,7 +19,7 @@
 
 代码画面从 `ctx.theme` 读 `background`、`foreground`、`accent` 和 `surface`，字幕和模板也跟着作品主题走。新作品自带的深色主题只是占位，不代表这部片子的配色。画面方案需要更多颜色时，在 `props` 里放一组具名色值，全片复用。
 
-作品内置了几套主题，可以直接套用，也可以只当参考。它们不按题材对号入座，技术题材同样可以用纸白或暖色。
+作品内置了几套主题，用户选了模板或明确要某种风格时可以直接套用。自己设计画面方案时，颜色从方案里来，不要从下表挑一套最接近的。
 
 | 气质     | 主题             | 底色 / 文字 / 强调          |
 | -------- | ---------------- | --------------------------- |

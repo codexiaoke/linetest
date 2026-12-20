@@ -116,6 +116,31 @@ it('补位不会把锁定镜头后的两个相邻镜头叠在一起', () => {
   expect(resolveTimeline(next).clips.map((c) => c.range.startTick)).toEqual([100, 200, 300]);
 });
 
+it('裁剪补位与删除共用主画定稿占位和跨轨挂靠，延长不能挤入定稿镜头', () => {
+  const pinned = clip('pinned', 200);
+  pinned.locks.locked = true;
+  const layer = clip('layer');
+  layer.anchor = { targetClipId: 'b', cueId: 'first', offsetTicks: 2 };
+  const doc = work(
+    track('m', 'main', clip('b', 100), clip('a'), clip('c', 300), pinned),
+    track('o', 'overlay', layer),
+  );
+  const trim = (endTick: number) =>
+    executeWorkCommand(doc, {
+      type: 'trim_clip',
+      clipId: 'a',
+      range: { startTick: 0, endTick },
+      closeGap: true,
+    });
+  const starts = (next: typeof doc) =>
+    Object.fromEntries(resolveTimeline(next).clips.map((c) => [c.clipId, c.range.startTick]));
+  expect(starts(trim(50))).toEqual({ a: 0, b: 50, c: 300, pinned: 200, layer: 62 });
+  expect(
+    starts(executeWorkCommand(doc, { type: 'remove_clip', clipId: 'a', closeGap: true })),
+  ).toEqual({ b: 0, c: 300, pinned: 200, layer: 12 });
+  expect(() => trim(150)).toThrow(/定稿锁.*pinned/);
+});
+
 it('显式关闭删除补位时，后续主画与其锚点维持原坐标', () => {
   const layer = clip('layer');
   layer.anchor = { targetClipId: 'b', cueId: 'first', offsetTicks: 2 };

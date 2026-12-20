@@ -115,6 +115,7 @@ export class EditDraft {
     clipId: string,
     input: { track?: string | undefined; atSec?: number | undefined },
     duration?: number,
+    closeGap = false,
   ) {
     const { track, range } = this.target(clipId);
     const startTick = input.atSec === undefined ? range.startTick : secToTicks(input.atSec);
@@ -129,7 +130,7 @@ export class EditDraft {
     if (trackId !== track.id || range.startTick !== startTick)
       this.add({ type: 'move_clip', clipId, trackId, startTick });
     if (duration !== undefined && duration !== range.endTick - range.startTick)
-      this.add({ type: 'trim_clip', clipId, range: next });
+      this.add({ type: 'trim_clip', clipId, range: next, ...(closeGap && { closeGap }) });
     return { trackId, range: next };
   }
 }

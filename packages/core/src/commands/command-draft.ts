@@ -8,8 +8,7 @@ import {
   type TransitionSpec,
   type WorkCommand,
 } from '@linetest/contracts';
-import { moveClip, removeClip, splitClip } from '../timeline/clip-placement.js';
-import { cropClipWindow, visibleRange } from '../timeline/clip-window.js';
+import { moveClip, removeClip, splitClip, trimClip } from '../timeline/clip-placement.js';
 import { assertCutBounds } from '../timeline/cuts.js';
 import { resolveTimeline, type ProjectedWork } from '../timeline/timeline-resolver.js';
 import { locateClip, replaceItem, requireItem } from '../timeline/work-lookup.js';
@@ -93,8 +92,7 @@ const CLIP_EDIT_HANDLERS: ClipEditHandlers = {
       to: requireItem(work.tracks, cmd.trackId),
       startTick: cmd.startTick,
     }),
-  trim_clip: (work, clip, _track, cmd) =>
-    cropClipWindow(work, clip, visibleRange(work, clip), cmd.range),
+  trim_clip: trimClip,
   split_clip: (work, clip, track, cmd) =>
     splitClip(work, { clip, track, atTick: cmd.atTick, id: cmd.newClipId }),
   add_take: (_work, clip, _track, cmd) => {

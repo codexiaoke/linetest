@@ -168,13 +168,22 @@ export const TimelineOpSchema = z.discriminatedUnion('op', [
     op: z.literal('update_clip'),
     clipId: IdSchema,
     ...placement,
+    ripple: z
+      .boolean()
+      .optional()
+      .describe(
+        '改入出点后，让同一轨道后面的片段跟着移动，保持首尾相接，规则与 remove_clip 的 ripple 相同。不能和 atSec 同时使用。',
+      ),
     activeTakeId: IdSchema.optional(),
     transform: transform.nullish(),
     zoom: SmartZoomInputSchema.nullish(),
     colorGrade: ColorGradeInputSchema.nullish(),
     privacyBlur: PrivacyBlurInputSchema.nullish(),
     transitionIn: InlineTransitionSpecSchema.nullish(),
-  }),
+  }).refine(
+    (v) => v.ripple === undefined || v.atSec === undefined,
+    'update_clip 的 ripple 不能和 atSec 同时使用：要挪到指定位置就去掉 ripple，要让后面的片段跟上就去掉 atSec。',
+  ),
   strictFields('split_clip', { op: z.literal('split_clip'), clipId: IdSchema, atSec: durationSec }),
   strictFields('remove_clip', {
     op: z.literal('remove_clip'),

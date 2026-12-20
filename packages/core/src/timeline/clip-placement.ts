@@ -1,4 +1,10 @@
-import { ClipSchema, type Clip, type TickRange, type Track } from '@linetest/contracts';
+import {
+  ClipSchema,
+  type Clip,
+  type TickRange,
+  type Track,
+  type WorkCommand,
+} from '@linetest/contracts';
 import { cropClipWindow, splitAnchorMoves, visibleRange } from './clip-window.js';
 import { resolveClipRanges, type ProjectedWork } from './timeline-resolver.js';
 
@@ -39,15 +45,49 @@ export function moveClip(work: ProjectedWork, input: MoveClipInput): void {
   }
 }
 
+// 只对主画轨直接补位。先冻结编辑前的可见时间，其他轨仍由原锚点解算跟随。
+function rippleRanges(work: ProjectedWork, track: Track, enabled = false) {
+  return enabled && track.kind === 'main' ? resolveClipRanges(work).ranges : undefined;
+}
+
+/** 裁剪与删除复用补位规则，起点不动时尾点差即播放时长差。 */
+export function trimClip(
+  work: ProjectedWork,
+  clip: Clip,
+  track: Track,
+  command: Extract<WorkCommand, { type: 'trim_clip' }>,
+): void {
+  const ranges = rippleRanges(work, track, command.closeGap);
+  const old = ranges?.get(clip.id) ?? visibleRange(work, clip);
+  cropClipWindow(work, clip, old, command.range);
+  if (!ranges || old.endTick === command.range.endTick) return;
+  ranges.set(clip.id, command.range);
+  rippleFollowing(work, track, ranges, {
+    fromTick: old.endTick,
+    deltaTicks: command.range.endTick - old.endTick,
+  });
+}
+
 /** 删除关联转场，保留作品绝对时刻上的批注以及失去目标的语义锚点，供创作者复核。 */
 export function removeClip(work: ProjectedWork, clip: Clip, track: Track, closeGap = true): void {
-  const ranges = closeGap && track.kind === 'main' ? resolveClipRanges(work).ranges : undefined;
+  const ranges = rippleRanges(work, track, closeGap);
   track.clips.splice(track.clips.indexOf(clip), 1);
   removeClipTransitions(work, clip.id);
   for (const note of work.annotations) if (note.clipId === clip.id) delete note.clipId;
   const removed = ranges?.get(clip.id);
   if (!ranges || !removed) return;
-  const duration = removed.endTick - removed.startTick;
+  rippleFollowing(work, track, ranges, {
+    fromTick: removed.endTick,
+    deltaTicks: removed.startTick - removed.endTick,
+  });
+}
+
+function rippleFollowing(
+  work: ProjectedWork,
+  track: Track,
+  ranges: ReadonlyMap<string, TickRange>,
+  { fromTick, deltaTicks }: { fromTick: number; deltaTicks: number },
+): void {
   const placements = track.clips.map((next) => ({
     clip: next,
     range: ranges.get(next.id) ?? next.range,
@@ -57,8 +97,12 @@ export function removeClip(work: ProjectedWork, clip: Clip, track: Track, closeG
   // 先按可见时间补位，锁定镜头以及补位后占用的区间都会限制后续片段的移动。
   for (const item of placements.sort((a, b) => a.range.startTick - b.range.startTick)) {
     let range = item.range;
-    if (!item.clip.locks.locked && range.startTick >= removed.endTick) {
-      const start = Math.min(range.startTick, Math.max(occupiedUntil, range.startTick - duration));
+    // 后移挤到定稿片段时，草稿必须反映所需位移，让既有间接锁检查阻止整卡覆盖定稿。
+    const pushed = deltaTicks > 0 && occupiedUntil > range.startTick;
+    if (range.startTick >= fromTick && (!item.clip.locks.locked || pushed)) {
+      const desired = range.startTick + deltaTicks;
+      const start =
+        deltaTicks < 0 ? Math.min(range.startTick, Math.max(occupiedUntil, desired)) : desired;
       range = moveRange(range, start);
       planned.set(item.clip.id, { clip: item.clip, range });
     }

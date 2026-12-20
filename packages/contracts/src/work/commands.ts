@@ -46,7 +46,13 @@ const otherEdits = [
     trackId: IdSchema,
     startTick: TickSchema.nonnegative(),
   }),
-  z.strictObject({ type: z.literal('trim_clip'), ...clipTarget, range: TickRangeSchema }),
+  z.strictObject({
+    type: z.literal('trim_clip'),
+    ...clipTarget,
+    range: TickRangeSchema,
+    /** 仅显式开启时按尾点变化量联动主画，历史裁剪命令保持原位。 */
+    closeGap: z.boolean().optional(),
+  }),
   z.strictObject({
     type: z.literal('split_clip'),
     ...clipTarget,

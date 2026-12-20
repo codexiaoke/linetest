@@ -261,7 +261,8 @@ export function updateClip(ctx: ToolContext, draft: EditDraft, op: Update) {
   const change = updatePayload(ctx, draft.target(clipId).clip, op);
   const duration =
     change?.duration ?? (op.durationSec === undefined ? undefined : secToTicks(op.durationSec));
-  draft.adjust(clipId, op, duration);
+  const ripple = op.ripple && (op.inSec !== undefined || op.outSec !== undefined);
+  draft.adjust(clipId, op, duration, ripple);
   if (change)
     draft.add(...takeCommands(clipId, randomUUID(), op.title ?? '调整素材', change.payload));
   decorate(ctx, draft, draft.target(clipId).clip, op);

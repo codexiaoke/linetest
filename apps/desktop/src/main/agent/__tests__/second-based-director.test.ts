@@ -122,6 +122,55 @@ it('同卡连续排片，变速按源片算时长，内联转场配对、提前�
   expect(f.work().transitions.map((t) => t.toClipId)).toEqual([last.id]);
 });
 
+it('update_clip 按前一项修改后的实际时长双向补位，保留后续间距', async () => {
+  const f = await openWork();
+  await f.command(register('video'));
+  const placed = await f.edit({
+    ops: [0, 3, 7].map((atSec) => ({
+      op: 'place_media',
+      assetId: 'video',
+      inSec: 1,
+      outSec: 4,
+      atSec,
+      keepAudio: false,
+    })),
+  });
+  await f.review(placed.card.cardId, 'accept');
+  const [first, second] = placed.createdClipIds ?? [];
+  assert(first && second);
+  const starts = () =>
+    f
+      .work()
+      .tracks.find((t) => t.kind === 'main')
+      ?.clips.map((c) => c.range.startTick);
+  const shorten = await f.edit({
+    ops: [{ op: 'update_clip', clipId: first, inSec: 2, ripple: true }],
+  });
+  await f.review(shorten.card.cardId, 'accept');
+  expect(starts()).toEqual([0, 120000, 360000]);
+  const extend = await f.edit({
+    ops: [
+      { op: 'update_clip', clipId: first, outSec: 6, ripple: true },
+      { op: 'update_clip', clipId: second, outSec: 5, ripple: true },
+    ],
+  });
+  await f.review(extend.card.cardId, 'accept');
+  expect(starts()).toEqual([0, 240000, 540000]);
+  for (const ripple of [true, false])
+    await expect(
+      f.edit({ ops: [{ op: 'update_clip', clipId: first, inSec: 2, ripple, atSec: 0 }] }),
+    ).rejects.toThrow(
+      'update_clip 的 ripple 不能和 atSec 同时使用：要挪到指定位置就去掉 ripple，要让后面的片段跟上就去掉 atSec。',
+    );
+  await f.command({ type: 'lock_clip', clipId: first });
+  for (const op of [{ op: 'update_clip', outSec: 3 }, { op: 'remove_clip' }]) {
+    expect((await f.edit({ ops: [{ ...op, clipId: first, ripple: true }] })).card.status).toBe(
+      'blocked_by_lock',
+    );
+    expect(starts()).toEqual([0, 240000, 540000]);
+  }
+});
+
 it.skipIf(!testFfmpeg)('静态图分析完成后，素材清单、场记、缓推、隐私遮挡共享原图构图', async () => {
   const [detected] = await fixtureComposition('', '', [{}]);
   assert(detected);

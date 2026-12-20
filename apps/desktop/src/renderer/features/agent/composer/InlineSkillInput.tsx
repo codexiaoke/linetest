@@ -39,6 +39,8 @@ export interface InlineSkillInputHandle {
   readonly insertSkill: (skill: ComposerSkillItem, replaceChars?: number) => void;
   readonly replaceBeforeCaret: (deleteChars: number, insertText: string) => void;
   readonly setDraft: (text: string, skills?: readonly ComposerSkillItem[]) => void;
+  /** 换回某个对话时只还原 DOM：不放光标免得抢焦点，也不回调 onChange，草稿状态由调用方同步写回。 */
+  readonly restore: (text: string, skills: readonly ComposerSkillItem[]) => void;
   readonly clear: () => void;
   readonly isEmpty: () => boolean;
 }
@@ -107,6 +109,7 @@ function useInlineSkillHandle(input: {
         if (editorRef.current) placeCaretAtEnd(editorRef.current);
         emitChange(false);
       },
+      restore: setDomContent,
       clear: () => {
         setDomContent('', []);
         onChange({ text: '', skillIds: [], trigger: null });

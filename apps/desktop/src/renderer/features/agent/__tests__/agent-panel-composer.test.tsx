@@ -202,6 +202,10 @@ it.each(['', '已有草稿'])('图库建议展开侧栏并聚焦，按行填入�
   vi.mocked(React.useState).mockImplementationOnce(() => [draft, setDraft]);
   const sender = vi.fn<Send>();
   const effects: React.EffectCallback[] = [];
+  // 前两个是按对话存取草稿的 effect（见 useComposerLifecycle），第三个才是接住建议文字的聚焦。
+  vi.mocked(React.useLayoutEffect)
+    .mockImplementationOnce(() => undefined)
+    .mockImplementationOnce(() => undefined);
   vi.mocked(React.useLayoutEffect).mockImplementationOnce((effect) => {
     effects.push(effect);
   });

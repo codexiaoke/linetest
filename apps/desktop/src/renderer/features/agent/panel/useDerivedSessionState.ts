@@ -1,25 +1,13 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  type Dispatch,
-  type MutableRefObject,
-  type RefObject,
-  type SetStateAction,
-} from 'react';
-import type { VoiceNoteTarget, WorkbenchSnapshot } from '@linetest/contracts';
+import { useEffect, useMemo, type RefObject } from 'react';
+import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { ClipView } from '../../../shared/model';
 import {
   buildMentionOptions,
   filterSkills,
   mergeComposerSkills,
   type ComposerCommandTrigger,
-  type DraftAttachment,
 } from '../composer/composer-skills';
 import { isDirectorWorkEmpty } from '../composer/director-presets';
-import type { InlineSkillInputHandle } from '../composer/InlineSkillInput';
-import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { hasBuiltinKey } from '../settings/builtin/accounts';
 import { groupPlans, supersededChains } from '../stream/turn-card-sections';
 import { groupTimelineBlocks } from '../stream/turn-timeline';
@@ -169,71 +157,4 @@ export function useDerivedSessionState(
     quickActions,
     ...deriveAgentStatus(snapshot, busy),
   };
-}
-
-/** 同步外部“引用给导演”聚焦请求，并在切换作品或会话时清理语音草稿与临时附件。 */
-export function useComposerLifecycleEffects(opts: {
-  composer: ReturnType<typeof useDirectorComposer> | undefined;
-  workId: string | undefined;
-  activeConversationId: string | undefined;
-  composerInputRef: RefObject<InlineSkillInputHandle | null>;
-  hasVoiceDraftRef: MutableRefObject<boolean>;
-  setDraft: Dispatch<SetStateAction<string>>;
-  setVoiceNote: Dispatch<SetStateAction<VoiceNoteTarget | undefined>>;
-  setSelectedSkillIds: Dispatch<SetStateAction<string[]>>;
-  setAttachments: Dispatch<SetStateAction<DraftAttachment[]>>;
-  setCommandTrigger: Dispatch<SetStateAction<ComposerCommandTrigger | null>>;
-  setPlusOpen: Dispatch<SetStateAction<boolean>>;
-}): void {
-  const {
-    composer,
-    workId,
-    activeConversationId,
-    composerInputRef,
-    hasVoiceDraftRef,
-    setDraft,
-    setVoiceNote,
-    setSelectedSkillIds,
-    setAttachments,
-    setCommandTrigger,
-    setPlusOpen,
-  } = opts;
-  const focusRequest = composer?.focusRequest ?? 0;
-  const focusedRef = useRef(0);
-
-  useLayoutEffect(() => {
-    if (focusRequest === focusedRef.current) return;
-    const text = composer?.takeSuggestions();
-    if (text) setDraft((current) => (current.trim() ? current + '\n' + text : text));
-    composerInputRef.current?.focus();
-    focusedRef.current = focusRequest;
-  }, [focusRequest, composer, composerInputRef, setDraft]);
-
-  useLayoutEffect(
-    () => () => {
-      // 切换时清理同一轮的语音文字与位置、技能与临时附件，纯手打草稿仍按原有逻辑保留。
-      if (hasVoiceDraftRef.current) {
-        composerInputRef.current?.clear();
-        setDraft('');
-      }
-      hasVoiceDraftRef.current = false;
-      setVoiceNote(undefined);
-      setSelectedSkillIds([]);
-      setAttachments([]);
-      setCommandTrigger(null);
-      setPlusOpen(false);
-    },
-    [
-      workId,
-      activeConversationId,
-      composerInputRef,
-      hasVoiceDraftRef,
-      setDraft,
-      setVoiceNote,
-      setSelectedSkillIds,
-      setAttachments,
-      setCommandTrigger,
-      setPlusOpen,
-    ],
-  );
 }

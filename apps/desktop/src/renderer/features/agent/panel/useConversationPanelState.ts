@@ -8,6 +8,7 @@ import type { ClipView, Send } from '../../../shared/model';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { useVoiceInput } from '../composer/useVoiceInput';
 import { useCommandPickers } from './composer-keydown';
+import { useComposerLifecycleEffects } from './extras/useComposerLifecycle';
 import { useDraftControls, type DraftControls } from './extras/useDraftControls';
 import { useSteering } from './extras/useSteering';
 import {
@@ -18,11 +19,7 @@ import {
 import { useComposerFiles } from './useComposerFiles';
 import { useConversationScroll } from './useConversationScroll';
 import { useConversationSubmit, type UseConversationSubmitOptions } from './useConversationSubmit';
-import {
-  useComposerLifecycleEffects,
-  useDerivedSessionState,
-  useDismissPopovers,
-} from './useDerivedSessionState';
+import { useDerivedSessionState, useDismissPopovers } from './useDerivedSessionState';
 
 export interface ConversationPanelStateInput {
   readonly composer?: ReturnType<typeof useDirectorComposer>;
@@ -118,7 +115,10 @@ function usePanelVoice(
   input: ConversationPanelStateInput,
   ui: DraftControls,
   workId: string | undefined,
-  setAttachments: ReturnType<typeof useComposerFiles>['setAttachments'],
+  ctx: {
+    files: ReturnType<typeof useComposerFiles>;
+    availableSkills: ReturnType<typeof useDerivedSessionState>['availableSkills'];
+  },
 ) {
   const { composer, snapshot, selection, pauseForVoice, frame } = input;
   const activeConversationId = snapshot.session.activeConversationId;
@@ -129,10 +129,15 @@ function usePanelVoice(
     activeConversationId,
     composerInputRef: ui.composerInputRef,
     hasVoiceDraftRef: ui.hasVoiceDraftRef,
+    draft: ui.draft,
+    selectedSkillIds: ui.selectedSkillIds,
+    availableSkills: ctx.availableSkills,
+    attachments: ctx.files.attachments,
+    voiceNote: ui.voiceNote,
     setDraft: ui.setDraft,
     setVoiceNote: ui.setVoiceNote,
     setSelectedSkillIds: ui.setSelectedSkillIds,
-    setAttachments,
+    setAttachments: ctx.files.setAttachments,
     setCommandTrigger: ui.setCommandTrigger,
     setPlusOpen: ui.setPlusOpen,
   });
@@ -186,7 +191,10 @@ export function useConversationPanelState(input: ConversationPanelStateInput) {
   const previewOnly = isPreviewOnlyVoiceNote(ui.voiceNote, view);
   const tooMany =
     (composer?.references.length ?? 0) + (ui.voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
-  const voice = usePanelVoice(input, ui, workId, files.setAttachments);
+  const voice = usePanelVoice(input, ui, workId, {
+    files,
+    availableSkills: derived.availableSkills,
+  });
   const scroll = useConversationScroll(messages, busy);
   const bindings = useComposerBindings(input, ui, {
     previewOnly,

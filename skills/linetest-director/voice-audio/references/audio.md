@@ -4,6 +4,18 @@
 
 用现场声音交代环境。下一幕声音先进入是 J-cut，上句跨到新画面收尾是 L-cut，写法见 `packaging` 的 `effects.md`。听人声起落时底乐是否抢字或突然冒头，必要时减少叠音，保留自然停顿。
 
+## 底乐的音量与淡入淡出
+
+底乐的音量和淡入淡出都写在 `set_audio.bgm` 里：`gainDb` 管音量，`fadeInSec` 和 `fadeOutSec` 管淡入淡出。第一次铺底乐时，把这些字段和 `presetId` 或 `assetId` 一起写。
+
+已有底乐、只想改音量或淡入淡出时，再发一次 `set_audio`，只写要改的字段，不要带 `presetId` 或 `assetId`，否则会再叠一条音乐。也不要对底乐片段用 `update_clip`。
+
+```json
+{ "op": "set_audio", "bgm": { "fadeOutSec": 2.5 } }
+```
+
+要换一首曲子，先用 `bgm: null` 清掉旧底乐，再在下一项写新的 `presetId`。
+
 ## 内置底乐（9 款）
 
 | 预设                  | 节拍    | 适配                           |

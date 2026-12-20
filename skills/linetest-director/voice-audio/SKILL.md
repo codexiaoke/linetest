@@ -11,7 +11,7 @@ description: 当用户要写旁白、合成或修改配音、配乐、音效、�
 
 ## 旁白与配音
 
-先用 `inspect_work` 看 `outline.inventory` 里的 `speechEngine.hint` 和 `speechProfiles`。用户指定了音色 ID 就沿用。若只说“用配好的配音”，而默认档仍用 `male-qn-qingse` 等早期基础音色，沿用配置档，按题材从提示中选更有表现力的 `voice`。同一批用同一音色。向用户提到音色时只报工具返回的音色名或 ID，不从 ID 猜测性别和年龄。
+先用 `inspect_work` 看 `outline.inventory` 里的 `speechEngine.hint` 和 `speechProfiles`。用户指定了音色 ID 就沿用。若只说“用配好的配音”，而默认档仍用 `male-qn-qingse` 等早期基础音色，沿用配置档，按题材从提示中选更有表现力的 `voice`。同一批用同一音色。向用户提到音色时，用 `speechProfiles` 里的 `voiceLabel`，例如「轻松讲解（男 · 推荐）」。没有 `voiceLabel` 时只说「默认配音」或音色 ID，不要从 ID 的字母猜男女和年龄。
 
 - 写能一口气说完的短句，严禁在二十字内连打三四个逗号切碎语流。相邻句紧接或只留 0.08 ~ 0.15 秒气口，重转折也不超过 0.25 秒。中文短视频按全片实长核对，目标约 5.5 ~ 6.5 字/秒。
 - 在驱动支持的范围内逐句设 `emotion`。以 MiniMax 为例，开场抛悬念用 `curious` 或 `surprised`，揭示冲突或风险用 `urgent` 或 `warning`，共情用 `sad`，揭晓办法用 `excited` 或 `happy`，克制收束用 `calm`。

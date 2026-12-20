@@ -58,7 +58,7 @@ export function renderFrame(ctx) {
   const g = ctx.ctx2d;
   // 卡片 1.2 秒开始入场，0.5 秒内落定，轻微回弹
   const card = m.spring(t, 1.2, { preset: 'snappy', durationSec: 0.5 });
-  // 路由器 3 秒起从左移到中间，不回弹
+  // 小车 3 秒起从左移到中间，不回弹
   const x = m.interpolate(m.spring(t, 3, { preset: 'gentle', durationSec: 0.7 }), [0, 1], [320, 960]);
   // 镜头推近再拉回，写成一条多段曲线
   const zoom = m.interpolate(t, [5, 5.6, 8, 8.6], [1, 1.3, 1.3, 1], {

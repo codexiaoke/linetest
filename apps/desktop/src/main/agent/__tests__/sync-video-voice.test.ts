@@ -90,6 +90,7 @@ it.skipIf(!testFfmpeg)(
     assert(view.status === 'preview');
     const preview = view.work.tracks.find((t) => t.kind === 'voice')?.clips[0]?.takes[0]?.payload;
     assert(preview?.kind === 'narration' && preview.assetId);
+    expect(preview.sourceVideoId).toBe(input.assetId);
     expect(preview.assetId).toMatch(/^voice-extract-draft-/);
     const bytes = Buffer.from((await f.host.readAsset(preview.assetId)).bytes);
     expect(narrationPcm(bytes)).toMatchObject({ sampleRate: 48000, bits: 16 });
@@ -134,6 +135,7 @@ it.skipIf(!testFfmpeg)(
     expect(readFileSync(join(f.directory, asset.location.path))).toEqual(bytes);
     expect(payload).toMatchObject({
       text: '你好世界',
+      sourceVideoId: input.assetId,
       sourceRange,
       words: [
         { text: '你好', startTick: 0, endTick: 12000 },

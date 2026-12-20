@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { Clip, Take, WorkCommand, WorkDocument } from '@linetest/contracts';
+import {
+  withoutNarrationAudio,
+  type Clip,
+  type Take,
+  type WorkCommand,
+  type WorkDocument,
+} from '@linetest/contracts';
 import { planNarrationRetime } from '@linetest/core';
 import type { WorkEditorReadPort } from '../../../infra/editor-ports.js';
 import type { WorkDomainPort } from '../../../infra/ports.js';
@@ -183,7 +189,7 @@ export function retimeNarration(input: RetimeNarrationOptions): WorkCommand[] {
   const candidate = {
     ...replacement,
     id: replacement.id === clip.activeTakeId ? randomUUID() : replacement.id,
-    payload: { ...replacement.payload, assetId: undefined, sourceRange: undefined },
+    payload: withoutNarrationAudio(replacement.payload),
   };
   let initialDraft = domain.apply(work, [{ type: 'add_take', clipId: clip.id, take: candidate }]);
   initialDraft = domain.apply(initialDraft, [

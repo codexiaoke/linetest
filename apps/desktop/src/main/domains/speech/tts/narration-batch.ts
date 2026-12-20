@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  withoutNarrationAudio,
   EditProposalSchema,
   type Clip,
   type NarrationPayload,
@@ -115,10 +116,8 @@ function applySynthesizedClipToBatch<TBase extends ProposalBasePort>(
   const { bytes, durationTicks, words } = assembled;
   const digest = sha256(bytes);
   const replacementPayload: NarrationPayload = {
-    ...payload,
+    ...withoutNarrationAudio(payload),
     words,
-    assetId: undefined,
-    sourceRange: undefined,
   };
   const replacement: Take = {
     ...take,

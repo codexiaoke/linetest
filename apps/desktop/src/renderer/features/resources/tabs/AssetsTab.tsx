@@ -109,7 +109,7 @@ export function AssetsTab({
               key={asset.id}
               asset={asset}
               clipTitle={clipTitles.get(asset.id)}
-              editable={editable}
+              view={view}
               analysis={assetAnalysis?.[asset.id]}
               expanded={expanded === asset.id}
               onToggle={() => setExpanded(expanded === asset.id ? undefined : asset.id)}

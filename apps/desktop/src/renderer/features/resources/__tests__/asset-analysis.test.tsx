@@ -198,7 +198,7 @@ it.each([video, audio])('素材详情透传删留建议，只把该素材与精�
       <AssetAnalysisDetail {...props} asset={asset} analysis={{ ...done, segmentCount: 2 }} />
     </DirectorComposerContext>,
   );
-  expect(html).toContain('保留 1 / 2 句');
+  expect(html).toContain('拟保留 1 / 2 句');
   expect(html).toContain('系统建议剔除 1 句');
   expect(api.addReference).not.toHaveBeenCalled();
   expect(api.suggest).not.toHaveBeenCalled();

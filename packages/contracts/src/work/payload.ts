@@ -101,6 +101,8 @@ export const NarrationPayloadSchema = z
     /** 供字幕渲染高亮的关键词，可与正文中的 `**关键词**` 一起使用。 */
     highlights: z.array(z.string().min(1)).optional(),
     assetId: IdSchema.optional(),
+    /** 分离原声按候选保留来源。多部视频可能复用同一份 WAV，音频指纹不能唯一反查原片。 */
+    sourceVideoId: IdSchema.optional(),
     /** 原录音内的半开取段；词时间仍相对于片段入点。 */
     sourceRange: TickRangeSchema.optional(),
     words: z
@@ -113,6 +115,10 @@ export const NarrationPayloadSchema = z
           ),
         '旁白词必须按时间排序且不能重叠',
       ),
+  })
+  .refine(({ sourceVideoId, sourceRange }) => !sourceVideoId || !!sourceRange, {
+    path: ['sourceVideoId'],
+    message: '分离原声必须保留原片取段',
   })
   .refine(({ sourceRange, assetId }) => sourceRange === undefined || assetId !== undefined, {
     path: ['sourceRange'],
@@ -129,6 +135,15 @@ export const ClipPayloadSchema = z.discriminatedUnion('kind', [
 export type ClipPayload = z.infer<typeof ClipPayloadSchema>;
 /** 词级旁白与可选关联音频。 */
 export type NarrationPayload = z.infer<typeof NarrationPayloadSchema>;
+/** 改词、重配和换录音都必须一起失效旧素材、原片区间和视频来源，避免新声音沿用旧出处。 */
+export function withoutNarrationAudio(payload: NarrationPayload): NarrationPayload {
+  const next = { ...payload };
+  delete next.assetId;
+  delete next.sourceRange;
+  delete next.sourceVideoId;
+  return next;
+}
+
 /** 带稳定语义 ID 的单词时间。 */
 export type NarrationWord = z.infer<typeof NarrationWordSchema>;
 

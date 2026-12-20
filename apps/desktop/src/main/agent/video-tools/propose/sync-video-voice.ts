@@ -42,7 +42,7 @@ function voiceTranscript(segments: readonly RecognitionSegment[], range: TickRan
 /** 旁白独立持有源窗口与增益。超过 60ms 才在接缝两端各留 20ms 淡化。 */
 export function appendSyncedVoice(
   draft: EditDraft,
-  placement: SyncVoicePlacement,
+  placement: SyncVoicePlacement & { sourceVideoId: string },
   voice: AssetRecord,
   segments: readonly RecognitionSegment[],
 ) {
@@ -51,6 +51,7 @@ export function appendSyncedVoice(
   const payload = {
     kind: 'narration',
     assetId: voice.id,
+    sourceVideoId: placement.sourceVideoId,
     sourceRange,
     ...voiceTranscript(segments, sourceRange),
   };

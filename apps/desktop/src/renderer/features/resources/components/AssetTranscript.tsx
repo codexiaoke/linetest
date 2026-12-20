@@ -6,7 +6,7 @@ import {
   type AssetRecord,
   type CleanTranscriptSegment,
 } from '@linetest/contracts';
-import { DirectorComposerContext, timecode } from '../../../shared/model';
+import { DirectorComposerContext, timecode, type WorkView } from '../../../shared/model';
 import { Badge, Button, Icon } from '../../../shared/ui';
 import {
   buildTalkingHeadCutPrompt,
@@ -14,6 +14,7 @@ import {
   summarizeTranscriptSelection,
   type TranscriptLine,
 } from '../model/transcript-review';
+import { transcriptUsage, type LineUsage } from '../model/transcript-usage';
 import { ReferenceButton } from './ReferenceButton';
 import s from './AssetAnalysis.module.css';
 
@@ -21,10 +22,15 @@ type Props = {
   asset: AssetRecord;
   lines: readonly TranscriptLine[];
   cleanSegments?: readonly CleanTranscriptSegment[] | undefined;
-  reviewable?: boolean;
+  work?: WorkView['work'];
 };
 
-const filters = ['全部', '仅保留', '已剔除'] as const;
+const filters = ['全部', '拟保留', '拟剔除'] as const;
+const usageBadges = {
+  full: { tone: 'success', label: '完整' },
+  partial: { tone: 'warning', label: '部分' },
+  unused: { tone: 'default', label: '未用' },
+} as const;
 type Filter = (typeof filters)[number];
 
 /** 搜索和详情共用素材时间和原句引用，只有详情可操作删留。 */
@@ -37,9 +43,15 @@ function TranscriptRow({
   asset: AssetRecord;
   line: TranscriptLine;
   segmentIndex: number;
-  review?: { kept: boolean; suggestedKeep: boolean; toggle: () => void };
+  review?: {
+    usage: LineUsage | undefined;
+    kept: boolean;
+    suggestedKeep: boolean;
+    toggle: () => void;
+  };
 }) {
   const number = segmentIndex + 1;
+  const badge = review?.usage && usageBadges[review.usage];
   return (
     <li data-cut={review && !review.kept}>
       <div className={s.lineMeta}>
@@ -47,9 +59,9 @@ function TranscriptRow({
           <Button
             size="xs"
             variant="subtle"
-            aria-label={'保留第 ' + number + ' 句'}
+            aria-label={'拟保留第 ' + number + ' 句'}
             aria-pressed={review.kept}
-            title={review.kept ? '剔除此句' : '保留此句'}
+            title={review.kept ? '拟剔除此句' : '拟保留此句'}
             onClick={review.toggle}
           >
             <span className={s.check}>{review.kept && <Icon icon={Tick02Icon} size={12} />}</span>
@@ -59,11 +71,14 @@ function TranscriptRow({
         <time>{timecode(line.startTick)}</time>
         {review && !review.suggestedKeep && <Badge tone="warning">建议剔除</Badge>}
       </div>
-      <ReferenceButton
-        target={{ kind: 'transcript', assetId: asset.id, segmentIndex }}
-        text={line.text}
-        name={'台词 第 ' + number + ' 句'}
-      />
+      <div className={s.lineActions}>
+        {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
+        <ReferenceButton
+          target={{ kind: 'transcript', assetId: asset.id, segmentIndex }}
+          text={line.text}
+          name={'台词 第 ' + number + ' 句'}
+        />
+      </div>
       <p>{line.text}</p>
     </li>
   );
@@ -80,7 +95,7 @@ function ReviewSummary({
   return (
     <div className={s.summary}>
       <strong>
-        保留 {keptCount} / {totalCount} 句
+        拟保留 {keptCount} / {totalCount} 句
       </strong>
       {savedDurationTicks > 0 && <span>预计精简 {seconds || '不到 0.01'} 秒</span>}
       {suggestedCutCount > 0 && <span>系统建议剔除 {suggestedCutCount} 句</span>}
@@ -88,8 +103,25 @@ function ReviewSummary({
   );
 }
 
-/** 审片只维护本次展开的选择。重新转写后不把旧句号套给新句子。 */
-function TranscriptReview({ asset, lines, cleanSegments }: Props) {
+function UsageSummary({ status, used, total, full, partial }: ReturnType<typeof transcriptUsage>) {
+  if (status === 'absent') return <span>还没用到时间轴上</span>;
+  if (status === 'visual') return <span>时间轴只用了画面，原声没有用到</span>;
+  return (
+    <>
+      <strong>{`时间轴用了 ${used} / ${total} 句（完整 ${full}、部分 ${partial}）`}</strong>
+      <small>勾选是交给导演的拟剪方案；完整、部分、未用是时间轴上的实际结果。</small>
+    </>
+  );
+}
+
+/** 快照变化只重算实际用量。拟剪选择跟随本次展开的原句，重新转写后不沿用。 */
+function TranscriptReview({
+  asset,
+  lines,
+  cleanSegments,
+  work,
+}: Props & { work: WorkView['work'] }) {
+  const usage = useMemo(() => transcriptUsage(work, asset.id, lines), [work, asset.id, lines]);
   const composer = useContext(DirectorComposerContext);
   const { items, hasCleanSuggestions } = useMemo(
     () => classifyTranscriptLines(lines, cleanSegments),
@@ -109,7 +141,7 @@ function TranscriptReview({ asset, lines, cleanSegments }: Props) {
   const summary = summarizeTranscriptSelection(items, keepSet);
   const { keptCount, suggestedCutCount } = summary;
   const visible = items.filter(
-    (item) => filter === '全部' || keepSet.has(item.segmentIndex) === (filter === '仅保留'),
+    (item) => filter === '全部' || keepSet.has(item.segmentIndex) === (filter === '拟保留'),
   );
 
   function select(keepSet: Set<number>) {
@@ -146,6 +178,7 @@ function TranscriptReview({ asset, lines, cleanSegments }: Props) {
     <>
       <div className={s.review}>
         <ReviewSummary {...summary} />
+        <UsageSummary {...usage} />
         <div className={s.actions} role="group" aria-label="筛选转写句">
           {filters.map((name) => (
             <Button
@@ -183,7 +216,7 @@ function TranscriptReview({ asset, lines, cleanSegments }: Props) {
         {keptCount === 0 && <span role="status">至少保留 1 句</span>}
         {current?.filled && <span role="status">已填入导演输入框</span>}
       </div>
-      {!visible.length && <p>{filter === '仅保留' ? '没有保留的句子' : '没有剔除的句子'}</p>}
+      {!visible.length && <p>{filter === '拟保留' ? '没有拟保留的句子' : '没有拟剔除的句子'}</p>}
       <ul className={s.lines}>
         {visible.map((item) => (
           <TranscriptRow
@@ -192,6 +225,7 @@ function TranscriptReview({ asset, lines, cleanSegments }: Props) {
             line={item}
             segmentIndex={item.segmentIndex}
             review={{
+              usage: usage.status === 'audible' ? usage.states[item.segmentIndex] : undefined,
               kept: keepSet.has(item.segmentIndex),
               suggestedKeep: item.suggestedKeep,
               toggle: () => toggle(item.segmentIndex),
@@ -205,8 +239,8 @@ function TranscriptReview({ asset, lines, cleanSegments }: Props) {
 
 /** 搜索结果保留原始句号，空转写不展示审片工具。 */
 export function TranscriptLines(props: Props) {
-  const { asset, lines, reviewable } = props;
-  if (reviewable && lines.length) return <TranscriptReview key={asset.id} {...props} />;
+  const { asset, lines, work } = props;
+  if (work && lines.length) return <TranscriptReview key={asset.id} {...props} work={work} />;
   return (
     <ul className={s.lines}>
       {lines.map((line, index) => (

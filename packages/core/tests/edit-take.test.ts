@@ -7,7 +7,12 @@ it('改词仅失效目标候选旧音频和被删词，保留仍匹配的词锚�
   doc.assets.push({ ...asset, kind: 'audio' });
   const take = getClip(doc, 'n').takes[0];
   if (!take || narration.kind !== 'narration') throw Error('缺少旁白');
-  take.payload = { ...narration, assetId: asset.id, sourceRange: { startTick: 200, endTick: 300 } };
+  take.payload = {
+    ...narration,
+    assetId: asset.id,
+    sourceVideoId: 'video',
+    sourceRange: { startTick: 200, endTick: 300 },
+  };
   const cmd = { type: 'edit_take', clipId: 'n', takeId: 'a', text: '新乙' } as const;
   const changed = executeWorkCommand(doc, cmd);
   expect(getClip(changed, 'n').takes[0]?.payload).toEqual({

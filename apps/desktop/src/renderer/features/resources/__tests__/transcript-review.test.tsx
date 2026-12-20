@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { AssetRecord } from '@linetest/contracts';
+import { ClipSchema, type AssetRecord, type Track } from '@linetest/contracts';
 import { DirectorComposerContext } from '../../../shared/model';
 import { TranscriptLines } from '../components/AssetTranscript';
 import {
@@ -8,7 +8,7 @@ import {
   classifyTranscriptLines,
   summarizeTranscriptSelection,
 } from '../model/transcript-review';
-import { renderActions } from './resource-fixture';
+import { renderActions, resourceProps } from './resource-fixture';
 
 vi.mock('react', { spy: true });
 afterEach(() => vi.restoreAllMocks());
@@ -20,6 +20,7 @@ const asset: AssetRecord = {
   location: { kind: 'external', path: '/synthetic/讲解.mp4' },
   licenseStatus: 'owned',
 };
+const work = resourceProps().view.work;
 const intro = { startTick: 0, endTick: 60000, text: '欢迎大家' };
 const filler = { startTick: 60000, endTick: 75000, text: '嗯…' };
 const end = { startTick: 90000, endTick: 180000, text: '下次见！' };
@@ -108,7 +109,7 @@ function review() {
   const api = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   let filter: unknown;
   let selection: unknown;
-  function draw() {
+  function draw(snapshot = work) {
     const state = vi.mocked(React.useState);
     state.mockImplementationOnce((initial?: unknown) => [
       filter ?? initial,
@@ -124,7 +125,7 @@ function review() {
     ]);
     return renderActions(
       <DirectorComposerContext value={api}>
-        <TranscriptLines {...{ asset, lines, cleanSegments }} reviewable />
+        <TranscriptLines {...{ asset, lines, cleanSegments }} work={snapshot} />
       </DirectorComposerContext>,
     );
   }
@@ -134,29 +135,29 @@ function review() {
 it('按建议初始化，逐句勾选、全选和恢复建议同步更新摘要与草稿反馈', () => {
   const { draw, api } = review();
   const initial = draw();
-  expect(initial.html).toContain('保留 2 / 3 句');
+  expect(initial.html).toContain('拟保留 2 / 3 句');
   expect(initial.html).toContain('预计精简 0.25 秒');
   expect(initial.html).toContain('data-cut="true"');
   expect(initial.html).toContain('>建议剔除<');
-  expect(initial.html).toContain('aria-label="保留第 2 句" aria-pressed="false"');
-  initial.click('保留第 1 句');
-  expect(draw().html).toContain('保留 1 / 3 句');
-  draw().click('保留第 2 句');
+  expect(initial.html).toContain('aria-label="拟保留第 2 句" aria-pressed="false"');
+  initial.click('拟保留第 1 句');
+  expect(draw().html).toContain('拟保留 1 / 3 句');
+  draw().click('拟保留第 2 句');
   expect(draw().html).toContain('预计精简 1 秒');
   draw().click('交给导演精剪');
   expect(api.suggest).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('保留第 2、3 句'));
   expect(draw().html).toContain('已填入导演输入框');
   draw().click('全选');
-  expect(draw().html).toContain('保留 3 / 3 句');
+  expect(draw().html).toContain('拟保留 3 / 3 句');
   expect(draw().html).not.toMatch(/预计精简|已填入导演输入框/);
   draw().click('按建议');
-  expect(draw().html).toContain('保留 2 / 3 句');
-  expect(draw().html).toContain('aria-label="保留第 2 句" aria-pressed="false"');
+  expect(draw().html).toContain('拟保留 2 / 3 句');
+  expect(draw().html).toContain('aria-label="拟保留第 2 句" aria-pressed="false"');
 });
 
 it('筛选只改变可见行，引用仍按原编号，交给导演时包含隐藏的保留句', () => {
   const { draw, api } = review();
-  draw().click('仅保留');
+  draw().click('拟保留');
   expect(draw().html).not.toContain(filler.text);
   expect(draw().html).toContain(end.text);
   draw().click('引用台词 第 3 句');
@@ -166,29 +167,84 @@ it('筛选只改变可见行，引用仍按原编号，交给导演时包含隐�
     segmentIndex: 2,
     label: '“下次见！”',
   });
-  draw().click('已剔除');
+  draw().click('拟剔除');
   expect(draw().html).toContain(filler.text);
   expect(draw().html).not.toContain(intro.text);
   draw().click('交给导演精剪');
   expect(api.suggest).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('保留第 1、3 句'));
-  draw().click('保留第 2 句');
-  expect(draw().html).toContain('没有剔除的句子');
+  draw().click('拟保留第 2 句');
+  expect(draw().html).toContain('没有拟剔除的句子');
   draw().click('全部');
   for (const line of lines) expect(draw().html).toContain(line.text);
 });
 
 it('全部剔除或未接入导演时禁用精剪，空列表不显示工具条', () => {
   const { draw, api } = review();
-  draw().click('保留第 1 句');
-  draw().click('保留第 3 句');
+  draw().click('拟保留第 1 句');
+  draw().click('拟保留第 3 句');
+  draw().click('拟保留');
+  expect(draw().html).toContain('没有拟保留的句子');
   expect(draw().html).toContain('至少保留 1 句');
   expect(() => draw().click('交给导演精剪')).toThrow('无法点击');
   expect(api.suggest).not.toHaveBeenCalled();
   expect(api.addReference).not.toHaveBeenCalled();
-  const disconnected = renderActions(<TranscriptLines asset={asset} lines={lines} reviewable />);
-  expect(disconnected.html).toContain('保留 3 / 3 句');
+  const disconnected = renderActions(<TranscriptLines asset={asset} lines={lines} work={work} />);
+  expect(disconnected.html).toContain('拟保留 3 / 3 句');
   expect(disconnected.html).not.toContain('按建议');
   expect(() => disconnected.click('交给导演精剪')).toThrow('无法点击');
-  const empty = renderActions(<TranscriptLines asset={asset} lines={[]} reviewable />);
+  const empty = renderActions(<TranscriptLines asset={asset} lines={[]} work={work} />);
   expect(empty.html).not.toContain('交给导演精剪');
+});
+
+it('快照更新、回退、重做和重新展开只重算时间轴用量，筛选不改原句标签', () => {
+  const payload = {
+    kind: 'media',
+    stream: 'visual',
+    assetId: asset.id,
+    sourceAudio: { mode: 'on', assetId: 'voice' },
+  };
+  const clips = [intro, { startTick: 90000, endTick: 120000 }].map(
+    ({ startTick, endTick }, index) =>
+      ClipSchema.parse({
+        id: String(index),
+        title: '已用片段',
+        range: { startTick, endTick },
+        activeTakeId: 'a',
+        takes: [
+          { id: 'a', label: '初剪', payload: { ...payload, sourceRange: { startTick, endTick } } },
+        ],
+      }),
+  );
+  const main: Track = { id: 'main', kind: 'main', title: '画面', clips };
+  const edited = { ...work, tracks: [main] };
+  const { draw } = review();
+  const absent = draw();
+  expect(absent.html).toContain('还没用到时间轴上');
+  expect(absent.html).not.toMatch(/勾选是|>未用<|>完整<|>部分</);
+  expect(absent.html).toContain('title="拟剔除此句"');
+  expect(absent.html).toContain('title="拟保留此句"');
+  absent.click('全选');
+  const shown = draw(edited);
+  const summary = '时间轴用了 2 / 3 句（完整 1、部分 1）';
+  expect(shown.html).toContain('拟保留 3 / 3 句');
+  expect(shown.html).toContain(summary);
+  expect(shown.html).toContain('勾选是交给导演的拟剪方案；完整、部分、未用是时间轴上的实际结果。');
+  expect(shown.html).toContain('data-tone="success">完整<');
+  expect(shown.html).toContain('data-tone="warning">部分<');
+  expect(shown.html).toContain('data-tone="default">未用<');
+  expect(draw().html).toContain('还没用到时间轴上');
+  expect(draw(edited).html).toContain('拟保留 3 / 3 句');
+  expect(draw(edited).html).toContain(summary);
+  draw(edited).click('拟保留第 3 句');
+  draw(edited).click('拟剔除');
+  const filtered = draw(edited).html;
+  expect(filtered).toContain('>部分<');
+  expect(filtered).not.toMatch(/>完整<|>未用</);
+  expect(filtered).toContain(summary);
+  const reopened = review().draw(edited);
+  expect(reopened.html).toContain(summary);
+  expect(reopened.html).toContain('拟保留 2 / 3 句');
+  const muted = draw({ ...work, tracks: [{ ...main, muted: true }] }).html;
+  expect(muted).toContain('时间轴只用了画面，原声没有用到');
+  expect(muted).not.toMatch(/勾选是|>未用<|>完整<|>部分</);
 });

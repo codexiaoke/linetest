@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
+  withoutNarrationAudio,
   BGM_PRESET_CATALOG,
   ClipSchema,
   NarrationPayloadSchema,
@@ -148,9 +149,8 @@ function buildRecordedVoiceCommands(
       id: randomUUID(),
       label: '自录口播',
       payload: NarrationPayloadSchema.parse({
-        ...old,
+        ...withoutNarrationAudio(old),
         assetId,
-        sourceRange: undefined,
         words: old.words.filter(({ endTick }) => endTick <= durationTicks),
       }),
     };

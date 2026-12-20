@@ -1,5 +1,6 @@
 import {
   clipVariableReferences,
+  withoutNarrationAudio,
   ProjectedWorkSchema,
   type ApplyStyleKitCommand,
   type Clip,
@@ -34,9 +35,7 @@ function applyEditTake(clip: Clip, cmd: Extract<ClipEdit, { type: 'edit_take' }>
     cursor = index + word.text.length;
     return true;
   });
-  take.payload = { ...take.payload, text: cmd.text, words };
-  delete take.payload.assetId;
-  delete take.payload.sourceRange;
+  take.payload = { ...withoutNarrationAudio(take.payload), text: cmd.text, words };
 }
 
 function applySetMediaPlayback(

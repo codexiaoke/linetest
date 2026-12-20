@@ -71,20 +71,20 @@ function AssetThumbnail({ asset }: { asset: AssetRecord }) {
 export function AssetTile({
   asset,
   clipTitle,
-  editable,
+  view,
   analysis,
   expanded,
   onToggle,
   send,
   openRecognitionSettings,
-}: Pick<ResourcePanelProps, 'send' | 'openRecognitionSettings'> & {
+}: Pick<ResourcePanelProps, 'view' | 'send' | 'openRecognitionSettings'> & {
   asset: AssetRecord;
   clipTitle: string | undefined;
-  editable: boolean;
   analysis: AssetAnalysisStatus | undefined;
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const editable = view.status === 'base';
   const fileName = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
   const capture = isCaptureAsset(asset);
   const title = (capture ? clipTitle : undefined) ?? fileName;
@@ -140,7 +140,7 @@ export function AssetTile({
       {expanded && analysis?.status === 'done' && (
         <AssetAnalysisDetail
           key={asset.sha256}
-          {...{ asset, send, analysis, openRecognitionSettings }}
+          {...{ asset, view, send, analysis, openRecognitionSettings }}
         />
       )}
     </Fragment>

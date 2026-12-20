@@ -92,7 +92,7 @@ export function AssetAnalysisBadge({
   return <div className={s.badge}>{content}</div>;
 }
 
-type DetailsProps = Pick<ResourcePanelProps, 'send' | 'openRecognitionSettings'> & {
+type DetailsProps = Pick<ResourcePanelProps, 'view' | 'send' | 'openRecognitionSettings'> & {
   asset: AssetRecord;
   analysis: AssetAnalysisStatus;
 };
@@ -101,6 +101,7 @@ function AssetDetailContent({
   asset,
   analysis,
   detail,
+  view,
   send,
   openRecognitionSettings,
 }: DetailsProps & { detail: AssetUnderstandingDetail }) {
@@ -156,7 +157,7 @@ function AssetDetailContent({
           asset={asset}
           lines={transcript.segments}
           cleanSegments={detail.cleanSegments}
-          reviewable
+          work={view.work}
         />
       )}
     </>

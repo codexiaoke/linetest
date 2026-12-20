@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  withoutNarrationAudio,
   NarrationPayloadSchema,
   TICKS_PER_SECOND,
   type AssetRecord,
@@ -194,7 +195,11 @@ export function planRoughCut(input: RoughCutInput): RoughCutResult {
   const roughCutCommands = takeCommands(
     clip.id,
     '去静音口播',
-    NarrationPayloadSchema.parse({ ...aligned, assetId: asset.id, sourceRange: undefined, words }),
+    NarrationPayloadSchema.parse({
+      ...withoutNarrationAudio(aligned),
+      assetId: asset.id,
+      words,
+    }),
   );
   // 缩短出点前确认不会裁掉旧候选的词、节点和未挂靠特效。其他轨和后续片段不做连带压缩。
   if (canTrimRoughCut(clip, visible, durationTicks)) {

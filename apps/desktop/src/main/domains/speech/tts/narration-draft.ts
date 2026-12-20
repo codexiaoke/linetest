@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  withoutNarrationAudio,
   EditProposalSchema,
   TICKS_PER_SECOND,
   type Clip,
@@ -101,7 +102,11 @@ export async function generateNarration(
     const replacement = {
       ...take,
       id: options.keepPreviousTake ? randomUUID() : take.id,
-      payload: { ...payload, words, assetId: asset.id, sourceRange: undefined },
+      payload: {
+        ...withoutNarrationAudio(payload),
+        words,
+        assetId: asset.id,
+      },
     };
     const retime = retimeNarration({ editor, clip, replacement, durationTicks, options });
     commands.push(...narrationCommands(clip, replacement, retime));
@@ -160,7 +165,7 @@ function commitSynthesizedNarrationCard<TBase extends ProposalBasePort>(input: {
   const { bytes, durationTicks, words } = input.assembled;
   const digest = sha256(bytes);
   const assetId = draftNarrationId(randomUUID(), digest);
-  nextTake.payload = { ...payload, text, words, assetId, sourceRange: undefined };
+  nextTake.payload = { ...withoutNarrationAudio(payload), text, words, assetId };
   const retime = retimeNarration({
     editor,
     clip,

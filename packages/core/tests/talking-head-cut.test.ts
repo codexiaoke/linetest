@@ -223,6 +223,7 @@ it('共同尾部入轨，主画与旁白逐段同步、生成稳定局部词 ID�
   expect(voice[1]?.clip.takes[0]?.payload).toMatchObject({
     kind: 'narration',
     assetId: 'voice-source',
+    sourceVideoId: asset.id,
     words: [{ text: '丙', startTick: 3600, endTick: 13600, id: expect.stringMatching(/^\d+$/u) }],
   });
   expect(main[1]?.clip.effects).toMatchObject([

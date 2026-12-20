@@ -58,23 +58,23 @@ function AudioAssetRow({
   asset,
   category,
   voiceLabel,
-  editable,
+  view,
   preview,
   analysis,
   expanded,
   onToggle,
   send,
   openRecognitionSettings,
-}: Pick<ResourcePanelProps, 'send' | 'openRecognitionSettings'> & {
+}: Pick<ResourcePanelProps, 'view' | 'send' | 'openRecognitionSettings'> & {
   asset: AssetRecord;
   category: AudioCategory;
   voiceLabel: string | undefined;
-  editable: boolean;
   preview: AudioPreviewHandle;
   analysis: AssetAnalysisStatus | undefined;
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const editable = view.status === 'base';
   const fileName = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
   const title = category === 'voice' ? (voiceLabel ?? fileName) : fileName;
   return (
@@ -127,7 +127,7 @@ function AudioAssetRow({
       {expanded && analysis?.status === 'done' && (
         <AssetAnalysisDetail
           key={asset.sha256}
-          {...{ asset, send, analysis, openRecognitionSettings }}
+          {...{ asset, view, send, analysis, openRecognitionSettings }}
         />
       )}
     </div>
@@ -220,7 +220,7 @@ export function AudioTab({
                 asset={asset}
                 category={category}
                 voiceLabel={voiceLabels.get(asset.id)}
-                editable={editable}
+                view={view}
                 preview={preview}
                 analysis={assetAnalysis?.[asset.id]}
                 expanded={expanded === asset.id}

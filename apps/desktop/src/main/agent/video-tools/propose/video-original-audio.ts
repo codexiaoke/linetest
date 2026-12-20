@@ -220,7 +220,8 @@ async function bindVideoOriginalAudio(
     analysis?.sha256 === video.sha256 && analysis.transcript.status === 'done'
       ? analysis.transcript.result.segments
       : [];
-  for (const placement of sync) appendSyncedVoice(state.voices, placement, voice, segments);
+  for (const placement of sync)
+    appendSyncedVoice(state.voices, { ...placement, sourceVideoId: video.id }, voice, segments);
 }
 
 /** 高层排片与底层提案共用原声绑定。作品已按原片指纹去重，

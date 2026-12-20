@@ -181,6 +181,7 @@ function buildSegmentClipCommands(
           kind: 'narration',
           text,
           assetId: voiceAsset.id,
+          sourceVideoId: videoAsset.id,
           sourceRange,
           words: words.map((w) => ({
             id: idFactory(),

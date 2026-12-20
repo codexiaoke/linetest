@@ -2,11 +2,13 @@ import {
   isContainerTemplateId,
   STAGE_TEMPLATE_IDS,
   type Clip,
+  type WorkCut,
   type ExportPreset,
   type WorkDocument,
 } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import { containerLayout } from '@linetest/scene-runtime';
+import { planCutExport } from './cut-export.js';
 
 /** 固定高质量编码。按高清 ProRes 惯例以 BT.709 矩阵转换并写全三项色彩标记，避免剪辑软件自行猜测。 */
 export const OVERLAY_ENCODER_ARGS = [
@@ -116,10 +118,14 @@ function recordOverlayPayload(
   if (STAGE_TEMPLATE_IDS.some((id) => id === p.templateId)) state.opaqueClipIds.add(clipId);
 }
 
+function isTransparent(clip: Clip, aspectRatio: ExportPreset['aspectRatio']) {
+  const portrait = aspectRatio === '9:16' ? clip.aspectOverrides['9:16'] : undefined;
+  return (portrait?.opacity ?? clip.transform?.opacity) === 0;
+}
+
 function includeOverlayClip(clip: Clip, state: OverlayClipCollector): boolean {
   if (state.hidden.has(clip.id) || !state.visible.has(clip.id)) return false;
-  const portrait = state.preset.aspectRatio === '9:16' ? clip.aspectOverrides['9:16'] : undefined;
-  if ((portrait?.opacity ?? clip.transform?.opacity) === 0) return false;
+  if (isTransparent(clip, state.preset.aspectRatio)) return false;
   const p = active(clip);
   if (!p || !isOpaqueOverlayPayload(clip, p)) return false;
   recordOverlayPayload(clip.id, p, state);
@@ -127,22 +133,36 @@ function includeOverlayClip(clip: Clip, state: OverlayClipCollector): boolean {
   return true;
 }
 
-function hasVisibleSubtitleContent(clip: Clip): boolean {
-  const p = active(clip);
-  return p?.kind === 'narration'
-    ? Boolean(p.text.trim() || p.secondaryText?.trim())
-    : clip.cues.length > 0;
+// 与画面合成一致，静音不隐藏字幕，旁白只读取当前候选，副文可以单独成屏。
+function subtitleClips(work: WorkDocument, narrationOnly: boolean) {
+  return work.tracks
+    .filter((t) => t.kind === 'voice' || t.kind === 'cue')
+    .flatMap((t) => t.clips)
+    .filter((clip) => {
+      const p = active(clip);
+      return p?.kind === 'narration'
+        ? Boolean(p.text.trim() || p.secondaryText?.trim())
+        : !narrationOnly && clip.cues.length > 0;
+    });
 }
 
-function collectSubtitleClipIds(
-  work: WorkDocument,
-  visible: ReadonlySet<string>,
-  clipIds: Set<string>,
-): void {
-  const subtitleTracks = work.tracks.filter((t) => t.kind === 'voice' || t.kind === 'cue');
-  for (const clip of subtitleTracks.flatMap((t) => t.clips)) {
-    if (visible.has(clip.id) && hasVisibleSubtitleContent(clip)) clipIds.add(clip.id);
-  }
+/** 标准成片按编码帧率和精华版实际源帧窗判断，排除无采样帧和已隐藏的旁白字幕。 */
+export function visibleNarrationClipIds(work: WorkDocument, preset: ExportPreset, cut?: WorkCut) {
+  const { fps, aspectRatio } = preset;
+  const windows = cut && planCutExport(cut, fps).frames;
+  const timeline = resolveTimeline({ ...work, fps });
+  const visible = new Set(
+    timeline.clips
+      .filter(
+        ({ startFrame, endFrame }) =>
+          endFrame > startFrame &&
+          (!windows || windows.some((w) => w.startFrame < endFrame && startFrame < w.endFrame)),
+      )
+      .map((c) => c.clipId),
+  );
+  return subtitleClips(work, true)
+    .filter((clip) => visible.has(clip.id) && !isTransparent(clip, aspectRatio))
+    .map((clip) => clip.id);
 }
 
 /** 仅裁剪素材读取与可见图层。准备阶段仍用完整时间轴解析跨轨词锚、字幕避让和尾部空帧。 */
@@ -170,7 +190,10 @@ export function planOverlayExport(
       ...track,
       clips: track.clips.filter((clip) => includeOverlayClip(clip, state)),
     }));
-  if (includeSubtitles) collectSubtitleClipIds(work, visible, state.clipIds);
+  if (includeSubtitles) {
+    for (const clip of subtitleClips(work, false))
+      if (visible.has(clip.id)) state.clipIds.add(clip.id);
+  }
   if (!state.clipIds.size)
     throw new Error('没有可导出的包装元素，请先添加叠加片段或选择包含已有字幕。');
   const assets = state.customAssets

@@ -15,6 +15,7 @@ import {
   safeExportTitle,
   verifyExportArtifact,
   videoExportName,
+  visibleNarrationClipIds,
   writeSubtitleCues,
   type OverlayExport,
 } from '../../../domains/export/index.js';
@@ -27,8 +28,11 @@ export async function preflightExportTool(ctx: ToolContext, input: VideoToolInpu
   const { editor, request, work } = ctx;
   const { aspectRatios, cutId } = input;
   const cut = cutId ? resolveCut(work, cutId) : undefined;
-  return await runExportPreflight(work, editor.repo.directory, {
-    aspectRatios: aspectRatios ?? [exportAspectRatio(work, cut)],
+  const preset = resolveVideoPreset(ctx, input, cut);
+  assertSubtitleOption(work, input, cut, preset);
+  const target = cut && !input.layer ? { ...work, fps: preset.fps } : work;
+  return await runExportPreflight(target, editor.repo.directory, {
+    aspectRatios: aspectRatios ?? [input.layer ? exportAspectRatio(work, cut) : preset.aspectRatio],
     signal: request,
     analysis: ctx.services.analysis,
     cut,
@@ -87,7 +91,7 @@ const RESOLUTION_LONG_EDGE: Readonly<Record<'720p' | '1080p' | '4k', readonly [n
   '4k': [3840, 2160],
 };
 
-function resolveVideoPresetAndOverlay(
+function resolveVideoPreset(
   ctx: ToolContext,
   input: VideoToolInput<'export_work'>,
   cut: WorkCut | undefined,
@@ -116,11 +120,31 @@ function resolveVideoPresetAndOverlay(
   if (input.normalizeLoudness !== undefined) {
     base = { ...base, normalizeLoudness: input.normalizeLoudness };
   }
-  const preset = input.layer ? overlayPreset(ctx.work, base, Boolean(input.preset)) : base;
-  const overlay = input.layer
-    ? planOverlayExport(ctx.work, preset, input.includeSubtitles)
-    : undefined;
-  return { preset, overlay };
+  return input.layer ? overlayPreset(ctx.work, base, Boolean(input.preset)) : base;
+}
+
+// update_clip 只改当前画幅；跨画幅时在同一张卡内切换并还原，保留原录音和候选。
+function assertSubtitleOption(
+  work: WorkDocument,
+  input: VideoToolInput<'export_work'>,
+  cut: WorkCut | undefined,
+  preset: ExportPreset,
+) {
+  if (input.layer || input.includeSubtitles !== false) return;
+  const ratios = (input.kind === 'preflight' && input.aspectRatios) || [preset.aspectRatio];
+  const ops: NonNullable<VideoToolInput<'edit_timeline'>['ops']> = [];
+  for (const aspectRatio of new Set(ratios)) {
+    const ids = visibleNarrationClipIds(work, { ...preset, aspectRatio }, cut);
+    if (!ids.length) continue;
+    if (aspectRatio !== work.aspectRatio) ops.push({ op: 'set_style', aspectRatio });
+    for (const clipId of ids) ops.push({ op: 'update_clip', clipId, transform: { opacity: 0 } });
+    if (aspectRatio !== work.aspectRatio)
+      ops.push({ op: 'set_style', aspectRatio: work.aspectRatio });
+  }
+  if (ops.length)
+    throw new Error(
+      `这条作品有旁白字幕，标准 MP4 会按时间轴原样导出字幕。不想要字幕，请先调用 edit_timeline(${JSON.stringify({ ops })}) 隐藏旁白字幕并保留声音，再导出；只导出透明包装层（layer: "overlay"）时可以直接设 includeSubtitles: false。`,
+    );
 }
 
 function resolveVideoOutputTarget(
@@ -194,14 +218,12 @@ async function verifyExportedFile(
 export function exportVideoTool(ctx: ToolContext, input: VideoToolInput<'export_work'>) {
   const { editor, queue, services, work } = ctx;
   const { outputPath, cutId } = input;
-  if (!input.layer && input.includeSubtitles === false)
-    throw new Error(
-      '标准 MP4 成片导出默认包含旁白字幕；仅透明包装层导出（layer: "overlay"）支持设置 includeSubtitles: false',
-    );
   if (input.layer && cutId) throw new Error('精华版暂不支持只导出透明包装层');
   const cut = cutId ? resolveCut(work, cutId) : undefined;
   const title = cut ? work.metadata.title + '-' + cut.title : work.metadata.title;
-  const { preset, overlay } = resolveVideoPresetAndOverlay(ctx, input, cut);
+  const preset = resolveVideoPreset(ctx, input, cut);
+  assertSubtitleOption(work, input, cut, preset);
+  const overlay = input.layer ? planOverlayExport(work, preset, input.includeSubtitles) : undefined;
   if (!services.exportWork) throw new Error('导出编码器尚未接通');
   const target = resolveVideoOutputTarget(editor.repo.directory, work.metadata.title, preset, {
     outputPath,

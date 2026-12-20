@@ -20,6 +20,7 @@ import {
   add,
   clip,
   primitive,
+  narration,
 } from './director-tools-harness.js';
 
 function register(kind: 'audio' | 'video' | 'image'): WorkCommand {
@@ -507,27 +508,67 @@ it('仅能读授权目录内文稿或图片，按文件名入库且不自动排�
   ).rejects.toThrow();
 });
 
-it.skipIf(!testFfmpeg)('显式包含旁白字幕可通过预检并导出标准 MP4', async () => {
-  const f = await openAudioPreview();
-  await f.command(add('main', clip('intro', primitive, 0, 30000)));
-  const result = await waitForVideo((input) => f.call('export_work', input), {
-    kind: 'video',
-    resolution: '1080p',
-    fps: 30,
-    normalizeLoudness: true,
-    includeSubtitles: true,
-  });
-  assert('outputPath' in result);
-  expect(result).toMatchObject({ preflight: { ok: true } });
-  expect(result.outputPath).toMatch(/\.mp4$/);
-  expect(existsSync(join(f.directory, result.outputPath))).toBe(true);
-});
+it.skipIf(!testFfmpeg).each([true, false])(
+  '无字幕时 includeSubtitles=%s 可通过预检并导出标准 MP4',
+  async (includeSubtitles) => {
+    const f = await openAudioPreview();
+    await f.command(add('main', clip('intro', primitive, 0, 30000)));
+    const result = await waitForVideo((input) => f.call('export_work', input), {
+      kind: 'video',
+      resolution: '1080p',
+      fps: 30,
+      normalizeLoudness: true,
+      includeSubtitles,
+    });
+    assert('outputPath' in result);
+    expect(result).toMatchObject({ preflight: { ok: true } });
+    expect(result.outputPath).toMatch(/\.mp4$/);
+    expect(existsSync(join(f.directory, result.outputPath))).toBe(true);
+  },
+);
 
-it('标准成片请求关闭字幕时明确提示仅包装层支持', async () => {
-  const f = await openWork();
-  await expect(f.call('export_work', { kind: 'video', includeSubtitles: false })).rejects.toThrow(
-    /标准 MP4 成片导出默认包含旁白字幕.*layer: "overlay".*includeSubtitles: false/,
-  );
+it('标准 MP4 预检与导出仅在选中画面有可见旁白字幕时拒绝关闭字幕', async () => {
+  const f = await openWork('approval_required', {
+    exportWork: async (_work, _directory, _preset, options) => {
+      assert(options.outputPath);
+      writeFileSync(options.outputPath, 'test');
+      return options.outputPath;
+    },
+  });
+  await f.command(add('main', clip('intro', primitive, 0, 120000)));
+  const check = async (cutId?: string) => {
+    const input = { cutId, includeSubtitles: false };
+    await expect(f.call('export_work', { kind: 'preflight', ...input })).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(
+      waitForVideo((args) => f.call('export_work', args), { kind: 'video', ...input }),
+    ).resolves.toMatchObject({ status: 'completed' });
+  };
+  await check();
+  await f.command([
+    narration('line', '旁白', 60000, 120000),
+    {
+      type: 'set_cut',
+      cut: { id: 'intro', title: '片头', segments: [{ startTick: 0, endTick: 60000 }] },
+    },
+    {
+      type: 'set_cut',
+      cut: { id: 'end', title: '片尾', segments: [{ startTick: 60000, endTick: 120000 }] },
+    },
+  ]);
+  await check('intro');
+  const edit = { ops: [{ op: 'update_clip', clipId: 'line', transform: { opacity: 0 } }] };
+  const message = `这条作品有旁白字幕，标准 MP4 会按时间轴原样导出字幕。不想要字幕，请先调用 edit_timeline(${JSON.stringify(edit)}) 隐藏旁白字幕并保留声音，再导出；只导出透明包装层（layer: "overlay"）时可以直接设 includeSubtitles: false。`;
+  for (const cutId of [undefined, 'end']) {
+    for (const kind of ['preflight', 'video'])
+      await expect(f.call('export_work', { kind, cutId, includeSubtitles: false })).rejects.toThrow(
+        message,
+      );
+  }
+  const hidden = await f.edit(edit);
+  await f.review(hidden.card.cardId, 'accept');
+  await check();
 });
 
 it('封面候选以作品秒数返回，显式选帧拒绝片外时间', async () => {

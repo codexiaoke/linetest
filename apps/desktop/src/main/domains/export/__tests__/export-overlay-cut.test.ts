@@ -6,12 +6,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkDocumentSchema } from '@linetest/contracts';
+import { evalFrame, prepareWorkScenes } from '@linetest/scene-runtime';
 import { AppConfigStore } from '../../../infra/config/config-store.js';
 import { coreDomain } from '../../../infra/ports.js';
 import { WorkbenchHostController } from '../../../workbench/workbench-controller.js';
 import { runExportPreflight } from '../export-preflight.js';
 import { prepareOffscreenFrames } from '../offscreen-renderer.js';
-import { overlayPreset, planOverlayExport } from '../overlay-export.js';
+import { overlayPreset, planOverlayExport, visibleNarrationClipIds } from '../overlay-export.js';
 import {
   adaptHostExportWork,
   clip,
@@ -64,6 +65,42 @@ async function overlayHost(cancel = false, missing = false) {
     );
   return { root, dir: join(directory, 'exports'), host, request, run, capture };
 }
+
+it('标准 MP4 的旁白判断与实际帧求值一致，包含静音副文，排除空白、非当前候选和透明层', async () => {
+  const work = coreDomain.create('字幕', '16:9');
+  const voice = work.tracks.find((t) => t.kind === 'voice');
+  if (!voice) throw Error('缺少人声轨');
+  voice.muted = true;
+  const secondary = { kind: 'narration', text: '', secondaryText: '翻译', words: [] };
+  const blank = clip('blank', { kind: 'narration', text: ' ', words: [] }, 0, 60000);
+  blank.takes.push({
+    id: 'b',
+    label: '备用',
+    payload: { kind: 'narration', text: '备用', words: [] },
+  });
+  voice.clips.push(
+    blank,
+    clip('sub', secondary, 0, 60000, {
+      aspectOverrides: { '9:16': { opacity: 0 } },
+    }),
+    clip('short', secondary, 999, 1001),
+  );
+  for (const aspectRatio of ['16:9', '9:16'] as const) {
+    for (const numerator of [30, 60]) {
+      const output = { ...preset, aspectRatio, fps: { numerator, denominator: 1 } };
+      const target = { ...work, fps: output.fps };
+      const prepared = await prepareWorkScenes(target, coreDomain.resolve(target));
+      const ids = new Set(
+        [0, 1].flatMap((frame) =>
+          evalFrame(prepared, frame, output)
+            .layers.filter((layer) => layer.opacity > 0)
+            .map((layer) => layer.clipId),
+        ),
+      );
+      expect(visibleNarrationClipIds(work, output)).toEqual([...ids]);
+    }
+  }
+});
 
 it('无包装不建文件；字幕可独立导出，沿用主画节点、完整时间轴和作品帧率，忽略音频指纹', async () => {
   const { dir, host, run, capture } = await overlayHost();

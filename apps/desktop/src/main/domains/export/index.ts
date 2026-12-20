@@ -27,7 +27,12 @@ export {
   type PrepareOffscreenFramesOptions,
   type WithRasterizerOptions,
 } from './offscreen-renderer.js';
-export { overlayPreset, planOverlayExport, type OverlayExport } from './overlay-export.js';
+export {
+  overlayPreset,
+  planOverlayExport,
+  visibleNarrationClipIds,
+  type OverlayExport,
+} from './overlay-export.js';
 export {
   collectSubtitleCues,
   exportSubtitles,

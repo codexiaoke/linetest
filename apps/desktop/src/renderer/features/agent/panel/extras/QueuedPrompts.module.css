@@ -1,0 +1,46 @@
+.queue {
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.paused {
+  color: var(--ui-warning);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px;
+  max-height: min(18vh, 152px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 0;
+}
+.row + .row {
+  border-top: 1px solid var(--ui-line);
+}
+.content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.text {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}

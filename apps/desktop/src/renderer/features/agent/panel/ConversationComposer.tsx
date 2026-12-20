@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { ComposerAttachmentStrip } from '../composer/ComposerAttachmentStrip';
@@ -7,6 +6,7 @@ import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { VoiceStatus } from '../composer/VoiceInput';
 import { ComposerContextChips, ComposerFooter } from './ComposerContextChips';
 import { ComposerBanners, ComposerPopovers } from './ConversationComposerBanners';
+import { QueuedPrompts } from './extras/QueuedPrompts';
 import { handleComposerKeyDown } from './composer-keydown';
 import type { ConversationPanelState } from './useConversationPanelState';
 import s from './ConversationComposer.module.css';
@@ -43,7 +43,7 @@ function ComposerInputBox({
       : st.blocked
         ? '请直接回答上方的澄清卡…'
         : st.steering
-          ? '导演正在制作，输入补充要求将在当前步骤结束后送达…'
+          ? '导演正在制作：回车补充要求，Tab 排到下一条…'
           : st.busy
             ? '导演在工作，可以先写下一句…'
             : '说说你想怎么改，按住空格说话，或拖入素材…';
@@ -82,7 +82,7 @@ function ComposerInputBox({
           filteredMentions: st.derived.filteredMentions,
           isEmptyInput: Boolean(st.composerInputRef.current?.isEmpty()),
           capturing,
-          busy: st.busy && !st.canSteer,
+          onQueue: st.canQueue ? st.queue : undefined,
           setPaletteIndex: st.setPaletteIndex,
           closePalette: () => st.setCommandTrigger(null),
           onSelectSkill: st.handleSelectSkill,
@@ -110,7 +110,11 @@ export function ConversationComposer({
 }: ConversationComposerProps) {
   const view = snapshot.view;
   const authorizedFolders = snapshot.authorizedFolders ?? [];
-  const composerForm = useRef<HTMLFormElement>(null);
+  function submitDraft() {
+    if (!st.busy) void st.submitPrompt(st.draft, 'draft');
+    else if (st.canSteer) void st.steer();
+    else if (st.canQueue) void st.queue();
+  }
   const paletteLength =
     st.commandTrigger?.mode === 'skill'
       ? st.derived.filteredSkills.length
@@ -145,14 +149,23 @@ export function ConversationComposer({
       )}
       {st.steering && !st.textOnly && (
         <span role="status" className={s.queue}>
-          插话仅支持文字。附件、技能或语音批注可在本轮结束后发送。
+          {st.hasExtras
+            ? '带附件、技能或语音备注的消息会排到下一条'
+            : '带引用或画布选区的消息会排到下一条'}
         </span>
       )}
-      {st.derived.headerAgentId === 'builtin' && !!snapshot.session.queuedSteerCount && (
+      {!!snapshot.session.queuedSteerCount && (
         <span role="status" className={s.queue}>
-          已有 {snapshot.session.queuedSteerCount} 条补充指令排队，将在当前步骤结束后送达
+          {snapshot.session.queuedSteerCount} 条补充正在等导演的下一步
         </span>
       )}
+      <QueuedPrompts
+        session={snapshot.session}
+        steering={st.steering}
+        idle={!st.busy}
+        send={send}
+        onEdit={st.editQueued}
+      />
       <div className={s.composerShell} ref={st.plusWrapRef}>
         <ComposerPopovers
           plusOpen={st.plusOpen}
@@ -177,12 +190,10 @@ export function ConversationComposer({
           send={send}
         />
         <form
-          ref={composerForm}
           className={s.composerCard}
           onSubmit={(e) => {
             e.preventDefault();
-            if (st.busy) void st.steer();
-            else void st.submitPrompt(st.draft, 'draft');
+            submitDraft();
           }}
         >
           <ComposerAttachmentStrip
@@ -217,7 +228,7 @@ export function ConversationComposer({
             capturing={capturing}
             paletteLength={paletteLength}
             st={st}
-            onRequestSubmit={() => composerForm.current?.requestSubmit()}
+            onRequestSubmit={submitDraft}
           />
           <VoiceStatus voice={st.voice} />
           <ComposerFooter snapshot={snapshot} send={send} capturing={capturing} st={st} />

@@ -16,6 +16,7 @@ import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { VoiceButton, VoiceNoteChip } from '../composer/VoiceInput';
 import { AgentModelPicker } from '../settings/AgentModelPicker';
 import { AgentPermissionPicker } from '../settings/AgentPermissionPicker';
+import { SteeringButtons } from './extras/SteeringButtons';
 import { ContextUsage } from './extras/ContextUsage';
 import { ComposerSubmitButton } from './ConversationComposerBanners';
 import type { ConversationPanelState } from './useConversationPanelState';
@@ -232,11 +233,7 @@ export function ComposerFooter({
           send={send}
         />
         <VoiceButton voice={st.voice} disabled={!st.workId || capturing} />
-        {st.steering && (
-          <Button type="submit" size="xs" className={s.steer} disabled={!st.canSteer}>
-            插话
-          </Button>
-        )}
+        {st.steering && <SteeringButtons state={st} />}
         <ComposerSubmitButton
           busy={st.busy}
           previewOnly={st.previewOnly}

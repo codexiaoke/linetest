@@ -40,9 +40,7 @@
   color: var(--ui-muted);
   pointer-events: none;
   user-select: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: balance;
 }
 
 /* 内联技能令牌（无底框、无边框、无 ×，紫罗兰立方体图标 + 技能名直接嵌入句子） */

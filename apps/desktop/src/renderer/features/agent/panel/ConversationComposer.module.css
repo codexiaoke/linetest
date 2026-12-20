@@ -152,6 +152,14 @@
   justify-content: flex-end;
   container: modelActions / inline-size;
 }
+/* 侧栏收窄时给模型选择器留出可点击的空间，整组操作移到下一行。 */
+.composerFooter:has(.steer) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.footerActions:has(.steer) {
+  flex-basis: 205px;
+}
 .sendCircle,
 .stopCircle {
   flex: none;

@@ -426,7 +426,7 @@ it.each([
   },
 );
 
-it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用', () => {
+it('澄清卡待答时可以输入，Enter 不提交或清空，停止按钮仍可用', () => {
   const base = fixture('base');
   const sender = vi.fn<Send>().mockResolvedValue(true);
   const setDraft = vi.fn();
@@ -449,7 +449,7 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
         React.isValidElement(item) && item.type === InlineSkillInput,
     )?.props;
   expect(props?.disabled).toBe(false);
-  expect(props?.placeholder).toBe('导演在工作，可以先写下一句…');
+  expect(props?.placeholder).toBe('请直接回答上方的澄清卡…');
   const stop = buttons.mock.calls.find(([p]) => p['aria-label'] === '停止生成')?.[0];
   if (!props?.onChange || !props.onKeyDown || !stop?.onClick) throw Error();
   Reflect.apply(props.onChange, undefined, [{ text: '下一句', skillIds: [], trigger: null }]);

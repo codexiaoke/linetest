@@ -1,49 +1,69 @@
 import { useLayoutEffect, useRef } from 'react';
-import type { Send } from '../../shared';
-import type { DraftControls } from './useDraftControls';
+import type { QueuedPromptSummary } from '@linetest/contracts';
+import {
+  resolvePromptText,
+  sendDraft,
+  type UseConversationSubmitOptions,
+} from '../useConversationSubmit';
 
-/** 插话使用独立的发送闸门，不能等普通 send_prompt 的整轮回执。 */
+/** 引导与排队共用独立的提交闸门，不能等普通 send_prompt 的整轮回执。 */
 export function useSteering(
-  ui: DraftControls,
-  send: Send,
+  opts: UseConversationSubmitOptions,
+  draft: string,
   scope: string | undefined,
-  input: {
-    builtinBusy: boolean;
-    pendingClarification: boolean;
-    attachments: number;
-    capturing: boolean;
-    voiceBusy: boolean;
-  },
+  pendingClarification: boolean,
 ) {
-  const pending = useRef<symbol | undefined>(undefined);
+  const pending = useRef(false);
+  const generation = useRef(0);
   useLayoutEffect(
     () => () => {
-      pending.current = undefined;
+      generation.current++;
+      pending.current = false;
     },
     [scope],
   );
-  const blocked = input.builtinBusy && input.pendingClarification;
-  const steering = input.builtinBusy && !blocked;
-  const textOnly = !input.attachments && !ui.selectedSkillIds.length && !ui.voiceNote;
-  const text = ui.draft.trim();
-  const canSteer = Boolean(
-    steering && textOnly && text && !input.voiceBusy && !input.capturing && scope,
+  const blocked = opts.prompting && pendingClarification;
+  const steering = opts.prompting && !blocked;
+  const hasExtras = Boolean(
+    opts.attachments.length || opts.selectedSkillIds.length || opts.voiceNote,
   );
-  async function steer() {
-    if (!canSteer || pending.current) return;
-    const request = Symbol();
-    pending.current = request;
-    ui.composerInputRef.current?.clear();
-    ui.setDraft('');
-    ui.hasVoiceDraftRef.current = false;
-    ui.setCommandTrigger(null);
-    ui.setPlusOpen(false);
+  // 与主进程的 textOnly 保持一致，画布选区和时间轴引用也不能随引导丢弃。
+  const textOnly = !hasExtras && !opts.selection && !opts.composer?.references.length;
+  const text = resolvePromptText(opts, draft);
+  const canQueue = Boolean(
+    steering && scope && !opts.voiceBusy && !opts.capturing && !opts.tooMany && text,
+  );
+  const canSteer = canQueue && textOnly;
+
+  async function submit(type: 'steer_prompt' | 'queue_prompt') {
+    if (pending.current || !canQueue || (type === 'steer_prompt' && !canSteer)) return;
+    const current = generation.current;
+    pending.current = true;
     try {
-      const sent = await send({ type: 'steer_prompt', text });
-      if (!sent && pending.current === request) ui.setDraft((value) => value || ui.draft);
+      await sendDraft(opts, { type, rawText: draft, text }, () => current === generation.current);
     } finally {
-      if (pending.current === request) pending.current = undefined;
+      if (current === generation.current) pending.current = false;
     }
   }
-  return { blocked, steering, textOnly, canSteer, steer };
+
+  async function editQueued({ id, text }: QueuedPromptSummary) {
+    const current = generation.current;
+    const removed = await opts.send({ type: 'remove_queued_prompt', id });
+    // 删除回执可能晚于切换会话，且等待期间用户仍能继续输入。
+    if (!removed || current !== generation.current) return;
+    opts.setDraft((value) => (value ? value + '\n' + text : text));
+    opts.composerInputRef.current?.focus();
+  }
+
+  return {
+    blocked,
+    steering,
+    textOnly,
+    hasExtras,
+    canQueue,
+    canSteer,
+    editQueued,
+    steer: () => submit('steer_prompt'),
+    queue: () => submit('queue_prompt'),
+  };
 }

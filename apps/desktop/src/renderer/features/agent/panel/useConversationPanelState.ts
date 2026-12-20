@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import {
   MAX_PROMPT_REFERENCES,
   type CanvasSelectionContext,
@@ -17,7 +17,7 @@ import {
 } from './panel-helpers';
 import { useComposerFiles } from './useComposerFiles';
 import { useConversationScroll } from './useConversationScroll';
-import { useConversationSubmit } from './useConversationSubmit';
+import { useConversationSubmit, type UseConversationSubmitOptions } from './useConversationSubmit';
 import {
   useComposerLifecycleEffects,
   useDerivedSessionState,
@@ -52,12 +52,19 @@ function useComposerBindings(
   const { setAttachments, setComposerNotice } = ctx.files;
   const { setCommandTrigger, setPlusOpen } = ui;
 
-  const submitPrompt = useConversationSubmit({
+  const latestSelection = useRef(selection);
+  useLayoutEffect(() => {
+    latestSelection.current = selection;
+  }, [selection]);
+  const options: UseConversationSubmitOptions = {
     snapshot,
     send,
     composer,
     selection,
-    clearSelection,
+    clearSelection: () => {
+      // 排队确认可能晚于下一次框选，不能把新选区一起清掉。
+      if (selection === latestSelection.current) clearSelection();
+    },
     availableSkills: ctx.derived.availableSkills,
     selectedSkillIds: ui.selectedSkillIds,
     attachments: ctx.files.attachments,
@@ -83,7 +90,14 @@ function useComposerBindings(
     },
     cancelVoice: ctx.voice.cancel,
     scrollToBottom: ctx.scroll.scrollToBottom,
-  });
+  };
+  const submitPrompt = useConversationSubmit(options);
+  const steering = useSteering(
+    options,
+    ui.draft,
+    ctx.derived.currentReviewScope,
+    ctx.derived.pendingClarification,
+  );
 
   const pickers = useCommandPickers({
     draft: ui.draft,
@@ -97,7 +111,7 @@ function useComposerBindings(
     setPaletteIndex: ui.setPaletteIndex,
   });
 
-  return { submitPrompt, ...pickers };
+  return { submitPrompt, ...steering, ...pickers };
 }
 
 function usePanelVoice(
@@ -174,13 +188,6 @@ export function useConversationPanelState(input: ConversationPanelStateInput) {
     (composer?.references.length ?? 0) + (ui.voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
   const voice = usePanelVoice(input, ui, workId, files.setAttachments);
   const scroll = useConversationScroll(messages, busy);
-  const steering = useSteering(ui, input.send, derived.currentReviewScope, {
-    builtinBusy: busy && derived.headerAgentId === 'builtin',
-    pendingClarification: derived.pendingClarification,
-    attachments: files.attachments.length,
-    capturing: input.capturing,
-    voiceBusy: voice.busy,
-  });
   const bindings = useComposerBindings(input, ui, {
     previewOnly,
     tooMany,
@@ -206,7 +213,6 @@ export function useConversationPanelState(input: ConversationPanelStateInput) {
   return {
     ...ui,
     busy,
-    ...steering,
     workId,
     files,
     derived,

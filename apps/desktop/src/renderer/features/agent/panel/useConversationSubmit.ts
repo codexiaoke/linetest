@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  type MutableRefObject,
+  type RefObject,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import type {
   CanvasSelectionContext,
   PromptAttachment,
@@ -37,22 +44,18 @@ export interface UseConversationSubmitOptions {
   readonly setDraft: (updater: string | ((current: string) => string)) => void;
   readonly setVoiceNote: (note: VoiceNoteTarget | undefined) => void;
   readonly setSelectedSkillIds: (ids: string[]) => void;
-  readonly setAttachments: (atts: DraftAttachment[]) => void;
+  readonly setAttachments: Dispatch<SetStateAction<DraftAttachment[]>>;
   readonly clearTransientUi: () => void;
   readonly cancelVoice: () => void;
   readonly scrollToBottom: (behavior?: ScrollBehavior) => void;
 }
 
-function resolvePromptText(
-  rawText: string,
-  fromDraft: boolean,
-  draftAttachments: readonly DraftAttachment[],
-  draftSkills: readonly string[],
-): string {
+/** 纯附件或纯技能草稿也能单独发送，排队与普通发送使用相同的默认正文。 */
+export function resolvePromptText(opts: UseConversationSubmitOptions, rawText: string): string {
   const trimmed = formatDirectorPrompt(rawText);
   if (trimmed) return trimmed;
-  if (!fromDraft || (draftAttachments.length === 0 && draftSkills.length === 0)) return '';
-  return draftAttachments.length > 0 ? '请参考附带内容继续处理。' : '请按所选技能开始制作。';
+  if (opts.attachments.length === 0 && opts.selectedSkillIds.length === 0) return '';
+  return opts.attachments.length > 0 ? '请参考附带内容继续处理。' : '请按所选技能开始制作。';
 }
 
 function toWireAttachments(draftAttachments: readonly DraftAttachment[]): PromptAttachment[] {
@@ -82,10 +85,7 @@ function isSubmitBlocked(opts: UseConversationSubmitOptions, fromDraft: boolean,
   );
 }
 
-function clearDraftState(
-  opts: UseConversationSubmitOptions,
-  ctx: CanvasSelectionContext | undefined,
-): void {
+function clearDraftState(opts: UseConversationSubmitOptions): void {
   opts.hasVoiceDraftRef.current = false;
   opts.composerInputRef.current?.clear();
   opts.setDraft('');
@@ -94,63 +94,79 @@ function clearDraftState(
   opts.setAttachments([]);
   opts.clearTransientUi();
   opts.cancelVoice();
+}
+
+function clearContext(opts: UseConversationSubmitOptions) {
   opts.composer?.sent();
-  if (ctx) opts.clearSelection();
+  if (opts.selection) opts.clearSelection();
 }
 
 function restoreRejectedDraft(
   opts: UseConversationSubmitOptions,
-  saved: {
-    rawText: string;
-    voiceDraft: boolean;
-    draftSkills: string[];
-    draftAttachments: DraftAttachment[];
-    savedVoiceNote: VoiceNoteTarget | undefined;
-  },
-): void {
-  let restored = false;
-  opts.setDraft((current) => {
-    if (current) return current;
-    restored = true;
-    const restoreSkills = saved.draftSkills
+  rawText: string,
+  voiceDraft: boolean,
+) {
+  const editor = opts.composerInputRef.current;
+  if (!editor || editor.isEmpty()) {
+    const skills = opts.selectedSkillIds
       .map((id) => opts.availableSkills.find((item) => item.id === id))
       .filter((item): item is ComposerSkillItem => Boolean(item));
-    opts.composerInputRef.current?.setDraft(saved.rawText, restoreSkills);
-    return saved.rawText;
-  });
-  if (restored) {
-    opts.hasVoiceDraftRef.current = saved.voiceDraft;
-    if (saved.draftSkills.length) opts.setSelectedSkillIds(saved.draftSkills);
-    if (saved.savedVoiceNote) opts.setVoiceNote(saved.savedVoiceNote);
+    // setDraft 会同步回传文字和内联技能，不能在 React 状态更新函数内改写编辑器。
+    if (editor) editor.setDraft(rawText, skills);
+    else opts.setDraft((current) => current || rawText);
+    opts.hasVoiceDraftRef.current = voiceDraft;
+    if (opts.selectedSkillIds.length) opts.setSelectedSkillIds([...opts.selectedSkillIds]);
+    if (opts.voiceNote) opts.setVoiceNote(opts.voiceNote);
   }
-  if (saved.draftAttachments.length) opts.setAttachments(saved.draftAttachments);
+  if (opts.attachments.length) {
+    opts.setAttachments((current) => (current.length ? current : [...opts.attachments]));
+  }
 }
 
-function buildSendPayload(input: {
+interface DraftSubmission {
+  type: 'send_prompt' | 'queue_prompt' | 'steer_prompt';
+  rawText: string;
   text: string;
-  fromDraft: boolean;
-  ctx: CanvasSelectionContext | undefined;
-  savedVoiceNote: VoiceNoteTarget | undefined;
-  previewOnly: boolean;
-  references: readonly PromptReference[] | undefined;
-  draftSkills: readonly string[];
-  wireAttachments: readonly PromptAttachment[];
-}) {
+}
+
+function buildSendPayload(opts: UseConversationSubmitOptions, { type, text }: DraftSubmission) {
+  if (type === 'steer_prompt') return { type, text };
+  const references = opts.composer?.references;
   const voiceNote =
-    input.fromDraft && input.savedVoiceNote
-      ? input.previewOnly
-        ? { ...input.savedVoiceNote, direct: true as const }
-        : input.savedVoiceNote
-      : undefined;
+    opts.voiceNote && opts.previewOnly
+      ? { ...opts.voiceNote, direct: true as const }
+      : opts.voiceNote;
   return {
-    type: 'send_prompt' as const,
-    text: input.text,
-    ...(input.ctx ? { selection: input.ctx } : {}),
+    type,
+    text,
+    ...(opts.selection ? { selection: opts.selection } : {}),
     ...(voiceNote ? { voiceNote } : {}),
-    ...(input.references?.length ? { references: [...input.references] } : {}),
-    ...(input.draftSkills.length ? { skills: [...input.draftSkills] } : {}),
-    ...(input.wireAttachments.length ? { attachments: [...input.wireAttachments] } : {}),
+    ...(references?.length ? { references: [...references] } : {}),
+    ...(opts.selectedSkillIds.length ? { skills: [...opts.selectedSkillIds] } : {}),
+    ...(opts.attachments.length ? { attachments: toWireAttachments(opts.attachments) } : {}),
   };
+}
+
+/** 普通发送和排队共用完整草稿；引导仅允许已经判定为纯文字的输入。 */
+export async function sendDraft(
+  opts: UseConversationSubmitOptions,
+  draft: DraftSubmission,
+  isCurrent: () => boolean,
+) {
+  const { type, rawText } = draft;
+  const voiceDraft = opts.hasVoiceDraftRef.current;
+  const payload = buildSendPayload(opts, draft);
+  clearDraftState(opts);
+  // 普通发送要等待整轮完成。排队则保留无法从输入框还原的选区和引用，直到确认接收。
+  if (type === 'send_prompt') clearContext(opts);
+  const sent = await opts.send(payload);
+  if (!isCurrent()) return;
+  if (sent) {
+    if (type === 'queue_prompt') clearContext(opts);
+    return;
+  }
+  if (type === 'send_prompt' && !(await promptWasRejected(opts.snapshot, voiceDraft))) return;
+  if (isCurrent()) restoreRejectedDraft(opts, rawText, voiceDraft);
 }
 
 /** 管理指令提交防抖闸门、附件编码、草稿清空及拒收时的草稿回滚。 */
@@ -175,46 +191,25 @@ export function useConversationSubmit(opts: UseConversationSubmitOptions) {
   ) {
     const fromDraft = source === 'draft';
     const current = scope.current;
-    const draftSkills = fromDraft ? [...opts.selectedSkillIds] : [];
-    const draftAttachments = fromDraft ? [...opts.attachments] : [];
-    const text = resolvePromptText(rawText, fromDraft, draftAttachments, draftSkills);
+    const text = fromDraft ? resolvePromptText(opts, rawText) : formatDirectorPrompt(rawText);
     if (submittingRef.current || isSubmitBlocked(opts, fromDraft, text)) return;
 
     // 两次触发可能发生在同一次渲染提交前，直接在发 IPC 前关闭闸门。
     submittingRef.current = true;
-    const ctx = fromDraft ? opts.selection : undefined;
-    const voiceDraft = opts.hasVoiceDraftRef.current;
-    const savedVoiceNote = opts.voiceNote;
-    const wireAttachments = toWireAttachments(draftAttachments);
     opts.setSending(true);
     opts.scrollToBottom('auto');
     try {
-      const references = fromDraft ? opts.composer?.references : assets;
-      if (fromDraft) clearDraftState(opts, ctx);
-      const sent = await opts.send(
-        buildSendPayload({
+      if (fromDraft) {
+        await sendDraft(
+          opts,
+          { type: 'send_prompt', rawText, text },
+          () => current === scope.current,
+        );
+      } else {
+        await opts.send({
+          type: 'send_prompt',
           text,
-          fromDraft,
-          ctx,
-          savedVoiceNote,
-          previewOnly: opts.previewOnly,
-          references,
-          draftSkills,
-          wireAttachments,
-        }),
-      );
-      if (
-        !sent &&
-        fromDraft &&
-        (await promptWasRejected(opts.snapshot, voiceDraft)) &&
-        current === scope.current
-      ) {
-        restoreRejectedDraft(opts, {
-          rawText,
-          voiceDraft,
-          draftSkills,
-          draftAttachments,
-          savedVoiceNote,
+          ...(assets?.length ? { references: assets } : {}),
         });
       }
     } finally {

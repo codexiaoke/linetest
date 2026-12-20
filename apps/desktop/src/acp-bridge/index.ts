@@ -140,13 +140,17 @@ function toolResult(server: Server, name: string, plugin: boolean, reply: Bridge
       unknown
     >;
     const compact = buildCompactMcpToolResult(record);
-    if (typeof record.markdown !== 'string' || record.outline) {
-      const note = [buildTimingNote(record).trim(), buildQualityNote(record).trim()]
-        .filter(Boolean)
-        .join('\n');
-      // 保持既有 JSON 文本块合法，时间与质感提示以独立文本块附给模型。
-      if (note) compact.content = [...compact.content, { type: 'text', text: note }];
-    }
+    const note =
+      typeof record.markdown !== 'string' || record.outline
+        ? [buildTimingNote(record).trim(), buildQualityNote(record).trim()]
+            .filter(Boolean)
+            .join('\n')
+        : '';
+    // 保持既有 JSON 文本块合法，时间与质感提示以独立文本块附给模型。
+    if (note) compact.content = [...compact.content, { type: 'text', text: note }];
+    // 有的客户端（如 Codex 在脚本里调工具）只读 structuredContent，提示也要放一份进去。
+    if (note && compact.structuredContent)
+      compact.structuredContent = { hostNotes: note, ...compact.structuredContent };
     return server.projectCallToolResult(compact, undefined);
   } catch (error) {
     return { isError: true, content: [{ type: 'text' as const, text: publicToolError(error) }] };
@@ -180,9 +184,16 @@ function registerToolCallHandler(
     const result = toolResult(server, name, Boolean(plugin), reply);
     if (!reply.steer) return result;
     transport.track(mcpReq.id, reply.id, mcpReq.signal);
+    // 只读 structuredContent 的客户端看不到追加的文本块，插话同时放在结构化结果的最前面。
+    const structured: unknown =
+      'structuredContent' in result ? result.structuredContent : undefined;
     return {
       ...result,
       content: [...result.content, { type: 'text' as const, text: reply.steer }],
+      ...(structured !== null &&
+        typeof structured === 'object' && {
+          structuredContent: { userSteer: reply.steer, ...structured },
+        }),
     };
   });
 }

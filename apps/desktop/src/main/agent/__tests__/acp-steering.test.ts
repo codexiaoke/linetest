@@ -102,14 +102,19 @@ it('经真实 ACP 与 stdio 桥验证视频、插件、参数与执行错误只�
           text: formatSteers(['原画保留', '[已隐藏]']),
         });
         expect(JSON.stringify(second)).not.toContain('用户刚刚补充');
-        expect(JSON.stringify(first.structuredContent ?? {})).not.toContain('用户刚刚补充');
+        // 只读结构化结果的客户端同样要能看到插话。
+        if (first.structuredContent)
+          expect(first.structuredContent.userSteer).toBe(formatSteers(['原画保留', '[已隐藏]']));
         if (kind === '校验' || kind === '报错') {
           expect(first.isError).toBe(true);
           expect(first.content[0]?.text).toContain(kind === '校验' ? '参数校验失败' : '素材');
         } else if (kind === '插件') {
           expect(JSON.parse(first.content[0]?.text ?? 'null')).toEqual({ title: '插件回执' });
         } else {
-          expect(JSON.parse(first.content[0]?.text ?? 'null')).toEqual(first.structuredContent);
+          const { userSteer, hostNotes, ...structured } = first.structuredContent ?? {};
+          expect(hostNotes).toBe(first.content.at(-2)?.text);
+          expect(userSteer).toBeDefined();
+          expect(JSON.parse(first.content[0]?.text ?? 'null')).toEqual(structured);
         }
         expect(session()).toMatchObject({
           queuedSteerCount: 0,

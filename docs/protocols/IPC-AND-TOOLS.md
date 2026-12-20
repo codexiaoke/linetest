@@ -95,7 +95,7 @@
 - `lt-asset://<assetId>` 是作品素材引用。HTML 的 `<img>`、`<video>`、SVG 的 `<image>` 和 CSS `url()` 可直接嵌入图片与同步视频帧。`ctx.asset(assetId, { inSec, outSec, speed, loop })` 生成使用 `in`、`out`、`speed`、`loop` 的地址。`{ atSec }` 生成 `?at=…` 定格，优先于区间播放。这里的 `atSec` 指源片时间。
 - 宿主按片段进度计算 `sourceFrame`，预览取代理帧，导出取原片对应帧。内嵌只提供画面，原声另行编排。Canvas 2D / Three.js 在准备阶段通过 `env.assets.loadImage(assetId)` 或 `env.assets.loadTexture(assetId)` 取图片与纹理，与视频混排可用 HTML/SVG 或叠层。详见 [ADR-0008](../architecture/adr/0008-unrestricted-canvas-and-inline-media.md)。
 
-**`edit_timeline`** 用 `{ summary?, ops: [...] }` 编排，按 `op` 区分操作。操作对象、`bgm` 和 `sfx[]` 中的未知字段会返回所在路径、字段名和可用字段。撤回使用独立形式 `{ withdrawCardId, reason }`，待审卡撤回与已接受卡的撤销以回执为准。
+**`edit_timeline`** 用 `{ summary?, ops: [...] }` 编排，按 `op` 区分操作。工具桥先将已知别名换成正式字段，二者同时出现时以正式字段为准。例如 `place_media.startSec` 转为 `atSec`，底乐和音效的线性 `volume` 换算为 `gainDb`。操作对象、`bgm` 和 `sfx[]` 中其余未知字段会返回所在路径、字段名和可用字段。撤回使用独立形式 `{ withdrawCardId, reason }`，待审卡撤回与已接受卡的撤销以回执为准。
 
 | 操作                                       | 参数与行为                                                                                                                                                                                                                                      |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

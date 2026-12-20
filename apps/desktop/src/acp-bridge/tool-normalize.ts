@@ -54,10 +54,19 @@ function asTimes(value: unknown) {
   return typeof value === 'number' ? [value] : value;
 }
 
+// 只改副本。正式字段即使无效也优先交契约校验，消费掉全部已知别名，避免二次换算。
+function rename(next: PlainRecord, field: string, ...aliases: string[]) {
+  for (const alias of aliases) {
+    if (next[field] === undefined && next[alias] !== undefined) next[field] = next[alias];
+    delete next[alias];
+  }
+}
+
 function atTime(value: unknown) {
-  if (!isPlainRecord(value) || value.atSec !== undefined || value.startSec === undefined)
-    return value;
-  return { ...value, atSec: value.startSec };
+  if (!isPlainRecord(value) || value.startSec === undefined) return value;
+  const next = { ...value };
+  rename(next, 'atSec', 'startSec');
+  return next;
 }
 
 function cleanProposalMeta(record: PlainRecord): PlainRecord {
@@ -78,23 +87,70 @@ function cleanSceneInput(record: PlainRecord) {
   return { ...next, fileName };
 }
 
-function duckingGainDb(volume: number): number {
-  if (volume <= 0) return -24;
+function linearVolumeToGainDb(volume: number, minDb: number, maxDb: number): number {
+  if (volume <= 0) return minDb;
   const raw = 20 * Math.log10(volume);
-  return Math.min(0, Math.max(-24, Number(raw.toFixed(2))));
+  return Math.min(maxDb, Math.max(minDb, Number(raw.toFixed(2))));
 }
 
-// 严格对象交给契约逐字段检查，避免别名换算掩盖误写。保留非对象的预设简写。
-function cleanOperation(value: unknown) {
-  if (!isPlainRecord(value) || value.op !== 'set_audio') return value;
+function cleanVolume(next: PlainRecord, minDb = -48, maxDb = 12) {
+  const { volume } = next;
+  if (next.gainDb === undefined && volume !== undefined)
+    next.gainDb =
+      typeof volume === 'number' && Number.isFinite(volume)
+        ? linearVolumeToGainDb(volume, minDb, maxDb)
+        : volume;
+  delete next.volume;
+}
+
+function cleanAudioSource(source: PlainRecord) {
+  const next = { ...source };
+  rename(next, 'trackId', 'track');
+  cleanVolume(next);
+  return next;
+}
+
+function cleanBgm(value: unknown) {
+  if (typeof value === 'string' && value.trim()) return { presetId: value.trim() };
+  if (!isPlainRecord(value)) return value;
+  const { preset, bgmId, id, asset, ...bgm } = cleanAudioSource(value);
+  // 素材和预设互斥，任一正式字段存在时都不能再从别名补另一种来源。
+  if (bgm.presetId === undefined && bgm.assetId === undefined) {
+    if (preset !== undefined) bgm.presetId = preset;
+    else if (bgmId !== undefined) bgm.presetId = bgmId;
+    else if (id !== undefined) bgm.presetId = id;
+    else if (asset !== undefined) bgm.assetId = asset;
+  }
+  rename(bgm, 'loopToEnd', 'loop');
+  return bgm;
+}
+
+function cleanSoundCue(value: unknown) {
+  const timed = atTime(value);
+  if (!isPlainRecord(timed)) return timed;
+  const cue = cleanAudioSource(timed);
+  rename(cue, 'sfxId', 'preset', 'presetId', 'id');
+  if (timed.sfxId === undefined && cue.sfxId === 'soft_click') cue.sfxId = 'click';
+  return cue;
+}
+
+function cleanPlacement(value: PlainRecord) {
   const next = { ...value };
-  if (typeof next.bgm === 'string' && next.bgm.trim()) next.bgm = { presetId: next.bgm.trim() };
+  rename(next, 'syncVoice', 'sync_voice', 'extractVoice', 'detachAudio');
+  rename(next, 'enhanceVoice', 'enhance_voice', 'enhanceAudio', 'denoiseVoice');
+  return atTime(next);
+}
+
+function cleanOperation(value: unknown) {
+  if (isPlainRecord(value) && value.op === 'place_media') return cleanPlacement(value);
+  if (!isPlainRecord(value) || value.op !== 'set_audio') return atTime(value);
+  const next = { ...value };
+  if (next.bgm !== undefined) next.bgm = cleanBgm(next.bgm);
+  if (Array.isArray(next.sfx)) next.sfx = next.sfx.map(cleanSoundCue);
   if (isPlainRecord(next.ducking)) {
     const ducking = { ...next.ducking };
     if (ducking.enabled === undefined) ducking.enabled = true;
-    const { volume } = ducking;
-    if (ducking.gainDb === undefined && typeof volume === 'number' && Number.isFinite(volume))
-      ducking.gainDb = duckingGainDb(volume);
+    cleanVolume(ducking, -24, 0);
     next.ducking = ducking;
   }
   return next;
@@ -108,10 +164,11 @@ function cleanTimelineInput(record: PlainRecord) {
       record.ops.length === 1 &&
       isPlainRecord(only) &&
       ['place_media', 'update_clip', 'split_clip'].includes(String(only.op)) &&
+      only.startSec === undefined &&
       only.atSec === undefined &&
       record.startSec !== undefined
     ) {
-      return { ...record, ops: [{ ...only, atSec: record.startSec }] };
+      return { ...record, ops: [cleanOperation({ ...only, atSec: record.startSec })] };
     }
     return { ...record, ops: record.ops.map(cleanOperation) };
   }

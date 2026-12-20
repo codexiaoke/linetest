@@ -4,7 +4,7 @@
 
 <h1 align="center">Linetest</h1>
 
-<p align="center"><strong>Edit video in plain language. Preview the cut before you commit to it.</strong></p>
+<p align="center"><strong>If you can say it, you can make the video.</strong></p>
 
 <div align="center">
 
@@ -15,24 +15,38 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[Website](https://linetest.codexiaoke.com/) · [**Download**](#download) · [Try an edit](#try-an-edit) · [Run from source](#run-from-source) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+[Website](https://linetest.codexiaoke.com/) · [**Download**](#download) · [See the films](#see-the-films) · [Make your own](#make-your-own) · [Run from source](#run-from-source) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
 
 </div>
 
-Linetest is an open-source video editor for macOS and Windows. Connect Codex, Claude or your own model, select a clip on the timeline and tell the agent what to change.
+Linetest is an open-source video editor for macOS and Windows. Connect Codex, Claude or your own model and describe the video you want. The AI director builds the visuals, voiceover, captions and music together. To change something, select that part of the timeline and say what you want.
 
-> “Turn the music down a little. Keep the voiceover and visuals exactly as they are.”
+<img src=".github/assets/workbench.jpg" alt="The Linetest workbench. The chat on the right holds the request for a science short on why the sky is blue and the director's summary. The noon segment is selected, with a new request to add a gold dot gliding toward the lighthouse.">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/workbench-dark.png">
-  <img src=".github/assets/workbench-light.png" alt="Linetest editing a coffee explainer. Four images sit on the left, the preview and multitrack timeline in the middle, and a proposed music level change on the right.">
-</picture>
+This is a real project. The director went from a blank project to the exported film in 13 minutes. We then selected the noon segment and sent the request shown in the input box. Two minutes later it was done.
 
-The card on the right proposes lowering the music by **3 dB**. Hit **Preview** to hear it against the narration, then **Accept** or **Reject**. This screenshot uses a sample timeline and a simulated conversation.
+## See the films
+
+The AI director made both in Linetest, from a blank project to the exported MP4. Nobody touched the timeline by hand. Click a poster to watch it on the website. Narration and captions are in Chinese, and the requests below are translated.
+
+<p align="center">
+  <a href="https://linetest.codexiaoke.com/#showcase"><img src=".github/assets/showcase/sky-blue.jpg" width="48%" alt="Why is the sky blue, and sunsets red?"></a>
+  <a href="https://linetest.codexiaoke.com/#showcase"><img src=".github/assets/showcase/smartwatch.jpg" width="48%" alt="Smartwatch promo"></a>
+</p>
+
+**Why is the sky blue, and sunsets red?** · Explainer · 60 s · No footage, 1 request
+
+> Make a science short of about 60 seconds: why is the sky blue, but sunsets red? It's for a general audience. Open with something that grabs people right away, use animation in the middle to show what happens as sunlight passes through the atmosphere, and end on one line people will remember. The default voice is fine. Export an MP4 when you're done.
+
+**Smartwatch promo** · Your footage · 30 s · 8 stock clips, 3 requests
+
+> Cut a smartwatch promo of about 30 seconds from this footage. Highlight three features: health tracking, message alerts and workout timing. Keep the pace upbeat, add voiceover, captions and music, and end on a catchy slogan. Export an MP4 when you're done.
+
+The director here was Codex. Other agents and models will cut differently and take more or less time. Stock footage is from Mixkit.
 
 ## Download
 
-**The desktop interface is currently in Simplified Chinese.** The [walkthrough](#try-an-edit) pairs the on-screen labels with English instructions.
+**The desktop interface is currently in Simplified Chinese.** The [walkthrough](#make-your-own) pairs the on-screen labels with English instructions.
 
 | Platform                  | Linetest 0.8.0 beta                             |
 | ------------------------- | ----------------------------------------------- |
@@ -41,26 +55,17 @@ The card on the right proposes lowering the music by **3 dB**. Hit **Preview** t
 
 These builds are unsigned. Check the [latest release][latest] for installation notes and known limitations. Single-window recording requires macOS 14+. Windows testing is still in progress.
 
-## Try an edit
+## Make your own
 
 **1. Connect your agent.** Open Settings → AI Director (`设置 → AI 导演`). Select an installed agent such as Codex or Claude, or choose **Linetest** to use your own API key with a listed provider or an OpenAI-compatible endpoint. Choose a model that accepts images if you want it to inspect frames.
 
-**2. Make a first cut.** Save the four [coffee illustrations](docs/examples/coffee/en) below. Create a project (`新建作品`), drag in the images, select **Review each edit** (`逐项审批`) in the chat panel and send this request.
+**2. Make a film from one request.** Create a blank landscape project (`新建作品`). You don't need any footage. Send the director the first request above, or swap in your own topic. The director writes the script, builds the animation, adds voiceover and music, and exports an MP4.
 
-<p align="center">
-  <a href="docs/examples/coffee/en/01-coffee.jpg?raw=true"><img src="docs/examples/coffee/en/01-coffee.jpg" width="24%" alt="01 · Why bloom pour-over coffee?"></a>
-  <a href="docs/examples/coffee/en/02-bubbles.jpg?raw=true"><img src="docs/examples/coffee/en/02-bubbles.jpg" width="24%" alt="02 · Carbon dioxide escapes from the grounds"></a>
-  <a href="docs/examples/coffee/en/03-pour.jpg?raw=true"><img src="docs/examples/coffee/en/03-pour.jpg" width="24%" alt="03 · Pouring immediately vs. blooming first"></a>
-  <a href="docs/examples/coffee/en/04-recipe.jpg?raw=true"><img src="docs/examples/coffee/en/04-recipe.jpg" width="24%" alt="04 · A 30-second bloom recipe"></a>
-</p>
+**3. Select a shot and say one thing.** Click a clip on the timeline. A `已选中` (selected) chip appears above the input box, and your next message applies only to that clip.
 
-> Make a 16-second landscape video from these four images in filename order. Give each one four seconds. Add quiet instrumental music, with no voiceover.
+> This part feels a bit static. Add an animation that follows the narration, and keep the length the same.
 
-**3. Change just one shot.** Preview (`试看`) and accept (`接受`) the first cut. Select the third clip on the timeline. Linetest attaches your selection to the next message.
-
-> Give this comparison a slow push-in. Keep both filters in frame and leave the timing alone.
-
-Preview it again. Reject (`拒绝`) the change to keep the original shot, or accept it and choose **Export MP4** (`导出 MP4`). The [illustrations](website/js/stage-canvas.js) are sample inputs. The edit you get depends on your agent and model.
+Changes take effect right away. Each one is logged in the chat and can be undone on its own. When you're happy, choose **Export MP4** (`导出 MP4`) in the top-right corner. The edit you get depends on your agent and model.
 
 ## What else can you cut?
 

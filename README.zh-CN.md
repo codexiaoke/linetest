@@ -4,7 +4,7 @@
 
 <h1 align="center">Linetest · 线拍</h1>
 
-<p align="center"><strong>说出你想怎么剪，先试看，再决定。</strong></p>
+<p align="center"><strong>会说话，就会做视频。</strong></p>
 
 <div align="center">
 
@@ -15,24 +15,38 @@
 
 [English](README.md) · **简体中文**
 
-[官网](https://linetest.codexiaoke.com/) · [**下载桌面端**](#下载桌面端) · [动手剪一条](#动手剪一条) · [从源码运行](#从源码运行) · [参与贡献](CONTRIBUTING.zh-CN.md) · [MIT 许可](LICENSE)
+[官网](https://linetest.codexiaoke.com/) · [**下载桌面端**](#下载桌面端) · [看看成片](#看看成片) · [动手做一条](#动手做一条) · [从源码运行](#从源码运行) · [参与贡献](CONTRIBUTING.zh-CN.md) · [MIT 许可](LICENSE)
 
 </div>
 
-Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 Codex、Claude 或你自己的模型，选中时间轴上的片段，就能直接告诉 AI 导演你想改哪里。
+Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 Codex、Claude 或你自己的模型，说出你想讲什么，AI 导演会把画面、旁白、字幕和配乐一起做好。想改哪里，就在时间轴上选中那一段，再说一句。
 
-> “音乐轻一点，旁白和画面保持不变。”
+<img src=".github/assets/workbench.jpg" alt="Linetest 工作台。右侧对话里是做一条天空为什么是蓝色的科普片的原话和导演的完成说明，输入框选中了讲正午的那一段，正要让导演加一颗滑向灯塔的金色光点。">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/workbench-dark.png">
-  <img src=".github/assets/workbench-light.png" alt="Linetest 正在剪一条手冲咖啡科普短片。左侧是四张图解，中间是预览和多轨时间轴，右侧有一张将配乐调低 3 分贝的待审修改卡。">
-</picture>
+这是一部真实作品。导演从空白作品做到导出用了 13 分钟。之后选中讲正午的一段，说了截图里那句话，2 分钟后改好。
 
-右侧的修改卡建议把配乐调低 **3 分贝**。点「试看」，听听人声和音乐叠在一起的效果。喜欢就接受，觉得原来更好就拒绝。截图中的时间轴和对话为演示数据。
+## 看看成片
+
+下面两条都由 AI 导演在 Linetest 里从空白作品做到导出 MP4，没人手动拖过时间轴。点海报去官网播放。
+
+<p align="center">
+  <a href="https://linetest.codexiaoke.com/#showcase"><img src=".github/assets/showcase/sky-blue.jpg" width="48%" alt="为什么天空是蓝的，夕阳却是红的"></a>
+  <a href="https://linetest.codexiaoke.com/#showcase"><img src=".github/assets/showcase/smartwatch.jpg" width="48%" alt="一抬腕，就合拍：智能手表产品介绍"></a>
+</p>
+
+**为什么天空是蓝的，夕阳却是红的** · 原理讲解 · 60 秒 · 没给任何素材，说了 1 次
+
+> 做一条 60 秒左右的科普短片：为什么天空是蓝色的，日落却是红色的？给普通人看。开场要一下子抓住人，中间用动画把阳光穿过大气时发生的事讲清楚，结尾给一句能记住的结论。配音用默认的就行，做完导出 MP4。
+
+**一抬腕，就合拍** · 自带素材 · 30 秒 · 8 段实拍素材，说了 3 次
+
+> 用这些素材剪一条 30 秒左右的智能手表产品介绍，突出三个卖点：健康监测、消息提醒、运动计时。节奏轻快，配旁白、字幕和音乐，结尾留一句好记的口号。做完导出 MP4。
+
+导演用的是 Codex。换成别的智能体或模型，剪法和用时都会不同。实拍素材来自 Mixkit。
 
 ## 下载桌面端
 
-当前桌面界面为简体中文。安装后可以直接用下面的[四张图试剪](#动手剪一条)。
+当前桌面界面为简体中文。安装后可以照着[动手做一条](#动手做一条)试一试。
 
 | 平台                   | Linetest 0.8.0 测试版                   |
 | ---------------------- | --------------------------------------- |
@@ -41,26 +55,17 @@ Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 
 
 当前安装包尚未签名。首次启动说明和已知限制见[最新发行版][latest]。单窗口录屏需要 macOS 14 或更新版本，Windows 版仍在进行真机验证。
 
-## 动手剪一条
+## 动手做一条
 
 **1. 选一个 AI 导演。** 打开「设置 → AI 导演」。已经在用 Codex、Claude 等本机智能体，可以直接选择对应通道。也可以选「Linetest」，填入自己的模型 API 密钥，接入列表里的厂商或自定义 OpenAI 兼容接口。希望导演能看图或检查画面时，请选支持图片输入的模型。
 
-**2. 用四张图剪一版。** 保存下面这组[咖啡图解](docs/examples/coffee/zh-CN)。新建作品，把四张图一起拖进去，在右侧对话框选「逐项审批」，把这段话发给导演。
+**2. 一句话做一条。** 新建一个空白横屏作品，不用导入素材，把上面第一条的原话发给导演，或者换成你自己的题目。导演会自己写稿、做动画、配音和配乐，做完导出 MP4。
 
-<p align="center">
-  <a href="docs/examples/coffee/zh-CN/01-coffee.jpg?raw=true"><img src="docs/examples/coffee/zh-CN/01-coffee.jpg" width="24%" alt="01 · 手冲咖啡为什么要先闷蒸"></a>
-  <a href="docs/examples/coffee/zh-CN/02-bubbles.jpg?raw=true"><img src="docs/examples/coffee/zh-CN/02-bubbles.jpg" width="24%" alt="02 · 咖啡粉释放二氧化碳"></a>
-  <a href="docs/examples/coffee/zh-CN/03-pour.jpg?raw=true"><img src="docs/examples/coffee/zh-CN/03-pour.jpg" width="24%" alt="03 · 直接注水和先闷蒸的对比"></a>
-  <a href="docs/examples/coffee/zh-CN/04-recipe.jpg?raw=true"><img src="docs/examples/coffee/zh-CN/04-recipe.jpg" width="24%" alt="04 · 闷蒸用量和时间"></a>
-</p>
+**3. 选中一段，再说一句。** 在时间轴上点一个片段，输入框上方会出现「已选中」，下一句话只改这一段。
 
-> 按文件名顺序把四张图剪成一条 16 秒的横屏短片，每张图停留 4 秒。配一段轻一点的纯音乐，先不加旁白。
+> 这一段画面有点静，加一个跟着旁白走的动画，时长不变。
 
-**3. 只改一个镜头。** 先「试看」，满意后点「接受」。在时间轴上选中第三个片段，导演会收到你选中的画面，这次只要说一句话。
-
-> 这段对比慢慢推近一点，左右两个滤杯都要留在画面里，时长不变。
-
-再试看一遍。想保留原来的镜头就点「拒绝」，喜欢新版就接受，点右上角「导出 MP4」。这四张[图解](website/js/stage-canvas.js)是练习素材，实际剪法取决于你使用的智能体和模型。
+改动会直接生效，每一处都记在对话里，可以单独撤销。满意了就点右上角「导出 MP4」。实际剪法取决于你使用的智能体和模型。
 
 ## 还能怎么剪
 

@@ -70,10 +70,12 @@ export class AcpTurns {
 
   steer(text: string, blocked: boolean) {
     const safe = this.host.redactSecrets?.(text.trim()) ?? text.trim();
-    if (this.lifetime.aborted || this.abort?.signal.aborted || !this.steering || !safe)
+    if (this.lifetime.aborted || this.abort?.signal.aborted || !this.current || !safe)
       throw new Error('当前对话没有可插话的回合');
     if (blocked) throw new Error('请直接回答当前澄清卡');
-    this.steering.add(safe);
+    // 握手或准备阶段还没有工具通道，直接排到队首，本轮结束后作为下一条消息发出。
+    if (this.steering) this.steering.add(safe);
+    else this.queue.front([safe]);
   }
 
   cancel() {

@@ -7,7 +7,9 @@ import { z } from 'zod';
 import { withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
 import { removeProcessFixture } from '../../__tests__/fixtures/process-directory.js';
 import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+import type { AcpHostOptions } from '../acp/acp-stream-utils.js';
 import { AcpSteering, formatSteers } from '../session/acp-steering.js';
+import { AcpTurns } from '../session/acp-turns.js';
 import { buildTestBridgeEntry, writeSyntheticAgent } from './acp-test-harness.js';
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-steer-')));
@@ -235,7 +237,7 @@ it('在途插话仅关联一份回执，断线、取消和迟到的确认不消�
   });
 });
 
-it('删除排队消息不授权点名文件，手动发送时才按普通消息路径处理', async () => {
+it('空闲时的排队请求直接按普通消息发送，点名文件照常授权', async () => {
   await withMediaWork(
     async (host, directory, temp) => {
       const calls = await setup(host, directory);
@@ -244,14 +246,34 @@ it('删除排队消息不授权点名文件，手动发送时才按普通消息�
       const text = '排队验证 "' + path + '"';
       const session = () => host.getSnapshot().session;
       await host.dispatch({ type: 'queue_prompt', text });
-      await host.dispatch({ type: 'remove_queued_prompt', id: session().queuedPrompts?.[0]?.id });
-      expect(host.getSnapshot().authorizedFolders).toEqual([]);
-      await host.dispatch({ type: 'queue_prompt', text });
-      expect(host.getSnapshot().authorizedFolders).toEqual([]);
-      await host.dispatch({ type: 'send_queued_prompt', id: session().queuedPrompts?.[0]?.id });
+      expect(session().queuedPrompts).toEqual([]);
       expect(calls()).toEqual([text]);
       expect(host.getSnapshot().authorizedFolders).toMatchObject([{ name: '排队的台词.md' }]);
     },
     { bridgeEntry },
   );
+});
+
+it('握手阶段还没有工具通道时，插话排到队首，正常结束后作为下一条消息发出', async () => {
+  await withMediaWork(async (host) => {
+    const log = host['current']?.editor.log;
+    assert(log);
+    const sent: string[] = [];
+    const lifetime = new AbortController();
+    const turns = new AcpTurns({ log } as AcpHostOptions, lifetime.signal, async (input) => {
+      sent.push(input.text);
+    });
+    turns.queue.enqueue({ text: '原排队', options: {} });
+    expect(() => turns.steer('空闲插话', false)).toThrow('没有可插话的回合');
+    turns.begin({ text: '首轮', options: {} });
+    turns.steer('握手时补充', false);
+    expect(log.state.queuedSteerCount ?? 0).toBe(0);
+    expect(turns.queue.snapshot().queuedPrompts.map((item) => item.text)).toEqual([
+      '握手时补充',
+      '原排队',
+    ]);
+    turns.finish(true);
+    await vi.waitFor(() => expect(sent).toEqual(['握手时补充']));
+    lifetime.abort();
+  });
 });

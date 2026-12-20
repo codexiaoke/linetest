@@ -85,7 +85,9 @@ async function submit(
   const { type, text, ...options } = req;
   if (options.voiceNote && options.voiceNote.conversationId !== log.state.activeConversationId)
     throw new Error('对话已切换，请重新录音');
-  if (type === 'send_prompt') {
+  // 排队请求到达时回合可能刚结束，空闲且未暂停就直接发送，避免消息停在队列里没人取。
+  const idle = !log.state.prompting && !current.acp.promptQueue?.paused;
+  if (type === 'send_prompt' || idle) {
     reconnect(ctx, current);
     await prepareMentionedPaths(ctx, current, text);
     return current.acp.prompt(text, options);
@@ -136,6 +138,12 @@ export const promptHandlers = {
     reconnect(ctx, current);
     return current.acp.prompt(item.text, item.options, req.id);
   },
-  steer_prompt: (ctx: WorkbenchHostContext, current: OpenWork, req: Req<'steer_prompt'>) =>
-    steer(ctx, current, req.text),
+  steer_prompt: async (ctx: WorkbenchHostContext, current: OpenWork, req: Req<'steer_prompt'>) => {
+    try {
+      await steer(ctx, current, req.text);
+    } finally {
+      // 外接导演握手期间的插话会转入队首，队列变化不经过会话日志。
+      ctx.broadcast();
+    }
+  },
 };

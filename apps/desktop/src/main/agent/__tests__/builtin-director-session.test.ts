@@ -432,7 +432,6 @@ it('队列属于原对话，切走后请求卡回执优先，未送达插话在�
     await expect(host.dispatch({ type: 'remove_queued_prompt', id })).rejects.toThrow(
       '已发送或已移除',
     );
-    await queue('新对话排队');
     worker.finish(turn, 'stop', ['补充一', '补充二']);
     await done;
     const order = ['请求回执一', '请求回执二', '补充一', '补充二', '排队甲', '排队乙'];
@@ -443,7 +442,7 @@ it('队列属于原对话，切走后请求卡回执优先，未送达插话在�
       expect(session()).toMatchObject({
         prompting: false,
         runningConversationIds: [turn.conversationId],
-        queuedPrompts: [{ text: '新对话排队' }],
+        queuedPrompts: [],
       });
       worker.finish(request);
     }

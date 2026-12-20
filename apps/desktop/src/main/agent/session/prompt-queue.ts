@@ -40,11 +40,11 @@ function queued(input: PendingPrompt): PendingPrompt & { summary: QueuedPromptSu
 export class PromptQueue {
   private readonly items: ReturnType<typeof queued>[] = [];
   private readonly replies: PendingPrompt[] = [];
-  private paused = false;
+  private isPaused = false;
   private disposed = false;
 
   snapshot() {
-    return { queuedPrompts: this.items.map((entry) => entry.summary), queuePaused: this.paused };
+    return { queuedPrompts: this.items.map((entry) => entry.summary), queuePaused: this.isPaused };
   }
 
   enqueue(input: PendingPrompt) {
@@ -87,34 +87,44 @@ export class PromptQueue {
   /** 只在手动发送通过运行态检查后恢复，自动回复不能解除暂停。 */
   manual(text: string, options: AcpPromptOptions, id?: string): PendingPrompt {
     const input = id ? this.remove(id) : { text, options };
-    this.paused = false;
+    this.isPaused = false;
     return input;
   }
 
   next(): PendingPrompt | undefined {
-    return this.replies.shift() ?? (this.paused ? undefined : this.items.shift());
+    return this.replies.shift() ?? (this.isPaused ? undefined : this.items.shift());
   }
 
   /** 未进入聊天记录的消息（如引用解析失败）仍可重试；已开始的回合不重复执行。 */
   finish(completed: boolean, steers: readonly string[], unsent?: PendingPrompt) {
     if (this.disposed) return;
-    if (!completed) this.paused = true;
+    if (!completed) this.isPaused = true;
     if (unsent?.summary) this.items.unshift({ ...unsent, summary: unsent.summary });
+    this.front(steers);
+  }
+
+  /** 来不及送达的插话按原顺序排到队首，作为下一轮的普通消息。 */
+  front(steers: readonly string[]) {
+    if (this.disposed) return;
     this.items.unshift(...steers.map((text) => queued({ text, options: {} })));
+  }
+
+  get paused() {
+    return this.isPaused;
   }
 
   /** ACP 握手或连接失效时原对话仍在。仅请求卡回执绑定旧连接，用户消息留给手动重试。 */
   disconnect() {
     const discarded = this.replies.length;
     this.replies.length = 0;
-    this.paused = true;
+    this.isPaused = true;
     return discarded;
   }
 
   /** 同一对话重连才可接管，切换通道、对话或作品直接销毁。 */
   retryIn(target: PromptQueue) {
     target.items.push(...this.items);
-    target.paused = this.paused;
+    target.isPaused = this.isPaused;
     this.dispose();
   }
 
@@ -122,6 +132,6 @@ export class PromptQueue {
     this.disposed = true;
     this.items.length = 0;
     this.replies.length = 0;
-    this.paused = false;
+    this.isPaused = false;
   }
 }

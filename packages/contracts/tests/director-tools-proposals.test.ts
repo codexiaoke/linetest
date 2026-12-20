@@ -218,7 +218,10 @@ it('时间轴按顺序执行秒级切片、修饰、切分、删除与风格操�
       variables: [{ id: 'price', label: '价', value: 1 }],
     },
   ];
-  expect(input.parse({ ops: [{ ...media, debug: true }, ...ops.slice(1)] })).toEqual({ ops });
+  expect(input.parse({ ops: [media, ...ops.slice(1)] })).toEqual({ ops });
+  expect(() => input.parse({ ops: [{ ...media, debug: true }] })).toThrow(
+    'place_media 不支持字段：debug。',
+  );
   expect(output.parse({ card, createdClipIds: ['d'] })).toMatchObject({ createdClipIds: ['d'] });
   for (const fields of [
     { assetId: ' ' },

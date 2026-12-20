@@ -121,6 +121,26 @@ function plan(ctx: ToolContext, draft: EditDraft, op: TimelineOp) {
   }
 }
 
+function emptyEditReason(draft: EditDraft, ops: TimelineOp[] = []) {
+  for (const op of ops) {
+    if (op.op === 'update_clip') {
+      if (Object.keys(op).every((key) => key === 'op' || key === 'clipId'))
+        return 'update_clip 没有给出要修改的字段';
+      if (draft.target(op.clipId).clip.locks.locked) return '目标片段已定稿锁定：' + op.clipId;
+      return 'update_clip 未产生变化，请检查片段当前值：' + op.clipId;
+    }
+    if (op.op === 'set_style' && (op.colorGrade || op.defaultTransition)) {
+      const clips = draft.work.tracks
+        .filter((t) => t.kind === 'main' || (op.colorGrade && t.kind === 'overlay'))
+        .flatMap((t) => t.clips);
+      if (!clips.length) return '找不到可应用风格的画面片段';
+      if (clips.every((c) => c.locks.locked)) return '目标画面片段均已定稿锁定';
+    }
+    if (op.op === 'set_audio' && op.bgm === null) return '作品里没有可清空的底乐';
+  }
+  return '没有可应用的时间轴修改，请检查所选目标和定稿锁';
+}
+
 /** 待审卡直接撤回，已接受卡须经撤销卡确认。其他改动始终按顺序组成单卡。 */
 export async function editTimelineTool(ctx: ToolContext, input: Input) {
   const { withdrawCardId, reason, summary = '时间轴修改', supersedesCardId } = input;
@@ -144,7 +164,7 @@ export async function editTimelineTool(ctx: ToolContext, input: Input) {
     for (const op of input.ops ?? []) plan(ctx, draft, op);
     commands = draft.commands;
   }
-  if (!commands.length) throw new Error('没有可应用的时间轴修改，请检查所选目标和定稿锁');
+  if (!commands.length) throw new Error(emptyEditReason(draft, input.ops));
   const proposal = EditProposalSchema.parse({ summary, commands });
   const result = await proposeMediaPlacement(ctx, proposal, draft, supersedesCardId);
   return editReceipt(input, result, proposal.commands);

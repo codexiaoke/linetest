@@ -148,3 +148,23 @@ it('诊断区分本地绝对路径、URL、XML、正则与普通转义', () => {
   for (const error of [null, new Error(' '), { message: 1 }, '  '])
     expect(publicToolError(error)).toBe('工具调用失败');
 });
+
+it('内置导演完整收到每项时间轴未知字段和修正提示', async () => {
+  const ops = Array.from({ length: 7 }, () => ({
+    op: 'update_clip',
+    clipId: 'bgm-test',
+    fadeOutSec: 2,
+  }));
+  const result = await dispatcher.dispatch(
+    { name: 'edit_timeline', args: { ops }, callId: 'fade' },
+    signal,
+  );
+  expect(result.isError).toBe(true);
+  const block = result.content[0];
+  if (block?.type !== 'text') throw Error('缺少错误文本');
+  for (const index of ops.keys())
+    expect(block.text).toContain('ops[' + index + ']：update_clip 不支持字段：fadeOutSec。');
+  expect(
+    block.text.split('底乐淡入淡出请用 {"op":"set_audio","bgm":{"fadeInSec":…,"fadeOutSec":…}}。'),
+  ).toHaveLength(8);
+});

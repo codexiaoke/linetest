@@ -315,25 +315,89 @@ it('同卡新建并合成多句旁白，真实时长覆盖估算，审阅前不�
   ).rejects.toThrow('分批');
 });
 
-it('底乐简写生成带增益的修改卡，空底乐提示两种来源字段', async () => {
+it('按纠错提示调整已有底乐，接受前不落盘，定稿后仍受锁保护', async () => {
   const f = await openWork();
   await f.command(add('main', clip('main-clip', primitive, 0, 180000)));
-  await expect(f.edit({ ops: [{ op: 'set_audio', bgm: {} }] })).rejects.toThrow(
-    /presetId.*assetId/,
+  const fade = { ops: [{ op: 'set_audio', bgm: { fadeOutSec: 2 } }] };
+  await expect(f.edit(fade)).rejects.toThrow(
+    '作品里还没有底乐，请在 bgm 里指定 presetId 或 assetId',
   );
   const { card } = await f.edit({
-    ops: [{ op: 'set_audio', bgm: { preset: 'pulse_investigation', volume: 0.16 } }],
+    ops: [
+      { op: 'set_audio', bgm: { presetId: 'pulse_investigation', gainDb: -8, fadeInSec: 0.25 } },
+    ],
   });
-  expect(card.status).toBe('pending');
   await f.review(card.cardId, 'accept');
-  const bgm = f
-    .work()
-    .tracks.flatMap((track) => track.clips)
-    .find((c) => c.id.startsWith('bgm-'));
-  expect(bgm).toMatchObject({
-    title: '悬疑推理脉冲',
-    effects: [{ kind: 'gain', gainDb: -15.92 }],
+  const music = () =>
+    f
+      .work()
+      .tracks.flatMap((t) => t.clips)
+      .filter((c) => c.id.startsWith('bgm-'));
+  const [bgm] = music();
+  assert(bgm);
+  expect(bgm.title).toBe('悬疑推理脉冲');
+  const clipId = bgm.id;
+  await expect(f.edit({ ops: [{ op: 'update_clip', clipId, fadeOutSec: 2 }] })).rejects.toThrow(
+    '底乐淡入淡出请用',
+  );
+  const result = await f.edit(fade);
+  expect(result.card.status).toBe('pending');
+  expect(result.card.commands).toMatchObject([{ type: 'update_effect', clipId }]);
+  expect(music()).toEqual([bgm]);
+  await f.review(result.card.cardId, 'accept');
+  expect(music()).toMatchObject([
+    {
+      id: clipId,
+      effects: [{ ...bgm.effects[0], gainDb: -8, fadeInTicks: 15000, fadeOutTicks: 120000 }],
+    },
+  ]);
+  await f.command({ type: 'lock_clip', clipId });
+  expect((await f.edit({ ops: [{ op: 'set_audio', bgm: { gainDb: 0 } }] })).card.status).toBe(
+    'blocked_by_lock',
+  );
+});
+
+it('有来源时追加底乐，跨轨按实际首尾限长淡化，全部调整增益', async () => {
+  const f = await openWork();
+  const op = 'set_audio';
+  const presetId = 'tech_pulse';
+  const { card } = await f.edit({
+    ops: [
+      { op, bgm: { presetId, startSec: 1, endSec: 5 } },
+      { op, bgm: { presetId, startSec: 0, endSec: 2 } },
+    ],
   });
+  await f.review(card.cardId, 'accept');
+  const adjusted = await f.edit({
+    ops: [{ op, bgm: { gainDb: -3, fadeInSec: 9, fadeOutSec: 9 } }],
+  });
+  expect(adjusted.card.commands.map((c) => c.type)).toEqual(['add_effect', 'add_effect']);
+  await f.review(adjusted.card.cardId, 'accept');
+  const clips = f
+    .work()
+    .tracks.flatMap((t) => t.clips)
+    .sort((a, b) => a.range.startTick - b.range.startTick);
+  expect(clips).toMatchObject([
+    { effects: [{ gainDb: -3, fadeInTicks: 120000 }] },
+    { effects: [{ gainDb: -3, fadeOutTicks: 240000 }] },
+  ]);
+  expect(clips[0]?.effects[0]).not.toHaveProperty('fadeOutTicks');
+  expect(clips[1]?.effects[0]).not.toHaveProperty('fadeInTicks');
+});
+
+it('只在整批无命令时提示空更新，并区分目标缺失和定稿锁', async () => {
+  const f = await openWork();
+  const update = { op: 'update_clip', clipId: 'intro' };
+  await expect(f.edit({ ops: [update] })).rejects.toThrow('找不到目标片段：intro');
+  await f.command(add('main', clip('intro', primitive, 0, 180000)));
+  await expect(f.edit({ ops: [update] })).rejects.toThrow('update_clip 没有给出要修改的字段');
+  expect((await f.edit({ ops: [update, { op: 'set_audio', ducking: true }] })).card.status).toBe(
+    'pending',
+  );
+  await f.command({ type: 'lock_clip', clipId: 'intro' });
+  await expect(f.edit({ ops: [{ op: 'set_style', colorGrade: 'coastal_film' }] })).rejects.toThrow(
+    '定稿锁',
+  );
 });
 
 it('清空背景音乐保留微音效，拒绝超出内核范围的闪避', async () => {

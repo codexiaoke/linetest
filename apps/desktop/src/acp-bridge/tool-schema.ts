@@ -21,7 +21,7 @@ const TOOL_FIX_HINTS: Record<VideoToolName, string> = {
 };
 
 function formatSchemaIssue(issue: z.ZodIssue): string {
-  const path = issue.path.join('.');
+  const path = issue.path.join('.').replace(/\.(\d+)(?=\.|$)/gu, '[$1]');
   if (issue.code === 'invalid_union' && 'options' in issue && Array.isArray(issue.options)) {
     return path + ' 请从以下值中选择：' + issue.options.join('、');
   }
@@ -37,7 +37,13 @@ function formatSchemaIssue(issue: z.ZodIssue): string {
 
 /** 模型可直接用错误路径定位操作，并按当前工具的秒级示例修正。 */
 export function formatToolInputError(name: VideoToolName, error: z.ZodError): string {
-  const details = error.issues.slice(0, 6).map(formatSchemaIssue).join('；');
+  const details = error.issues
+    .filter(
+      (issue, index) =>
+        index < 6 || (name === 'edit_timeline' && issue.code === 'unrecognized_keys'),
+    )
+    .map(formatSchemaIssue)
+    .join('；');
   return `工具 ${name} 参数校验失败：${details}（示例：${TOOL_FIX_HINTS[name]}）`;
 }
 

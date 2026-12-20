@@ -78,68 +78,23 @@ function cleanSceneInput(record: PlainRecord) {
   return { ...next, fileName };
 }
 
-function linearVolumeToGainDb(volume: number, minDb = -48, maxDb = 12): number {
-  if (volume <= 0) return minDb;
+function duckingGainDb(volume: number): number {
+  if (volume <= 0) return -24;
   const raw = 20 * Math.log10(volume);
-  return Math.min(maxDb, Math.max(minDb, Number(raw.toFixed(2))));
+  return Math.min(0, Math.max(-24, Number(raw.toFixed(2))));
 }
 
-function cleanAudioSource(source: PlainRecord) {
-  const next = { ...source };
-  if (next.trackId === undefined && next.track !== undefined) next.trackId = next.track;
-  if (next.gainDb === undefined && typeof next.volume === 'number' && Number.isFinite(next.volume))
-    next.gainDb = linearVolumeToGainDb(next.volume);
-  return next;
-}
-
-function cleanBgm(value: unknown) {
-  if (typeof value === 'string' && value.trim()) return { presetId: value.trim() };
-  if (!isPlainRecord(value)) return value;
-  const bgm = cleanAudioSource(value);
-  // 素材和预设互斥，任一正式字段存在时都不能再从别名补另一种来源。
-  if (bgm.presetId === undefined && bgm.assetId === undefined) {
-    if (bgm.preset !== undefined) bgm.presetId = bgm.preset;
-    else if (bgm.bgmId !== undefined) bgm.presetId = bgm.bgmId;
-    else if (bgm.id !== undefined) bgm.presetId = bgm.id;
-    else if (bgm.asset !== undefined) bgm.assetId = bgm.asset;
-  }
-  if (bgm.loopToEnd === undefined && typeof bgm.loop === 'boolean') bgm.loopToEnd = bgm.loop;
-  return bgm;
-}
-
-function cleanSoundCue(value: unknown) {
-  const timed = atTime(value);
-  if (!isPlainRecord(timed)) return timed;
-  const cue = cleanAudioSource(timed);
-  if (cue.sfxId === undefined) {
-    const alias = cue.preset ?? cue.presetId ?? cue.id;
-    // 内置点击音效登记为 click，显式 sfxId 仍由契约原样校验。
-    if (alias !== undefined) cue.sfxId = alias === 'soft_click' ? 'click' : alias;
-  }
-  return cue;
-}
-
-function cleanPlacement(value: PlainRecord) {
-  const next = { ...value };
-  const sync = value.sync_voice ?? value.extractVoice ?? value.detachAudio;
-  const enhance = value.enhance_voice ?? value.enhanceAudio ?? value.denoiseVoice;
-  if (next.syncVoice === undefined && typeof sync === 'boolean') next.syncVoice = sync;
-  if (next.enhanceVoice === undefined && typeof enhance === 'boolean') next.enhanceVoice = enhance;
-  return atTime(next);
-}
-
+// 严格对象交给契约逐字段检查，避免别名换算掩盖误写。保留非对象的预设简写。
 function cleanOperation(value: unknown) {
-  if (isPlainRecord(value) && value.op === 'place_media') return cleanPlacement(value);
-  if (!isPlainRecord(value) || value.op !== 'set_audio') return atTime(value);
+  if (!isPlainRecord(value) || value.op !== 'set_audio') return value;
   const next = { ...value };
-  if (next.bgm !== undefined) next.bgm = cleanBgm(next.bgm);
-  if (Array.isArray(next.sfx)) next.sfx = next.sfx.map(cleanSoundCue);
+  if (typeof next.bgm === 'string' && next.bgm.trim()) next.bgm = { presetId: next.bgm.trim() };
   if (isPlainRecord(next.ducking)) {
     const ducking = { ...next.ducking };
     if (ducking.enabled === undefined) ducking.enabled = true;
     const { volume } = ducking;
     if (ducking.gainDb === undefined && typeof volume === 'number' && Number.isFinite(volume))
-      ducking.gainDb = linearVolumeToGainDb(volume, -24, 0);
+      ducking.gainDb = duckingGainDb(volume);
     next.ducking = ducking;
   }
   return next;
@@ -152,15 +107,27 @@ function cleanTimelineInput(record: PlainRecord) {
     if (
       record.ops.length === 1 &&
       isPlainRecord(only) &&
-      only.startSec === undefined &&
+      ['place_media', 'update_clip', 'split_clip'].includes(String(only.op)) &&
+      only.atSec === undefined &&
       record.startSec !== undefined
     ) {
-      return { ...record, ops: [cleanOperation({ ...only, startSec: record.startSec })] };
+      return { ...record, ops: [{ ...only, atSec: record.startSec }] };
     }
     return { ...record, ops: record.ops.map(cleanOperation) };
   }
-  if (record.ops === undefined && typeof record.op === 'string')
-    return { ...record, ops: [cleanOperation(record)] };
+  if (record.ops === undefined && typeof record.op === 'string') {
+    const operation = { ...record };
+    for (const key of [
+      'summary',
+      'plan',
+      'supersedesCardId',
+      'withdrawCardId',
+      'reason',
+      'commands',
+    ])
+      delete operation[key];
+    return { ...record, ops: [cleanOperation(operation)] };
+  }
   return record;
 }
 

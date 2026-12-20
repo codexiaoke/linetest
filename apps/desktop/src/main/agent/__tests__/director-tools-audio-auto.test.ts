@@ -60,16 +60,16 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
   const before = f.manifest();
   const undoCount = f.host.getSnapshot().undoCount;
   const audio = {
-    summary: '短片声音包装',
+    op: 'set_audio',
     bgm: { presetId: 'tech_pulse', gainDb: -8 },
     sfx: [{ sfxId: 'pop', atSec: 0.2, trackId: 'audio', gainDb: -3 }],
     ducking: { enabled: true, gainDb: -14 },
   };
-  const rejected = await f.edit({ ops: [{ op: 'set_audio', ...audio }] });
+  const rejected = await f.edit({ summary: '短片声音包装', ops: [audio] });
   expect(readdirSync(join(f.directory, 'assets/generated'))).toHaveLength(1);
   await f.review(rejected.card.cardId, 'reject');
   expect(readdirSync(join(f.directory, 'assets/generated'))).toEqual([]);
-  const { card } = await f.edit({ ops: [{ op: 'set_audio', ...audio }] });
+  const { card } = await f.edit({ summary: '短片声音包装', ops: [audio] });
   expect(f.manifest()).toBe(before);
   await f.review(card.cardId, 'preview');
   const view = f.host.getSnapshot().view;
@@ -109,9 +109,12 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
 
 it('两张待审音效卡争用同一轨道时拒绝冲突的接受', async () => {
   const f = await openWork();
-  const input = { summary: '插入提示音', sfx: [{ sfxId: 'pop', atSec: 0 }] };
-  const first = await f.edit({ ops: [{ op: 'set_audio', ...input }] });
-  const next = await f.edit({ ops: [{ op: 'set_audio', ...input }] });
+  const input = {
+    summary: '插入提示音',
+    ops: [{ op: 'set_audio', sfx: [{ sfxId: 'pop', atSec: 0 }] }],
+  };
+  const first = await f.edit(input);
+  const next = await f.edit(input);
   await f.review(first.card.cardId, 'accept');
   const before = f.manifest();
   await expect(f.review(next.card.cardId, 'accept')).rejects.toThrow('音频轨道已被占用');

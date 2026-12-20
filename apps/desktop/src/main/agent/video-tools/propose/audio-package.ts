@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BGM_PRESET_CATALOG,
   ClipSchema,
+  type EffectSpec,
   type SfxPresetId,
   type TickRange,
   type VideoToolInput,
@@ -54,6 +55,26 @@ function draftAudio(
   return id;
 }
 
+type Gain = Extract<EffectSpec, { kind: 'gain' }>;
+
+// 新旧底乐共用相同的时长上限。更新保留效果 ID 和未指定的参数，零秒表示取消淡化。
+function gainEffect(range: TickRange, style: Bgm, previous?: Gain): Gain {
+  const duration = range.endTick - range.startTick;
+  return {
+    id: previous?.id ?? randomUUID(),
+    kind: 'gain',
+    range: { startTick: 0, endTick: duration },
+    ...previous,
+    gainDb: style.gainDb ?? previous?.gainDb ?? 0,
+    ...(style.fadeInSec !== undefined && {
+      fadeInTicks: Math.min(duration, secToTicks(style.fadeInSec)),
+    }),
+    ...(style.fadeOutSec !== undefined && {
+      fadeOutTicks: Math.min(duration, secToTicks(style.fadeOutSec)),
+    }),
+  };
+}
+
 function appendAudio(
   draft: EditDraft,
   input: {
@@ -70,19 +91,6 @@ function appendAudio(
   if (style.trackId && !draft.work.tracks.some((t) => t.id === style.trackId && t.kind === 'audio'))
     throw new Error('找不到目标音频轨道：' + style.trackId);
   const trackId = draft.allocate('audio', range, style.trackId);
-  const duration = range.endTick - range.startTick;
-  const gain = {
-    id: randomUUID(),
-    kind: 'gain',
-    gainDb: style.gainDb ?? 0,
-    range: { startTick: 0, endTick: duration },
-    ...(style.fadeInSec !== undefined && {
-      fadeInTicks: Math.min(duration, secToTicks(style.fadeInSec)),
-    }),
-    ...(style.fadeOutSec !== undefined && {
-      fadeOutTicks: Math.min(duration, secToTicks(style.fadeOutSec)),
-    }),
-  };
   const clip = ClipSchema.parse({
     id,
     title: label,
@@ -103,7 +111,7 @@ function appendAudio(
     ],
     effects:
       style.gainDb !== undefined || style.fadeInSec !== undefined || style.fadeOutSec !== undefined
-        ? [gain]
+        ? [gainEffect(range, style)]
         : [],
   });
   draft.add({ type: 'add_clip', trackId, clip });
@@ -144,10 +152,6 @@ export function addSound(
 function musicAsset(draft: EditDraft, bgm: Bgm) {
   if (bgm.assetId && bgm.presetId)
     throw new Error('底乐只能指定一种素材或预设，bgm.presetId 与 bgm.assetId 不能同时填写');
-  if (!bgm.assetId && !bgm.presetId)
-    throw new Error(
-      '底乐请在 bgm 中二选一指定 presetId（内置预设，如 "pulse_investigation"）或 assetId（作品已登记音频素材）',
-    );
   if (bgm.presetId) {
     const preset = synthesizeBgmPreset(bgm.presetId);
     return {
@@ -161,39 +165,74 @@ function musicAsset(draft: EditDraft, bgm: Bgm) {
   return { assetId: asset.id, duration: asset.durationTicks, label: '背景音乐' };
 }
 
-/** 音效和底乐可能共用音轨，清空仅移除明确标记的底乐，避免误删录音及微音效。 */
-function clearBgm(draft: EditDraft) {
-  for (const track of draft.work.tracks.filter((t) => t.kind === 'audio')) {
-    for (const clip of track.clips.filter(
-      (c) =>
-        c.id.startsWith('bgm-') ||
-        track.id === 'bgm' ||
-        /^(BGM|背景音乐|底乐)$/iu.test(track.title),
-    )) {
-      draft.add({ type: 'remove_clip', clipId: clip.id, closeGap: false });
-    }
+/** 清空和调整沿用同一识别规则，保护共用音轨的录音和音效。 */
+function musicClips(draft: EditDraft) {
+  return draft.work.tracks
+    .filter((t) => t.kind === 'audio')
+    .flatMap((track) =>
+      track.clips.filter(
+        (c) =>
+          c.id.startsWith('bgm-') ||
+          track.id === 'bgm' ||
+          /^(BGM|背景音乐|底乐)$/iu.test(track.title),
+      ),
+    );
+}
+
+function adjustMusic(draft: EditDraft, bgm: Bgm) {
+  const clips = musicClips(draft);
+  if (!clips.length) throw new Error('作品里还没有底乐，请在 bgm 里指定 presetId 或 assetId');
+  if (
+    bgm.startSec !== undefined ||
+    bgm.endSec !== undefined ||
+    bgm.trackId !== undefined ||
+    bgm.loopToEnd !== undefined
+  )
+    throw new Error('调整已有底乐只支持 gainDb、fadeInSec、fadeOutSec');
+  // 挂靠会改变作品中的先后顺序。首尾相同时按轨道顺序只选一条。
+  const ranges = new Map(resolveTimeline(draft.work).clips.map((c) => [c.clipId, c.range]));
+  const timed = clips.map((clip) => ({ clip, range: ranges.get(clip.id) ?? clip.range }));
+  const first = timed.reduce((a, b) => (b.range.startTick < a.range.startTick ? b : a));
+  const last = timed.reduce((a, b) => (b.range.endTick > a.range.endTick ? b : a));
+  for (const item of timed) {
+    const { clip, range } = item;
+    const fadeInSec = item === first ? bgm.fadeInSec : undefined;
+    const fadeOutSec = item === last ? bgm.fadeOutSec : undefined;
+    if (bgm.gainDb === undefined && fadeInSec === undefined && fadeOutSec === undefined) continue;
+    const previous = clip.effects.find((effect) => effect.kind === 'gain');
+    draft.add({
+      type: previous ? 'update_effect' : 'add_effect',
+      clipId: clip.id,
+      effect: gainEffect(range, { gainDb: bgm.gainDb, fadeInSec, fadeOutSec }, previous),
+    });
   }
+}
+
+function appendMusic(draft: EditDraft, bgm: Bgm, workEnd: number) {
+  const { assetId, duration, label } = musicAsset(draft, bgm);
+  const startTick = secToTicks(bgm.startSec ?? 0);
+  const limit =
+    bgm.endSec === undefined
+      ? workEnd || startTick + (duration ?? secToTicks(4))
+      : secToTicks(bgm.endSec);
+  const loop = bgm.loopToEnd ?? true;
+  const endTick = !loop && duration ? Math.min(limit, startTick + duration) : limit;
+  appendAudio(
+    draft,
+    { id: 'bgm-' + randomUUID(), label, assetId, range: { startTick, endTick }, loop },
+    bgm,
+  );
 }
 
 /** 先确定本次混音的片尾，避免后续短音效拉长底乐。 */
 export function setAudio(draft: EditDraft, { bgm, sfx, ducking }: AudioOp) {
-  if (bgm === null) clearBgm(draft);
-  const workEnd = timelineDuration(resolveTimeline(draft.work));
-  if (bgm) {
-    const { assetId, duration, label } = musicAsset(draft, bgm);
-    const startTick = secToTicks(bgm.startSec ?? 0);
-    const limit =
-      bgm.endSec === undefined
-        ? workEnd || startTick + (duration ?? secToTicks(4))
-        : secToTicks(bgm.endSec);
-    const loop = bgm.loopToEnd ?? true;
-    const endTick = !loop && duration ? Math.min(limit, startTick + duration) : limit;
-    appendAudio(
-      draft,
-      { id: 'bgm-' + randomUUID(), label, assetId, range: { startTick, endTick }, loop },
-      bgm,
-    );
+  if (bgm === null) {
+    for (const clip of musicClips(draft))
+      draft.add({ type: 'remove_clip', clipId: clip.id, closeGap: false });
   }
+  const workEnd = timelineDuration(resolveTimeline(draft.work));
+  if (bgm && !bgm.assetId && !bgm.presetId) adjustMusic(draft, bgm);
+  else if (bgm) appendMusic(draft, bgm, workEnd);
   for (const cue of sfx ?? [])
     addSound(draft, { ...cue, startTick: secToTicks(cue.atSec) }, workEnd);
   if (ducking !== undefined) setDucking(draft, ducking);

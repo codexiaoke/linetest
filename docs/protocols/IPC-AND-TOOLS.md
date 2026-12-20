@@ -95,13 +95,13 @@
 - `lt-asset://<assetId>` 是作品素材引用。HTML 的 `<img>`、`<video>`、SVG 的 `<image>` 和 CSS `url()` 可直接嵌入图片与同步视频帧。`ctx.asset(assetId, { inSec, outSec, speed, loop })` 生成使用 `in`、`out`、`speed`、`loop` 的地址。`{ atSec }` 生成 `?at=…` 定格，优先于区间播放。这里的 `atSec` 指源片时间。
 - 宿主按片段进度计算 `sourceFrame`，预览取代理帧，导出取原片对应帧。内嵌只提供画面，原声另行编排。Canvas 2D / Three.js 在准备阶段通过 `env.assets.loadImage(assetId)` 或 `env.assets.loadTexture(assetId)` 取图片与纹理，与视频混排可用 HTML/SVG 或叠层。详见 [ADR-0008](../architecture/adr/0008-unrestricted-canvas-and-inline-media.md)。
 
-**`edit_timeline`** 用 `{ summary?, ops: [...] }` 编排，按 `op` 区分操作。撤回使用独立形式 `{ withdrawCardId, reason }`，待审卡撤回与已接受卡的撤销以回执为准。
+**`edit_timeline`** 用 `{ summary?, ops: [...] }` 编排，按 `op` 区分操作。操作对象、`bgm` 和 `sfx[]` 中的未知字段会返回所在路径、字段名和可用字段。撤回使用独立形式 `{ withdrawCardId, reason }`，待审卡撤回与已接受卡的撤销以回执为准。
 
 | 操作                                       | 参数与行为                                                                                                                                                                                                                                      |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `place_media`                              | `assetId` 指定素材。按需带 `inSec`、`outSec`、`durationSec`、`atSec`、`track`、`keepAudio`、`zoom`、`colorGrade`、`transitionIn`。静态图片默认 `ken_burns` 焦点缓推，`zoom: { scale: 1.12, target: "face" }` 可对焦人脸，`"subject"` 对焦主体。 |
 | `update_clip`、`split_clip`、`remove_clip` | 修改、拆分、删除片段。删除时可用 `ripple: true` 让后续片段前移闭合空档。                                                                                                                                                                        |
-| `set_audio`                                | 一项可包含 `bgm`、`sfx: [{ sfxId, atSec, align? }]` 与 `ducking: true` 人声闪避。`align` 默认 `start`，选 `peak` 让重音落在指定时刻。                                                                                                                                                                       |
+| `set_audio`                                | 指定 `bgm.presetId` 或 `bgm.assetId` 时新增底乐，`bgm: null` 清空。省略来源可修改已有底乐，`gainDb` 作用于全部，`fadeInSec` 和 `fadeOutSec` 分别作用于最早开始和最晚结束的片段，最长为片段时长。一项可包含 `bgm`、`sfx: [{ sfxId, atSec, align? }]` 与 `ducking: true` 人声闪避。`align` 默认 `start`，选 `peak` 让重音落在指定时刻。                                                                                                                                                                       |
 | `set_style`                                | 设置画幅、`styleKitId`、整片 `colorGrade` 或 `defaultTransition`。整片调整自动跳过定稿片段。                                                                                                                                                    |
 
 `inspect_work` 传 `sfxQuery` 可按分类、名称、使用场景、来源或情绪搜索音效，空格分隔多个关键词。`soundEffects` 最多返回 35 条，含 `sfxId`、`durationSec` 和实测 `peakSec`。

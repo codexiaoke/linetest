@@ -234,6 +234,13 @@ const app = agent()
       return { stopReason: 'end_turn' };
     }
     if (text === '检查工具') {
+      const rejected = await request('tools/call', {
+        name: 'edit_timeline', arguments: { ops: [{ op: 'update_clip', clipId: 'bgm-test', fadeOutSec: 2 }] },
+      });
+      const message = rejected.content[0].text;
+      if (!rejected.isError || !message.includes('ops[0]：update_clip 不支持字段：fadeOutSec。') ||
+          !message.includes('底乐淡入淡出请用 {"op":"set_audio","bgm":{"fadeInSec":…,"fadeOutSec":…}}。'))
+        throw Error('时间轴字段纠错丢失 ' + message);
       async function call(name, args) {
         const result = await request('tools/call', { name, arguments: args });
         if (result.isError) throw Error(name + ' ' + JSON.stringify(result.content));

@@ -74,24 +74,51 @@ const placement = {
   fit: TransformFitSchema.optional(),
 };
 
-const setAudio = z.object({
+function fieldHints(op: string, keys: string[]) {
+  if (op === 'set_audio.bgm' && keys.includes('volume')) return '底乐音量请用 gainDb。';
+  if (op !== 'update_clip' && op !== 'place_media') return '';
+  const has = (...fields: string[]) => fields.some((field) => keys.includes(field));
+  let hint = '';
+  if (has('fadeInSec', 'fadeOutSec', 'audioFadeInSec', 'audioFadeOutSec', 'fadeIn', 'fadeOut'))
+    hint += '底乐淡入淡出请用 {"op":"set_audio","bgm":{"fadeInSec":…,"fadeOutSec":…}}。';
+  if (has('volume', 'gain', 'gainDb'))
+    hint += '片段音量请用 audioGainDb，底乐音量用 set_audio 的 bgm.gainDb。';
+  if (has('transition')) hint += '转场请用 transitionIn，写在后一个片段上。';
+  if (has('startSec', 'start', 'endSec'))
+    hint += '作品里的位置用 atSec，取原片范围用 inSec 和 outSec。';
+  return hint;
+}
+
+// 可用字段取自实际分支，避免导演按过期提示重试。其余错误沿用调用方的语言设置。
+function strictFields<T extends z.ZodRawShape>(op: string, shape: T) {
+  return z.strictObject(shape, {
+    error(issue) {
+      if (issue.code !== 'unrecognized_keys') return;
+      return (
+        `${op} 不支持字段：${issue.keys.join('、')}。可用字段：${Object.keys(shape).join('、')}。` +
+        fieldHints(op, issue.keys)
+      );
+    },
+  });
+}
+
+// 指定素材或预设时新增底乐，省略来源时只调整已有底乐的音量及首尾淡入淡出，null 清空。
+const setAudio = strictFields('set_audio', {
   op: z.literal('set_audio'),
-  bgm: z
-    .object({
-      presetId: BgmPresetIdSchema.optional(),
-      assetId: IdSchema.optional(),
-      trackId: IdSchema.optional(),
-      gainDb,
-      fadeInSec: sec.optional(),
-      fadeOutSec: sec.optional(),
-      loopToEnd: z.boolean().optional(),
-      startSec: sec.optional(),
-      endSec: durationSec.optional(),
-    })
-    .nullish(),
+  bgm: strictFields('set_audio.bgm', {
+    presetId: BgmPresetIdSchema.optional(),
+    assetId: IdSchema.optional(),
+    trackId: IdSchema.optional(),
+    gainDb,
+    fadeInSec: sec.optional(),
+    fadeOutSec: sec.optional(),
+    loopToEnd: z.boolean().optional(),
+    startSec: sec.optional(),
+    endSec: durationSec.optional(),
+  }).nullish(),
   sfx: z
     .array(
-      z.object({
+      strictFields('set_audio.sfx[]', {
         sfxId: SoundEffectKey,
         atSec: sec,
         align: z.enum(['start', 'peak']).optional(),
@@ -109,7 +136,7 @@ const setAudio = z.object({
     .optional(),
 });
 
-const setStyle = z.object({
+const setStyle = strictFields('set_style', {
   op: z.literal('set_style'),
   aspectRatio: AspectRatioSchema.optional(),
   styleKitId: TemplateIdSchema.optional(),
@@ -124,7 +151,7 @@ const setStyle = z.object({
 
 /** inSec/outSec 属于素材，atSec 属于作品。更新时省略保留原值，null 明确移除修饰。 */
 export const TimelineOpSchema = z.discriminatedUnion('op', [
-  z.object({
+  strictFields('place_media', {
     op: z.literal('place_media'),
     assetId: IdSchema,
     ...placement,
@@ -137,7 +164,7 @@ export const TimelineOpSchema = z.discriminatedUnion('op', [
     privacyBlur: PrivacyBlurInputSchema.optional(),
     transitionIn: InlineTransitionSpecSchema.optional(),
   }),
-  z.object({
+  strictFields('update_clip', {
     op: z.literal('update_clip'),
     clipId: IdSchema,
     ...placement,
@@ -148,8 +175,12 @@ export const TimelineOpSchema = z.discriminatedUnion('op', [
     privacyBlur: PrivacyBlurInputSchema.nullish(),
     transitionIn: InlineTransitionSpecSchema.nullish(),
   }),
-  z.object({ op: z.literal('split_clip'), clipId: IdSchema, atSec: durationSec }),
-  z.object({ op: z.literal('remove_clip'), clipId: IdSchema, ripple: z.boolean().optional() }),
+  strictFields('split_clip', { op: z.literal('split_clip'), clipId: IdSchema, atSec: durationSec }),
+  strictFields('remove_clip', {
+    op: z.literal('remove_clip'),
+    clipId: IdSchema,
+    ripple: z.boolean().optional(),
+  }),
   setAudio,
   setStyle,
 ]);

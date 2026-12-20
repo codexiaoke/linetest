@@ -39,6 +39,7 @@ const framesResult = z
   .strictObject({
     mode: z.enum(['frames', 'storyboard', 'clip', 'range']).optional(),
     imageNotice: z.literal(IMAGE_INPUT_NOTICE).optional(),
+    sampleNotice: z.string().min(1).optional(),
     templateNotice: z.string().min(1).optional(),
     aspectRatio: AspectRatioSchema.optional(),
     previewPath: previewPath.optional(),
@@ -106,13 +107,13 @@ export const previewCanvasTool = {
         .describe(
           '逐帧检查画面是否在一帧之内突然出现、消失或跳变。配合 clipId 或 rangeSec，按 clipId 检查时包含它和前后片段的两个接口，单次最多 30 秒，不与抽帧、分镜或视频参数同用。',
         ),
-      atSec: z.array(sec).min(1).max(16).optional(),
+      atSec: z.array(sec).min(1).optional(),
       clipId: IdSchema.optional(),
       rangeSec: z
         .tuple([sec, durationSec])
         .refine(([start, end]) => start < end, '预览起点必须早于终点')
         .optional(),
-      sampleCount: z.int().min(2).max(16).default(defaults.sampleCount),
+      sampleCount: z.int().min(2).default(defaults.sampleCount),
       strategy: z.enum(['uniform', 'review']).optional(),
       video: z.boolean().default(false),
       maxEdge: z.int().min(320).max(960).default(defaults.maxEdge),

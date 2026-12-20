@@ -65,16 +65,13 @@ function selectVisualClips(
     .sort((a, b) => a.startFrame - b.startFrame);
 }
 
-function pickDistributedClips(clips: readonly ResolvedClip[], budget: number): ResolvedClip[] {
-  if (clips.length <= budget) return [...clips];
-  const selected: ResolvedClip[] = [];
-  for (let i = 0; i < budget; i++) {
-    const idx = Math.min(
-      clips.length - 1,
-      Math.round((i * (clips.length - 1)) / Math.max(1, budget - 1)),
-    );
-    const clip = clips[idx];
-    if (clip) selected.push(clip);
+/** 分镜与指定时间共用等距下标，超额时仍保留首尾两项。 */
+export function pickDistributed<T>(items: readonly T[], budget: number): T[] {
+  if (items.length <= budget) return [...items];
+  const selected: T[] = [];
+  for (const index of uniformFrames(0, items.length - 1, budget)) {
+    const item = items[index];
+    if (item !== undefined) selected.push(item);
   }
   return selected;
 }
@@ -126,7 +123,7 @@ function collectReviewSamples(
 ) {
   const rate = fpsValue(work.fps);
   // 仍优先按全片分布抽取落稳帧，避开各轨的实际转场，避免接缝被误标成落稳。
-  for (const clip of pickDistributedClips(visualClips, budget)) {
+  for (const clip of pickDistributed(visualClips, budget)) {
     const frame = settledFrame(clip, windows);
     if (frame !== undefined) collector.push(frame, clip.clipId, 'settled');
   }
@@ -165,7 +162,7 @@ function collectUniformSamples(
   push: SamplePush,
 ) {
   if (visualClips.length > budget) {
-    for (const clip of pickDistributedClips(visualClips, budget)) {
+    for (const clip of pickDistributed(visualClips, budget)) {
       const span = Math.max(0, clip.endFrame - 1 - clip.startFrame);
       push(clip.startFrame + Math.floor(span * 0.45), clip.clipId);
     }

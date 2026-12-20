@@ -372,15 +372,18 @@ it('画布按秒抽帧可切换画幅和待审方案，视频区间最长三十�
     planId: 'p',
   });
   expect(input.parse({ video: true, rangeSec: [1, 31] })).toMatchObject({ rangeSec: [1, 31] });
+  // 桥接和宿主都要看到请求总量，限制与提示由实际取样入口处理。
+  for (const request of [{ atSec: Array(17).fill(0) }, { sampleCount: 20 }])
+    expect(input.parse(input.parse(request))).toMatchObject(request);
   for (const bad of [
     { atSec: [] },
     { atSec: [-1] },
-    { atSec: Array(17).fill(0) },
+    { sampleCount: 1 },
     { rangeSec: [2, 2] },
     { rangeSec: [3, 1] },
     { rangeSec: [0, 30.01], video: true },
     { planId: 'p', cardId: 'c' },
-    { sampleCount: 17 },
+    { sampleCount: 2.5 },
     { maxEdge: 961 },
     { fps: 9 },
   ])

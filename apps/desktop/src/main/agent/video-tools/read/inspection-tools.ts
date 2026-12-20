@@ -13,6 +13,7 @@ import {
   MAX_PREVIEW_CLIP_SECONDS,
   allocateAgentPreviewMp4,
   analyzeReviewDiagnostics,
+  pickDistributed,
   planPreviewClipWindow,
   planStoryboardSamples,
   writeAgentPreviewImage,
@@ -24,11 +25,30 @@ import {
 } from '../../../domains/templates/index.js';
 import { awaitToolJob, type ToolContext } from '../tool-context.js';
 
+const MAX_SAMPLE_COUNT = 16;
+
 /** 秒级预览在队列内按目标投影解析帧率，避免使用正式作品的旧时长截断待审片段。 */
-export function previewCanvas(ctx: ToolContext, input: VideoToolInput<'preview_canvas'>) {
+export async function previewCanvas(ctx: ToolContext, input: VideoToolInput<'preview_canvas'>) {
   if (input.motionCheck) return inspectMotionTool(ctx, input);
   if (input.video) return renderPreviewClipTool(ctx, input);
-  return input.atSec ? inspectFramesTool(ctx, input) : inspectStoryboardTool(ctx, input);
+  // 桥接端会重复校验，保留原请求数量到宿主，在实际采样前才限制预算。
+  const requested = input.atSec?.length ?? input.sampleCount;
+  if (requested <= MAX_SAMPLE_COUNT)
+    return input.atSec ? inspectFramesTool(ctx, input) : inspectStoryboardTool(ctx, input);
+  const result = input.atSec
+    ? await inspectFramesTool(ctx, {
+        ...input,
+        atSec: pickDistributed(
+          [...new Set(input.atSec)].sort((a, b) => a - b),
+          MAX_SAMPLE_COUNT,
+        ),
+      })
+    : await inspectStoryboardTool(ctx, { ...input, sampleCount: MAX_SAMPLE_COUNT });
+  const times = result.frames.map((frame) => frame.timeSec).join('、');
+  return {
+    ...result,
+    sampleNotice: `本次请求 ${requested} 帧，超过单次上限 16 帧，已均匀取其中 16 帧：${times}。需要更多请分次查看。`,
+  };
 }
 
 /** 在任务队列中抽取指定帧（可投影待审卡），并附带落后模板提醒。 */

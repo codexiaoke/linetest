@@ -249,6 +249,43 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
     expect(batchedVoice?.kind === 'narration' ? batchedVoice.words.length : 0).toBe(3);
   });
 
+  it('preview_canvas 超额抽帧保留首尾，提示列出实际帧时间', async () => {
+    const { editor, queue } = createTestWork();
+    const inspect = vi.fn<FrameInspectorPort['inspect']>(async (_, { frameIndices }) => ({
+      frames: frameIndices.map((frameIndex) => ({ frameIndex, issues: [] })),
+      contactSheet: { mimeType: 'image/jpeg', data: 'YQ==' },
+    }));
+    const preview = async (input: object) =>
+      VideoToolSchemas.preview_canvas.output.options[0].parse(
+        await videoTool({
+          editor,
+          queue,
+          frames: { inspect },
+          name: 'preview_canvas',
+          input,
+          request: new AbortController().signal,
+        }),
+      );
+    const atSec = Array.from({ length: 20 }, (_, i) => (19 - i) / 5);
+    for (const [input, last, count] of [
+      [{ atSec: [...atSec, 0] }, 114, 21],
+      [{ rangeSec: [0, 4], sampleCount: 20 }, 119, 20],
+    ] as const) {
+      const result = await preview(input);
+      const times = result.frames.map((frame) => frame.timeSec);
+      expect(times).toHaveLength(16);
+      expect(times[0]).toBe(0);
+      expect(times.at(-1)).toBe(last / 30);
+      expect(inspect.mock.lastCall?.[1].frameIndices).toHaveLength(16);
+      expect(result.sampleNotice).toBe(
+        `本次请求 ${count} 帧，超过单次上限 16 帧，已均匀取其中 16 帧：${times.join('、')}。需要更多请分次查看。`,
+      );
+      if ('atSec' in input)
+        expect(times).toEqual(Array.from({ length: 16 }, (_, i) => Math.round((i * 19) / 15) / 5));
+    }
+    expect(await preview({ sampleCount: 16 })).not.toHaveProperty('sampleNotice');
+  });
+
   it('preview_canvas 分镜 支持全片、单片段与时间段动态采样，落盘到只读沙箱目录并支持 saveOnly 与 LRU 清理', async () => {
     const { dir, editor, queue } = createTestWork();
     const inspectMock = vi.fn<FrameInspectorPort['inspect']>(async (_work, input) => ({

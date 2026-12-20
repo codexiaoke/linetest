@@ -284,6 +284,10 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
         expect(times).toEqual(Array.from({ length: 16 }, (_, i) => Math.round((i * 19) / 15) / 5));
     }
     expect(await preview({ sampleCount: 16 })).not.toHaveProperty('sampleNotice');
+    // 去重后不超额时照常返回，不能谎称截取了 16 帧。
+    const repeated = await preview({ atSec: [...atSec.slice(0, 10), ...atSec.slice(0, 10)] });
+    expect(repeated.frames).toHaveLength(10);
+    expect(repeated).not.toHaveProperty('sampleNotice');
   });
 
   it('preview_canvas 分镜 支持全片、单片段与时间段动态采样，落盘到只读沙箱目录并支持 saveOnly 与 LRU 清理', async () => {

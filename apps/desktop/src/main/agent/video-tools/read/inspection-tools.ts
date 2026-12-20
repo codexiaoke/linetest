@@ -32,22 +32,20 @@ export async function previewCanvas(ctx: ToolContext, input: VideoToolInput<'pre
   if (input.motionCheck) return inspectMotionTool(ctx, input);
   if (input.video) return renderPreviewClipTool(ctx, input);
   // 桥接端会重复校验，保留原请求数量到宿主，在实际采样前才限制预算。
+  // 只有去重后仍超额才截取并提示，提示里的帧数以实际返回为准。
   const requested = input.atSec?.length ?? input.sampleCount;
+  const uniqueAt = input.atSec && [...new Set(input.atSec)].sort((a, b) => a - b);
   if (requested <= MAX_SAMPLE_COUNT)
     return input.atSec ? inspectFramesTool(ctx, input) : inspectStoryboardTool(ctx, input);
-  const result = input.atSec
-    ? await inspectFramesTool(ctx, {
-        ...input,
-        atSec: pickDistributed(
-          [...new Set(input.atSec)].sort((a, b) => a - b),
-          MAX_SAMPLE_COUNT,
-        ),
-      })
+  if (uniqueAt && uniqueAt.length <= MAX_SAMPLE_COUNT)
+    return inspectFramesTool(ctx, { ...input, atSec: uniqueAt });
+  const result = uniqueAt
+    ? await inspectFramesTool(ctx, { ...input, atSec: pickDistributed(uniqueAt, MAX_SAMPLE_COUNT) })
     : await inspectStoryboardTool(ctx, { ...input, sampleCount: MAX_SAMPLE_COUNT });
   const times = result.frames.map((frame) => frame.timeSec).join('、');
   return {
     ...result,
-    sampleNotice: `本次请求 ${requested} 帧，超过单次上限 16 帧，已均匀取其中 16 帧：${times}。需要更多请分次查看。`,
+    sampleNotice: `本次请求 ${requested} 帧，超过单次上限 16 帧，已均匀取其中 ${result.frames.length} 帧：${times}。需要更多请分次查看。`,
   };
 }
 

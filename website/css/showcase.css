@@ -1,0 +1,155 @@
+#showcase {
+  scroll-margin-top: 12px;
+  padding-top: 88px;
+}
+
+#showcase .sec-title span {
+  display: inline-block;
+}
+
+#showcase .sec-desc {
+  max-width: 760px;
+  text-wrap: balance;
+}
+
+.showcase-grid,
+.showcase-edit {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.showcase-grid {
+  margin: 36px 0 24px;
+}
+
+.showcase-card,
+.showcase-edit {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.showcase-card {
+  display: flex;
+  flex-direction: column;
+}
+
+#showcase video {
+  display: block;
+  width: 100%;
+  background: var(--panel);
+}
+
+.showcase-card video {
+  aspect-ratio: 16 / 9;
+}
+
+.showcase-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 24px;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.showcase-tag,
+.showcase-label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent-bright);
+}
+
+.showcase-copy h3 {
+  margin: 6px 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.showcase-meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+
+.showcase-label {
+  margin: 20px 0 6px;
+}
+
+.showcase-copy blockquote {
+  max-width: 36em;
+  margin: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--accent);
+}
+
+.showcase-copy small,
+.showcase-foot {
+  margin: 6px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.showcase-copy small:empty {
+  display: none;
+}
+
+.showcase-copy .showcase-credit {
+  margin-top: 16px;
+}
+
+.showcase-copy .showcase-audio {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.showcase-edit {
+  align-items: center;
+}
+
+.showcase-edit video {
+  aspect-ratio: 1280 / 738;
+}
+
+.showcase-edit .showcase-copy {
+  padding-left: 0;
+}
+
+.showcase-edit h3 {
+  margin: 0;
+  font-size: 26px;
+}
+
+.showcase-edit p {
+  margin: 12px 0 16px;
+  color: var(--text-secondary);
+}
+
+.showcase-foot {
+  margin-top: 20px;
+}
+
+@media (max-width: 800px) {
+  .showcase-grid,
+  .showcase-edit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .showcase-edit {
+    gap: 0;
+  }
+
+  .showcase-card .showcase-copy,
+  .showcase-edit .showcase-copy {
+    padding: 18px;
+  }
+
+  .showcase-copy h3 {
+    font-size: 20px;
+  }
+}

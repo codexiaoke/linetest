@@ -18,9 +18,13 @@
 - [js/stage-canvas.js](./js/stage-canvas.js) — 60fps Canvas 2D engine rendering Hero spotlight grid, 6 parallax tiles, and all 4 scenes of the _Why Pour-Over Coffee Blooms_ demo (steaming-cup intro, CO₂ bubbles rising from the coffee bed, pour-now vs. 30 s bloom split screen with bloom timer, closing frame).
 - [js/workbench.js](./js/workbench.js) — OS-aware download routing (macOS / Windows, `?os=` override) with live GitHub Releases (`codexiaoke/linetest`) & star-count hydration (safe static `v0.8.0` fallback), timeline playhead sync, clip seeking, 16:9 ↔ 9:16 reflow, Codex directing replay (`Worked 25m 29s >` + prose + `✓ Applied 11 edits · 57 changes >`), spotlight tracking, and project tree reveal.
 
+## 真实作品
+
+`#showcase` 位于首屏与模板库之间。两张成片卡片并排展示视频和对话原文，下方整行放改片录屏与说明，窄屏均改为单列。[showcase.css](./css/showcase.css) 沿用全站固定深色，[showcase.js](./js/showcase.js) 让三个播放器互斥播放。视频和同名 JPEG 封面放在 `assets/showcase/`。文案以负责人定稿为准，同步维护 `index.html` 的中文默认值和 `js/i18n.js` 的双语词典。
+
 ## Template gallery
 
-The `#templates` section sits between the hero and `#stack`. Hover or focus a card to loop its muted preview. Click or tap to open the full description, video controls, and a link to `#download`. Escape, the backdrop, and the close button return focus to the card. With reduced motion enabled, playback requires pressing Play in the dialog.
+The `#templates` section sits between `#showcase` and `#stack`. Hover or focus a card to loop its muted preview. Click or tap to open the full description, video controls, and a link to `#download`. Escape, the backdrop, and the close button return focus to the card. With reduced motion enabled, playback requires pressing Play in the dialog.
 
 From the repository root, run `pnpm website:templates` after changing built-in guides. The [sync script](../scripts/website/sync-website-templates.mjs) reads `apps/desktop/resources/guides/lt-*/SKILL.md`, takes the first level-one heading as the title, and sorts by ID. It uses the preview dimensions recorded in the script for the three guides that omit `aspectRatio` (`lt-afterglow`, `lt-folded-hills`, and `lt-notebook`).
 

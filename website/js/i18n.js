@@ -6,6 +6,37 @@
   const DICT = {
     zh: {
       'meta.title': 'Linetest | 会说话，就会做视频',
+      'meta.description':
+        'Linetest（线拍）：MIT 开源的本机 AI 视频剪辑软件。会说话，就会做视频：说出你想讲的，画面、旁白、字幕和配乐一起做好，想改哪里就说哪里。支持 macOS 与 Windows。',
+      'nav.showcase': '作品',
+      'showcase.title': '这两条片子，<span>都是说出来的</span>',
+      'showcase.desc':
+        '两条都由 AI 导演在 Linetest 里从空白作品做到导出 MP4，没人手动拖过时间轴。每条下面是发给导演的原话。',
+      'showcase.said': '你说的',
+      'showcase.then': '后来又说（节选）',
+      'showcase.translated': '',
+      'showcase.zhAudio': '',
+      'showcase.foot':
+        '导演用的是 Codex。换成别的智能体或模型，剪法和用时都会不同。成片没有经过人工修饰。',
+      'showcase.sky-blue.tag': '原理讲解 · 60 秒',
+      'showcase.sky-blue.title': '为什么天空是蓝的，夕阳却是红的',
+      'showcase.sky-blue.meta': '没给任何素材 · 说了 1 次 · 13 分钟',
+      'showcase.sky-blue.said':
+        '做一条 60 秒左右的科普短片：为什么天空是蓝色的，日落却是红色的？给普通人看。开场要一下子抓住人，中间用动画把阳光穿过大气时发生的事讲清楚，结尾给一句能记住的结论。配音用默认的就行，做完导出 MP4。',
+      'showcase.smartwatch.tag': '自带素材 · 30 秒',
+      'showcase.smartwatch.title': '一抬腕，就合拍',
+      'showcase.smartwatch.meta': '8 段实拍素材 · 说了 3 次 · 21 分钟',
+      'showcase.smartwatch.said':
+        '用这些素材剪一条 30 秒左右的智能手表产品介绍，突出三个卖点：健康监测、消息提醒、运动计时。节奏轻快，配旁白、字幕和音乐，结尾留一句好记的口号。做完导出 MP4。',
+      'showcase.smartwatch.then':
+        '20 到 24 秒的秒表一走起来，绿色小数字就像叠了两层，缩到左上角后也看不清。能让计时读起来清楚些吗？其他地方都保留。',
+      'showcase.smartwatch.credit': '实拍素材：Mixkit',
+      'showcase.edit.title': '选中一段，再说一句',
+      'showcase.edit.desc':
+        '第一条做好后，在时间轴上选中讲正午的那一段，说了下面这句话。2 分钟后改好，只动了这一段，时长、配音和音乐都没变。',
+      'showcase.edit.quote':
+        '这一段讲正午时画面有点静，让一颗亮金色的光点拖着短短的尾巴，从太阳一路滑到灯塔，时长不变。',
+      'showcase.edit.note': '录屏剪掉了等待时间，没有声音。',
       'nav.templates': '模板',
       'templates.title': '22 套模板，<span>换个题目就能用</span>',
       'templates.desc':
@@ -17,7 +48,7 @@
       'nav.download': '下载',
       'hero.title': '会说话，<br />就会做视频。',
       'hero.desc':
-        '告诉它你想讲什么，画面、旁白、字幕和配乐一起做好。想改哪里就说哪里，每一处修改都由你点头才生效。',
+        '告诉它你想讲什么，画面、旁白、字幕和配乐一起做好。想改哪里就说哪里，每处改动都有记录，可以单独撤销。',
       'hero.btn.mac': '下载 macOS 版',
       'hero.btn.win': '下载 Windows 版',
       'hero.btn.github': 'GitHub 开源',
@@ -81,7 +112,7 @@
       'wb.settledInline': '已应用 11 项修改 共 57 处变更',
       'wb.replay': '↻ 重播导演成片过程',
       'wb.placeholder': '描述想做的视频，或框选画面提问...',
-      'wb.perm': '逐项审批 ⌄',
+      'wb.perm': '自动模式 ⌄',
       'stack.title': '不卖积分，用你已有的 AI。',
       'stack.desc':
         'Linetest 不转卖 AI 额度，而是直接连上你电脑里已经登录的 AI 助手。录屏、配音、渲染和导出都在本机完成，作品只保存在你自己的电脑里。',
@@ -109,7 +140,7 @@
       'open.f4': '# 预览缓存',
       'open.f5': '# 课程索引',
       'open.p1':
-        '<strong>改哪里，就说哪里。</strong>AI 的每处修改都是一张卡片，可以先试看，再单独接受或拒绝。标为定稿的部分，AI 想改也会被拦下。',
+        '<strong>改哪里，就说哪里。</strong>选中一段说一句，导演只改这一段。每处改动都记在对话里，可以单独撤销。标为定稿的部分，导演想改也会被拦下。',
       'open.p2':
         '<strong>画面跟着话走。</strong>画面对准每一句台词，说话时音乐自动让路；剪掉一段停顿，后面的画面自动跟上。',
       'open.p3':
@@ -142,6 +173,37 @@
     },
     en: {
       'meta.title': 'Linetest | If you can talk, you can make videos',
+      'meta.description':
+        'Open-source AI video editor (MIT) for macOS and Windows. Describe the video you want, then say what to change.',
+      'nav.showcase': 'Films',
+      'showcase.title': 'Two films, <span>both made by talking</span>',
+      'showcase.desc':
+        'The AI director made both of these in Linetest, from a blank project to the exported MP4. Nobody touched the timeline by hand. Under each film is what we said to the director.',
+      'showcase.said': 'What we said',
+      'showcase.then': 'Then we said (excerpt)',
+      'showcase.translated': 'Translated from Chinese.',
+      'showcase.zhAudio': 'Narration and captions are in Chinese.',
+      'showcase.foot':
+        'The director here was Codex. Other agents and models will cut differently and take more or less time. None of the films were retouched by hand.',
+      'showcase.sky-blue.tag': 'Explainer · 60 s',
+      'showcase.sky-blue.title': 'Why is the sky blue, and sunsets red?',
+      'showcase.sky-blue.meta': 'No footage · 1 request · 13 min',
+      'showcase.sky-blue.said':
+        "Make a science short of about 60 seconds: why is the sky blue, but sunsets red? It's for a general audience. Open with something that grabs people right away, use animation in the middle to show what happens as sunlight passes through the atmosphere, and end on one line people will remember. The default voice is fine. Export an MP4 when you're done.",
+      'showcase.smartwatch.tag': 'Your footage · 30 s',
+      'showcase.smartwatch.title': 'Smartwatch promo',
+      'showcase.smartwatch.meta': '8 stock clips · 3 requests · 21 min',
+      'showcase.smartwatch.said':
+        "Cut a smartwatch promo of about 30 seconds from this footage. Highlight three features: health tracking, message alerts and workout timing. Keep the pace upbeat, add voiceover, captions and music, and end on a catchy slogan. Export an MP4 when you're done.",
+      'showcase.smartwatch.then':
+        "From 20 to 24 seconds, once the stopwatch starts, the small green digits look doubled, and they're hard to read after shrinking into the top-left corner. Can you make the timer easier to read? Keep everything else.",
+      'showcase.smartwatch.credit': 'Footage: Mixkit',
+      'showcase.edit.title': 'Select a shot, say one thing',
+      'showcase.edit.desc':
+        'Once the first film was done, we selected the noon segment on the timeline and said the line below. Two minutes later that segment was updated. Its length, the voiceover and the music stayed the same.',
+      'showcase.edit.quote':
+        'This part about noon feels a bit static. Have a bright gold dot with a short tail glide from the sun to the lighthouse. Keep the length the same.',
+      'showcase.edit.note': 'Waiting time is cut from this recording. No audio.',
       'nav.templates': 'Templates',
       'templates.title': '22 templates. <span>Just add your topic.</span>',
       'templates.desc':
@@ -153,7 +215,7 @@
       'nav.download': 'Download',
       'hero.title': 'If you can talk,<br />you can make videos.',
       'hero.desc':
-        'Say what you want to explain. Visuals, voiceover, captions, and music come together for you. Want something changed? Just say so—nothing takes effect until you approve it.',
+        'Say what you want to explain. Visuals, voiceover, captions and music come together for you. Want something changed? Just say so. Every change is logged and can be undone on its own.',
       'hero.btn.mac': 'Download for macOS',
       'hero.btn.win': 'Download for Windows',
       'hero.btn.github': 'Star on GitHub',
@@ -218,7 +280,7 @@
       'wb.settledInline': 'Applied 11 edits · 57 changes',
       'wb.replay': '↻ Replay directing pass',
       'wb.placeholder': 'Describe the video, or box-select a frame to ask...',
-      'wb.perm': 'Approve each ⌄',
+      'wb.perm': 'Auto mode ⌄',
       'stack.title': 'No credits. Use the AI you already have.',
       'stack.desc':
         'Linetest never resells AI credits—it connects to the AI assistant already signed in on your computer. Recording, voiceover, rendering, and export all run locally on your computer, and your projects stay on your own disk.',
@@ -246,7 +308,7 @@
       'open.f4': '# preview cache',
       'open.f5': '# course index',
       'open.p1':
-        '<strong>Point at it, say what to change.</strong> Every AI edit arrives as a card you can preview, then accept or reject on its own. Anything you mark final is off-limits to the AI.',
+        '<strong>Point at it, say what to change.</strong> Select a shot and say one thing, and the director changes only that shot. Every change is logged in the chat and can be undone on its own. Anything you mark final is off-limits to the director.',
       'open.p2':
         '<strong>Visuals follow your words.</strong> Visuals line up with each spoken line, music steps aside when you talk, and cutting a pause pulls everything after it into place.',
       'open.p3':
@@ -285,7 +347,8 @@
   const listeners = [];
 
   function t(key) {
-    return (DICT[currentLang] && DICT[currentLang][key]) || DICT.zh[key] || key;
+    // 部分提示只需在英文版显示，中文的空字符串也属于有效译文。
+    return DICT[currentLang]?.[key] ?? DICT.zh[key] ?? key;
   }
 
   function applyLanguage(lang, geoInfo) {
@@ -293,6 +356,7 @@
     document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
     document.documentElement.dataset.lang = currentLang;
     document.title = t('meta.title');
+    document.querySelector('meta[name="description"]').content = t('meta.description');
 
     const curEl = document.getElementById('lang-current');
     if (curEl) curEl.textContent = currentLang === 'zh' ? '中文' : 'English';

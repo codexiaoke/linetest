@@ -6,14 +6,14 @@
     <title>Linetest | 会说话，就会做视频</title>
     <meta
       name="description"
-      content="Linetest（线拍）：MIT 开源的本机 AI 视频剪辑软件。会说话，就会做视频——说出你想讲的，画面、旁白、字幕和配乐一起做好，每一处修改都先试看再由你决定，支持 macOS 与 Windows。"
+      content="Linetest（线拍）：MIT 开源的本机 AI 视频剪辑软件。会说话，就会做视频：说出你想讲的，画面、旁白、字幕和配乐一起做好，想改哪里就说哪里。支持 macOS 与 Windows。"
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://linetest.codexiaoke.com/" />
     <meta property="og:title" content="Linetest | 会说话，就会做视频" />
     <meta
       property="og:description"
-      content="Open-source, local-first AI video editor (MIT). Describe edits in plain language, preview the cut, then commit."
+      content="Open-source AI video editor (MIT) for macOS and Windows. Describe the video you want, then say what to change."
     />
     <meta name="twitter:card" content="summary" />
     <link rel="canonical" href="https://linetest.codexiaoke.com/" />
@@ -26,10 +26,12 @@
     <link rel="stylesheet" href="./css/base.css" />
     <link rel="stylesheet" href="./css/hero.css" />
     <link rel="stylesheet" href="./css/sections.css" />
+    <link rel="stylesheet" href="./css/showcase.css" />
     <link rel="stylesheet" href="./css/templates.css" />
     <script defer src="./js/i18n.js"></script>
     <script defer src="./js/stage-canvas.js"></script>
     <script defer src="./js/workbench.js"></script>
+    <script defer src="./js/showcase.js"></script>
     <script defer src="./js/templates-data.js"></script>
     <script defer src="./js/templates-en.js"></script>
     <script defer src="./js/templates.js"></script>
@@ -97,6 +99,7 @@
             </div>
           </div>
 
+          <a class="nav-link" href="#showcase" data-i18n="nav.showcase">作品</a>
           <a class="nav-link" href="#templates" data-i18n="nav.templates">模板</a>
           <a class="nav-link hide-sm" href="#stack" data-i18n="nav.stack">能力</a>
           <a class="nav-link hide-sm" href="#open" data-i18n="footer.open">怎么改片</a>
@@ -214,7 +217,7 @@
               会说话，<br />就会做视频。
             </h1>
             <p class="hero-desc hero-enter d1" data-i18n="hero.desc">
-              告诉它你想讲什么，画面、旁白、字幕和配乐一起做好。想改哪里就说哪里，每一处修改都由你点头才生效。
+              告诉它你想讲什么，画面、旁白、字幕和配乐一起做好。想改哪里就说哪里，每处改动都有记录，可以单独撤销。
             </p>
 
             <div class="hero-cta-wrap hero-enter d2">
@@ -903,7 +906,7 @@
                       描述想做的视频，或框选画面提问...
                     </div>
                     <div class="composer-foot">
-                      <span class="comp-pill accent" data-i18n="wb.perm">逐项审批 ⌄</span>
+                      <span class="comp-pill accent" data-i18n="wb.perm">自动模式 ⌄</span>
                       <div style="display: inline-flex; align-items: center; gap: 4px">
                         <span class="comp-pill mono">6.2 Astra Xhigh ⌄</span>
                         <span class="send-arrow" aria-hidden="true">↑</span>
@@ -914,6 +917,114 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- 真实作品与改片录屏：仅在访客播放时加载视频 -->
+      <section class="section" id="showcase" aria-labelledby="showcase-title">
+        <div class="container">
+          <div class="reveal">
+            <h2 class="sec-title" id="showcase-title" data-i18n-html="showcase.title">
+              这两条片子，<span>都是说出来的</span>
+            </h2>
+            <p class="sec-desc" data-i18n="showcase.desc">
+              两条都由 AI 导演在 Linetest 里从空白作品做到导出
+              MP4，没人手动拖过时间轴。每条下面是发给导演的原话。
+            </p>
+          </div>
+          <div class="showcase-grid">
+            <article class="showcase-card reveal">
+              <video
+                controls
+                playsinline
+                preload="none"
+                poster="./assets/showcase/sky-blue.jpg"
+                src="./assets/showcase/sky-blue.mp4"
+                aria-labelledby="sky-blue-title"
+              ></video>
+              <div class="showcase-copy">
+                <span class="showcase-tag" data-i18n="showcase.sky-blue.tag">原理讲解 · 60 秒</span>
+                <h3 id="sky-blue-title" data-i18n="showcase.sky-blue.title">
+                  为什么天空是蓝的，夕阳却是红的
+                </h3>
+                <p class="showcase-meta" data-i18n="showcase.sky-blue.meta">
+                  没给任何素材 · 说了 1 次 · 13 分钟
+                </p>
+                <p class="showcase-label" data-i18n="showcase.said">你说的</p>
+                <blockquote data-i18n="showcase.sky-blue.said">
+                  做一条 60
+                  秒左右的科普短片：为什么天空是蓝色的，日落却是红色的？给普通人看。开场要一下子抓住人，中间用动画把阳光穿过大气时发生的事讲清楚，结尾给一句能记住的结论。配音用默认的就行，做完导出
+                  MP4。
+                </blockquote>
+                <small data-i18n="showcase.translated"></small>
+                <small class="showcase-audio" data-i18n="showcase.zhAudio"></small>
+              </div>
+            </article>
+            <article class="showcase-card reveal">
+              <video
+                controls
+                playsinline
+                preload="none"
+                poster="./assets/showcase/smartwatch.jpg"
+                src="./assets/showcase/smartwatch.mp4"
+                aria-labelledby="smartwatch-title"
+              ></video>
+              <div class="showcase-copy">
+                <span class="showcase-tag" data-i18n="showcase.smartwatch.tag"
+                  >自带素材 · 30 秒</span
+                >
+                <h3 id="smartwatch-title" data-i18n="showcase.smartwatch.title">一抬腕，就合拍</h3>
+                <p class="showcase-meta" data-i18n="showcase.smartwatch.meta">
+                  8 段实拍素材 · 说了 3 次 · 21 分钟
+                </p>
+                <p class="showcase-label" data-i18n="showcase.said">你说的</p>
+                <blockquote data-i18n="showcase.smartwatch.said">
+                  用这些素材剪一条 30
+                  秒左右的智能手表产品介绍，突出三个卖点：健康监测、消息提醒、运动计时。节奏轻快，配旁白、字幕和音乐，结尾留一句好记的口号。做完导出
+                  MP4。
+                </blockquote>
+                <small data-i18n="showcase.translated"></small>
+                <p class="showcase-label" data-i18n="showcase.then">后来又说（节选）</p>
+                <blockquote data-i18n="showcase.smartwatch.then">
+                  20 到 24
+                  秒的秒表一走起来，绿色小数字就像叠了两层，缩到左上角后也看不清。能让计时读起来清楚些吗？其他地方都保留。
+                </blockquote>
+                <small data-i18n="showcase.translated"></small>
+                <small class="showcase-credit" data-i18n="showcase.smartwatch.credit"
+                  >实拍素材：Mixkit</small
+                >
+                <small class="showcase-audio" data-i18n="showcase.zhAudio"></small>
+              </div>
+            </article>
+          </div>
+          <article class="showcase-edit reveal">
+            <video
+              controls
+              muted
+              playsinline
+              preload="none"
+              poster="./assets/showcase/sky-blue-edit.jpg"
+              src="./assets/showcase/sky-blue-edit.mp4"
+              aria-labelledby="sky-blue-edit-title"
+            ></video>
+            <div class="showcase-copy">
+              <h3 id="sky-blue-edit-title" data-i18n="showcase.edit.title">选中一段，再说一句</h3>
+              <p data-i18n="showcase.edit.desc">
+                第一条做好后，在时间轴上选中讲正午的那一段，说了下面这句话。2
+                分钟后改好，只动了这一段，时长、配音和音乐都没变。
+              </p>
+              <blockquote data-i18n="showcase.edit.quote">
+                这一段讲正午时画面有点静，让一颗亮金色的光点拖着短短的尾巴，从太阳一路滑到灯塔，时长不变。
+              </blockquote>
+              <small data-i18n="showcase.translated"></small>
+              <small class="showcase-credit" data-i18n="showcase.edit.note"
+                >录屏剪掉了等待时间，没有声音。</small
+              >
+            </div>
+          </article>
+          <p class="showcase-foot" data-i18n="showcase.foot">
+            导演用的是 Codex。换成别的智能体或模型，剪法和用时都会不同。成片没有经过人工修饰。
+          </p>
         </div>
       </section>
 
@@ -1235,9 +1346,8 @@
                     <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                   </svg>
                   <div data-i18n-html="open.p1">
-                    <strong>改哪里，就说哪里。</strong>AI
-                    的每处修改都是一张卡片，可以先试看，再单独接受或拒绝。标为定稿的部分，AI
-                    想改也会被拦下。
+                    <strong>改哪里，就说哪里。</strong
+                    >选中一段说一句，导演只改这一段。每处改动都记在对话里，可以单独撤销。标为定稿的部分，导演想改也会被拦下。
                   </div>
                 </div>
                 <div class="point-item">

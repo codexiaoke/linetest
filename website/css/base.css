@@ -128,7 +128,7 @@ input:focus-visible {
 .nav-right {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: min(22px, 2.5vw);
   font-size: 13.5px;
   color: var(--text-secondary);
 }
@@ -346,6 +346,19 @@ input:focus-visible {
   }
   .nav-link.hide-sm {
     display: none;
+  }
+}
+
+@media (max-width: 440px) {
+  /* 英文导航更长。保留图标和可访问名称，让作品、模板、下载都能直接点到。 */
+  html:lang(en) .brand span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .lang-dropdown {
+    left: 0;
+    right: auto;
   }
 }
 

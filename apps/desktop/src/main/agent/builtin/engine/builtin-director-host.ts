@@ -5,6 +5,7 @@ import type {
   DirectorWorkPort,
   DirectorPromptOptions,
 } from '../../runtime/index.js';
+import { PromptQueue, type PendingPrompt } from '../../session/prompt-queue.js';
 import type { BuiltinCatalog } from '../builtin-provider-catalog.js';
 import { BuiltinWorkerHost, type WorkerState } from '../worker-host.js';
 import { ProviderRegistry, type DirectorSettings } from './provider-registry.js';
@@ -22,16 +23,14 @@ interface Active {
   done: Promise<void>;
   finish: () => void;
 }
-type Reply = { text: string; references: PromptReference[] };
 
 /** 每个作品拥有一个按需启动的隔离进程；单条对话同时只允许一个活动回合。 */
 export class BuiltinDirectorHost implements DirectorRuntime {
   private readonly sessions = new Map<
     string,
-    { registry: ProviderRegistry; context: ContextManager }
+    { registry: ProviderRegistry; context: ContextManager; queue: PromptQueue }
   >();
   private readonly active = new Map<string, Active>();
-  private readonly replies = new Map<string, Reply[]>();
   private readonly redact;
   private worker: DirectorWorker | undefined;
   private starting: Promise<Connection> | undefined;
@@ -51,10 +50,19 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     if (current) return current;
     const registry = new ProviderRegistry(this.options, this.options.catalog);
     for (const item of this.defaults.configs()) registry.configure(item.id, item.value);
-    const created = { context: new ContextManager(this.work, this.redact), registry };
+    const created = {
+      queue: new PromptQueue(),
+      context: new ContextManager(this.work, this.redact),
+      registry,
+    };
     this.sessions.set(id, created);
     return created;
   }
+  get promptQueue() {
+    const id = this.work.getActiveConversationId();
+    return id && !this.closing ? this.session(id).queue : undefined;
+  }
+
   private selected() {
     const id = this.work.getActiveConversationId();
     return id ? this.session(id).registry : this.defaults;
@@ -119,15 +127,18 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     this.refreshConfigs();
   }
 
-  async prompt(text: string, options: DirectorPromptOptions = {}) {
+  async prompt(text: string, options: DirectorPromptOptions = {}, queuedId?: string) {
     if (this.closing) throw new Error('导演已关闭');
     if (!this.selected().hasModels) {
       throw new Error('尚未配置可用的导演模型，请前往「设置 → AI 导演」配置厂商与 Key');
     }
     if (!this.work.isDisclosureAccepted()) throw new Error('请先确认内置导演的数据发送说明');
-    if (text.trim() === '/compact') return this.compactSession();
+    if (text.trim() === '/compact' && !this.work.getActiveConversationId())
+      return this.compactSession();
     const id = this.work.getActiveConversationId() ?? this.work.log.createConversation();
-    return this.run(id, text, options);
+    if (this.active.has(id)) throw new Error('请等待本对话的当前回合结束');
+    const input = this.session(id).queue.manual(text, options, queuedId);
+    return this.run(id, input);
   }
   private begin(id: string): Active {
     let finish = () => {};
@@ -139,17 +150,25 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     return active;
   }
 
-  private async run(id: string, text: string, options: DirectorPromptOptions) {
-    if (this.active.has(id)) throw new Error('请等待本对话的当前回合结束');
+  private async prepare(prompt: PendingPrompt, active: Active) {
     if (!this.work.isDisclosureAccepted()) throw new Error('请先确认内置导演的数据发送说明');
+    if (prompt.prepare) await prompt.prepare();
+    if (active.cancelled || this.closing) return;
+    return this.connect();
+  }
+
+  private async run(id: string, prompt: PendingPrompt) {
+    const { text, options } = prompt;
+    if (text.trim() === '/compact' && !prompt.reply) return this.compactSession(id);
     const active = this.begin(id);
+    const { queue } = this.session(id);
     const { log } = this.work;
     let started = false;
     let outcome: 'completed' | 'interrupted' | 'failed' = 'failed';
     try {
       log.setConversationPrompting(id, true);
-      const connection = await this.connect();
-      if (active.cancelled || this.closing) return;
+      const connection = await this.prepare(prompt, active);
+      if (!connection || active.cancelled) return;
       if (this.work.getActiveConversationId() === id) this.refreshConfigs();
       const session = {
         ...this.session(id),
@@ -161,10 +180,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       const { turnId, input } = beginInput(session, text, options);
       started = true;
       active.turn = new DirectorTurn(session, connection, turnId);
-      const finished = await active.turn.run(input, transcript);
-      outcome = finished.outcome;
-      if (!active.cancelled && !this.closing)
-        this.enqueueUndelivered(id, finished.undeliveredSteers);
+      outcome = await active.turn.run(input, transcript);
     } catch (error) {
       if (active.cancelled || this.closing) {
         outcome = 'interrupted';
@@ -177,6 +193,12 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       this.active.delete(id);
       active.finish();
       if (log.state.conversations.some((c) => c.id === id)) {
+        if (active.cancelled) outcome = 'interrupted';
+        queue.finish(
+          outcome === 'completed',
+          active.turn?.undeliveredSteers ?? [],
+          started ? undefined : prompt,
+        );
         if (started) log.finishConversationTurn(id, outcome);
         log.setConversationPrompting(id, false);
         this.next(id);
@@ -199,8 +221,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     active.cancelled = true;
     await active.turn?.cancel();
   }
-  async compactSession() {
-    const id = this.work.getActiveConversationId();
+  async compactSession(id = this.work.getActiveConversationId()) {
     if (!id) throw new Error('尚无可压缩的对话');
     if (this.active.has(id)) throw new Error('请等待当前回合结束再压缩');
     const active = this.begin(id);
@@ -236,6 +257,9 @@ export class BuiltinDirectorHost implements DirectorRuntime {
         kind: 'text',
         text: `已压缩导演上下文${detail}，原聊天记录保留。`,
       });
+    } catch (error) {
+      this.session(id).queue.finish(false, []);
+      throw error;
     } finally {
       this.active.delete(id);
       active.finish();
@@ -262,25 +286,15 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   replyToUserRequest(text: string, references: PromptReference[]) {
     const id = this.work.getActiveConversationId();
     if (!id || this.closing) throw new Error('请求对话已失效');
-    const queue = this.replies.get(id) ?? [];
-    queue.push({ text, references });
-    this.replies.set(id, queue);
+    this.session(id).queue.reply(text, references);
     this.next(id);
-  }
-  private enqueueUndelivered(id: string, steers: readonly string[]) {
-    if (!steers.length) return;
-    const queue = this.replies.get(id) ?? [];
-    for (const steerText of steers) queue.push({ text: steerText, references: [] });
-    this.replies.set(id, queue);
   }
   private next(id: string) {
     if (this.closing || this.active.has(id)) return;
-    const queue = this.replies.get(id);
-    const reply = queue?.shift();
-    if (!queue?.length) this.replies.delete(id);
-    if (!reply) return;
-    void this.run(id, reply.text, { references: reply.references }).catch(() => {
-      if (!this.closing)
+    const next = this.sessions.get(id)?.queue.next();
+    if (!next) return;
+    void this.run(id, next).catch(() => {
+      if (!this.closing && next.reply)
         this.work.log.addToConversation(id, 'system', {
           kind: 'text',
           text: '请求卡已处理，回复导演失败。',
@@ -290,7 +304,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
 
   /** 取消只针对被删除的对话，等待最后的回执和历史写入后才允许删除 SQLite 行。 */
   async forgetConversation(id: string) {
-    this.replies.delete(id);
+    this.sessions.get(id)?.queue.dispose();
     const active = this.active.get(id);
     if (active) {
       active.cancelled = true;
@@ -301,12 +315,12 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   }
   /** 有活动回合时延后到全部空闲再重建宿主，避免保存路由或账号时误打断运行中的制作。 */
   deferReload(onIdle: () => void): boolean {
-    if (this.closing || (this.active.size === 0 && this.replies.size === 0)) return false;
+    if (this.closing || this.active.size === 0) return false;
     this.onIdleReload = onIdle;
     return true;
   }
   private flushIdleReload() {
-    if (this.closing || this.active.size > 0 || this.replies.size > 0 || !this.onIdleReload) return;
+    if (this.closing || this.active.size > 0 || !this.onIdleReload) return;
     const reload = this.onIdleReload;
     this.onIdleReload = undefined;
     reload();
@@ -316,7 +330,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   }
   private async shutdown(failure?: Error) {
     this.onIdleReload = undefined;
-    this.replies.clear();
+    for (const session of this.sessions.values()) session.queue.dispose();
     const pending = [...this.active.values()].map((active) => {
       active.cancelled = true;
       return active.turn?.cancel();

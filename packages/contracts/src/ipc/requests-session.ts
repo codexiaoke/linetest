@@ -69,6 +69,24 @@ const providerRequest = {
   preserveSecret: z.boolean().optional(),
 };
 
+const promptFields = {
+  text: z.string(),
+  selection: CanvasSelectionContextSchema.optional(),
+  voiceNote: z
+    .union([
+      z.strictObject({
+        ...voiceNoteScope,
+        frameIndex: FrameIndexSchema,
+        region: CanvasSelectionContextSchema.shape.region,
+      }),
+      z.strictObject({ ...voiceNoteScope, range: TickRangeSchema }),
+    ])
+    .optional(),
+  references: z.array(PromptReferenceSchema).max(MAX_PROMPT_REFERENCES).optional(),
+  skills: z.array(IdSchema).max(MAX_PROMPT_SKILLS).optional(),
+  attachments: z.array(PromptAttachmentSchema).max(MAX_PROMPT_ATTACHMENTS).optional(),
+};
+
 const SESSION_AND_SETTINGS_REQUESTS = [
   // 体检参数、路径及引导时间由主进程确定，渲染端只表达操作意图。
   z.strictObject({ type: z.literal('run_environment_preflight') }),
@@ -155,24 +173,13 @@ const SESSION_AND_SETTINGS_REQUESTS = [
     paramId: IdSchema,
     value: z.union([z.string(), z.number(), z.boolean()]),
   }),
-  z.strictObject({
-    type: z.literal('send_prompt'),
-    text: z.string(),
-    selection: CanvasSelectionContextSchema.optional(),
-    voiceNote: z
-      .union([
-        z.strictObject({
-          ...voiceNoteScope,
-          frameIndex: FrameIndexSchema,
-          region: CanvasSelectionContextSchema.shape.region,
-        }),
-        z.strictObject({ ...voiceNoteScope, range: TickRangeSchema }),
-      ])
-      .optional(),
-    references: z.array(PromptReferenceSchema).max(MAX_PROMPT_REFERENCES).optional(),
-    skills: z.array(IdSchema).max(MAX_PROMPT_SKILLS).optional(),
-    attachments: z.array(PromptAttachmentSchema).max(MAX_PROMPT_ATTACHMENTS).optional(),
-  }),
+  z.strictObject({ type: z.literal('send_prompt'), ...promptFields }),
+  // 排队只冻结本次输入，引用和语音批注等到实际发送时再按作品现状解析。
+  z.strictObject({ type: z.literal('queue_prompt'), ...promptFields }),
+  z.strictObject({ type: z.literal('remove_queued_prompt'), id: IdSchema }),
+  // 仅纯文字可改为插话，避免无声丢失附件、技能、引用、选区和语音批注。
+  z.strictObject({ type: z.literal('steer_queued_prompt'), id: IdSchema }),
+  z.strictObject({ type: z.literal('send_queued_prompt'), id: IdSchema }),
   z.strictObject({ type: z.literal('remove_authorized_folder'), folderId: IdSchema }),
   z.strictObject({ type: z.literal('cancel_prompt') }),
   z.strictObject({ type: z.literal('steer_prompt'), text: z.string().min(1) }),

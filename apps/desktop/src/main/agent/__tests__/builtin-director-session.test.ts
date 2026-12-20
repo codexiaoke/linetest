@@ -2,7 +2,7 @@ import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { BUILTIN_DIRECTOR } from '@linetest/contracts';
-import { withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
+import { applyFixture, voiceClip, withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
 import { WorkRepository } from '../../domains/work/index.js';
 import { PowerSaveCoordinator } from '../../infra/power-save.js';
 import { directorWorkPort } from '../../workbench/director-work-port.js';
@@ -223,7 +223,7 @@ it('前景更换通道不改后台工作实例的选择，回到原作品继续�
     });
     await host.dispatch({ type: 'set_preferred_agent', preferredAgent: null });
     await expect(host.dispatch({ type: 'steer_prompt', text: '插话' })).rejects.toThrow(
-      '不支持插话',
+      '当前对话没有可插话的回合',
     );
     await expect(host.dispatch({ type: 'compact_session' })).rejects.toThrow('不支持压缩');
     await host.dispatch({ type: 'open_work', directory });
@@ -402,5 +402,180 @@ it('内置导演取消前先同步保存所有未刷出的增量', async () => {
       status: 'interrupted',
       items: [{ kind: 'text', text: '取消之前的回复' }],
     });
+  }, options);
+});
+
+async function pendingTurn(worker: TestWorker, index: number, expected: string) {
+  await vi.waitFor(() => expect(worker.requests[index]?.userMessage.text).toContain(expected));
+  const request = worker.requests[index];
+  if (!request) throw new Error('缺少排队回合');
+  return request;
+}
+
+it('队列属于原对话，切走后请求卡回执优先，未送达插话在普通消息之前逐条发送', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host) => {
+    const work = await setup(host);
+    const { worker, turn, done } = await start(host, workers, '进行中');
+    const queue = (text: string) => host.dispatch({ type: 'queue_prompt', text });
+    const session = () => host.getSnapshot().session;
+    await queue('排队甲');
+    await queue('排队乙');
+    const id = session().queuedPrompts?.[0]?.id;
+    await expect(host.dispatch({ type: 'send_queued_prompt', id })).rejects.toThrow('当前回合结束');
+    work.acp.replyToUserRequest('请求回执一', []);
+    work.acp.replyToUserRequest('请求回执二', []);
+    await host.dispatch({ type: 'steer_prompt', text: '补充一' });
+    await host.dispatch({ type: 'steer_prompt', text: '补充二' });
+    await host.dispatch({ type: 'create_conversation' });
+    expect(session()).toMatchObject({ prompting: false, queuedPrompts: [], queuePaused: false });
+    await expect(host.dispatch({ type: 'remove_queued_prompt', id })).rejects.toThrow(
+      '已发送或已移除',
+    );
+    await queue('新对话排队');
+    worker.finish(turn, 'stop', ['补充一', '补充二']);
+    await done;
+    const order = ['请求回执一', '请求回执二', '补充一', '补充二', '排队甲', '排队乙'];
+    for (const [i, text] of order.entries()) {
+      const request = await pendingTurn(worker, i + 1, text);
+      expect(worker.pending.size).toBe(1);
+      expect(request.conversationId).toBe(turn.conversationId);
+      expect(session()).toMatchObject({
+        prompting: false,
+        runningConversationIds: [turn.conversationId],
+        queuedPrompts: [{ text: '新对话排队' }],
+      });
+      worker.finish(request);
+    }
+    await vi.waitFor(() => expect(session().runningConversationIds).toBeUndefined());
+    await host.dispatch({ type: 'select_conversation', conversationId: turn.conversationId });
+    expect(session()).toMatchObject({ queuedPrompts: [], queuePaused: false, queuedSteerCount: 0 });
+  }, options);
+});
+
+it('停止和模型失败保留未确认的插话；选发、普通发送都恢复，同一条不会重复出队', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host) => {
+    await setup(host);
+    const session = () => host.getSnapshot().session;
+    const { worker, turn, done } = await start(host, workers, '第一轮');
+    await host.dispatch({ type: 'queue_prompt', text: '剩下的' });
+    await host.dispatch({ type: 'queue_prompt', text: '选发' });
+    await host.dispatch({ type: 'steer_prompt', text: '已送达' });
+    worker.emit({ type: 'steer_drained', turnId: turn.turnId, count: 1 });
+    await host.dispatch({ type: 'steer_prompt', text: '被停止' });
+    await host.dispatch({ type: 'cancel_prompt' });
+    await done;
+    expect(session()).toMatchObject({
+      queuePaused: true,
+      queuedSteerCount: 0,
+      queuedPrompts: [{ text: '被停止' }, { text: '剩下的' }, { text: '选发' }],
+    });
+    const id = session().queuedPrompts?.[2]?.id;
+    await expect(host.dispatch({ type: 'steer_queued_prompt', id })).rejects.toThrow('没有可插话');
+    const send = host.dispatch({ type: 'send_queued_prompt', id });
+    const second = await pendingTurn(worker, 1, '选发');
+    expect(session().queuePaused).toBe(false);
+    await host.dispatch({ type: 'steer_prompt', text: '未消费' });
+    worker.finish(second, 'error', ['未消费']);
+    await expect(send).rejects.toThrow('模型响应失败');
+    expect(session()).toMatchObject({
+      queuePaused: true,
+      queuedPrompts: [{ text: '未消费' }, { text: '被停止' }, { text: '剩下的' }],
+    });
+    const manual = await start(host, workers, '重新开始');
+    expect(session().queuePaused).toBe(false);
+    worker.finish(manual.turn);
+    await manual.done;
+    for (const [index, text] of ['未消费', '被停止', '剩下的'].entries())
+      worker.finish(await pendingTurn(worker, 3 + index, text));
+    await vi.waitFor(() => expect(session().prompting).toBe(false));
+    expect(session().queuedPrompts).toEqual([]);
+  }, options);
+});
+
+it('仅纯文字能转插话，快照隐藏密钥和附件，删除后不再发送，排队期间移除的片段不带入新轮', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host) => {
+    const work = await setup(host);
+    const session = () => host.getSnapshot().session;
+    applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voiceClip('临时片段', '测试') });
+    const { worker, turn, done } = await start(host, workers, '开始');
+    const queue = (extra: object) =>
+      host.dispatch({ type: 'queue_prompt', text: '普通', ...extra });
+    await queue({ text: '马上调整' + secret });
+    await queue({ attachments: [{ kind: 'document', name: '文稿', text: '附件正文' }] });
+    await queue({ skills: ['explainer'] });
+    await queue({ references: [{ kind: 'clip', clipId: '临时片段' }] });
+    await queue({ selection: { frameIndex: 0, aspectRatio: '16:9' } });
+    await queue({
+      voiceNote: { workId: work.workId, conversationId: turn.conversationId, frameIndex: 0 },
+    });
+    expect(JSON.stringify(session())).not.toContain(secret);
+    expect(JSON.stringify(session())).not.toContain('附件正文');
+    expect(session().messages).toHaveLength(1);
+    const [first, ...rest] = session().queuedPrompts ?? [];
+    expect(first).toMatchObject({
+      textOnly: true,
+      text: '马上调整[已隐藏]',
+      skillCount: 0,
+      hasAttachments: false,
+    });
+    expect(rest[0]?.hasAttachments).toBe(true);
+    expect(rest[1]?.skillCount).toBe(1);
+    for (const item of rest) {
+      expect(item.textOnly).toBe(false);
+      await expect(host.dispatch({ type: 'steer_queued_prompt', id: item.id })).rejects.toThrow(
+        '只有纯文字',
+      );
+      await host.dispatch({ type: 'remove_queued_prompt', id: item.id });
+    }
+    await host.dispatch({ type: 'steer_queued_prompt', id: first?.id });
+    expect(worker.steerTurn).toHaveBeenCalledWith(turn.turnId, '马上调整[已隐藏]');
+    worker.emit({ type: 'steer_drained', turnId: turn.turnId, count: 1 });
+    expect(session().queuedPrompts).toEqual([]);
+    await queue({
+      text: '下一轮',
+      references: [{ kind: 'clip', clipId: '临时片段' }],
+      attachments: [{ kind: 'document', name: '文稿', text: '附件正文' }],
+    });
+    applyFixture(host, { type: 'remove_clip', clipId: '临时片段' });
+    worker.finish(turn);
+    await done;
+    const next = await pendingTurn(worker, 1, '附件正文');
+    expect(next.userMessage.text).not.toContain('临时片段');
+    worker.finish(next);
+    await vi.waitFor(() => expect(session().prompting).toBe(false));
+    expect(worker.requests).toHaveLength(2);
+  }, options);
+});
+
+it('删除对话和关闭作品销毁对应内存队列，未发送消息不进入历史或转录', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host, directory) => {
+    const work = await setup(host);
+    const { turn, done } = await start(host, workers, '待删除');
+    await host.dispatch({ type: 'queue_prompt', text: '消息一' });
+    const deleted = work.acp.promptQueue;
+    await host.dispatch({ type: 'create_conversation' });
+    await host.dispatch({ type: 'delete_conversation', conversationId: turn.conversationId });
+    await done;
+    expect(deleted?.snapshot().queuedPrompts).toEqual([]);
+    const second = await start(host, workers, '待关闭');
+    await host.dispatch({ type: 'queue_prompt', text: '消息二' });
+    const closed = work.acp.promptQueue;
+    await host.dispatch({ type: 'cancel_prompt' });
+    await second.done;
+    const db = work.editor.repo.index;
+    expect(
+      JSON.stringify([
+        db.messages(second.turn.conversationId),
+        db.getAgentTranscript(second.turn.conversationId),
+      ]),
+    ).not.toContain('消息二');
+    await host.dispatch({ type: 'close_work' });
+    expect(closed?.snapshot()).toEqual({ queuedPrompts: [], queuePaused: false });
+    await host.dispatch({ type: 'open_work', directory });
+    expect(host.getSnapshot().session).toMatchObject({ queuedPrompts: [], queuePaused: false });
   }, options);
 });

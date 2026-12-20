@@ -110,7 +110,7 @@ function buildWorkFields(ctx: WorkbenchHostContext, cache: ReturnType<typeof sna
     currentWorkHasCustomCover: cache.cover([editor.repo.directory, ctx.coverRevision], () =>
       ctx.covers.hasCustomCover('work', editor.repo.directory),
     ),
-    session: cache.session(editor),
+    session: { ...cache.session(editor), ...opened.acp.promptQueue?.snapshot() },
   };
 }
 

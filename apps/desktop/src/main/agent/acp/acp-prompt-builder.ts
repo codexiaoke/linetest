@@ -238,7 +238,7 @@ export interface ManagedPromptTurnDeps {
   readonly onStartStream: () => void;
   readonly onEndStream: (outcome: 'completed' | 'interrupted' | 'failed') => void;
   readonly formatError: (error: unknown, fallback: string) => Error;
-  readonly onCleanup: (turnAbort: AbortController) => void;
+  readonly onCleanup: () => void;
 }
 
 /** 协调单轮对话的握手等待、提示拼装、流式回包与异常/取消收尾。 */
@@ -284,7 +284,7 @@ export async function runManagedPromptTurn(deps: ManagedPromptTurnDeps): Promise
     }
     throw error;
   } finally {
-    deps.onCleanup(turnAbort);
+    deps.onCleanup();
   }
 }
 

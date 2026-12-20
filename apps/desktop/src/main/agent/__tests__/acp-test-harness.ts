@@ -198,6 +198,34 @@ const app = agent()
       }
       return { stopReason: 'end_turn' };
     }
+    if (text.startsWith('排队验证')) {
+      record(text);
+      return { stopReason: 'end_turn' };
+    }
+    if (text.startsWith('引导验证')) {
+      const task = text.slice(4);
+      if (task === '取消工具') {
+        void request('tools/call', { name: 'preview_canvas', arguments: { atSec: [0] } }).catch(() => {});
+      }
+      const requestId = count;
+      await client.request('session/request_permission', {
+        sessionId, toolCall: { toolCallId: 'wait-' + requestId, kind: 'execute', title: '等待补充' },
+        options: [{ kind: 'allow_once', name: '继续', optionId: 'yes' }],
+      });
+      if (task === '断线') process.exit(1);
+      if (task === '失败') throw Error('合成回合失败');
+      if (task === '结束') return { stopReason: 'end_turn' };
+      if (task === '取消工具') bridge.stdin.write(JSON.stringify({
+        jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId },
+      }) + '\n');
+      const call = (name, args) => request('tools/call', { name, arguments: args });
+      const result = task === '插件' ? await call('sample_tool', {}) :
+        task === '校验' ? await call('inspect_work', {clipIds: []}) :
+        task === '报错' ? await call('inspect_media', {assetId: 'missing'}) :
+        await call('inspect_work', {});
+      record(JSON.stringify([result, await call('inspect_work', {})]));
+      return { stopReason: 'end_turn' };
+    }
     if (text === '纯文本抽帧') {
       const result = await request('tools/call', {
         name:'preview_canvas', arguments:{atSec:[0],aspectRatio:'16:9'}

@@ -79,7 +79,12 @@ it('插话先放行目录和登记点名媒体，已授权目录的媒体经导�
       expect(currentWork(host).assets).toMatchObject([{ location: { path: file } }]);
     });
     current.acp.steer = steer;
+    await expect(host.dispatch({ type: 'steer_prompt', text })).rejects.toThrow('没有可插话的回合');
+    expect(host.getSnapshot().authorizedFolders).toEqual([]);
+    expect(currentWork(host).assets).toEqual([]);
+    current.editor.log.setPrompting(true);
     await host.dispatch({ type: 'steer_prompt', text });
+    current.editor.log.setPrompting(false);
     expect(steer).toHaveBeenCalledWith(text);
     const folderId = host.getSnapshot().authorizedFolders?.[0]?.id;
     await callDirector(host, 'inspect_media', {

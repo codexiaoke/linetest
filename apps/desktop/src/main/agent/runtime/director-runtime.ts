@@ -11,13 +11,16 @@ import type {
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import type { AgentTranscriptRecord, SessionLog } from '../../domains/work/index.js';
 import type { AcpPromptOptions } from '../acp/acp-stream-utils.js';
+import type { PromptQueue } from '../session/prompt-queue.js';
 import type { DirectorSkillsLoader } from '../session/skills-loader.js';
 
 /** 外部 ACP 和内置导演消费相同的工作台选区、引用和附件。 */
 export type DirectorPromptOptions = AcpPromptOptions;
 export interface DirectorRuntime {
   warmup(): Promise<void>;
-  prompt(text: string, options?: DirectorPromptOptions): Promise<void>;
+  /** 仅暴露当前对话的内存队列，切换视图不能改变已启动回合的目标。 */
+  readonly promptQueue: PromptQueue | undefined;
+  prompt(text: string, options?: DirectorPromptOptions, queuedId?: string): Promise<void>;
   steer?(text: string): Promise<void>;
   cancelPrompt(): Promise<void>;
   compactSession?(): Promise<void>;

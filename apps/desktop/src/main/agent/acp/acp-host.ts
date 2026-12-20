@@ -3,12 +3,13 @@ import type { ClientConnection, SessionConfigOption } from '@agentclientprotocol
 import type {
   AcpAvailableCommand,
   AgentPermissionMode,
-  CanvasSelectionContext,
   PreferredAgent,
   PromptReference,
   VideoToolName,
 } from '@linetest/contracts';
 import type { DirectorRuntime } from '../runtime/index.js';
+import { AcpTurns } from '../session/acp-turns.js';
+import type { PendingPrompt } from '../session/prompt-queue.js';
 import { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import { AcpInteractions } from './acp-interactions.js';
 import {
@@ -59,17 +60,15 @@ export class AcpHostManager implements DirectorRuntime {
   private availableCommands: AcpAvailableCommand[] = [];
   private starting?: Promise<void>;
   private closing?: Promise<void>;
-  private prompting = false;
-  private readonly userReplies: { text: string; references: PromptReference[] }[] = [];
+  private readonly turns: AcpTurns;
   private acceptStreamUpdates = false;
   private replayingLoad = false;
   private primedGuide = false;
   private lastInformedPermissionMode?: AgentPermissionMode;
-  private promptAbort: AbortController | undefined;
-  private selection: CanvasSelectionContext | undefined;
   private readonly nativeWrites = new Map<string, string[]>();
 
   constructor(private readonly host: AcpHostOptions) {
+    this.turns = new AcpTurns(host, this.lifetime.signal, (input) => this.run(input));
     this.interactions = new AcpInteractions(host.log, host.redactSecrets);
     // 外部 ACP 一次只绑定一条对话，切换前会先关闭连接；每轮结束单独刷清缓冲。
     this.chunks = new StreamChunkCoalescer(
@@ -126,7 +125,7 @@ export class AcpHostManager implements DirectorRuntime {
 
   private stage(path: string) {
     const target = this.host.policy.file('write', path);
-    this.host.staged(relativeWorkPath(this.host.directory, target), this.selection);
+    this.host.staged(relativeWorkPath(this.host.directory, target), this.turns.selection);
   }
 
   private finishNative(id: string) {
@@ -174,7 +173,7 @@ export class AcpHostManager implements DirectorRuntime {
         host: this.host,
         lifetime: this.lifetime.signal,
         callTool: this.callTool.bind(this),
-        turnSignal: () => this.promptAbort?.signal,
+        turnSignal: () => this.turns.signal,
         connectStream: (stream) => this.handlers().connect(stream),
         currentDraftOptions: () => this.options,
         onResolvedAgent: (spec) => (this.resolvedAgent = spec),
@@ -221,31 +220,11 @@ export class AcpHostManager implements DirectorRuntime {
 
   /** 回执在卡片落库后入队。只向本连接发送，每轮收尾时取出下一条，绝不跨会话重发。 */
   replyToUserRequest(text: string, references: PromptReference[]) {
-    this.userReplies.push({ text, references });
-    this.sendNextReply();
+    this.turns.reply(text, references);
   }
 
-  private sendNextReply() {
-    if (!this.userReplies.length || this.prompting) return;
-    if (this.lifetime.signal.aborted || this.host.log.state.connection.status === 'failed') {
-      this.discardReplies();
-      return;
-    }
-    const next = this.userReplies.shift();
-    if (!next) return;
-    void this.prompt(next.text, { references: next.references }).catch((error: unknown) => {
-      if (this.lifetime.signal.aborted) return;
-      const text = '请求卡已处理，回复导演失败。' + this.acpError(error, '发送失败').message;
-      this.host.log.add('system', { kind: 'text', text });
-      this.sendNextReply();
-    });
-  }
-
-  private discardReplies() {
-    if (!this.userReplies.length) return;
-    this.userReplies.length = 0;
-    const text = '智能体未连接，请求卡已处理，结果未发送给导演。';
-    this.host.log.add('system', { kind: 'text', text });
+  get promptQueue() {
+    return this.turns.queue;
   }
 
   private async ensurePromptReady() {
@@ -256,22 +235,26 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   /** 连接就绪后再按当前作品解析引用，避免握手期间已删除的对象进入本轮消息。 */
-  async prompt(text: string, options: AcpPromptOptions = {}) {
-    this.lifetime.signal.throwIfAborted();
+  async prompt(text: string, options: AcpPromptOptions = {}, queuedId?: string) {
+    return this.turns.prompt(text, options, queuedId);
+  }
+
+  private async run(input: PendingPrompt) {
+    const { text, options } = input;
     const safeText = this.host.redactSecrets?.(text) ?? text;
-    if (this.prompting) throw new Error('请等待当前回合结束');
-    this.prompting = true;
-    this.selection = options.selection;
-    const turnAbort = new AbortController();
-    this.promptAbort = turnAbort;
-    this.host.log.setPrompting(true);
+    const turnAbort = this.turns.begin(input);
+    let completed = false;
     await runManagedPromptTurn({
       host: this.host,
       text: safeText,
       options,
       turnAbort,
       lifetime: this.lifetime.signal,
-      ensureConnected: () => this.ensurePromptReady(),
+      ensureConnected: async () => {
+        if (input.prepare) await input.prepare();
+        turnAbort.signal.throwIfAborted();
+        return this.ensurePromptReady();
+      },
       canReceiveImages: () => this.images,
       redact: this.host.redactSecrets,
       primedGuide: () => this.primedGuide,
@@ -280,6 +263,8 @@ export class AcpHostManager implements DirectorRuntime {
       isReleased: () => this.released,
       onStartStream: () => {
         this.acceptStreamUpdates = true;
+        const steering = this.turns.startStream();
+        if (this.bridge) this.bridge.steering = steering;
         this.primedGuide = true;
       },
       onEndStream: (outcome) => {
@@ -288,32 +273,36 @@ export class AcpHostManager implements DirectorRuntime {
         this.mcpCalls.clear();
         this.host.log.finishTurn(this.streamFailure ? 'failed' : outcome);
         if (this.streamFailure) throw this.streamFailure;
+        completed = outcome === 'completed';
       },
       formatError: (err, fallback) => this.acpError(err, fallback),
-      onCleanup: (abort) => this.cleanupPromptTurn(abort),
+      onCleanup: () => this.cleanupPromptTurn(completed),
     });
   }
 
-  private cleanupPromptTurn(turnAbort: AbortController) {
+  private cleanupPromptTurn(completed: boolean) {
+    if (this.bridge) this.bridge.steering = undefined;
     try {
       if (!this.lifetime.signal.aborted) {
         for (const id of this.nativeWrites.keys()) this.finishNative(id);
       }
-    } finally {
-      this.prompting = false;
-      if (!turnAbort.signal.aborted) this.promptAbort = undefined;
-      this.selection = undefined;
-      this.host.log.setPrompting(false);
-      this.sendNextReply();
+    } catch (error) {
+      this.turns.finish(false);
+      throw error;
     }
+    this.turns.finish(completed);
+  }
+
+  async steer(text: string) {
+    this.chunks.flush();
+    this.turns.steer(text, this.interactions.awaitingClarification);
   }
 
   /** 停止当前进行中的生成回合：向 ACP 发送标准 session/cancel 通知并解除挂起确认。 */
   async cancelPrompt(): Promise<void> {
-    if (!this.prompting) return;
     this.chunks.flush();
+    if (!this.turns.cancel()) return;
     this.acceptStreamUpdates = false;
-    this.promptAbort?.abort(new Error('用户已取消本轮生成'));
     this.interactions.close();
     if (this.connection && this.sessionId) {
       try {
@@ -355,16 +344,20 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   close(failure?: Error): Promise<void> {
-    return (this.closing ??= this.shutdown(failure));
+    // 传输断开后保留原对话等待手动重连，只有显式释放运行时才销毁排队内容。
+    const closing = (this.closing ??= this.shutdown(failure));
+    if (!failure) this.promptQueue.dispose();
+    return closing;
   }
 
   private async shutdown(failure?: Error) {
     this.chunks.dispose();
     if (!failure) this.released = true;
+    this.acceptStreamUpdates = false;
     this.lifetime.abort();
     this.mcpCalls.clear();
     try {
-      this.discardReplies();
+      this.turns.disconnect();
       this.interactions.close();
     } finally {
       const { connection, listening, child, bridge } = this;

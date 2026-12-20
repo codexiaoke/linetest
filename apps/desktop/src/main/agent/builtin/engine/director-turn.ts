@@ -41,9 +41,10 @@ export class DirectorTurn {
   private readonly controller = new AbortController();
   // 正常回合结束只清理在途 RPC，已交给作品队列的导出仅随显式取消停止。
   private readonly exportController = new AbortController();
-  private queued = 0;
+  // Worker 异常退出时可能没有 turn_ended，按已消费的数量保留尚未确认的插话。
+  private outstanding: { text: string; buffered?: boolean }[] = [];
   private running = false;
-  private pendingSteers: string[] = [];
+
   private onTurnStarted: (() => void) | undefined;
   private failure?: Error;
   private readonly turnId: string;
@@ -107,28 +108,23 @@ export class DirectorTurn {
       this.chunks.flush();
       if (this.failure) throw this.failure;
       if (result.turnId !== turnId) throw new Error('导演回合响应不匹配');
+      this.reconcileSteers(result);
       context.save(this.id, version, result.finalTranscript);
       this.usage(result.usage);
       if (result.stopReason === 'error') {
-        this.reportUndelivered(this.drainUndelivered(result.undeliveredSteers));
         throw new Error('模型响应失败，请检查网络、模型或账号配置。');
       }
       if (result.stopReason === 'length') this.status('模型输出仍被截断，已达自动续写上限。');
       if (result.stopReason === 'aborted' || this.controller.signal.aborted) {
-        this.reportUndelivered(this.drainUndelivered(result.undeliveredSteers));
-        return { outcome: 'interrupted' as const, undeliveredSteers: [] };
+        return 'interrupted' as const;
       }
       input.commit();
-      return {
-        outcome: 'completed' as const,
-        undeliveredSteers: this.drainUndelivered(result.undeliveredSteers),
-      };
+      return 'completed' as const;
     } catch (error) {
       this.chunks.flush();
       if (this.failure) throw this.failure;
       if (this.controller.signal.aborted) {
-        this.reportUndelivered(this.drainUndelivered());
-        return { outcome: 'interrupted' as const, undeliveredSteers: [] };
+        return 'interrupted' as const;
       }
       throw error;
     } finally {
@@ -137,24 +133,41 @@ export class DirectorTurn {
       this.onTurnStarted = undefined;
       unsubscribe();
       this.controller.abort();
-      if (this.queued) this.count(0);
+      if (this.outstanding.length) this.log.setQueuedSteerCount(0, this.id);
     }
   }
 
-  private drainUndelivered(steers?: readonly string[]): string[] {
-    const remaining = [...this.pendingSteers, ...(steers ?? [])];
-    this.pendingSteers = [];
-    return remaining;
+  /** 正常终态以 Worker 的未消费列表为准。异常中断可能没有终态列表，保留未确认的部分。 */
+  private reconcileSteers(result: Extract<WorkerTurnEvent, { type: 'turn_ended' }>) {
+    if (
+      !result.undeliveredSteers &&
+      (result.stopReason === 'error' || result.stopReason === 'aborted')
+    )
+      return;
+    const hadPending = this.outstanding.length > 0;
+    const buffered = this.outstanding.filter((item) => item.buffered);
+    const undelivered = (result.undeliveredSteers ?? []).map((text) => ({
+      text: this.session.redact.text(text),
+    }));
+    this.outstanding = [...buffered, ...undelivered];
+    if (hadPending && !this.outstanding.length) this.count();
+  }
+
+  get undeliveredSteers() {
+    return this.outstanding.map((item) => item.text);
   }
 
   private flushPendingSteers() {
-    if (!this.pendingSteers.length) return;
-    const queued = this.pendingSteers;
-    this.pendingSteers = [];
-    for (const item of queued) {
-      void this.connection.worker.steerTurn(this.turnId, item).catch(() => {
-        this.count(Math.max(0, this.queued - 1));
-      });
+    for (const item of this.outstanding) {
+      // 视觉准备阶段已经接受了插话。若 Worker 拒收，保留原文待本轮结束时排队。
+      void this.connection.worker.steerTurn(this.turnId, item.text).then(
+        () => {
+          item.buffered = false;
+        },
+        () => {
+          /* Worker 在接收前已结束时，仍由宿主负责顺延。 */
+        },
+      );
     }
   }
 
@@ -162,12 +175,6 @@ export class DirectorTurn {
     this.chunks.flush();
     // 持久化插话正文（仅 user 消息，不覆盖当前活跃 turnId），重开作品后完整可查。
     this.log.addToConversation(this.id, 'user', { kind: 'text', text: `[插话] ${safeText}` });
-  }
-
-  private reportUndelivered(steers?: readonly string[]) {
-    if (!steers?.length) return;
-    const summary = steers.map((item) => `「${item.slice(0, 80)}」`).join('、');
-    this.status(`本轮已提前结束，以下插话未送达：${summary}`);
   }
 
   private status(text: string) {
@@ -204,7 +211,8 @@ export class DirectorTurn {
         this.usage(event.usage);
         break;
       case 'steer_drained':
-        this.count(Math.max(0, this.queued - event.count));
+        this.consumeSteers(event.count);
+        this.count();
         break;
       case 'tool_call':
         void this.tool(event).catch(() => this.fail());
@@ -239,18 +247,22 @@ export class DirectorTurn {
     });
     await this.connection.worker.sendToolResult({ ...receipt, turnId: call.turnId, content });
   }
-  private count(value: number) {
+  private consumeSteers(count: number) {
+    // 尚未转交给 Worker 的插话不参与它的消费计数。
+    this.outstanding = this.outstanding.filter((item) => item.buffered || count-- <= 0);
+  }
+  private count() {
     this.chunks.flush();
-    this.queued = value;
-    this.log.setQueuedSteerCount(value, this.id);
+    this.log.setQueuedSteerCount(this.outstanding.length, this.id);
   }
   async steer(text: string) {
     if (this.controller.signal.aborted) throw new Error('导演已停止生成');
     const safe = this.session.redact.text(text.trim());
     if (!safe) throw new Error('当前对话没有可插话的回合');
-    this.count(this.queued + 1);
+    const item = { text: safe, buffered: !this.running };
+    this.outstanding.push(item);
+    this.count();
     if (!this.running) {
-      this.pendingSteers.push(safe);
       this.recordSteer(safe);
       return;
     }
@@ -258,7 +270,8 @@ export class DirectorTurn {
       await this.connection.worker.steerTurn(this.turnId, safe);
       this.recordSteer(safe);
     } catch (error) {
-      this.count(Math.max(0, this.queued - 1));
+      this.outstanding = this.outstanding.filter((entry) => entry !== item);
+      if (!this.controller.signal.aborted) this.count();
       throw this.session.redact.error(error);
     }
   }

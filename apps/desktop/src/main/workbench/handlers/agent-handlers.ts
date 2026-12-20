@@ -3,9 +3,8 @@ import { isCodexAgent } from '../../agent/acp/agent-channel-catalog.js';
 import { BuiltinDirectorHost } from '../../agent/builtin/engine/index.js';
 import { builtinFiles } from '../../agent/builtin/builtin-director.js';
 import { chooseRequestFiles, respondToUserRequest } from '../../agent/session/user-requests.js';
-import { authorizeUserMessagePaths } from '../../domains/work/index.js';
-import { makeAcpHost, rebuildAgentHost, refreshAgentDetection, workAgent } from '../acp-bridge.js';
-import { invalidateAuthorizedFolders } from '../snapshot-cache.js';
+import { rebuildAgentHost, refreshAgentDetection, workAgent } from '../acp-bridge.js';
+import { promptHandlers } from './prompt-handlers.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
 import { importSingleAsset } from './media-handlers.js';
@@ -252,52 +251,8 @@ export const agentAppHandlers = {
   },
 };
 
-/** 仅处理用户本次键入的正文，不能从附件、工具回执、导演补充提示或历史回放推导授权。 */
-async function prepareMentionedPaths(ctx: WorkbenchHostContext, current: OpenWork, text: string) {
-  const { editor, acp } = current;
-  const conversationId = editor.log.state.activeConversationId;
-  const { mediaPaths, changed } = authorizeUserMessagePaths(editor.repo.directory, text);
-  if (changed) {
-    invalidateAuthorizedFolders(ctx);
-    ctx.broadcast();
-  }
-  for (const path of mediaPaths) {
-    const before = editor.repo.work;
-    try {
-      await importSingleAsset(ctx, current, path, { type: 'import_asset' });
-    } catch (error) {
-      // 选中的外部文件可能已移走或无法读取。作品落盘失败不能伪装成导入成功。
-      if (!(error instanceof Error && 'path' in error && error.path === path)) throw error;
-    }
-    assertWorkStillOpen(ctx, current, ctx.shutdown.signal);
-    if (current.acp !== acp || editor.log.state.activeConversationId !== conversationId) {
-      throw new Error('导入期间对话已切换，请重新发送');
-    }
-    if (editor.repo.work !== before) ctx.broadcast();
-  }
-}
-
 export const agentWorkHandlers = {
-  send_prompt: async (ctx: WorkbenchHostContext, current: OpenWork, req: Req<'send_prompt'>) => {
-    const { editor } = current;
-    if (req.voiceNote && req.voiceNote.conversationId !== editor.log.state.activeConversationId) {
-      throw new Error('对话已切换，请重新录音');
-    }
-    if (
-      editor.log.state.connection.status === 'failed' &&
-      !(current.acp instanceof BuiltinDirectorHost)
-    ) {
-      current.acp = makeAcpHost(ctx, current);
-    }
-    await prepareMentionedPaths(ctx, current, req.text);
-    return current.acp.prompt(req.text, {
-      ...(req.selection !== undefined && { selection: req.selection }),
-      ...(req.references !== undefined && { references: req.references }),
-      ...(req.voiceNote !== undefined && { voiceNote: req.voiceNote }),
-      ...(req.skills !== undefined && { skills: req.skills }),
-      ...(req.attachments !== undefined && { attachments: req.attachments }),
-    });
-  },
+  ...promptHandlers,
   permission_response: (
     _ctx: WorkbenchHostContext,
     current: OpenWork,
@@ -311,11 +266,6 @@ export const agentWorkHandlers = {
   ) => {
     if (!current.acp.respondClarification) throw new Error('当前导演不支持澄清请求');
     current.acp.respondClarification(req.requestId, req.answers);
-  },
-  steer_prompt: async (ctx: WorkbenchHostContext, current: OpenWork, req: Req<'steer_prompt'>) => {
-    if (!current.acp.steer) throw new Error('当前导演不支持插话');
-    await prepareMentionedPaths(ctx, current, req.text);
-    return current.acp.steer(req.text);
   },
   compact_session: (_ctx: WorkbenchHostContext, current: OpenWork) => {
     if (!current.acp.compactSession) throw new Error('当前导演不支持压缩对话');

@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import { receiveLines } from '../../../acp-bridge/socket-lines.js';
+import type { AcpSteering } from '../session/acp-steering.js';
 
 const coreToolNames = new Set<string>(Object.keys(VideoToolSchemas));
 
@@ -17,7 +18,9 @@ const callSchema = z.strictObject({
   id: z.string(),
   name: z.string().min(1),
   input: z.unknown(),
+  validationError: z.string().optional(),
 });
+const deliveredSchema = z.strictObject({ delivered: z.string() });
 const cancelSchema = z.strictObject({ cancel: z.string() });
 
 /** 每个会话只允许一条已认证连接；断线后凭同一密钥重连，会话关闭后密钥失效。 */
@@ -29,6 +32,8 @@ export class ToolBridgeServer {
     process.platform === 'win32'
       ? '\\\\.\\pipe\\linetest-' + randomUUID()
       : join(this.directory, 'bridge.sock');
+  /** 仅在 session/prompt 正在收流时设置，过期工具不能取走下一轮插话。 */
+  steering: AcpSteering | undefined;
   private readonly clients = new Set<Socket>();
   private active: Socket | undefined;
   private closed = false;
@@ -101,19 +106,56 @@ export class ToolBridgeServer {
     if (!pluginTool) throw new Error('未知工具：' + name);
     return pluginTool.invoke(input, { signal });
   }
+  private async respond(socket: Socket, call: z.infer<typeof callSchema>, signal: AbortSignal) {
+    const { id, name, input, validationError } = call;
+    const steering = this.steering;
+    let result: { output: unknown } | { error: string };
+    try {
+      if (validationError) throw new Error(validationError);
+      const output = await this.executeInvocation(name, input, signal);
+      signal.throwIfAborted();
+      result = { output };
+    } catch (error) {
+      result = { error: publicToolError(error) };
+    }
+    if (socket.destroyed || socket !== this.active) return;
+    const known = coreToolNames.has(name) || this.extraTools.has(name);
+    const steer =
+      known && !signal.aborted && steering === this.steering ? steering?.offer(id) : undefined;
+    const reply = { id, ...result, steer };
+    try {
+      // 只对用户原文保留路径，不能豁免插件返回的同名字段。
+      socket.write(
+        JSON.stringify(reply, function (key, value: unknown) {
+          return this === reply && key === 'steer' ? value : publicToolField(key, value);
+        }) + '\n',
+      );
+    } catch (error) {
+      socket.write(JSON.stringify({ id, error: publicToolError(error), steer }) + '\n');
+    }
+  }
+
   private handleMessage(socket: Socket, value: unknown, requests: Map<string, AbortController>) {
     if (socket.destroyed) return;
     if (this.active !== socket) {
       this.authenticate(socket, value);
       return;
     }
+    const delivered = deliveredSchema.safeParse(value);
+    if (delivered.success) {
+      this.steering?.settle(delivered.data.delivered, !this.turnSignal?.()?.aborted);
+      return;
+    }
     // 取消只作用于本条已认证连接的对应调用，迟到或重复的通知不影响其它工具。
     const cancellation = cancelSchema.safeParse(value);
     if (cancellation.success) {
-      requests.get(cancellation.data.cancel)?.abort();
+      const { cancel } = cancellation.data;
+      requests.get(cancel)?.abort();
+      this.steering?.settle(cancel, false);
       return;
     }
-    const { id, name, input } = callSchema.parse(value);
+    const call = callSchema.parse(value);
+    const { id } = call;
     if (requests.has(id)) {
       socket.destroy();
       return;
@@ -123,26 +165,19 @@ export class ToolBridgeServer {
     // 在分派时捕获回合信号，后续回合不会复用已取消的信号。
     const turn = this.turnSignal?.();
     const signal = turn ? AbortSignal.any([request.signal, turn]) : request.signal;
-    const respond = async () => {
-      try {
-        const output = await this.executeInvocation(name, input, signal);
-        signal.throwIfAborted();
-        if (!socket.destroyed) socket.write(JSON.stringify({ id, output }, publicToolField) + '\n');
-      } catch (error) {
-        if (!socket.destroyed)
-          socket.write(JSON.stringify({ id, error: publicToolError(error) }) + '\n');
-      } finally {
-        requests.delete(id);
-      }
-    };
-    void respond().catch(() => socket.destroy());
+    void this.respond(socket, call, signal)
+      .catch(() => socket.destroy())
+      .finally(() => requests.delete(id));
   }
   private attach(socket: Socket) {
     this.clients.add(socket);
     socket.on('error', () => socket.destroy());
     const requests = new Map<string, AbortController>();
     const disconnect = () => {
-      if (this.active === socket) this.active = undefined;
+      if (this.active === socket) {
+        this.active = undefined;
+        this.steering?.disconnect();
+      }
       for (const request of requests.values()) request.abort();
       requests.clear();
     };

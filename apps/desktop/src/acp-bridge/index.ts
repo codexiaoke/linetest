@@ -2,7 +2,7 @@ import { publicToolError } from './tool-output.js';
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { Server, ProtocolError, ProtocolErrorCode, type Tool } from '@modelcontextprotocol/server';
-import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { SteerTransport } from './steer-transport.js';
 import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { z } from 'zod';
 import {
@@ -22,7 +22,7 @@ interface ExtraToolDescriptor {
 }
 
 interface PendingCall {
-  resolve: (value: unknown) => void;
+  resolve: (value: BridgeReply) => void;
   reject: (error: Error) => void;
 }
 
@@ -39,10 +39,12 @@ const READY_SCHEMA = z.strictObject({
     .optional(),
 });
 
+const replyFields = { id: z.string(), steer: z.string().optional() };
 const REPLY_SCHEMA = z.union([
-  z.strictObject({ id: z.string(), output: z.unknown() }),
-  z.strictObject({ id: z.string(), error: z.string() }),
+  z.strictObject({ ...replyFields, output: z.unknown() }),
+  z.strictObject({ ...replyFields, error: z.string() }),
 ]);
+type BridgeReply = z.infer<typeof REPLY_SCHEMA>;
 
 function connectHostSocket(
   address: string,
@@ -70,8 +72,7 @@ function connectHostSocket(
       const reply = REPLY_SCHEMA.parse(value);
       const task = pending.get(reply.id);
       pending.delete(reply.id);
-      if ('error' in reply) task?.reject(new Error(reply.error));
-      else task?.resolve(reply.output);
+      task?.resolve(reply);
     });
   });
   return { socket, ready };
@@ -106,7 +107,7 @@ function createBridgeInvoker(
   socket: ReturnType<typeof createConnection>,
   pending: Map<string, PendingCall>,
 ) {
-  return async (name: string, input: unknown, signal: AbortSignal) => {
+  return async (name: string, input: unknown, signal: AbortSignal, validationError?: string) => {
     signal.throwIfAborted();
     const id = randomUUID();
     // MCP 取消不关闭长连接；移除本次等待后，宿主可能迟到的回包会被忽略。
@@ -115,12 +116,12 @@ function createBridgeInvoker(
       pending.delete(id);
       if (!socket.destroyed) socket.write(JSON.stringify({ cancel: id }) + '\n');
     };
-    const result = new Promise<unknown>((resolve, reject) => {
+    const result = new Promise<BridgeReply>((resolve, reject) => {
       pending.set(id, { resolve, reject });
     });
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      socket.write(JSON.stringify({ id, name, input }) + '\n');
+      socket.write(JSON.stringify({ id, name, input, validationError }) + '\n');
       return await result;
     } finally {
       pending.delete(id);
@@ -129,10 +130,34 @@ function createBridgeInvoker(
   };
 }
 
+function toolResult(server: Server, name: string, plugin: boolean, reply: BridgeReply) {
+  try {
+    if ('error' in reply) throw new Error(reply.error);
+    if (plugin)
+      return server.projectCallToolResult(buildPluginMcpToolResult(reply.output), undefined);
+    const record = VideoToolSchemas[name as VideoToolName].output.parse(reply.output) as Record<
+      string,
+      unknown
+    >;
+    const compact = buildCompactMcpToolResult(record);
+    if (typeof record.markdown !== 'string' || record.outline) {
+      const note = [buildTimingNote(record).trim(), buildQualityNote(record).trim()]
+        .filter(Boolean)
+        .join('\n');
+      // 保持既有 JSON 文本块合法，时间与质感提示以独立文本块附给模型。
+      if (note) compact.content = [...compact.content, { type: 'text', text: note }];
+    }
+    return server.projectCallToolResult(compact, undefined);
+  } catch (error) {
+    return { isError: true, content: [{ type: 'text' as const, text: publicToolError(error) }] };
+  }
+}
+
 function registerToolCallHandler(
   server: Server,
   plugins: ReturnType<typeof buildExposedTools>['plugins'],
   invoke: ReturnType<typeof createBridgeInvoker>,
+  transport: SteerTransport,
 ) {
   server.setRequestHandler('tools/call', async ({ params }, { mcpReq }) => {
     const { name } = params;
@@ -140,30 +165,25 @@ function registerToolCallHandler(
     const plugin = plugins.get(name);
     if (!plugin && !Object.hasOwn(VideoToolSchemas, name))
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, '未知工具');
+    let checked: unknown;
+    let validationError: string | undefined;
     try {
-      if (plugin) {
-        const checked = await plugin.schema.parseAsync(input);
-        const output = await invoke(name, checked, mcpReq.signal);
-        return server.projectCallToolResult(buildPluginMcpToolResult(output), undefined);
-      }
-      const toolName = name as VideoToolName;
-      const checked = parseVideoToolInput(toolName, input);
-      const output = VideoToolSchemas[toolName].output.parse(
-        await invoke(name, checked, mcpReq.signal),
-      );
-      const compact = buildCompactMcpToolResult(output as Record<string, unknown>);
-      const record = output as Record<string, unknown>;
-      if (typeof record.markdown !== 'string' || record.outline) {
-        const note = [buildTimingNote(record).trim(), buildQualityNote(record).trim()]
-          .filter(Boolean)
-          .join('\n');
-        // 保持既有 JSON 文本块合法，避免破坏按 JSON 解析首块的 MCP 客户端；时间与质感提示以独立文本块附给模型。
-        if (note) compact.content = [...compact.content, { type: 'text', text: note }];
-      }
-      return server.projectCallToolResult(compact, undefined);
+      checked = plugin
+        ? await plugin.schema.parseAsync(input)
+        : parseVideoToolInput(name as VideoToolName, input);
     } catch (error) {
-      return { isError: true, content: [{ type: 'text', text: publicToolError(error) }] };
+      // 前置校验失败也走宿主回执，由宿主附上本轮插话，绝不执行无效参数。
+      checked = null;
+      validationError = publicToolError(error);
     }
+    const reply = await invoke(name, checked, mcpReq.signal, validationError);
+    const result = toolResult(server, name, Boolean(plugin), reply);
+    if (!reply.steer) return result;
+    transport.track(mcpReq.id, reply.id, mcpReq.signal);
+    return {
+      ...result,
+      content: [...result.content, { type: 'text' as const, text: reply.steer }],
+    };
   });
 }
 
@@ -181,9 +201,10 @@ async function serve() {
   try {
     const { plugins, tools } = buildExposedTools(await ready);
     server.setRequestHandler('tools/list', () => ({ tools }));
-    registerToolCallHandler(server, plugins, createBridgeInvoker(socket, pending));
+    const transport = new SteerTransport(socket);
+    registerToolCallHandler(server, plugins, createBridgeInvoker(socket, pending), transport);
     server.onclose = () => socket.destroy();
-    await server.connect(new StdioServerTransport());
+    await server.connect(transport);
   } catch (error) {
     socket.destroy();
     throw error;

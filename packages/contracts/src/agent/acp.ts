@@ -218,6 +218,18 @@ export const DirectorUsageStatsSchema = z.strictObject({
 /** 内置导演最近上报的用量，外部 ACP 通道可不提供。 */
 export type DirectorUsageStats = z.infer<typeof DirectorUsageStatsSchema>;
 
+/** 当前对话中尚未发送的输入摘要。只允许展示字段，附件、截图和引用内容留在主进程。 */
+export const QueuedPromptSummarySchema = z.strictObject({
+  id: IdSchema,
+  text: z.string(),
+  hasAttachments: z.boolean(),
+  skillCount: z.int().nonnegative().max(MAX_PROMPT_SKILLS),
+  /** 只表达内容能否转为插话，仍需当前回合正在生成。 */
+  textOnly: z.boolean(),
+  createdAt: z.iso.datetime(),
+});
+export type QueuedPromptSummary = z.infer<typeof QueuedPromptSummarySchema>;
+
 /** 右栏保留当前连接状态、会话消息、多会话列表与可切换配置；失败原因可在空态中呈现。 */
 export const AcpSessionSchema = z.strictObject({
   connection: z.discriminatedUnion('status', [
@@ -236,7 +248,12 @@ export const AcpSessionSchema = z.strictObject({
   /** 当前已连接 ACP 智能体上报的可用技能与斜杠命令（如 Codex `$skill` / Claude `/skill`）。 */
   availableCommands: z.array(AcpAvailableCommandSchema).optional(),
   usage: DirectorUsageStatsSchema.optional(),
+  /** 本回合仍在等待导演接收的插话数，不含排队等待新回合的消息。 */
   queuedSteerCount: z.int().nonnegative().optional(),
+  /** 按将要发送的顺序排列，旧快照缺省为空。 */
+  queuedPrompts: z.array(QueuedPromptSummarySchema).default([]).optional(),
+  /** 停止或失败后暂停，手动发送普通消息时恢复。 */
+  queuePaused: z.boolean().default(false).optional(),
   /** 当前浏览的对话正在生成时优先指向它，否则可指向后台对话。 */
   runningConversationId: IdSchema.optional(),
   /** 当前作品中所有正在生成的对话 ID，供多对话并行时逐条标注状态并保护删除入口。 */

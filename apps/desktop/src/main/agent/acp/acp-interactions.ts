@@ -206,6 +206,9 @@ export class AcpInteractions {
     }
     if (!cancelled) finish();
   }
+  get awaitingClarification() {
+    return this.forms.size > 0;
+  }
   respondPermission(id: string, option: string | null) {
     const respond = this.permissions.get(id);
     if (!respond) throw new Error('权限请求已失效');

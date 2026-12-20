@@ -585,3 +585,26 @@ it('未配模型 Key 时构造与预热不崩溃，发送时给清晰中文提�
   current().finish(req2, 'stop');
   await vi.waitFor(() => expect(log.state.prompting).toBe(false));
 });
+
+it('准备视觉输入时已接受的插话若未能交给 Worker，原轮不被取消并自动顺延', async () => {
+  await host.warmup();
+  const worker = current();
+  const cancel = vi.spyOn(worker, 'cancelTurn');
+  const observe = worker.visionAnalyze.bind(worker);
+  vi.spyOn(worker, 'visionAnalyze').mockImplementationOnce(async (input) => {
+    await host.steer?.('保留片头');
+    return observe(input);
+  });
+  worker.steerTurn.mockRejectedValueOnce(new Error('回合即将结束'));
+  const first = host.prompt('看图', {
+    attachments: [{ kind: 'image', name: '参考图', mimeType: 'image/png', data: 'QUJD' }],
+  });
+  const turn = await request();
+  expect(cancel).not.toHaveBeenCalled();
+  worker.finish(turn);
+  await first;
+  const next = await request(1);
+  expect(next.userMessage.text).toContain('保留片头');
+  worker.finish(next);
+  await vi.waitFor(() => expect(log.state.prompting).toBe(false));
+});

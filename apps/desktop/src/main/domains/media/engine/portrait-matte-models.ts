@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { awaitWithAbort } from '../../../infra/abort.js';
 import { workPath } from '../../../infra/acp-policy.js';
-import { downloadFileResumable } from '../../../infra/download/index.js';
+import { downloadFileResumable, fetchDesktopModel } from '../../../infra/download/index.js';
 import { compositionAssets } from './composition-assets.js';
 
 /** 两份 Apache-2.0 权重只按需下载。固定版本与内容指纹，不从可写配置接受模型或地址。 */
@@ -68,6 +68,8 @@ async function ensureModel(path: string, spec: ModelSpec, signal: AbortSignal) {
   if (local) return local;
   try {
     await downloadFileResumable({
+      // 工作台预览、离屏抽检和导出都在此处补齐权重，统一沿用语音模型的代理配置。
+      fetch: fetchDesktopModel,
       mirrors: spec.mirrors,
       destinationPath: path,
       expectedSha256: spec.sha256,

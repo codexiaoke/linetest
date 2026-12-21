@@ -156,6 +156,30 @@ it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源�
   ).rejects.toThrow('不一致');
 });
 
+it('切换代理后保存偏好，应用或写盘失败时恢复原线路和快照', async () => {
+  const setSystemProxy = vi.fn<(enabled: boolean) => Promise<void>>().mockResolvedValue(undefined);
+  const controller = new WorkbenchHostController({ config, setSystemProxy });
+  host = controller;
+  const initial = controller.getSnapshot().desktopPrefs;
+  const direct = { ...initial, useSystemProxy: false };
+  await controller.dispatch({ type: 'set_desktop_prefs', desktopPrefs: direct });
+  expect(setSystemProxy).toHaveBeenCalledExactlyOnceWith(false);
+  expect(config.read().desktopPrefs).toEqual(direct);
+  await controller.dispatch({ type: 'set_desktop_prefs', desktopPrefs: direct });
+  expect(setSystemProxy).toHaveBeenCalledOnce();
+
+  const enable = { type: 'set_desktop_prefs', desktopPrefs: initial } as const;
+  setSystemProxy.mockRejectedValueOnce(new Error('切换失败'));
+  await expect(controller.dispatch(enable)).rejects.toThrow('切换失败');
+  vi.spyOn(config, 'write').mockImplementationOnce(() => {
+    throw new Error('写入失败');
+  });
+  await expect(controller.dispatch(enable)).rejects.toThrow('写入失败');
+  expect(setSystemProxy.mock.calls).toEqual([[false], [true], [false], [true], [false]]);
+  expect(config.read().desktopPrefs).toEqual(direct);
+  expect(controller.getSnapshot().desktopPrefs).toEqual(direct);
+});
+
 it('关闭自动检查偏好时不读取更新源', async () => {
   const preferences = config.read();
   preferences.desktopPrefs.updates.autoCheck = false;

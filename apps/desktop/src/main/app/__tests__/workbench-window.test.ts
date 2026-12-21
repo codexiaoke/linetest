@@ -45,6 +45,26 @@ it('工作台入口拒绝页面导航与新窗口，只向存活的工作台主�
   expect(focus).toHaveBeenCalledTimes(2);
 });
 
+it('启动时先配置服务和内置导演的系统代理，切换直连不影响工作台媒体分区', async () => {
+  const { fromPartition, hostOptions } = await start(true);
+  const options = hostOptions.mock.calls[0]?.[0];
+  expect(options?.setSystemProxy).toBeTypeOf('function');
+  await options?.setSystemProxy?.(false);
+  for (const name of ['linetest-services', 'linetest-builtin-director', 'linetest-workbench']) {
+    const index = fromPartition.mock.calls.findIndex(([partition]) => partition === name);
+    const network = fromPartition.mock.results[index]?.value;
+    if (!network) throw new Error('缺少会话 ' + name);
+    if (name === 'linetest-workbench') {
+      expect(network.setProxy).not.toHaveBeenCalled();
+      expect(network.closeAllConnections).not.toHaveBeenCalled();
+    } else {
+      expect(network.setProxy).toHaveBeenCalledBefore(hostOptions);
+      expect(network.setProxy.mock.calls).toEqual([[{ mode: 'system' }], [{ mode: 'direct' }]]);
+      expect(network.closeAllConnections).toHaveBeenCalledTimes(2);
+    }
+  }
+});
+
 it('第二个实例直接退出，工作台不会开始初始化', async () => {
   const { app, subscribe } = await start(false);
   expect(app.quit).toHaveBeenCalledOnce();

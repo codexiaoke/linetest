@@ -19,8 +19,9 @@ import { TRANSPARENT_MEDIA_PLACEHOLDER } from '@linetest/scene-runtime';
 import { applyFixture, withMediaWork } from '../../../__tests__/fixtures/media-fixtures.js';
 import { testFfmpeg } from '../../../__tests__/fixtures/asset-analysis-fixtures.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
+import * as downloads from '../../../infra/download/index.js';
 import { coreDomain } from '../../../infra/ports.js';
-import type { OffscreenPageCaller } from '../../../infra/rasterizer-port.js';
+import * as rasterizer from '../../../infra/rasterizer-port.js';
 import { prepareOffscreenFrames } from '../../export/index.js';
 import * as models from '../engine/portrait-matte-models.js';
 import { resolvePortraitMatteFrame, resolvePortraitMatteVariant } from '../index.js';
@@ -45,7 +46,9 @@ const fetchModel = vi.fn<typeof fetch>();
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'lt-portrait-'));
   vi.stubEnv('LINETEST_CONFIG_DIR', join(directory, 'cfg'));
-  vi.stubGlobal('fetch', fetchModel.mockReset().mockRejectedValue(new Error('offline')));
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('禁止绕过桌面模型下载通道')));
+  fetchModel.mockReset().mockRejectedValue(new Error('offline'));
+  vi.spyOn(downloads, 'fetchDesktopModel').mockImplementation(fetchModel);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -57,6 +60,21 @@ afterEach(() => {
 function fileFor(root = directory, name = asset.sha256 + '-modnet-foreground', frame = 0) {
   return join(root, '.linetest', 'cache', 'mattes', name, frame + '.png');
 }
+
+it.each(['modnet', 'pphumanseg'] as const)(
+  '空缓存首次下载 %s 使用桌面模型请求，命中缓存不再联网',
+  async (variant) => {
+    const model = { ...models.portraitMatteModels[variant], sha256: sha256(bytes) };
+    fetchModel.mockResolvedValueOnce(new Response(bytes));
+    await expect(models.loadVerifiedPortraitModel(model, signal)).resolves.toEqual(bytes);
+    await expect(models.loadVerifiedPortraitModel(model, signal)).resolves.toEqual(bytes);
+    expect(fetchModel).toHaveBeenCalledExactlyOnceWith(
+      model.mirrors[0],
+      expect.objectContaining({ redirect: 'manual', signal }),
+    );
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  },
+);
 
 it('本地模型复核哈希，损坏时并发只下载一次，复用已校验字节并拒绝错误下载', async () => {
   const path = join(directory, 'cfg/models/matting', spec.filename);
@@ -110,7 +128,7 @@ function fixture() {
     modelLoader,
     imageBytes: Uint8Array.of(42),
     mimeType: 'image/png',
-    callPage: dispatch as OffscreenPageCaller,
+    callPage: dispatch as rasterizer.OffscreenPageCaller,
   };
   return { dispatch, modelLoader, input };
 }
@@ -228,6 +246,23 @@ async function prepare(video?: { asset: AssetRecord; ffmpeg: VerifiedFfmpeg }, f
   );
 }
 
+it.each(['inspect', 'export'] as const)(
+  '离屏 %s 首次抠像通过桌面通道下载并拒绝哈希不符的权重',
+  async (purpose) => {
+    vi.spyOn(models, 'readPortraitMatteRuntime').mockResolvedValue(bytes);
+    fetchModel.mockResolvedValueOnce(new Response('invalid model'));
+    const frames = await prepare();
+    const render = frames.at(0, purpose, fixture().input.callPage);
+    if (purpose === 'export') await expect(render).rejects.toThrow('SHA-256');
+    else expect((await render).html).toContain(TRANSPARENT_MEDIA_PLACEHOLDER);
+    expect(fetchModel).toHaveBeenCalledExactlyOnceWith(
+      models.portraitMatteModels.modnet.mirrors[0],
+      expect.objectContaining({ redirect: 'manual', signal }),
+    );
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  },
+);
+
 it('三层 HTML 的原图和透明前景分别绑定，同一离屏页抽检和导出共用磁盘缓存', async () => {
   const { input, dispatch } = fixture();
   vi.spyOn(models, 'readPortraitMatteRuntime').mockResolvedValue(bytes);
@@ -258,6 +293,26 @@ it('抠像失败时抽检报告缺帧并透明占位，导出必须中止', asyn
     }),
   );
   await expect(frames.at(1, 'export', input.callPage)).rejects.toThrow('抠像运行时损坏');
+});
+
+it('工作台预览首次选择快速抠像时，使用桌面通道获取 PP-HumanSeg', async () => {
+  const { callPage } = fixture().input;
+  vi.spyOn(rasterizer, 'runWithRasterizer').mockImplementation((_view, _signal, render) =>
+    render({ callPage }),
+  );
+  vi.spyOn(models, 'readPortraitMatteRuntime').mockResolvedValue(bytes);
+  await withMediaWork(async (host, root) => {
+    mkdirSync(join(root, 'assets'), { recursive: true });
+    writeFileSync(join(root, asset.location.path), png);
+    applyFixture(host, { type: 'register_asset', asset });
+    const request = { assetId: asset.id, frameIndex: 0, matte: 'foreground', matteQuality: 'fast' };
+    await expect(host.readAssetMatte(request)).rejects.toThrow('请联网自动下载');
+    expect(fetchModel).toHaveBeenCalledExactlyOnceWith(
+      models.portraitMatteModels.pphumanseg.mirrors[0],
+      expect.objectContaining({ redirect: 'manual', signal: expect.any(AbortSignal) }),
+    );
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
 });
 
 it('真实工作台只读接口拒绝未登记素材与被改写的静态图，视频缓存命中不打开解码器', async () => {

@@ -18,6 +18,7 @@ import { cleanVoiceRecordings } from '../domains/speech/index.js';
 import { desktopPackageRoot } from '../infra/app-paths.js';
 import type { AppConfigStore } from '../infra/config/config-store.js';
 import { WorkbenchHostController } from '../workbench/workbench-controller.js';
+import { createDesktopNetwork } from './desktop-network.js';
 import { appMenuTemplate } from './app-menu.js';
 import { createDesktopHostDialogs } from './dialogs.js';
 import { NotificationManager, type DesktopNotification } from './notification-manager.js';
@@ -76,12 +77,12 @@ export function probeDesktopMediaPermissions(preferences?: MediaPreferences): Pr
 }
 
 /** 规范化启动配置中的系统主题源与代理权限档位，并构造主工作台宿主控制器。 */
-export function createWorkbenchController(input: {
+export async function createWorkbenchController(input: {
   readonly config: AppConfigStore;
   readonly windowManager: WorkbenchWindowManager;
   readonly isQuitting: () => boolean;
   readonly exportsInProgress: Set<Promise<string>>;
-}): WorkbenchHostController {
+}): Promise<WorkbenchHostController> {
   const { config, windowManager, isQuitting, exportsInProgress } = input;
   // 桌面端仅向创作者暴露「自动模式」与「完全访问」，启动时把缺省/旧档位统一收口到自动模式。
   const initialConfig = config.read();
@@ -99,8 +100,11 @@ export function createWorkbenchController(input: {
     ensureWorkbenchWindow: async () => windowManager.showOrCreateWorkbench(),
     isQuitting,
   });
+  // 控制器构造时就会启动自动检查，必须先为所有请求应用磁盘偏好。
+  const network = await createDesktopNetwork(initialConfig.desktopPrefs.useSystemProxy);
   const host = new WorkbenchHostController({
     config,
+    ...network,
     ...(app.isPackaged && {
       builtinSkillsDir: join(process.resourcesPath, 'skills', 'linetest-director'),
     }),

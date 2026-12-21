@@ -148,8 +148,13 @@ export async function startWorkbenchApp(
   const registerSchemesAsPrivileged = vi.fn();
   const protocolHandle = vi.fn();
   const protocolUnhandle = vi.fn();
-  const fromPartition = vi.fn(() => ({
-    protocol: { handle: protocolHandle, unhandle: protocolUnhandle },
+  const fromPartition = vi.fn((partition: string) => ({
+    protocol:
+      partition === 'linetest-workbench'
+        ? { handle: protocolHandle, unhandle: protocolUnhandle }
+        : undefined,
+    setProxy: vi.fn(async () => {}),
+    closeAllConnections: vi.fn(async () => {}),
   }));
   const audio = { mimeType: 'audio/wav', bytes: pcm16ToWav(new Uint8Array(4), 8000) };
   const recognizeVoice = vi.fn(async () => '慢一点');

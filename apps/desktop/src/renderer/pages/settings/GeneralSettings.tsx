@@ -95,6 +95,20 @@ export function GeneralSettings({
         </div>
         <AnalysisCacheRow bytes={snapshot.analysisCacheBytes} send={send} />
         <div className={g.preferenceRow}>
+          <div className={g.preferenceMeta}>
+            <span>使用系统代理</span>
+            <span className={g.preferenceHint}>
+              内置导演、云端语音、在线素材、模型下载和更新检查跟随系统代理设置。切换时可能中断正在进行的请求。
+            </span>
+          </div>
+          <Switch
+            aria-label="使用系统代理"
+            checked={desktopPrefs.useSystemProxy}
+            disabled={isSaving}
+            onChange={(useSystemProxy) => savePreferences({ ...desktopPrefs, useSystemProxy })}
+          />
+        </div>
+        <div className={g.preferenceRow}>
           <span>关闭主窗口时保留在菜单栏</span>
           <Switch
             aria-label="关闭主窗口时保留在菜单栏"

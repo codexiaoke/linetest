@@ -16,6 +16,15 @@ export function isToolBodyKey(key: string): boolean {
   return key === 'markdown' || key === 'source' || key === 'documentText';
 }
 
+/** 只从已校验的核心回执取对象身份，不能按字段名放行插件或画面参数中的路径。 */
+export function outlineReferenceFolder(output: unknown) {
+  if (!output || typeof output !== 'object' || !('outline' in output)) return;
+  const { outline } = output;
+  if (outline && typeof outline === 'object' && 'referenceFolder' in outline) {
+    return outline.referenceFolder;
+  }
+}
+
 /** 透传业务错误，隐藏系统路径。主进程与 stdio 参数校验共用同一出口。 */
 export function publicToolError(error: unknown): string {
   const message = extractToolErrorMessage(error);

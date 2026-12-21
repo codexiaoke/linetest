@@ -216,7 +216,11 @@ const importedMedia = z.strictObject({
 
 const noteInput = VisualNoteSchema.strip();
 const importItemSchema = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('local'), folderId: IdSchema, relativePath: nonblank }),
+  z.object({
+    source: z.literal('local'),
+    folderId: IdSchema.describe('授权目录 ID 或 outline.referenceFolder.folderId'),
+    relativePath: nonblank,
+  }),
   z.object({ source: z.literal('plugin'), pluginId: IdSchema, itemId: IdSchema }),
   z.object({ source: z.literal('generate'), prompt: nonblank, pluginId: IdSchema.optional() }),
 ]);

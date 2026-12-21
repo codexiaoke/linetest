@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 import { z } from 'zod';
 import type { AuthorizedFolderSummary } from '@linetest/contracts';
 import { mediaMime } from '../../media/index.js';
@@ -8,10 +8,14 @@ import { workPath } from '../../../infra/acp-policy.js';
 import { writeFileAtomic } from '../../../infra/atomic-fs.js';
 import {
   isPrivateLocalName,
+  isReferenceMediaPath,
   isSafeLocalRelativePath,
+  REFERENCE_FOLDER_REL,
   verifiedLocalPath,
-} from './local-path-policy.js';
+} from '../../../infra/local-path-policy.js';
 
+const REFERENCE_ID = 'work_references';
+const INVALID_REFERENCE_FILE = '参考图目录只支持图片和视频';
 const STORAGE_REL = join('.linetest', 'authorized-folders.json');
 const MAX_SCAN_DEPTH = 6;
 const MAX_SCAN_FILES = 1000;
@@ -140,6 +144,18 @@ function checkedGrantPath(input: string, singleFile: boolean): string {
   return path;
 }
 
+/** 仅在导演索取位置时建目录。固定授权随作品移动，不把绝对路径写进授权清单。 */
+export function referenceFolder(workDirectory: string, create = false) {
+  try {
+    const path = workPath(workDirectory, REFERENCE_FOLDER_REL);
+    if (create) mkdirSync(path, { recursive: true });
+    return { folderId: REFERENCE_ID, path: checkedGrantPath(path, false) };
+  } catch {
+    // 目录被链接或文件占用时不向导演提供写入位置，其他授权和大纲仍可用。
+    return undefined;
+  }
+}
+
 /** 作品目录、独立文稿及全局素材库共享已有展示协议。每次重读都核验目标仍为原授权类型。 */
 export function listAuthorizedFolders(
   workDirectory: string,
@@ -147,6 +163,7 @@ export function listAuthorizedFolders(
 ): AuthorizedFolderRecord[] {
   const records = new Map<string, AuthorizedFolderRecord>();
   function append(record: AuthorizedFolderRecord) {
+    if (record.id === REFERENCE_ID) return;
     try {
       const path = checkedGrantPath(record.path, record.singleFile === true);
       if (!records.has(path)) records.set(path, { ...record, path });
@@ -169,7 +186,14 @@ export function listAuthorizedFolders(
       source: 'library',
     });
   }
-  return [...records.values()];
+  // 手动授权有独立 ID 和撤销语义，即使用户选了同一目录，也不能让旧授权失效。
+  const folders = [...records.values()];
+  const reference = referenceFolder(workDirectory);
+  if (reference) {
+    const { path, folderId: id } = reference;
+    folders.push({ id, name: basename(path), path, source: 'work' });
+  }
+  return folders;
 }
 
 function addGrant(workDirectory: string, input: string, kind: keyof StoredGrants) {
@@ -211,7 +235,7 @@ export function removeAuthorizedFolder(workDirectory: string, folderId: string):
 }
 
 function tryCollectAuthorizedFile(
-  rootPath: string,
+  folder: AuthorizedFolderRecord,
   fullPath: string,
 ): AuthorizedFolderFile | undefined {
   const kind = classifyLocalFile(fullPath);
@@ -224,9 +248,12 @@ function tryCollectAuthorizedFile(
   } catch {
     return undefined;
   }
-  const rel =
-    rootPath === fullPath ? basename(fullPath) : relative(rootPath, fullPath).split('\\').join('/');
+  const rel = folder.singleFile
+    ? basename(fullPath)
+    : relative(folder.path, fullPath).split(sep).join('/');
   if (!rel || rel.startsWith('..')) return undefined;
+  if (folder.id === REFERENCE_ID && !isReferenceMediaPath(REFERENCE_FOLDER_REL + '/' + rel))
+    return undefined;
   return { path: rel, kind, sizeBytes };
 }
 
@@ -256,15 +283,12 @@ export function scanAuthorizedFolder(folder: AuthorizedFolderRecord): ScannedAut
         continue;
       }
       if (!entry.isFile()) continue;
-      if (files.length >= MAX_SCAN_FILES) {
-        if (classifyLocalFile(full)) {
-          truncated = true;
-          break;
-        }
-        continue;
-      }
-      const collected = tryCollectAuthorizedFile(folder.path, full);
+      const collected = tryCollectAuthorizedFile(folder, full);
       if (!collected) continue;
+      if (files.length >= MAX_SCAN_FILES) {
+        truncated = true;
+        break;
+      }
       files.push(collected);
       if (collected.kind === 'document') docCount++;
       else mediaCount++;
@@ -274,7 +298,7 @@ export function scanAuthorizedFolder(folder: AuthorizedFolderRecord): ScannedAut
   try {
     const path = checkedGrantPath(folder.path, folder.singleFile === true);
     if (folder.singleFile) {
-      const file = tryCollectAuthorizedFile(path, path);
+      const file = tryCollectAuthorizedFile(folder, path);
       if (file) files.push(file);
       docCount = files.length;
     } else walk(path, 0);
@@ -296,16 +320,19 @@ export function summarizeAuthorizedFolders(
   workDirectory: string,
   globalLibraryDir?: string,
 ): AuthorizedFolderSummary[] {
-  return listAuthorizedFolders(workDirectory, globalLibraryDir).map((folder) => {
-    const scanned = scanAuthorizedFolder(folder);
-    return {
-      id: scanned.id,
-      name: scanned.name,
-      mediaCount: scanned.mediaCount,
-      docCount: scanned.docCount,
-      source: scanned.source,
-    };
-  });
+  // 输入框只展示可由用户管理的授权，固定目录不提供撤销入口。
+  return listAuthorizedFolders(workDirectory, globalLibraryDir)
+    .filter((folder) => folder.id !== REFERENCE_ID)
+    .map((folder) => {
+      const scanned = scanAuthorizedFolder(folder);
+      return {
+        id: scanned.id,
+        name: scanned.name,
+        mediaCount: scanned.mediaCount,
+        docCount: scanned.docCount,
+        source: scanned.source,
+      };
+    });
 }
 
 /** 严格在授权目录内解析相对路径，拒绝软链越界与路径穿越。 */
@@ -323,6 +350,9 @@ export function resolveAuthorizedFile(
   }
   if (!isSafeLocalRelativePath(relativePath)) throw new Error('相对路径不合法');
   const cleaned = relativePath.replaceAll('\\', '/');
+  if (folderId === REFERENCE_ID && !isReferenceMediaPath(REFERENCE_FOLDER_REL + '/' + cleaned)) {
+    throw new Error(INVALID_REFERENCE_FILE);
+  }
   if (folder.singleFile) {
     if (cleaned !== basename(folder.path)) throw new Error('未授权该文稿');
     return { folder, absolutePath: folder.path, relativePath: cleaned };

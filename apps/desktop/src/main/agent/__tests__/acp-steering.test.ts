@@ -40,7 +40,10 @@ async function setup(host: WorkbenchHostController, directory: string) {
       requiresConfirmation: false,
       inputSchema: z.object({}),
       outputSchema: z.object({ title: z.string() }),
-      invoke: async () => ({ title: '插件回执' }),
+      invoke: async () => ({
+        title: '插件回执',
+        outline: { referenceFolder: { path: '/Users/示例/文件夹' } },
+      }),
     },
   ]);
   await host.dispatch({
@@ -109,11 +112,17 @@ it('经真实 ACP 与 stdio 桥验证视频、插件、参数与执行错误只�
           expect(first.isError).toBe(true);
           expect(first.content[0]?.text).toContain(kind === '校验' ? '参数校验失败' : '素材');
         } else if (kind === '插件') {
-          expect(JSON.parse(first.content[0]?.text ?? 'null')).toEqual({ title: '插件回执' });
+          expect(JSON.parse(first.content[0]?.text ?? 'null')).toEqual({
+            title: '插件回执',
+            outline: { referenceFolder: { path: '文件夹' } },
+          });
         } else {
           const { userSteer, hostNotes, ...structured } = first.structuredContent ?? {};
           expect(hostNotes).toBe(first.content.at(-2)?.text);
           expect(userSteer).toBeDefined();
+          expect(structured.outline).toMatchObject({
+            referenceFolder: { path: join(realpathSync.native(directory), 'assets/参考图') },
+          });
           expect(JSON.parse(first.content[0]?.text ?? 'null')).toEqual(structured);
         }
         expect(session()).toMatchObject({

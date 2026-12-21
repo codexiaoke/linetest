@@ -4,6 +4,7 @@ export {
   classifyLocalFile,
   isSupportedDocumentFile,
   listAuthorizedFolders,
+  referenceFolder,
   readLocalDocumentFile,
   removeAuthorizedFolder,
   resolveAuthorizedFile,
@@ -12,7 +13,7 @@ export {
   type AuthorizedFolderRecord,
   type ScannedAuthorizedFolder,
 } from './cards/authorized-folders.js';
-export { isSafeLocalRelativePath } from './cards/local-path-policy.js';
+export { isSafeLocalRelativePath } from '../../infra/local-path-policy.js';
 export { authorizeUserMessagePaths } from './cards/user-message-paths.js';
 export { sessionCards, type ProposalBase } from './cards/card-plans.js';
 export {

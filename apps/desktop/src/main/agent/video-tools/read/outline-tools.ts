@@ -19,7 +19,7 @@ import {
 } from '@linetest/contracts';
 import { cutDuration, ticksToSec } from '@linetest/core';
 import { captureEventsForPath } from '../../../domains/capture/index.js';
-import { sessionCards } from '../../../domains/work/index.js';
+import { referenceFolder, sessionCards } from '../../../domains/work/index.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 import { outlineMusic } from './music-beats.js';
 import { readSceneSource } from './scene-source-reader.js';
@@ -161,7 +161,10 @@ export async function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput
       })),
     }),
     ...(annotations.length > 50 && { annotationsTruncated: true }),
-    ...(input.includeAssets && { inventory: assetInventory(ctx) }),
+    ...(input.includeAssets && {
+      referenceFolder: referenceFolder(editor.repo.directory, true),
+      inventory: assetInventory(ctx),
+    }),
     tracks: summarizeOutlineTracks(work, resolved, videos),
   };
 }

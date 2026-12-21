@@ -1,4 +1,8 @@
-import { publicToolError, publicToolField } from '../../../acp-bridge/tool-output.js';
+import {
+  outlineReferenceFolder,
+  publicToolError,
+  publicToolField,
+} from '../../../acp-bridge/tool-output.js';
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Socket } from 'node:net';
@@ -123,10 +127,15 @@ export class ToolBridgeServer {
     const steer =
       known && !signal.aborted && steering === this.steering ? steering?.offer(id) : undefined;
     const reply = { id, ...result, steer };
+    const reference =
+      name === 'inspect_work' && 'output' in result
+        ? outlineReferenceFolder(result.output)
+        : undefined;
     try {
-      // 只对用户原文保留路径，不能豁免插件返回的同名字段。
+      // 仅保留用户原文和当前作品专用的参考图绝对路径。
       socket.write(
         JSON.stringify(reply, function (key, value: unknown) {
+          if (this === reference && key === 'path') return value;
           return this === reply && key === 'steer' ? value : publicToolField(key, value);
         }) + '\n',
       );

@@ -108,6 +108,12 @@ const musicBeats = z.discriminatedUnion('status', [
 const outline = z
   .strictObject({
     workId: IdSchema,
+    referenceFolder: z
+      .strictObject({
+        folderId: IdSchema.describe('导入参考图时使用的本地目录 ID'),
+        path: z.string().min(1).describe('保存参考图片和视频的绝对目录'),
+      })
+      .optional(),
     title: IdSchema,
     aspectRatio: AspectRatioSchema,
     fps: RationalFpsSchema,
@@ -187,7 +193,7 @@ const filters = TemplateToolSchemas.search_templates.input.shape;
 /** 未选片段、源码、技能或模板时，宿主默认返回带素材清单的大纲。指定查询时可显式并读。 */
 export const inspectWorkTool = {
   description:
-    '开工传 {} 取大纲和素材。大纲的 bgmBeats 是底乐落在成片上的拍点秒数，downbeatsSec 是小节重拍，有 repeatEverySec 时按这个周期往后重复。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
+    '开工传 {} 取大纲和素材。截图或下载的参考图存到 outline.referenceFolder.path，用其 folderId 和相对路径导入。大纲的 bgmBeats 是底乐落在成片上的拍点秒数，downbeatsSec 是小节重拍，有 repeatEverySec 时按这个周期往后重复。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
   input: z.object({
     includeOutline: z.boolean().optional(),
     bgmClipId: IdSchema.optional().describe(

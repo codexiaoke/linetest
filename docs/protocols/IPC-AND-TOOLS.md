@@ -113,6 +113,21 @@
 
 `folderId` 与 `relativePath` 配合读取授权文稿。`importFrom` 导入授权本地或插件素材，也可经生成插件生图入库。入库与放上时间轴是两步，授权和生成确认仍由宿主执行。
 
+#### 作品内参考图
+
+`inspect_work({})` 返回 `outline.referenceFolder = { folderId: "work_references", path }`，其中 `path` 是当前作品 `assets/参考图/` 的绝对路径。首次查询带素材的大纲时创建目录。若目录被链接或普通文件占用，省略该字段。固定授权不写入授权清单，也不在输入框的可撤销授权列表中显示。
+
+将截图或下载的图片、视频保存到该目录后，用下列参数调用 `inspect_media`。入库后原件仍在原位，作品按相对路径引用。
+
+```json
+{
+  "importFrom": { "source": "local", "folderId": "work_references", "relativePath": "主页.png" }
+}
+```
+
+- `outline.inventory.authorizedFolders` 沿用授权目录扫描限制，最多下探 6 层，列出 1000 个文件，超出时标记 `truncated`。只接收独立普通文件，拒绝路径穿越、链接、隐藏项和敏感文件名。
+- ACP 结构化编辑仅可在参考图目录新增 PNG、JPEG、WebP、MP4、MOV、WebM，不可覆盖，不产生画面修改卡。使用 `fs/write_text_file` 时，`content` 传标准 Base64 文本，宿主核对文件头后解码落盘。原生编辑的权限请求只能检查声明的路径，外部工具自行写盘的字节不经过文件代理。命令审批规则保持不变。
+
 ### 2. 画面、剪辑与声音
 
 `inspect_work` 的 `outline.fonts[]` 返回 `id/name/usage/weight/fallback`。用 `edit_timeline` 的 `{ "op": "set_style", "visualTheme": { "fontFamily": "smiley-sans" } }` 选择。可用 ID 见[字体目录](../../packages/contracts/src/work/film-fonts.ts)。ID 就是 CSS 族名。HTML、SVG、Canvas 2D、Three.js 的 `ctx.theme.fontFamily` 与 `ctx.fonts["smiley-sans"]` 提供含回退的 CSS 字体栈，例如 `ctx.ctx2d.font = "400 48px " + ctx.fonts.inter`。直接写 CSS 时请带上回退族。

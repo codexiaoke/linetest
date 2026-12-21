@@ -3,6 +3,11 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { StagingScenePathSchema } from '@linetest/contracts';
+import {
+  isReferenceMediaPath,
+  REFERENCE_FOLDER_REL,
+  verifiedLocalPath,
+} from './local-path-policy.js';
 
 /** 从最近的已存在祖先解析缺失的末端；悬空软链、不可访问祖先及穿越段均失败关闭。 */
 export function canonicalPath(path: string): string {
@@ -62,18 +67,27 @@ export class AcpPolicy {
       within(join(this.root, '.pi'), target)
     );
   }
-  private classifyRead(target: string): 'allow' | 'deny' {
+  private classifyRead(raw: string, target: string): 'allow' | 'deny' {
+    // 文件代理也不能借作品内其他路径的链接绕开参考图的文件名和独立文件检查。
+    const references = join(this.root, REFERENCE_FOLDER_REL);
+    if (within(references, raw) || within(references, target)) {
+      if (target !== resolve(raw)) return 'deny';
+      const { stat } = verifiedLocalPath(target);
+      const name = relative(this.root, target).split(sep).join('/');
+      return stat.isDirectory() || isReferenceMediaPath(name) ? 'allow' : 'deny';
+    }
     if (![this.root, ...this.sources].some((root) => within(root, target))) return 'deny';
     const stat = statSync(target);
     return stat.isDirectory() || (stat.isFile() && stat.nlink === 1) ? 'allow' : 'deny';
   }
   private classifyWrite(raw: string, target: string): 'allow' | 'deny' {
     const name = relative(this.root, target).split(sep).join('/');
-    if (
-      target !== resolve(raw) ||
-      !/^scenes\/\.staging\/[^/]+$/.test(name) ||
-      !StagingScenePathSchema.safeParse(name).success
-    )
+    if (target !== resolve(raw)) return 'deny';
+    // 参考文件导入后可能已被片段引用，永远只准新增，不覆盖或改写。
+    if (isReferenceMediaPath(name)) {
+      return lstatSync(target, { throwIfNoEntry: false }) ? 'deny' : 'allow';
+    }
+    if (!/^scenes\/\.staging\/[^/]+$/.test(name) || !StagingScenePathSchema.safeParse(name).success)
       return 'deny';
     const stat = lstatSync(target, { throwIfNoEntry: false });
     return !stat || (stat.isFile() && stat.nlink === 1) ? 'allow' : 'deny';
@@ -84,7 +98,7 @@ export class AcpPolicy {
     target: string,
   ): 'allow' | 'deny' | 'ask' {
     if (target === canonicalPath(this.configPath)) return 'deny';
-    if (action === 'read') return this.classifyRead(target);
+    if (action === 'read') return this.classifyRead(raw, target);
     if (!within(this.root, target)) return 'deny';
     // 宿主管理的清单、索引与 Pi 配置不能通过工具权限卡取得写入或执行许可。
     if (this.isProtectedPath(target)) return 'deny';
@@ -148,7 +162,9 @@ export class AcpPolicy {
       if (decision) return { decision, staging: [] };
     }
     if (decisions.includes('ask')) return { decision: 'ask', staging: [] };
-    const staging = action === 'write' ? paths.map((path) => this.file('write', path)) : [];
+    const writes = action === 'write' ? paths.map((path) => this.file('write', path)) : [];
+    // 原生编辑完成后只把画面源码交给修改卡，参考图由导演另行导入。
+    const staging = writes.filter((path) => within(join(this.root, 'scenes/.staging'), path));
     // 已存在的暂存字节可能被待审卡引用，新提案使用独立文件名。
     return staging.some((path) => existsSync(path)) ? deny : { decision: 'allow', staging };
   }

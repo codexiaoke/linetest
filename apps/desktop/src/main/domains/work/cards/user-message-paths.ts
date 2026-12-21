@@ -4,7 +4,7 @@ import {
   addAuthorizedFolder,
   classifyLocalFile,
 } from './authorized-folders.js';
-import { verifiedLocalPath } from './local-path-policy.js';
+import { verifiedLocalPath } from '../../../infra/local-path-policy.js';
 
 // 引号内按原文取整条路径。裸路径必须有独立起点，不从网址、相对路径或 ../ 中间截取斜杠。
 const MESSAGE_PART =

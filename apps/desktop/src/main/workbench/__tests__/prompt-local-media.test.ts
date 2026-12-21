@@ -43,12 +43,22 @@ it('发给导演前广播外部素材与独立文稿，工具只读点名文稿�
     expect(readFileSync(image, 'utf8')).toBe('图片');
     const folderId = latest.authorizedFolders?.[0]?.id;
     const inventory = await callDirector(host, 'inspect_work', { includeAssets: true });
+    const reference = join(work, 'assets/参考图');
     expect(inventory).toMatchObject({
       outline: {
-        inventory: { authorizedFolders: [{ id: folderId, files: [{ path: '台词.md' }] }] },
+        referenceFolder: { folderId: 'work_references', path: reference },
+        inventory: {
+          authorizedFolders: [
+            { id: folderId, files: [{ path: '台词.md' }] },
+            { id: 'work_references', files: [] },
+          ],
+        },
       },
     });
-    expect(JSON.stringify(inventory)).not.toContain(root);
+    // 只允许出现一次作品参考目录，其他本机路径仍须隐藏（含 Windows 转义分隔符）。
+    expect(JSON.stringify(inventory).replace(JSON.stringify(reference), '')).not.toContain(
+      JSON.stringify(root).slice(1, -1),
+    );
     expect(
       await callDirector(host, 'inspect_media', { folderId, relativePath: '台词.md' }),
     ).toMatchObject({ documentText: '开场镜头' });

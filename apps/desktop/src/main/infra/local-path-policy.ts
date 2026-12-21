@@ -1,6 +1,19 @@
 import { lstatSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { WorkAssetPathSchema } from '@linetest/contracts';
+
+/** 参考文件导入后仍在原位，必须能以可移植的作品内素材路径登记。 */
+export const REFERENCE_FOLDER_REL = 'assets/参考图';
+
+export function isReferenceMediaPath(name: string): boolean {
+  return (
+    name.startsWith(REFERENCE_FOLDER_REL + '/') &&
+    /\.(?:png|jpe?g|webp|mp4|mov|webm)$/iu.test(name) &&
+    isSafeLocalRelativePath(name) &&
+    WorkAssetPathSchema.safeParse(name).success
+  );
+}
 
 const SYSTEM_PATH =
   /^(?:\/(?:private\/)?etc|\/(?:system|library|proc|sys)|[a-z]:\/(?:windows|programdata))(?:\/|$)/iu;

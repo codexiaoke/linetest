@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { dirname, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
   client,
@@ -7,15 +7,17 @@ import {
   type SessionConfigOption,
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
-import { VideoToolSchemas, type AcpAvailableCommand } from '@linetest/contracts';
+import { isMp4Header, VideoToolSchemas, type AcpAvailableCommand } from '@linetest/contracts';
 import { z } from 'zod';
 import { LOCAL_MEDIA_LIBRARY_PLUGIN_ID } from '../../domains/plugins/index.js';
+import { mediaMime } from '../../domains/media/index.js';
 import {
   classifyLocalFile,
   isSafeLocalRelativePath,
   resolveAuthorizedFile,
 } from '../../domains/work/index.js';
 import { createFileAtomic } from '../../infra/atomic-fs.js';
+import { isReferenceMediaPath } from '../../infra/local-path-policy.js';
 import type { TextRedaction } from '../builtin/engine/redaction.js';
 import type { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import type { AcpInteractions } from './acp-interactions.js';
@@ -237,6 +239,40 @@ async function handleSessionUpdate(hooks: AcpRouterHooks, params: SessionNotific
   handleActiveStreamUpdate(hooks, u);
 }
 
+const INVALID_REFERENCE = '请用 Base64 传入与扩展名一致的参考图片或视频';
+
+function matchesMediaHeader(mime: string, bytes: Buffer) {
+  switch (mime) {
+    case 'image/png':
+      return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+    case 'image/jpeg':
+      return bytes.subarray(0, 3).toString('hex') === 'ffd8ff';
+    case 'image/webp':
+      return (
+        bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP'
+      );
+    case 'video/mp4':
+    case 'video/quicktime':
+      return isMp4Header(bytes);
+    case 'video/webm':
+      return bytes.subarray(0, 4).toString('hex') === '1a45dfa3';
+    default:
+      return false;
+  }
+}
+
+/** ACP 文件代理只传文本，不能把编码文本或任意脚本当作媒体保存。 */
+function writeReference(host: AcpHostOptions, file: string, content: string) {
+  const mime = mediaMime(file);
+  const encoded = content.trim();
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!mime || bytes.toString('base64') !== encoded || !matchesMediaHeader(mime, bytes)) {
+    throw new Error(INVALID_REFERENCE);
+  }
+  mkdirSync(dirname(file), { recursive: true });
+  createFileAtomic(host.policy.file('write', file), bytes);
+}
+
 /** 构造 ACP 客户端协议处理器：统一接管权限路由、澄清表单、受限文件读写与流式会话更新。 */
 export function createAcpClientHandlers(hooks: AcpRouterHooks) {
   return client()
@@ -268,6 +304,10 @@ export function createAcpClientHandlers(hooks: AcpRouterHooks) {
       hooks.assertSession(params.sessionId);
       hooks.chunks.flush();
       const file = hooks.host.policy.file('write', params.path);
+      if (isReferenceMediaPath(relativeWorkPath(hooks.host.directory, file))) {
+        writeReference(hooks.host, file, params.content);
+        return {};
+      }
       if (existsSync(file)) throw new Error('候选文件已存在，请使用新名称');
       createFileAtomic(file, params.content);
       try {

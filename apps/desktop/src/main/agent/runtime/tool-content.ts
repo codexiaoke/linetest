@@ -10,6 +10,7 @@ import { buildTimingNote } from '../../../acp-bridge/tool-notes.js';
 import {
   extractToolErrorMessage,
   isToolBodyKey,
+  outlineReferenceFolder,
   publicToolError,
   publicToolField,
 } from '../../../acp-bridge/tool-output.js';
@@ -33,13 +34,14 @@ export function publicText(text: string, key = '') {
 function publicValue(
   value: unknown,
   clean: (text: string) => string,
-  video = false,
+  video?: { referenceFolder: unknown },
   key = '',
 ): unknown {
   // 插件可以自行命名字段，不能借用核心工具的正文豁免。
   if (typeof value === 'string')
     return publicText(clean(value), !video && isToolBodyKey(key) ? '' : key);
   if (!value || typeof value !== 'object') return value;
+  if (value === video?.referenceFolder) return cleanTree(value, clean);
   if (Array.isArray(value)) return value.map((item) => publicValue(item, clean, video, key));
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [publicText(clean(k)), publicValue(v, clean, video, k)]),
@@ -123,6 +125,11 @@ export function compactContent(
   const text =
     typeof data.markdown === 'string'
       ? publicText(clean(data.markdown), 'markdown')
-      : buildTimingNote(data, clean) + JSON.stringify(publicValue(structuredContent, clean, video));
+      : buildTimingNote(data, clean) +
+        JSON.stringify(
+          publicValue(structuredContent, clean, {
+            referenceFolder: outlineReferenceFolder(structuredContent),
+          }),
+        );
   return [...images, { type: 'text', text }];
 }

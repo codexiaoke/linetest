@@ -174,6 +174,11 @@ const app = agent()
         if (stop === 'fail') throw Error('合成回合失败');
         if (stop === 'wait') await new Promise(() => {});
       }
+      if (text.startsWith('写文件 ')) {
+        const { path, content } = JSON.parse(text.slice(4));
+        await client.request('fs/write_text_file', { sessionId, path: join(cwd, path), content })
+          .then(() => record('written'), () => record('denied'));
+      }
       if (text.startsWith('MCP ')) {
         const { updates, toolCall, options } = JSON.parse(text.slice(4));
         for (const update of updates) await client.notify('session/update', { sessionId, update });

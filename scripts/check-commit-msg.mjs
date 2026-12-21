@@ -45,6 +45,10 @@ const SUBJECT_MAX_LENGTH = 100;
 const HEADER_PATTERN =
   /^([a-z]+)(?:\(([a-z0-9][a-z0-9._/-]*(?:,[a-z0-9][a-z0-9._/-]*)*)\))?(!)?:\s(.+)$/;
 
+// 提交信息与 PR 标题必须全英文：汉字、假名、谚文与全角标点一律拒绝，正文也不例外。
+const NON_ENGLISH_PATTERN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
+
 const GIT_GENERATED_PATTERNS = [
   /^Merge\s+(?:branch|pull request|remote-tracking branch|tag)\b/,
   /^Merge\s+.+\s+into\s+.+/,
@@ -65,12 +69,6 @@ const PLACEHOLDER_SUBJECTS = new Set([
   'misc',
   'asdf',
   '123',
-  '修改',
-  '更新',
-  '提交',
-  '测试',
-  '改一下',
-  '临时提交',
 ]);
 
 /**
@@ -132,6 +130,17 @@ function collectSubjectErrors(type, subject, errors) {
   }
 }
 
+/** 逐行查找非英文内容，报出第一处，方便作者定位到具体哪一行要改。 */
+function collectLanguageErrors(lines, mode, errors) {
+  const nonEnglish = lines.find((line) => NON_ENGLISH_PATTERN.test(line));
+  if (nonEnglish === undefined) return;
+  const label = mode === 'pr-title' ? 'PR title' : 'commit message';
+  const labelZh = mode === 'pr-title' ? 'PR 标题' : '提交信息（含正文）';
+  errors.push(
+    `Write the ${label} in English only, including the body; found: "${nonEnglish.trim()}". / ${labelZh}必须全部用英文，出现非英文内容的行："${nonEnglish.trim()}"。`,
+  );
+}
+
 /**
  * 校验单条提交信息或 PR 标题是否符合 Conventional Commits 约定。
  */
@@ -158,6 +167,7 @@ export function validateCommitMessage(raw, options = {}) {
     return { ok: true, errors: [], skipped: true, header };
   }
   const errors = collectHeaderFormatErrors(header, lines, mode);
+  collectLanguageErrors(lines, mode, errors);
   const match = HEADER_PATTERN.exec(header);
   if (!match) {
     errors.push(
@@ -184,7 +194,7 @@ export function formatValidationFailure(result, mode = 'commit') {
     ...result.errors.map((err) => `  - ${err}`),
     '',
     'Format / 格式:',
-    '  <type>(<scope>): <subject>   (scope optional / scope 可选, English preferred / 推荐英文)',
+    '  <type>(<scope>): <subject>   (scope optional / scope 可选, English only / 必须全英文)',
     `Allowed types / 允许类型: ${ALLOWED_TYPES.join(', ')}`,
     'Examples / 示例:',
     '  feat(director): add multi-shot plan preview',

@@ -100,5 +100,5 @@
 ## 7. 代码格式、提交信息与本地验收
 
 - **Prettier 统一格式**：单引号、尾逗号 `all`、行宽 `100`、2 空格缩进、UTF-8、LF。
-- **Conventional Commits**：本地提交与 PR 标题均须遵循 `<type>(<scope>): <subject>`（经 `.githooks/commit-msg` 与 GitHub Actions 自动校验）。
+- **Conventional Commits**：本地提交与 PR 标题均须遵循 `<type>(<scope>): <subject>`，提交信息（标题和正文）与 PR 标题必须全部用英文，不得出现中文、日文、韩文字符或全角标点（经 `.githooks/commit-msg` 与 GitHub Actions 自动校验）。
 - **交付门禁**：每次提交前必须通过 `pnpm check:local`（依次运行 Prettier、`eslint --max-warnings 0`、`tsc -b`、`check-boundaries`、全量 Vitest 与桌面端/导演/适配器构建）。

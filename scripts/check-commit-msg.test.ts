@@ -12,7 +12,7 @@ import {
 
 const scriptPath = fileURLToPath(new URL('./check-commit-msg.mjs', import.meta.url));
 
-it('放行合规的英文与中文 Conventional Commits，支持 scope、多 scope 与破坏性标记', () => {
+it('放行合规的英文 Conventional Commits，支持 scope、多 scope 与破坏性标记', () => {
   expect(validateCommitMessage('feat(director): add multi-shot plan preview')).toMatchObject({
     ok: true,
     parsed: {
@@ -41,15 +41,33 @@ it('放行合规的英文与中文 Conventional Commits，支持 scope、多 sco
     },
   });
 
-  expect(validateCommitMessage('docs: 补充本地提交钩子与 PR 标题规范')).toMatchObject({
+  expect(validateCommitMessage('docs: document commit hook and PR title rules')).toMatchObject({
     ok: true,
     parsed: {
       type: 'docs',
       scope: undefined,
       breaking: false,
-      subject: '补充本地提交钩子与 PR 标题规范',
+      subject: 'document commit hook and PR title rules',
     },
   });
+});
+
+it('提交标题、正文与 PR 标题出现中日韩文字或全角标点时拒绝并指出所在行', () => {
+  const header = validateCommitMessage('docs: 补充本地提交钩子与 PR 标题规范');
+  expect(header.ok).toBe(false);
+  expect(header.errors.join('\n')).toContain('English only');
+
+  const body = validateCommitMessage('feat(skills): rebuild UI from screenshots\n\n照截图重搭界面');
+  expect(body.ok).toBe(false);
+  expect(body.errors.join('\n')).toContain('照截图重搭界面');
+
+  expect(validateCommitMessage('fix(agent): quote the label「Export」').ok).toBe(false);
+  expect(validateCommitMessage('feat(i18n): ローカライズ', { mode: 'pr-title' }).ok).toBe(false);
+  expect(
+    validateCommitMessage(
+      'fix(export): keep audio length\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+    ).ok,
+  ).toBe(true);
 });
 
 it('放行 Git 自动生成的 Merge / Revert / autosquash 提交，但 PR 标题模式不豁免', () => {
@@ -74,9 +92,9 @@ it('拒绝无前缀乱写、全角冒号、非法 type、空泛占位词、句�
   expect(validateCommitMessage('update: something').ok).toBe(false);
   expect(validateCommitMessage('feat：中文冒号').errors.join('\n')).toContain('半角冒号');
   expect(validateCommitMessage('fix: wip').ok).toBe(false);
-  expect(validateCommitMessage('fix: 修改').ok).toBe(false);
+  expect(validateCommitMessage('fix: changes').ok).toBe(false);
   expect(validateCommitMessage('feat(core): add ripple mode.').ok).toBe(false);
-  expect(validateCommitMessage('docs: 更新说明。').ok).toBe(false);
+  expect(validateCommitMessage('docs: update notes.').ok).toBe(false);
 
   const missingBlank = validateCommitMessage('feat(core): add cut\nbody without blank line');
   expect(missingBlank.ok).toBe(false);

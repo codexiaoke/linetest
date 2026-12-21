@@ -323,6 +323,31 @@ it('Fish Audio 将音色、模型和倍速按协议放入请求', async () => {
   expectPcm(result.wav);
 });
 
+it('Fish Audio 仅在收到完整响应后修正流式 WAV 的成对长度占位值', async () => {
+  const standard = Buffer.from(pcm16ToWav(pcm, 44_100));
+  const streamed = Buffer.from(standard);
+  streamed.writeUInt32LE(0xffffff24, 4);
+  streamed.writeUInt32LE(0xffffff00, 40);
+  const synthesize = (bytes: Buffer, driver: 'fish_audio' | 'openai_compat' = 'fish_audio') =>
+    synthesizeWithSpeechGateway(
+      {
+        profile: profile(driver, { apiKey: 'mock-key', model: 's3-pro-free' }),
+        text: '试听',
+      },
+      { fetch: mockFetch(new Response(new Uint8Array(bytes))) },
+    );
+
+  const result = await synthesize(streamed);
+  expect(Buffer.from(result.wav)).toEqual(standard);
+  expectPcm(result.wav, 44_100);
+  await expect(synthesize(streamed, 'openai_compat')).rejects.toThrow('PCM WAV');
+  await expect(synthesize(streamed.subarray(0, -1))).rejects.toThrow('PCM WAV');
+  await expect(synthesize(standard.subarray(0, -2))).rejects.toThrow('PCM WAV');
+  const mismatched = Buffer.from(streamed);
+  mismatched.writeUInt32LE(pcm.length, 40);
+  await expect(synthesize(mismatched)).rejects.toThrow('PCM WAV');
+});
+
 it.each([
   ['en-US-Chirp3-HD-Leda', pcm],
   ['en-US-Neural2-A', wav],

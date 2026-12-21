@@ -55,7 +55,7 @@ export interface SpeechProvider {
 
 ### 4. 必须遵守的 5 条安全与音频红线
 
-1. **统一输出标准 44 字节头 16-bit PCM WAV**：直接使用 `providers/types.ts` 导出的 `pcm16ToWav` / `wavOrPcm`，阻断尾块夹带，确保三条混音链路（Web Audio / FFmpeg / WebCodecs）电平一致。
+1. **统一输出标准 44 字节头 16-bit PCM WAV**：直接使用 `providers/types.ts` 导出的 `pcm16ToWav` / `wavOrPcm`，阻断尾块夹带，确保三条混音链路（Web Audio / FFmpeg / WebCodecs）电平一致。Fish Audio 驱动仅在流式响应完整结束后，按实际字节数回填标准 PCM 头中成对出现的长度占位值（RIFF 为 `0xffffff24`，data 为 `0xffffff00`），再交由网关校验。
 2. **严格遵守 `AbortSignal` 与超时**：把 `req.signal` 透传到 `ctx.fetchImpl`，单句取消或超时必须立即中止网络请求。
 3. **错误信息严格归类脱敏**：只抛出 `new SpeechGatewayError(宿主中文提示, reason)`，**严禁**把服务商原始响应正文、请求 URL 或密钥拼进错误消息。
 4. **凭据与端点绑定**：正确实现 `endpointOrigin(profile)`，确保用户切换服务站点或自定义地址时触发凭据重填校验。

@@ -1,6 +1,6 @@
 # 界面复刻示例
 
-三套可直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案；改时长时同步调整 `pointerPath` 与镜头关键帧秒数。尺寸与节奏是本例的取值，可按目标画幅和文案调整。
+四套可直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案；改时长时同步调整 `pointerPath` 与镜头关键帧秒数。尺寸与节奏是本例的取值，可按目标画幅和文案调整。
 
 ## 1. 设置页：打开开关，出现保存提示
 
@@ -315,3 +315,102 @@ function renderFrame(ctx) {
 ```
 
 状态翻转由 `ctx.ui.since('demo-sw')` 推出，面板与机身氛围光同帧联动。替换文案后，检查导航栏、触点与屏幕底部是否仍然清楚。
+
+## 4. 手机键盘：拼音输入，点候选词上屏
+
+触点、亮起的键、拼音、候选词和上屏的字都从同一张时间表 `taps` 算出来，不会出现触点在一个键上、亮的却是另一个键的情况。候选词要点了才上屏。竖屏 1080×1920 的取值，横屏按 `ctx.width` 缩放后放在画面一侧。
+
+`props`：
+
+```json
+{
+  "labels": {
+    "pinyin": "wufan",
+    "candidates": ["午饭", "五番", "舞"],
+    "pick": 0,
+    "placeholder": "添加备注"
+  }
+}
+```
+
+```js
+const esc = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+const ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+const START = 0.6; // 第一次按键的时刻
+const STEP = 0.3; // 每个键之间的间隔，触点要来得及移过去
+const RELEASE = 0.075; // 宿主按下态的时长，松开后字才出现
+function schedule(L) {
+  const taps = Array.from(L.pinyin).map((c, i) => ({ at: START + i * STEP, id: `k-${c}` }));
+  const pickAt = START + taps.length * STEP + 0.35;
+  return { taps, pickAt };
+}
+function pointerPath(ctx) {
+  const { taps, pickAt } = schedule(ctx.props.labels);
+  const path = [{ at: 0.2, x: 0.5, y: 0.62 }];
+  for (const tap of taps) {
+    path.push({ at: tap.at - 0.1, target: tap.id }); // 先落到键上
+    path.push({ at: tap.at, target: tap.id, click: true });
+  }
+  path.push({ at: pickAt - 0.15, target: 'cand-pick' });
+  path.push({ at: pickAt, target: 'cand-pick', click: true });
+  path.push({ at: pickAt + 0.5, x: 0.5, y: 0.6 });
+  return path;
+}
+function renderFrame(ctx) {
+  const L = ctx.props.labels;
+  const t = ctx.timeSec;
+  const s = ctx.width / 1080;
+  const px = (v) => Math.round(v * s * 10) / 10 + 'px';
+  const { taps, pickAt } = schedule(L);
+  const typed = taps.filter((tap) => t >= tap.at + RELEASE).length;
+  const committed = t >= pickAt + RELEASE;
+  const composing = committed ? '' : L.pinyin.slice(0, typed);
+  const lit = taps.find((tap) => t >= tap.at && t < tap.at + 0.16); // 按下的键冒出放大气泡
+  const keys = ROWS.map(
+    (row) =>
+      `<div class="row">${Array.from(row)
+        .map((c) => {
+          const id = `k-${c}`;
+          const pop = lit && lit.id === id ? `<b class="pop">${c}</b>` : '';
+          return `<div class="key" data-lt-id="${id}">${c}${pop}</div>`;
+        })
+        .join('')}</div>`,
+  ).join('');
+  const cands =
+    composing.length > 0
+      ? L.candidates
+          .map(
+            (w, i) =>
+              `<span class="cand${i === L.pick ? ' first' : ''}"${i === L.pick ? ' data-lt-id="cand-pick"' : ''}>${esc(w)}</span>`,
+          )
+          .join('')
+      : '';
+  const field = committed
+    ? esc(L.candidates[L.pick])
+    : composing
+      ? `<u>${esc(composing)}</u>`
+      : `<span class="ph">${esc(L.placeholder)}</span>`;
+  return {
+    pointerStyle: 'touch',
+    html: `<div class="screen"><div class="note">${field}<i class="caret"></i></div>
+      <div class="kb"><div class="cands">${cands}</div>${keys}</div></div>`,
+    css: `
+      .screen{position:relative;width:100%;height:100%;background:#f2f2f7;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+      .note{position:absolute;left:${px(60)};right:${px(60)};top:${px(520)};height:${px(120)};display:flex;align-items:center;padding:0 ${px(36)};border-radius:${px(24)};background:#fff;font-size:${px(48)};color:#111827}
+      .note u{text-decoration-color:#2563eb;text-underline-offset:${px(8)}}.ph{color:#9ca3af}
+      .caret{display:inline-block;width:${px(4)};height:${px(56)};margin-left:${px(4)};background:#2563eb}
+      .kb{position:absolute;left:0;right:0;bottom:0;padding:${px(12)} ${px(8)} ${px(80)};background:#d1d5db}
+      .cands{height:${px(96)};display:flex;align-items:center;gap:${px(48)};padding:0 ${px(32)};font-size:${px(44)};color:#111827}
+      .cand.first{color:#2563eb;font-weight:600}
+      .row{display:flex;justify-content:center;gap:${px(12)};margin-top:${px(18)}}
+      .key{position:relative;width:${px(92)};height:${px(124)};display:flex;align-items:center;justify-content:center;border-radius:${px(14)};background:#fff;font-size:${px(48)};color:#111827;box-shadow:0 ${px(3)} 0 #9ca3af}
+      .pop{position:absolute;left:50%;bottom:${px(100)};width:${px(120)};height:${px(140)};margin-left:${px(-60)};display:flex;align-items:center;justify-content:center;border-radius:${px(18)};background:#fff;font-size:${px(72)};font-weight:400;box-shadow:0 ${px(8)} ${px(24)} #0003}`,
+  };
+}
+```
+
+要点：`taps` 是唯一的时间表。触点轨迹、键的气泡、拼音长度都由它算出，改拼音或间隔时三者一起变。有旁白时，用词戳给 `START` 和 `STEP` 取值，让打字落在说到这句话的时候。

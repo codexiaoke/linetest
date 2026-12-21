@@ -21,14 +21,14 @@ export const PERMISSION_OPTIONS: readonly PermissionOption[] = [
     mode: 'auto',
     shortLabel: '自动模式',
     title: '自动模式',
-    description: '自动应用未定稿的修改。外接导演运行命令和工具时，Linetest 每次只授权一次。',
+    description: '导演的修改直接生效，定稿的片段不会被改。导演运行命令不再逐条问你。',
     icon: ShieldCheckIcon,
   },
   {
     mode: 'full_access',
     shortLabel: '完全访问',
     title: '完全访问',
-    description: '自动应用未定稿的修改，内置导演会跳过普通提问。外接导演的授权方式与自动模式相同。',
+    description: '和自动模式一样，另外内置导演遇到一般问题会自己拿主意，不停下来问你。',
     icon: ShieldOffIcon,
   },
 ];

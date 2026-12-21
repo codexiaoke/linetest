@@ -112,7 +112,9 @@ describe('磁盘边界', () => {
     for (const path of [config, 'config-dir/config.json', 'config-copy']) {
       for (const kind of ['read', 'edit'] as const) {
         expect(policy.permission({ toolCallId, kind, rawInput: { path } }).decision).toBe('deny');
-        expect(() => policy.file(kind === 'read' ? 'read' : 'write', path)).toThrow('凭据');
+        expect(() => policy.file(kind === 'read' ? 'read' : 'write', path)).toThrow(
+          '存着用户的 Key',
+        );
       }
     }
     expect(policy.file('read', outside)).toBe(outside);

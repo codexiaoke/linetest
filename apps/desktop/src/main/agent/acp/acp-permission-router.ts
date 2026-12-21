@@ -55,7 +55,8 @@ const persistent = new Set([
 ]);
 
 function reportDenial(hooks: AcpRouterHooks, reason: string) {
-  const text = '【Linetest 系统说明】' + reason + ' 请继续原任务。';
+  const text =
+    '【Linetest 系统说明】刚才那一步没有执行。' + reason + '换个做法，接着做原来的任务。';
   hooks.reportDenial(hooks.host.redactSecrets?.(text) ?? text);
 }
 
@@ -82,7 +83,7 @@ function decidePermission(hooks: AcpRouterHooks, req: RequestPermissionRequest) 
   const reason =
     result.decision === 'deny'
       ? result.reason
-      : '智能体没有提供单次授权选项。请改用只需本次授权的工具。';
+      : '这个请求只有长期授权的选项，Linetest 不替用户长期授权。换一个只需这一次授权的做法。';
   reportDenial(hooks, reason);
   // Codex 的 decline 和 cancel 同为 reject_once，只有前者让导演直接继续。
   const rejections = req.options.filter(

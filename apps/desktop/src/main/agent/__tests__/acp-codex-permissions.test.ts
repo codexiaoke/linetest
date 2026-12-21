@@ -269,7 +269,7 @@ it('文件代理拒绝读凭据并显示系统说明，不泄露配置内容', a
   const { session } = host.getSnapshot();
   expect(session.messages.at(-1)).toMatchObject({
     role: 'system',
-    items: [{ kind: 'text', text: expect.stringContaining('凭据') }],
+    items: [{ kind: 'text', text: expect.stringContaining('存着用户的 Key') }],
   });
   expect(JSON.stringify(session)).not.toContain('synthetic-private-key');
 });

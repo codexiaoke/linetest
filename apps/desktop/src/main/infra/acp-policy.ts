@@ -111,16 +111,16 @@ export class AcpPolicy {
     const managed = this.managedPath(target) ?? this.managedPath(raw);
     if (managed)
       throw new FileDenied(
-        `「${managed}」由 Linetest 管理，不能直接修改。请用 inspect_work 查看作品，用 edit_timeline 或 write_scene 提交修改。`,
+        `「${managed}」归 Linetest 管，不能直接改。要看作品用 inspect_work，改时间轴用 edit_timeline，改画面用 write_scene。`,
       );
     if (!within(this.staging, raw) && !within(this.staging, target)) return;
     if (target !== resolve(raw) || !this.isStaging(target))
       throw new FileDenied(
-        `「${relative(this.root, raw).split(sep).join('/')}」不是有效的画面暂存路径。请在 scenes/.staging/ 下直接新建 .ts 或 .tsx 文件，不要使用链接。`,
+        `「${relative(this.root, raw).split(sep).join('/')}」不能当画面草稿。画面源码直接新建在 scenes/.staging/ 下，用 .ts 或 .tsx 结尾，不要用链接。`,
       );
     if (lstatSync(target, { throwIfNoEntry: false }))
       throw new FileDenied(
-        `「scenes/.staging/${basename(target)}」可能已被修改卡引用。请换一个新文件名。`,
+        `「scenes/.staging/${basename(target)}」已经有了，可能有修改卡在用它。换一个新文件名再写。`,
       );
   }
 
@@ -139,7 +139,7 @@ export class AcpPolicy {
       sameFile(target, canonicalPath(this.configPath))
     )
       throw new FileDenied(
-        '「~/.linetest/config.json」含本机凭据，禁止读写。请通过 Linetest 已配置的工具完成任务。',
+        '「~/.linetest/config.json」里存着用户的 Key，不能读也不能写。要用模型或配音，直接调 Linetest 的工具，它们已经配好了。',
       );
     if (write) this.checkWrite(raw, target);
     return target;
@@ -158,7 +158,7 @@ export class AcpPolicy {
         const reason =
           error instanceof FileDenied
             ? error.message
-            : `无法确认「${path}」的真实位置。请使用不含穿越段或悬空链接的文件路径。`;
+            : `看不出「${path}」实际指向哪里。换成不含 ..、~ 和失效链接的完整路径再试。`;
         return { decision: 'deny', staging: [], reason };
       }
     }

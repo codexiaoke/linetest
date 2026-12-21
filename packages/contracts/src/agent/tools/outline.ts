@@ -187,13 +187,15 @@ const filters = TemplateToolSchemas.search_templates.input.shape;
 /** 未选片段、源码、技能或模板时，宿主默认返回带素材清单的大纲。指定查询时可显式并读。 */
 export const inspectWorkTool = {
   description:
-    '开工传 {} 取大纲和素材。outline.bgmBeats 给出成片拍点 beatsSec 和已知重拍 downbeatsSec，按 repeatEverySec 重复到 endSec 前，timingOnly 表示仅供排时。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
+    '开工传 {} 取大纲和素材。大纲的 bgmBeats 是底乐落在成片上的拍点秒数，downbeatsSec 是小节重拍，有 repeatEverySec 时按这个周期往后重复。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
   input: z.object({
     includeOutline: z.boolean().optional(),
     bgmClipId: IdSchema.optional().describe(
-      '只查指定片段的拍点。指定保留原声的视频片段时按需检测音轨。',
+      '只看这一段底乐的拍点。传保留原声的视频片段时，会现场检测它的音轨。',
     ),
-    beatFromSec: sec.optional().describe('从成片第几秒起查拍点，每段最多 64 拍。'),
+    beatFromSec: sec
+      .optional()
+      .describe('从成片第几秒开始列拍点。每段一次最多 64 拍，后面的用它续查。'),
     includeAssets: z.boolean().default(true),
     clipId: IdSchema.optional(),
     clipIds: z.array(IdSchema).min(1).max(32).optional(),

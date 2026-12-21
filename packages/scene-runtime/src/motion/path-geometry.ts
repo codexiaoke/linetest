@@ -98,7 +98,9 @@ function polygons(d: string) {
     const a = vertices[first];
     const b = vertices[last];
     if (!a || !b || (!closed && (a.x !== b.x || a.y !== b.y)) || last - first < 3) {
-      throw new RangeError('形状插值需要非退化的闭合 SVG 路径');
+      throw new RangeError(
+        'morphPath 只接受闭合形状：路径要以 Z 结尾或首尾重合，且至少有三个顶点。开放的线条用 pathPoints 取点后逐点插值。',
+      );
     }
     const length = b.distance - a.distance;
     const count = Math.min(last - first, 512);
@@ -121,7 +123,9 @@ function createMorph(from: string, to: string): Morph {
   const sources = polygons(from);
   const targets = polygons(to);
   if (sources.length !== targets.length)
-    throw new RangeError('形状插值要求两条路径的闭合子路径数量一致');
+    throw new RangeError(
+      `morphPath 两个形状的闭合轮廓数量不同（${sources.length} 和 ${targets.length}）。把它们拆成数量相同的几组分别变形，或先改成单一轮廓。`,
+    );
   const interpolators = sources.map((source, i) => {
     const target = targets[i];
     if (!target) throw new RangeError('形状插值缺少目标轮廓');

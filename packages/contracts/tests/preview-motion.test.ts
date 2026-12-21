@@ -87,3 +87,29 @@ it('截图对照只接受一个抽帧时刻和画布内的正面积窗口，重�
     );
   }
 });
+
+it('排版区间按作品时间记录首末问题帧，接受单帧并限制为 20 条', () => {
+  const issue = { kind: 'text_overlap', elementIds: ['a', 'b'], message: '叠印' };
+  const one = { ...issue, clipId: 'demo', fromSec: 3, toSec: 3 };
+  const motion = {
+    rangeSec: [3, 4],
+    fps: 30,
+    checkedFrames: 30,
+    elapsedMs: 100,
+    jumps: [],
+    cuts: [],
+    layoutIssues: [one, { ...one, kind: 'pointer_offscreen' }],
+    layoutTruncated: true,
+  };
+  expect(output.parse({ motion })).toEqual({ motion });
+  for (const layoutIssues of [
+    [{ ...one, toSec: 2 }],
+    [{ ...one, kind: 'unknown' }],
+    Array(21).fill(one),
+  ])
+    expect(output.safeParse({ motion: { ...motion, layoutIssues } }).success).toBe(false);
+  const frames = [
+    { frameIndex: 90, timeSec: 3, issues: [issue, { ...issue, kind: 'pointer_offscreen' }] },
+  ];
+  expect(output.parse({ mode: 'range', frames })).toMatchObject({ frames });
+});

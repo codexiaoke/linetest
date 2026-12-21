@@ -41,6 +41,9 @@ const overflowAxis = z.strictObject({
 const layoutNodes = z.array(
   clippedRect.extend({
     id: IdSchema,
+    // 与作者整体运镜分离，比较元素自身在定位容器中的盒子。
+    localBox: layoutRect.optional(),
+    inputRevision: z.int().nonnegative().optional(),
     scaleY: z.number().positive(),
     clientHeight: z.number().nonnegative(),
     scrollHeight: z.number().nonnegative(),
@@ -54,6 +57,8 @@ const layoutNodes = z.array(
 /** 离屏测得的镜头变换前 CSS 像素。只传文字节点序号，诊断文案由求值端从本帧净化稿取得。 */
 export const HtmlLayoutSchema = z.strictObject({
   nodes: layoutNodes,
+  // 仅逐帧体检在绑定前补入，不写回离屏缓存，单帧预览仍提示所有出画节点。
+  scan: z.strictObject({ moved: z.array(IdSchema), edited: z.array(IdSchema) }).optional(),
   /** 只记录作者元素自身的三维放大，宿主镜头与到达帧均不参与当前帧的清晰度建议。 */
   blurry3dScale: z.literal(true).optional(),
   /** 最近目标航点在到达时刻的盒子，和当前帧分开，避免滚动与镜头重复变换。 */
@@ -64,6 +69,10 @@ export const HtmlLayoutSchema = z.strictObject({
       clippedRect.extend({
         selector: IdSchema,
         textIndex: z.int().nonnegative(),
+        opacity: z.number().min(0).max(1).optional(),
+        // 元素序号路径区分相同选择器的兄弟与无 ID 的祖先，不传正文。
+        owner: IdSchema.optional(),
+        lineage: z.array(z.int().nonnegative()).optional(),
         coveredBy: IdSchema.optional(),
       }),
     )

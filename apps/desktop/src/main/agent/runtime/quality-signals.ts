@@ -13,6 +13,8 @@ const hard = new Set([
   'text_truncated',
   'outside_safe_area',
   'overlap',
+  'text_overlap',
+  'pointer_offscreen',
   'face_occluded',
   'text_occluded',
   'media_decode_failed',
@@ -100,6 +102,7 @@ function collectScenes(
 }
 
 function previewSignals(data: Record<string, unknown>, result: Signals) {
+  issueSignals(record(data.motion).layoutIssues, result);
   const frames = records(data.frames);
   result.previewed = frames.length > 0;
   for (const frame of frames) issueSignals(frame.issues, result);

@@ -28,6 +28,18 @@ const motionResult = z.strictObject({
       jumps: z.array(motionEvent.extend({ clipId: IdSchema, localSec: sec })),
       cuts: z.array(motionEvent.extend({ fromClipId: IdSchema, toClipId: IdSchema })),
       truncated: z.boolean().optional(),
+      layoutIssues: z
+        .array(
+          LayoutIssueSchema.omit({ region: true })
+            .extend({ clipId: IdSchema, fromSec: sec, toSec: sec })
+            .refine(({ fromSec, toSec }) => fromSec <= toSec),
+        )
+        .max(20)
+        .optional()
+        .describe(
+          '逐帧排版检查，只查 HTML 画面。每条是连续出问题的一段，fromSec 到 toSec 按作品时间算。按 clipId 回到画面代码修正，改完对同一段再跑一次 motionCheck 确认。',
+        ),
+      layoutTruncated: z.literal(true).optional(),
     })
     .describe(
       '逐帧体检结果。jumps 是片段内或转场中一帧之内的大面积突变，按 clipId 和 localSec 回到画面代码修正；cuts 是没有转场的片段接口，changedPct 越大说明前后画面越接不上；除非两帧本来就是同一个镜头，否则给后一段加 transitionIn。',
@@ -115,7 +127,7 @@ const compareWith = z.strictObject({
 /** 预览时间相对作品。待审投影只接受一种身份，避免误把单卡和整片方案叠加。 */
 export const previewCanvasTool = {
   description:
-    'atSec 按秒抽帧，只抽一帧时可加 compareWith 和截图对照。也可选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。motionCheck=true 配合 clipId 或 rangeSec 逐帧查跳变，需单独调用。',
+    'atSec 按秒抽帧，只抽一帧时可加 compareWith 和截图对照。也可选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。motionCheck=true 配合 clipId 或 rangeSec 逐帧查跳变，HTML 画面还会查叠字、出画和光标丢失，需单独调用。',
   input: z
     .object({
       motionCheck: z

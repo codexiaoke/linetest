@@ -472,6 +472,7 @@ it('体检只建一个低分辨率窗口，逐帧检查作品区间，文本通�
     expect.any(AbortSignal),
   );
   expect(captureRaw).toHaveBeenCalledTimes(18);
+  expect(result).not.toHaveProperty('motion.layoutIssues');
   expect(capture).not.toHaveBeenCalled();
   expect(dispose).toHaveBeenCalledOnce();
   expect(existsSync(join(dir, AGENT_PREVIEW_DIR))).toBe(false);

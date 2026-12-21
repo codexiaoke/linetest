@@ -11,6 +11,8 @@ export interface HtmlSceneDiagnostic {
     | 'edge_crowded'
     | 'sparse_frame'
     | 'outside_safe_area'
+    | 'text_overlap'
+    | 'pointer_offscreen'
     | 'overlap';
   readonly message: string;
 }

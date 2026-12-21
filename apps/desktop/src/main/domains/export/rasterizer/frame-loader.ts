@@ -1,4 +1,4 @@
-import type { WorkDocument } from '@linetest/contracts';
+import type { HtmlLayout, WorkDocument } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import {
   bindHtmlLayouts,
@@ -8,14 +8,12 @@ import {
   prepareWorkScenes,
   type EvaluatedFrame,
   type FrameViewport,
-  type MediaClicks,
-  type MediaFrameImages,
+  type HtmlLayoutProbe,
   type MediaSource,
   type PreparedWorkScenes,
   type ShutterSample,
 } from '@linetest/scene-runtime';
 import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
-import type { OffscreenVideoDecoder } from '../../media/index.js';
 import { cutFrameSources } from '../cut-export.js';
 import type { ExportTimingRecorder } from '../export-timing.js';
 import { cachedHtmlLayout } from '../html-layout-cache.js';
@@ -36,44 +34,45 @@ import {
 } from './surface-plans.js';
 import type { CallPage, InspectionIssues, PrepareOffscreenFramesOptions } from './types.js';
 
-interface FrameEvaluatorState {
+interface FrameEvaluatorState extends Awaited<ReturnType<typeof loadFrameAssets>> {
   readonly work: WorkDocument;
   readonly directory: string | undefined;
   readonly allowExternal: boolean;
   readonly viewport: FrameViewport;
   readonly signal: AbortSignal;
   readonly prepared: PreparedWorkScenes;
-  readonly images: Record<string, MediaFrameImages[string]>;
-  readonly clicks: Record<string, MediaClicks[string]>;
-  readonly videoDecoder: OffscreenVideoDecoder;
-  readonly customScenes: Record<string, string>;
-  readonly customSceneErrors: Record<string, string>;
   readonly uploader: SurfaceUploader;
   readonly ffmpeg: VerifiedFfmpeg | undefined;
   readonly timing: ExportTimingRecorder | undefined;
   readonly overlay: OverlayExport | undefined;
 }
 
+type MeasureScene = (id: string, source: string, probe: HtmlLayoutProbe) => Promise<HtmlLayout>;
+
 async function measureRequiredHtmlLayouts(
   state: FrameEvaluatorState,
   initial: EvaluatedFrame,
-  purpose: 'inspect' | 'export',
-  callPage: CallPage | undefined,
+  mode: 'inspect' | 'export' | MeasureScene,
+  callPage?: CallPage,
 ) {
   const entries = [];
   for (const layer of initial.layers) {
     const probe = layer.htmlProbe;
-    if (!probe || (!probe.required && !probe.arrival && purpose !== 'inspect')) continue;
+    if (!probe || (!probe.required && !probe.arrival && mode === 'export')) continue;
     const payload = state.prepared.clips.find((c) => c.id === layer.clipId)?.payload;
     if (payload?.kind !== 'custom_scene') continue;
     const source = state.customScenes[payload.path];
     if (source === undefined) continue;
+    if (typeof mode === 'function') {
+      entries.push([layer.clipId, await mode(layer.clipId, source, probe)] as const);
+      continue;
+    }
     const layout = await cachedHtmlLayout(
       { source, viewport: state.viewport, probe, signal: state.signal },
       async (item) => callPage?.('measureHtmlLayout', item),
-      purpose === 'inspect',
+      mode === 'inspect',
     );
-    if (!layout && purpose === 'export') throw new Error('无法测量复刻界面，请重试导出');
+    if (!layout && mode === 'export') throw new Error('无法测量复刻界面，请重试导出');
     entries.push([layer.clipId, layout] as const);
   }
   return entries;
@@ -331,11 +330,7 @@ export async function prepareOffscreenFrames(
     viewport,
     signal,
     prepared,
-    images: loaded.images,
-    clicks: loaded.clicks,
-    videoDecoder: loaded.videoDecoder,
-    customScenes: loaded.customScenes,
-    customSceneErrors: loaded.customSceneErrors,
+    ...loaded,
     uploader: createSurfaceUploader(loaded.surfaceAssets),
     ffmpeg,
     timing,
@@ -345,6 +340,13 @@ export async function prepareOffscreenFrames(
     prepared,
     customSceneErrors: loaded.customSceneErrors,
     totalFrames: timeline.clips.reduce((end, clip) => Math.max(end, clip.endFrame), 1),
+    // 体检只求值指定 HTML 图层和字幕，复用同一份编译稿、媒体时钟与布局绑定，不再解码或截图。
+    async inspectHtmlAt(frameIndex: number, measure: MeasureScene) {
+      const evaluate = (scene: PreparedWorkScenes) =>
+        evalFrame(scene, frameIndex, viewport, state.clicks, state.customScenes);
+      const entries = await measureRequiredHtmlLayouts(state, evaluate(prepared), measure);
+      return entries.length ? evaluate(bindHtmlLayouts(prepared, frameIndex, entries)).layers : [];
+    },
     async at(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
       const evaluated = await this.evaluateAt(frameIndex, purpose, callPage);
       return {

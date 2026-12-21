@@ -1,3 +1,5 @@
+import type { Box, Point } from '../core/frame-types.js';
+import { screenPoint, type ViewTransform } from './html-camera.js';
 import { clamp } from '../motion/math-sampling.js';
 import { MOTION_TOOLKIT, samplePointerPath, type PointerStep } from '../motion/motion-toolkit.js';
 import type {
@@ -125,12 +127,44 @@ function renderTouchPointer(
   );
 }
 
+interface PointerOptions {
+  style: HtmlPointerStyle;
+  start: Point | undefined;
+  audit:
+    | {
+        anchor: (id: string) => Box | undefined;
+        view: ViewTransform;
+        offscreen: () => void;
+      }
+    | undefined;
+}
+
+// 与下方 CSS 共用同一个插值进度。锚点未出现时停在起点，检查箭头尖端或触点中心。
+function auditPointer(options: PointerOptions, from: Step, to: Step | undefined, p: number) {
+  const audit = options.audit;
+  if (!audit) return;
+  const { width, height } = audit.view.size;
+  const point = (step: Step, fallback?: Point) => {
+    const box = step.target && audit.anchor(step.target);
+    if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    if (step.target && fallback) return fallback;
+    return { x: step.x * width, y: step.y * height };
+  };
+  const start = options.start ?? point(from);
+  const end = to ? point(to, start) : start;
+  const { x, y } = screenPoint(audit.view, {
+    x: start.x + (end.x - start.x) * p,
+    y: start.y + (end.y - start.y) * p,
+  });
+  if (x < 0 || y < 0 || x >= width || y >= height) audit.offscreen();
+}
+
 /** 出发位置由到达帧固化，终点保持实时 CSS 锚点，目标暂时缺席时留在出发处。 */
 export function renderPointer(
   steps: readonly Step[],
   timeSec: number,
   size: HtmlScenePointerContext,
-  options: { style: HtmlPointerStyle; start: { x: number; y: number } | undefined },
+  options: PointerOptions,
 ): string {
   const { visible, pressing, clickRipple } = samplePointerPath(timeSec, steps);
   if (!visible) return '';
@@ -141,6 +175,7 @@ export function renderPointer(
   const p = to
     ? MOTION_TOOLKIT.ease(to.ease ?? 'easeInOutCubic', (timeSec - from.at) / (to.at - from.at))
     : 0;
+  auditPointer(options, from, to, p);
   const position = (axis: 'x' | 'y', length: number) => {
     const fallback = from[axis] * length + 'px';
     const start = options.start

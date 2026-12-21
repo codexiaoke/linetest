@@ -24,6 +24,7 @@ import {
   formatOutdatedTemplatesNotice,
 } from '../../../domains/templates/index.js';
 import { awaitToolJob, type ToolContext } from '../tool-context.js';
+import { scanHtmlLayouts } from './html-layout-scan.js';
 
 const MAX_SAMPLE_COUNT = 16;
 
@@ -156,23 +157,22 @@ function inspectMotionTool(ctx: ToolContext, args: VideoToolInput<'preview_canva
     const started = performance.now();
     const { preview, targetWork } = resolveTargetPreview(ctx, args);
     const { fps } = targetWork;
-    const { startFrame, endFrame, truncated } = motionWindow(
-      targetWork,
-      ctx.editor.domain.resolve(targetWork),
-      args,
-    );
-    const events = await ctx.inspector.inspectMotion(
-      targetWork,
-      {
-        startFrame,
-        endFrame,
-        clipId: args.clipId,
-        aspectRatio: args.aspectRatio ?? targetWork.aspectRatio,
-        directory: ctx.editor.repo.directory,
-        stagedSources: preview?.stagedSources,
-      },
+    const timeline = ctx.editor.domain.resolve(targetWork);
+    const { startFrame, endFrame, truncated } = motionWindow(targetWork, timeline, args);
+    const input = {
+      startFrame,
+      endFrame,
+      clipId: args.clipId,
+      aspectRatio: args.aspectRatio ?? targetWork.aspectRatio,
+      directory: ctx.editor.repo.directory,
+      stagedSources: preview?.stagedSources,
+    };
+    const events = await ctx.inspector.inspectMotion(targetWork, input, signal);
+    signal.throwIfAborted();
+    const layout = await scanHtmlLayouts(targetWork, timeline, input, {
+      inspector: ctx.inspector,
       signal,
-    );
+    });
     signal.throwIfAborted();
     const motion: MotionInspection = {
       rangeSec: [frameToSeconds(startFrame, fps), frameToSeconds(endFrame, fps)],
@@ -180,6 +180,7 @@ function inspectMotionTool(ctx: ToolContext, args: VideoToolInput<'preview_canva
       checkedFrames: endFrame - startFrame,
       elapsedMs: Math.round(performance.now() - started),
       ...events,
+      ...layout,
       ...(truncated && { truncated }),
     };
     return { motion };

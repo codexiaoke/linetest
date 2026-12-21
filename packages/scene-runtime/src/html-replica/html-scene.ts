@@ -151,6 +151,19 @@ export function htmlPlaybackLayoutKey(probe: HtmlLayoutProbe): string {
     : current;
 }
 
+// 坐标步没有操作对象。目标步的到达点与正在前往的下一目标都要留在取景内。
+function operatedTargets(steps: ReturnType<typeof sceneSteps>, time: number) {
+  const ids = new Set<string>();
+  const previous = steps.findLast((step) => step.at <= time);
+  if (!previous) return ids;
+  if (previous.target) ids.add(previous.target);
+  const next = steps.find((step) => step.at > time);
+  if (previous.at < time && next?.target) ids.add(next.target);
+  for (const { target, at, click } of steps)
+    if (click && target && at <= time && time - at <= 1.5) ids.add(target);
+  return ids;
+}
+
 function sampleScene(jsSource: string, ctx: HtmlSceneContext, layout?: HtmlLayout | null) {
   const { subtitleBands = [], origin = { x: 0, y: 0 }, ignoreCamera, ...scene } = ctx;
   const frame = freezeCustomSceneContext(scene);
@@ -186,6 +199,7 @@ function sampleScene(jsSource: string, ctx: HtmlSceneContext, layout?: HtmlLayou
     {
       html: clean.html,
       subtitleBands: localBands,
+      operated: operatedTargets(steps, frame.timeSec),
     },
   );
   // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
@@ -220,6 +234,7 @@ function sampleScene(jsSource: string, ctx: HtmlSceneContext, layout?: HtmlLayou
     pointerStyle,
     elements,
     transparent,
+    hidden,
   };
 }
 
@@ -257,6 +272,22 @@ function pointerStart(
   return localPoint(to, screenPoint(from, { x, y }));
 }
 
+function pointerAudit(
+  { resolved, hidden, frame }: ReturnType<typeof sampleScene>,
+  layout: HtmlLayout | null | undefined,
+) {
+  if (!layout || hidden) return;
+  return {
+    anchor: resolved.anchor,
+    view: resolved.view,
+    offscreen() {
+      const message = `片段 ${Number(frame.timeSec.toFixed(3))} 秒，光标不在画面里。镜头推近时要把光标和它要去的目标一起框进来；目标还没出现时，让光标停在原处等它出现，不要先移走。`;
+      resolved.issues.push({ kind: 'pointer_offscreen', elementIds: ['pointer'], message });
+      resolved.diagnostics.push({ code: 'pointer_offscreen', message });
+    },
+  };
+}
+
 /**
  * 在词法沙箱求值纯帧模块，先净化作者内容，再由宿主构造 foreignObject。
  * 生成的外壳已可信，不能再交给只接受静态 SVG 的净化器。缺少有效 HTML 时抛错。
@@ -278,12 +309,13 @@ export function evaluateHtmlCustomScene(
     : renderPointer(current.steps, frame.timeSec, current.size, {
         style: resolvePointerStyle(current.pointerStyle, frame.width, frame.height),
         start: pointerStart(current, arrival),
+        audit: pointerAudit(current, layout),
       });
   const svg = current.envelope(current.effects, resolved.view, pointer);
   return {
     svg,
     diagnostics: [...current.clean.diagnostics, ...resolved.diagnostics],
-    issues: resolved.issues,
+    issues: current.hidden ? [] : resolved.issues,
     ...(probe && { probe: arrival?.probe ? { ...probe, arrival: arrival.probe } : probe }),
     ...(transparent && { opaqueBackdrop: false }),
     ...(elements && (transparent || elements.length) ? { elements } : {}),

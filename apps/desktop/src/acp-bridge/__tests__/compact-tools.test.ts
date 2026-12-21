@@ -435,3 +435,10 @@ it('三种提案只截短顶层方案标题，重复归一化不改变结果', (
   });
   expect(() => parseVideoToolInput('write_scene', { code: 'render', plan: '  ' })).toThrow(/plan/);
 });
+
+it('逐帧与单帧回执对叠字和光标出画给出相同的需修复摘要', () => {
+  const issues = [{ kind: 'text_overlap' }, { kind: 'pointer_offscreen' }];
+  const note = buildQualityNote({ motion: { layoutIssues: issues } });
+  expect(note).toContain('需修复问题：text_overlap、pointer_offscreen');
+  expect(note).toBe(buildQualityNote({ frames: [{ issues }] }));
+});

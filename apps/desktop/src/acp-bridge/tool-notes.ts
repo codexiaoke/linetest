@@ -6,6 +6,8 @@ const HARD_CODES = new Set([
   'text_truncated',
   'outside_safe_area',
   'overlap',
+  'text_overlap',
+  'pointer_offscreen',
   'face_occluded',
   'text_occluded',
   'media_decode_failed',
@@ -82,6 +84,8 @@ function collectIssueCodes(items: unknown, hard: Set<string>, advice: Set<string
 export function buildQualityNote(output: Record<string, unknown>): string {
   const hard = new Set<string>();
   const advice = new Set<string>();
+  if (output.motion && typeof output.motion === 'object' && 'layoutIssues' in output.motion)
+    collectIssueCodes(output.motion.layoutIssues, hard, advice);
   collectIssueCodes(output.diagnostics, hard, advice);
   collectIssueCodes(output.issues, hard, advice);
   if (Array.isArray(output.frames)) {

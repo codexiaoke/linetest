@@ -43,3 +43,12 @@ it.skipIf(!electron).each([
   },
   60000,
 );
+
+it.skipIf(!electron)(
+  '待审 HTML 画面从单帧与逐帧入口检出叠印、SVG 遮挡、光标与操作对象出画',
+  async () => {
+    if (!electron) return;
+    await runElectronTest(electron, new URL('./html-scan-runner.ts', import.meta.url));
+  },
+  60000,
+);

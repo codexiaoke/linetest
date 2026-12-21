@@ -19,10 +19,12 @@ function mapIssueReason(
   kind: Exclude<LayoutIssue['kind'], PortraitReflowWarning['compositionKind']>,
 ): PortraitReflowWarning['reason'] {
   switch (kind) {
+    case 'text_overlap':
     case 'overlap':
       return 'overlap';
     case 'font_too_small':
       return 'small_text';
+    case 'pointer_offscreen':
     case 'outside_safe_area':
     case 'text_truncated':
     case 'text_overflow':

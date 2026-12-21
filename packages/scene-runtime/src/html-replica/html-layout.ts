@@ -1,5 +1,6 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import type { HtmlSceneDiagnostic } from './html-css.js';
+import { auditTextPairs } from './html-text.js';
 import { sceneTextSnippets } from './html-sanitizer.js';
 import type { Box, LayoutIssue } from '../core/frame-types.js';
 import { intersection } from '../core/geometry.js';
@@ -12,7 +13,7 @@ export type { HtmlCamera, HtmlLayoutProbe } from './types.js';
 type NodeBox = HtmlLayout['nodes'][number];
 type Size = { width: number; height: number };
 type Problem = HtmlSceneDiagnostic & { elementIds: string[] };
-type ReportFn = (code: Problem['code'], id: string, text: string) => void;
+type ReportFn = (code: Problem['code'], id: string | string[], text: string) => void;
 type MovedResult = { readonly box: Box; readonly visible: Box };
 
 /** 准备阶段在滚动终点检查遮挡，抽帧时用同一目标偏移做缓动。 */
@@ -133,6 +134,7 @@ interface LayoutAudit {
   readonly offsets: ReadonlyMap<string, number>;
   readonly view: ViewTransform;
   readonly pointer: string | undefined;
+  readonly operated: ReadonlySet<string>;
   readonly report: ReportFn;
   readonly subtitleBands: readonly Box[];
 }
@@ -154,12 +156,23 @@ function auditText(params: LayoutAudit) {
   const { layout, html, offsets, report, subtitleBands } = params;
   if (!layout) return;
   const lines = layout.textBoxes ?? [];
-  const checkBoxes =
-    lines.length > 0 && (subtitleBands.length > 0 || lines.some((l) => l.coveredBy));
-  if (!layout.overflow.length && !checkBoxes) return;
+  if (!layout.overflow.length && !lines.length) return;
   const snippets = sceneTextSnippets(html);
   auditOverflow(layout.overflow, offsets, snippets, report);
-  if (!checkBoxes) return;
+  const stage = { x: 0, y: 0, ...params.view.size };
+  auditTextPairs(
+    lines,
+    (line) => {
+      const rect = computeMovedNode(line, params.nodes, offsets)?.visible;
+      return rect && intersection(screenBox(params.view, rect), stage);
+    },
+    (ids, a, b) =>
+      report(
+        'text_overlap',
+        ids,
+        `“${snippets[a] || ids[0]}”和“${snippets[b] || ids[1]}”同时可见并叠在一起。同一个位置换内容时，先让旧内容完全消失，再让新内容出现；两段本来就要同时出现的话，把位置错开。`,
+      ),
+  );
   auditTextOcclusion(params, lines, snippets);
   if (subtitleBands.length) auditSubtitleOverlap(params, lines, snippets);
 }
@@ -220,12 +233,32 @@ function auditSubtitleOverlap(
   }
 }
 
+function auditOutside(params: LayoutAudit, id: string) {
+  const scan = params.layout?.scan;
+  if (params.operated.has(id) || scan?.edited.includes(id)) {
+    params.report(
+      'outside_safe_area',
+      [id],
+      `刚被操作的「${id}」有一部分出了画面。观众正盯着它，镜头要跟住它：缩小推近幅度，或者让镜头跟着它移动。`,
+    );
+  } else if (scan?.moved.includes(id)) {
+    params.report(
+      'outside_safe_area',
+      [id],
+      `正在移动的「${id}」有一部分出了画面。观众的视线跟着它，镜头要跟住它：缩小推近幅度，或者让它在画面里移动。`,
+    );
+  } else if (!scan) params.report('outside_safe_area', id, '在当前镜头下出画');
+}
+
 function auditLayoutNodes(params: LayoutAudit): void {
   auditText(params);
   for (const node of params.nodes.values()) {
     const box = computeMovedNode(node, params.nodes, params.offsets)?.box;
+    // 整体飞出舞台时祖先裁切交集已空，仍须检查原盒子。滚动列表内部消失的行不算飞出。
+    const candidate =
+      box ?? (params.layout?.scan || params.operated.has(node.id) ? node : undefined);
+    if (candidate && outside(candidate, params.view)) auditOutside(params, node.id);
     if (!box) continue;
-    if (outside(box, params.view)) params.report('outside_safe_area', node.id, '在当前镜头下出画');
     const coveredBy = box === node ? node.coveredBy : node.coveredAfterScroll;
     if (node.id === params.pointer && coveredBy) {
       params.report('overlap', node.id, `光标目标被「${coveredBy}」遮挡`);
@@ -236,6 +269,8 @@ function auditLayoutNodes(params: LayoutAudit): void {
 function layoutIssue({ code, message, elementIds }: Problem): LayoutIssue {
   const kind =
     code === 'overlap' ||
+    code === 'text_overlap' ||
+    code === 'pointer_offscreen' ||
     code === 'text_occluded' ||
     code === 'text_truncated' ||
     code === 'text_overflow'
@@ -253,8 +288,8 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
   const report: ReportFn = (code, id, text) => {
     problems.push({
       code,
-      elementIds: [id],
-      message: `片段 ${Number(timeSec.toFixed(3))} 秒，「${id}」${text}`,
+      elementIds: typeof id === 'string' ? [id] : id,
+      message: `片段 ${Number(timeSec.toFixed(3))} 秒，${typeof id === 'string' ? '「' + id + '」' : ''}${text}`,
     });
   };
   const scrollTo: HtmlSceneUi['scrollTo'] = (id, target, options) => {
@@ -285,7 +320,7 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
     camera: HtmlCamera | undefined,
     pointer: string | undefined,
     clipId: string,
-    content: { html: string; subtitleBands: readonly Box[] },
+    content: { html: string; subtitleBands: readonly Box[]; operated: ReadonlySet<string> },
   ) {
     const target = camera && 'target' in camera ? camera.target : undefined;
     const required = target !== undefined || offsets.size > 0;
@@ -308,8 +343,15 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
       required,
       view,
       pointerBox: moved(pointer)?.box,
+      anchor: (id: string) => moved(id)?.box ?? nodes.get(id),
       scrolls: [...scrolls.values()],
-      issues: problems.map(layoutIssue),
+      issues: problems
+        .filter(
+          (p) =>
+            !layout?.scan ||
+            !['scroll_target', 'camera_target', 'layout_unavailable'].includes(p.code),
+        )
+        .map(layoutIssue),
       diagnostics: problems.map(({ code, message }) => ({ code, message })),
     };
   }

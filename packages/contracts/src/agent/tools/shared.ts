@@ -70,6 +70,8 @@ export const LayoutIssueSchema = z.strictObject({
     'text_truncated',
     'text_overflow',
     'overlap',
+    'text_overlap',
+    'pointer_offscreen',
     'outside_safe_area',
     'font_too_small',
     ...COMPOSITION_ISSUES,

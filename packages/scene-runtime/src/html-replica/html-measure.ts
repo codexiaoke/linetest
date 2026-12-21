@@ -1,7 +1,9 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import { scrollDestination, type HtmlLayoutProbe } from './html-layout.js';
 import { clipVisibleRect, textOccluder } from './html-occlusion.js';
+import { textLineage, textOpacity } from './html-text.js';
 import { sceneTextNodes } from './html-sanitizer.js';
+import { hashStableSeed } from '../motion/math-sampling.js';
 import { intersection } from '../core/geometry.js';
 import type { Box } from '../core/frame-types.js';
 
@@ -77,6 +79,24 @@ function collectAncestorClips(
   return { ancestors, clips };
 }
 
+// 只比较节点在定位容器内的排版与自身变换，外层整页平移、透视和缩放属于运镜。
+function localGeometry(el: Element) {
+  if (!(el instanceof HTMLElement)) return;
+  const transform = getComputedStyle(el).transform;
+  const m = transform === 'none' ? undefined : new DOMMatrixReadOnly(transform);
+  const localBox = {
+    x: el.offsetLeft + (m?.m41 ?? 0),
+    y: el.offsetTop + (m?.m42 ?? 0),
+    width: el.offsetWidth * Math.abs(m?.m11 ?? 1),
+    height: el.offsetHeight * Math.abs(m?.m22 ?? 1),
+  };
+  // 等长替换也是输入。只传变更比较值，不把输入内容写进离屏响应。
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+    return { localBox, inputRevision: hashStableSeed(el.value) };
+  if (el.isContentEditable) return { localBox, inputRevision: hashStableSeed(el.textContent) };
+  return { localBox };
+}
+
 function measureNode(
   element: Element,
   root: Element,
@@ -92,6 +112,7 @@ function measureNode(
   return {
     id,
     ...rect,
+    ...localGeometry(element),
     ancestors,
     clips,
     scaleY,
@@ -131,22 +152,6 @@ function textOverflow(el: Element, textIndex: number): HtmlLayout['overflow'][nu
   return { id, selector, textIndex, x, y };
 }
 
-function paintsText(el: Element): boolean {
-  const style = getComputedStyle(el);
-  if (el instanceof SVGElement) {
-    const painted = (color: string, opacity: string) =>
-      color !== 'none' && opacity !== '0' && !transparent.test(color);
-    return (
-      painted(style.fill, style.fillOpacity) ||
-      (style.strokeWidth !== '0px' && painted(style.stroke, style.strokeOpacity))
-    );
-  }
-  return (
-    !transparent.test(style.webkitTextFillColor) ||
-    (style.webkitTextStrokeWidth !== '0px' && !transparent.test(style.webkitTextStrokeColor))
-  );
-}
-
 function textIndexLookup(svg: string) {
   // 探针中正文之后只有宿主闭合标签；作者不能生成 data-lt-content，故不会误读样式或光标。
   const texts = sceneTextNodes(svg.slice(svg.lastIndexOf('<div data-lt-content=')));
@@ -177,6 +182,7 @@ interface LineCollectContext {
   readonly shadow: ShadowRoot;
   readonly scrollIds: ReadonlySet<string>;
   readonly stage: Box;
+  readonly vectors: readonly Box[];
   readonly textIndex: number;
   readonly range: Range;
 }
@@ -186,6 +192,9 @@ function collectLineBoxes(
   target: NonNullable<HtmlLayout['textBoxes']>,
 ): void {
   const { parent, root, shadow, scrollIds, stage, textIndex, range } = ctx;
+  const opacity = textOpacity(parent, root);
+  if (!opacity) return;
+  const lineage = textLineage(parent, root);
   const clips = collectAncestorClips(parent, root, scrollIds);
   const scrollable = clips.ancestors.some((id) => scrollIds.has(id));
   const selector = textSelector(parent);
@@ -193,10 +202,15 @@ function collectLineBoxes(
     const visibleRect = scrollable
       ? undefined
       : clipVisibleRect({ x, y, width, height }, clips.clips, stage);
-    const coveredBy = visibleRect ? textOccluder({ parent, root, shadow, visibleRect }) : undefined;
+    const coveredBy = visibleRect
+      ? textOccluder({ parent, root, shadow, visibleRect }, ctx.vectors)
+      : undefined;
     target.push({
       selector,
       textIndex,
+      opacity,
+      lineage,
+      owner: parent.getAttribute('data-lt-id')?.trim() || undefined,
       x,
       y,
       width,
@@ -212,6 +226,10 @@ function measureText({ content, root, shadow, scrollIds, svg }: MeasureTextInput
   const textBoxes: NonNullable<HtmlLayout['textBoxes']> = [];
   const seen = new Set<Element>();
   const stage = box(root);
+  // 图标与文字相离时沿用中线五点；细描边可能命中时补测上下两排。允许溢出的 SVG 不按视口裁剪。
+  const vectors = [...content.querySelectorAll('svg')].map((el) =>
+    getComputedStyle(el).overflow === 'visible' ? stage : box(el),
+  );
   const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   const indexOf = textIndexLookup(svg);
@@ -223,10 +241,11 @@ function measureText({ content, root, shadow, scrollIds, svg }: MeasureTextInput
     const parent = node.parentElement;
     if (!parent || !visible(parent, root)) continue;
     // 只量实际排字的行，不能让全宽容器的空白部分触发字幕或卡片遮挡。
-    if (paintsText(parent)) {
-      range.selectNodeContents(node);
-      collectLineBoxes({ parent, root, shadow, scrollIds, stage, textIndex, range }, textBoxes);
-    }
+    range.selectNodeContents(node);
+    collectLineBoxes(
+      { parent, root, shadow, scrollIds, stage, vectors, textIndex, range },
+      textBoxes,
+    );
     let el: Element | null = parent;
     while (el && el !== content && getComputedStyle(el).display === 'inline') el = el.parentElement;
     if (!el || el === content || seen.has(el)) continue;

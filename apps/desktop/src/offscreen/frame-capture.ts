@@ -1,3 +1,4 @@
+import { prepareCameraCommit } from './camera-commit.js';
 import type { OffscreenControls, SurfaceSlotDescriptor } from './protocol.js';
 import { ensureSurfaceHost, getCompiledScene } from './surface-host.js';
 
@@ -291,14 +292,21 @@ export async function prepareSceneFrame(
   clearPreparedCommit();
   const scene = requireSceneElement(widthPx, heightPx);
   if (surfaces.length === 0) {
-    if (mountedSurfaceSlots.size === 0 && lastSceneHtml === html) return false;
-    preparedPredecodedImages = await prewarmAssetsForHtml(html);
+    const previous = mountedSurfaceSlots.size === 0 ? lastSceneHtml : undefined;
+    if (previous === html) return false;
+    const update = previous === undefined ? undefined : prepareCameraCommit(scene, previous, html);
+    if (update === false) return false;
+    if (update) await prewarmFontsForHtml(html);
+    else preparedPredecodedImages = await prewarmAssetsForHtml(html);
     preparedCommit = () => {
       try {
-        resetMountedSceneState();
-        scene.replaceChildren();
-        scene.innerHTML = html;
-        scene.getBoundingClientRect();
+        if (update) update();
+        else {
+          resetMountedSceneState();
+          scene.replaceChildren();
+          scene.innerHTML = html;
+          scene.getBoundingClientRect();
+        }
         lastSceneHtml = html;
       } finally {
         releaseImageElements(preparedPredecodedImages);

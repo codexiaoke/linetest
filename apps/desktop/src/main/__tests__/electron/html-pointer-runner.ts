@@ -3,6 +3,7 @@ import { app, BrowserWindow } from 'electron';
 import { ClipSchema } from '@linetest/contracts';
 import { prepareOffscreenFrames, withRasterizer } from '../../domains/export/index.js';
 import { writeFramesRaw } from '../../domains/export/video/frame-writer.js';
+import type { FrameRasterizer } from '../../domains/export/offscreen-renderer.js';
 import { coreDomain } from '../../infra/ports.js';
 
 const view = { aspectRatio: '16:9', widthPx: 960, heightPx: 540 } as const;
@@ -31,6 +32,66 @@ function arrowPixels(bytes: Buffer) {
     }
   }
   return white;
+}
+
+type CaptureRaw = NonNullable<FrameRasterizer['captureRaw']>;
+
+async function checkCameraCommit(
+  page: Electron.WebContents,
+  capture: CaptureRaw,
+  html: string,
+  next: string,
+) {
+  const read = async (frame: string) => {
+    const result = await capture(frame);
+    assert(!Buffer.isBuffer(result));
+    return result;
+  };
+  const still = (end: number) =>
+    html.replace('left:576px;', 'left:calc(576px * (1 - 0.5) + ' + end + 'px * 0.5);');
+  assert.notEqual(still(576), html);
+  const initial = await read(html);
+  assert.equal((await read(still(576))).reused, true);
+  const moved = await read(still(636));
+  assert(!moved.reused && !moved.bytes.equals(initial.bytes));
+  // 保留作者节点的引用，核对镜头移动没有重建内容，内容变化则必须重新挂载。
+  await page.executeJavaScript(
+    'window.before = document.querySelector("[data-lt-content]"); void 0',
+  );
+  const retained = () =>
+    page.executeJavaScript('window.before === document.querySelector("[data-lt-content]")');
+  await read(next);
+  assert.equal(await retained(), true);
+  const changed = next.replace('<aside>', '<aside style="visibility:hidden">');
+  assert.notEqual(changed, next);
+  await read(changed);
+  assert.equal(await retained(), false);
+}
+
+async function checkShutterReuse(page: Electron.WebContents, capture: CaptureRaw) {
+  const sample = (color: string) =>
+    '<div data-lt-camera="" style="width:100vw;height:100vh;transform:perspective(800px) rotateY(2deg);background:' +
+    color +
+    '"></div>';
+  const read = async (color: string) => {
+    const raw = await capture(sample(color));
+    assert(!Buffer.isBuffer(raw));
+    return raw;
+  };
+  const first = await read('red');
+  const second = await read('blue');
+  await read('lime');
+  const current = await read('black');
+  const again = await read('red');
+  assert(again.bytes === first.bytes, '重复的快门采样不应再次提交');
+  assert.equal(again.reused, false);
+  assert.equal(
+    await page.executeJavaScript('document.querySelector("[data-lt-camera]").style.background'),
+    'black',
+  );
+  assert.equal((await read('red')).reused, true);
+  assert((await read('blue')).bytes === second.bytes);
+  assert((await read('black')).bytes === current.bytes);
 }
 
 async function run() {
@@ -104,6 +165,9 @@ async function run() {
     const { html } = await scenes.at(0, 'export', rasterizer.callPage);
     const png = await rasterizer.capture(html);
     assert(png.equals(await rasterizer.capture(html + '<!--hidden-->')));
+    const next = await scenes.at(1, 'export', rasterizer.callPage);
+    await checkCameraCommit(page, capture, html, next.html);
+    await checkShutterReuse(page, capture);
   });
 }
 

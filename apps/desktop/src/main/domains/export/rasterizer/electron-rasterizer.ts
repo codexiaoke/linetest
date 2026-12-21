@@ -9,6 +9,7 @@ import {
   readViewportImage,
   pinPixelViewport,
 } from './pixel-viewport.js';
+import { cacheShutterSamples } from './shutter-samples.js';
 import type {
   CallPage,
   FrameRasterizer,
@@ -311,31 +312,34 @@ export const createElectronRasterizer: RasterizerFactory = async (viewport, sign
     cache,
     timing,
   };
+  const samples = cacheShutterSamples(async (html, surfaces) => {
+    const { image, reused } = await captureSyncedImage(deps, html, surfaces);
+    const bitmap =
+      cache.rawBitmap ??
+      (await runMeasured(timing, 'imageEncodeMs', () => image.toBitmap({ scaleFactor: 1 })));
+    const expectedBytes = widthPx * heightPx * 4;
+    if (bitmap.length !== expectedBytes) {
+      throw new Error(`离屏原始位图字节数不匹配：期望 ${expectedBytes}，实际 ${bitmap.length}`);
+    }
+    cache.rawBitmap = bitmap;
+    return { bytes: bitmap, reused };
+  }, signal);
   return {
     callPage: ipc.callPage,
     bitmapToPng: (bytes) =>
       nativeImage.createFromBitmap(bytes, { width: widthPx, height: heightPx }).toPNG(),
     pngToBitmap: (png) => nativeImage.createFromBuffer(png).toBitmap(),
     async capture(html) {
+      samples.clear();
       const { image, reused } = await captureSyncedImage(deps, html);
       if (reused && cache.png) return cache.png;
       const png = await runMeasured(timing, 'imageEncodeMs', () => image.toPNG({ scaleFactor: 1 }));
       cache.png = png;
       return png;
     },
-    async captureRaw(html, surfaces) {
-      const { image, reused } = await captureSyncedImage(deps, html, surfaces);
-      const bitmap =
-        cache.rawBitmap ??
-        (await runMeasured(timing, 'imageEncodeMs', () => image.toBitmap({ scaleFactor: 1 })));
-      const expectedBytes = widthPx * heightPx * 4;
-      if (bitmap.length !== expectedBytes) {
-        throw new Error(`离屏原始位图字节数不匹配：期望 ${expectedBytes}，实际 ${bitmap.length}`);
-      }
-      cache.rawBitmap = bitmap;
-      return { bytes: bitmap, reused };
-    },
+    captureRaw: samples.captureRaw,
     dispose() {
+      samples.clear();
       resetCaptureCache(cache);
       cleanupAll('离屏渲染任务已释放');
       if (!window.isDestroyed()) window.destroy();

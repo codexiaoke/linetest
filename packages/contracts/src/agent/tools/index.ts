@@ -7,6 +7,7 @@ import { previewCanvasTool } from './preview.js';
 import { writeSceneTool } from './scene.js';
 import { editTimelineTool } from './timeline.js';
 
+export { MAX_BGM_CLIPS, MAX_BGM_BEATS } from './outline.js';
 export { BuiltinDirectorToolSchemas, type BuiltinDirectorToolName } from './builtin.js';
 export { TemplateToolSchemas } from './templates.js';
 export { IMAGE_INPUT_NOTICE, type MotionInspection } from './preview.js';

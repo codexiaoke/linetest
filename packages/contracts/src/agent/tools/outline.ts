@@ -1,7 +1,7 @@
 import { FilmFontSchema } from '../../work/film-fonts.js';
 import { z } from 'zod';
 import { UserRequestFields } from '../acp.js';
-import { PronunciationRuleSchema } from '../../media/speech.js';
+import { BgmPresetIdSchema, PronunciationRuleSchema } from '../../media/speech.js';
 import { IdSchema } from '../../shared/fields.js';
 import {
   AspectRatioSchema,
@@ -72,6 +72,39 @@ export const askUserTool = {
   ]),
 };
 
+// 限制大纲增量，长作品按片段和成片时间续查。循环只列查询起点起一轮内的实际落点。
+export const MAX_BGM_CLIPS = 8;
+export const MAX_BGM_BEATS = 64;
+const musicClip = z.strictObject({
+  clipId: IdSchema,
+  assetId: IdSchema,
+  startSec: sec,
+  endSec: sec,
+  presetId: BgmPresetIdSchema.optional(),
+});
+const beatSeconds = z.array(sec).max(MAX_BGM_BEATS);
+const musicBeats = z.discriminatedUnion('status', [
+  musicClip.extend({
+    status: z.enum([
+      'analysis_unavailable',
+      'no_beats',
+      'unsupported_playback',
+      'unknown_duration',
+    ]),
+  }),
+  musicClip.extend({
+    status: z.literal('ready'),
+    bpm: z.number().positive(),
+    beatsSec: beatSeconds,
+    beatsPerBar: z.int().positive().optional(),
+    downbeatsSec: beatSeconds.optional(),
+    repeatEverySec: z.number().positive().optional(),
+    truncated: z.literal(true).optional(),
+    // 变速音轨当前不能混音，仍可按目标速度投影供导演排时。
+    timingOnly: z.literal(true).optional(),
+  }),
+]);
+
 const outline = z
   .strictObject({
     workId: IdSchema,
@@ -95,6 +128,8 @@ const outline = z
     fonts: z.array(FilmFontSchema).readonly(),
     templateContext: WorkDocumentSchema.shape.templateContext,
     audioMix: WorkAudioMixConfigSchema.optional(),
+    bgmBeats: z.array(musicBeats).max(MAX_BGM_CLIPS).optional(),
+    bgmBeatsTruncated: z.literal(true).optional(),
     pronunciationDict: z.array(PronunciationRuleSchema).default([]),
     variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),
     pendingCardCount: z.int().nonnegative().default(0),
@@ -152,9 +187,13 @@ const filters = TemplateToolSchemas.search_templates.input.shape;
 /** 未选片段、源码、技能或模板时，宿主默认返回带素材清单的大纲。指定查询时可显式并读。 */
 export const inspectWorkTool = {
   description:
-    '开工传 {} 取大纲和素材。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
+    '开工传 {} 取大纲和素材。outline.bgmBeats 给出成片拍点 beatsSec 和已知重拍 downbeatsSec，按 repeatEverySec 重复到 endSec 前，timingOnly 表示仅供排时。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
   input: z.object({
     includeOutline: z.boolean().optional(),
+    bgmClipId: IdSchema.optional().describe(
+      '只查指定片段的拍点。指定保留原声的视频片段时按需检测音轨。',
+    ),
+    beatFromSec: sec.optional().describe('从成片第几秒起查拍点，每段最多 64 拍。'),
     includeAssets: z.boolean().default(true),
     clipId: IdSchema.optional(),
     clipIds: z.array(IdSchema).min(1).max(32).optional(),

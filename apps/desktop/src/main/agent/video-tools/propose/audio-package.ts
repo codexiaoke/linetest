@@ -19,6 +19,7 @@ import {
   synthesizeSfxPreset,
 } from '../../../domains/speech/index.js';
 import { pendingAudioPath } from '../../../infra/media/draft-audio.js';
+import { isMusicClip } from '../music-clip.js';
 import type { EditDraft, TimelineOp } from './edit-draft.js';
 
 type AudioOp = Extract<TimelineOp, { op: 'set_audio' }>;
@@ -167,16 +168,9 @@ function musicAsset(draft: EditDraft, bgm: Bgm) {
 
 /** 清空和调整沿用同一识别规则，保护共用音轨的录音和音效。 */
 function musicClips(draft: EditDraft) {
-  return draft.work.tracks
-    .filter((t) => t.kind === 'audio')
-    .flatMap((track) =>
-      track.clips.filter(
-        (c) =>
-          c.id.startsWith('bgm-') ||
-          track.id === 'bgm' ||
-          /^(BGM|背景音乐|底乐)$/iu.test(track.title),
-      ),
-    );
+  return draft.work.tracks.flatMap((track) =>
+    track.clips.filter((clip) => isMusicClip(track, clip.id)),
+  );
 }
 
 function adjustMusic(draft: EditDraft, bgm: Bgm) {

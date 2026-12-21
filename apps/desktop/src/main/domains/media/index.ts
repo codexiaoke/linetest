@@ -1,3 +1,4 @@
+export { detectRegisteredBeats } from './analysis/asset-analysis-pipeline.js';
 export { sampleShotTimestampsSec } from './analysis/asset-analysis-images.js';
 export type { VisualNotesPatch } from './analysis/visual-notes.js';
 export type { AssetAnalysisServiceOptions } from './analysis/asset-analysis-types.js';

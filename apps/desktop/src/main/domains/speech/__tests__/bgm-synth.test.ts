@@ -1,28 +1,18 @@
 import { createHash } from 'node:crypto';
 import { BGM_PRESET_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
 import { expect, it } from 'vitest';
+import { bgmPresetForDigest } from '../audio/bgm-presets.js';
 import { bgmPresetBeatTicks, synthesizeBgmPreset } from '../audio/bgm-synth.js';
 
 const frames = 16 * 48_000;
 const hashes = new Set<string>();
-// 已发布的七款 WAV 也用作作品素材的内容标识，连同文件头逐字节回归。
-const legacyHashes: Readonly<Record<string, string>> = {
-  cosmic_pad: 'a5ea681353e24bd8e1dae75660bf86b3695fcc5d31d54245fc0bfb47a73fe07b',
-  tech_pulse: 'feb5319c72f4dcf86bcce978563192c673818cd23bc9a4348ebfee7f1c206067',
-  minimal_focus: '98c4b36e71d95688791a738614d3151fa4a27b8c12be9526eb617f6f15bc03ca',
-  documentary_bass: '51bb43ca2e9e25abd135cde809963047c490746fab4ac87127c94b713268c25d',
-  coastal_breeze: 'd40ccebeb3162eee76ccf315e9e7a24622abc101af5490f498c540d103f4689f',
-  sunset_lofi: 'ba51a32f6a57a63e285f8a9b2aaba5d222c9607ffe96a2dd2833e4a7fe08e006',
-  ocean_ambience: '8e1a1326a09f7267047998d2cd127a17d2b4a38a053d6ab4486153179e931013',
-};
-
 it.each(BGM_PRESET_CATALOG)('$id 固定合成立体声 WAV，音量适合铺底且循环接缝连续', ({ id }) => {
   const { wav, durationTicks, sha256, filename } = synthesizeBgmPreset(id);
   const second = synthesizeBgmPreset(id);
   expect(second.wav.equals(wav)).toBe(true);
   expect(second.sha256).toBe(sha256);
   expect(sha256).toBe(createHash('sha256').update(wav).digest('hex'));
-  if (id in legacyHashes) expect(sha256).toBe(legacyHashes[id]);
+  expect(bgmPresetForDigest(sha256)?.id).toBe(id);
   expect(hashes.has(sha256)).toBe(false);
   hashes.add(sha256);
   expect(filename).toBe('bgm-' + id + '.wav');

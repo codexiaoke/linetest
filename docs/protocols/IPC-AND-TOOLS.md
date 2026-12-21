@@ -94,6 +94,13 @@
 - 桌面端用 `save_creative_guide`、`delete_creative_guide` 管理个人库，`refresh_template_catalog` 也会重读手写模板。选择器传 `guidesOnly: true` 时只重读个人和内置创作模板，跳过画件的缩略图预热。快照的 `creativeGuides` 可附带本机缩略图、`previewRevision` 与内置模板的只读标记 `builtin: true`。来源由宿主确定，保存请求不得指定来源或覆盖内置条目。`save_creative_guide.preview` 省略时保留原预览，传 `null` 移除，上传时传不超过 32 MB 的 MP4 字节。`create_work.guideId` 和 `set_creative_guide.id` 由宿主按 ID 解析并保存完整指导和设计引用。新建时显式画幅和风格优先，已有作品切换模板不重设主题和混音。传 `id: null` 解除创作模板，保留风格包。副本与本机库不匹配时，`guideRequiresApproval` 提示逐项确认。
 - `save_work_as_style_kit` 保存正式作品的视觉主题和人声闪避参数，未写进作品的建议沿用所选风格包或题材默认值。模板包只交换画件和风格包。
 
+**底乐拍点**　`outline.bgmBeats[]` 按成片起点排序，默认列出可听轨道上的底乐，最多 8 段。没有匹配片段时省略。若 `bgmBeatsTruncated` 为真，可用 `bgmClipId` 单查。指定保留原声的视频片段或已抽出的音轨时才按需本地检测，不重跑镜头或转写。指定普通音频片段也可查询。
+
+- 每段含 `clipId`、`assetId`、`startSec`、`endSec` 和 `status`。时间按成片绝对刻度换算，秒保留三位小数，含起点、不含终点。写画面时要减去画面片段的成片起点。
+- `ready` 返回播放速度下的 `bpm` 和 `beatsSec`。循环只列查询起点起一轮，后续各轮加 `repeatEverySec`，在 `endSec` 前停止。内置预设按 WAV 指纹识别，已知小节时附 `beatsPerBar` 和 `downbeatsSec`。108 和 116 BPM 预设每 16 秒重新起拍，末小节不完整。
+- 每段最多 64 拍，`truncated` 为真时用 `beatFromSec` 指定下一次查询的成片起点。实测节拍只覆盖检测到的部分（默认检查源音轨前 180 秒），不推算后续拍点或小节。原素材的 `inspect_media.audio.beats` 仍为源刻度。
+- `analysis_unavailable` 表示尚无可用分析，`no_beats` 表示没有可用拍点，`unknown_duration` 表示循环周期无法确定，`unsupported_playback` 表示倒放或定格。音轨混音目前只支持正向原速，变速投影标记 `timingOnly: true`，仅供排时。
+
 **`inspect_media`** 以 `assetId` 查素材详情。分析缓存与导演视图的对应关系如下。
 
 | 分析结果                   | 导演如何使用                                                                                           |

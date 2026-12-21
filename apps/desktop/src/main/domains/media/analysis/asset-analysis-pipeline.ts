@@ -8,7 +8,12 @@ import {
   withAnalysisSource,
   type AnalysisSourceHost,
 } from './asset-analysis-source.js';
-import { analyzeAudio, detectShots, extractShotKeyframes } from '../engine/index.js';
+import {
+  analyzeAudio,
+  detectAudioBeats,
+  detectShots,
+  extractShotKeyframes,
+} from '../engine/index.js';
 import { withCleanSegments } from './clean-transcript.js';
 
 /** 对宿主登记的原片顺序运行各阶段，阶段之间让代理优先，计算成功后整体发布缓存。 */
@@ -89,4 +94,18 @@ export async function analyzeRegisteredMedia(input: {
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+
+/** 仅导演点名视频原声或抽出的音轨时补测，不重跑镜头、响度和转写，也不替换已有分析缓存。 */
+export async function detectRegisteredBeats(
+  host: AnalysisSourceHost,
+  asset: AssetRecord,
+  signal: AbortSignal,
+  ffmpegPath?: string,
+) {
+  const binary = await analysisFfmpeg(ffmpegPath, signal);
+  return withAnalysisSource(host, asset, signal, async (path) => {
+    await checkAnalysisContainer(binary, path, 'audio', signal);
+    return detectAudioBeats(binary, path, { signal });
+  });
 }

@@ -82,7 +82,10 @@ export async function inspectWorkTool(ctx: ToolContext, input: Input) {
       !ids.size && { provenance: ctx.editor.repo.index.queryProvenance({ source }).matches }),
     ...(markdown !== undefined && { markdown }),
   };
-  return input.includeOutline || !Object.keys(result).length
-    ? { ...result, outline: getWorkOutlineTool(ctx, input) }
+  return input.includeOutline ||
+    input.bgmClipId ||
+    input.beatFromSec !== undefined ||
+    !Object.keys(result).length
+    ? { ...result, outline: await getWorkOutlineTool(ctx, input) }
     : result;
 }

@@ -21,6 +21,7 @@ import { cutDuration, ticksToSec } from '@linetest/core';
 import { captureEventsForPath } from '../../../domains/capture/index.js';
 import { sessionCards } from '../../../domains/work/index.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
+import { outlineMusic } from './music-beats.js';
 import { readSceneSource } from './scene-source-reader.js';
 import { buildSpeechEngineHint } from './speech-hints.js';
 
@@ -112,7 +113,7 @@ function summarizePlanCards(cards: ReturnType<typeof sessionCards>) {
 }
 
 /** 返回全片轨道、片段摘要与待审卡数量，供智能体一次看全片。 */
-export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'inspect_work'>) {
+export async function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'inspect_work'>) {
   const { editor, work } = ctx;
   const { clips } = editor.domain.resolve(work);
   const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
@@ -145,6 +146,7 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'insp
     fonts: FILM_FONTS,
     ...(work.templateContext && { templateContext: work.templateContext }),
     ...(work.audioMix && { audioMix: work.audioMix }),
+    ...(await outlineMusic(ctx, resolved, input)),
     pronunciationDict: work.pronunciationDict,
     variables: work.variables?.map((v) => ({ ...v, clipIds: [...(references.get(v.id) ?? [])] })),
     pendingCardCount,

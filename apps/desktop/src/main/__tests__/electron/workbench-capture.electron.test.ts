@@ -137,7 +137,7 @@ it.skipIf(!electron)(
           ['更多', '新建作品', '新建作品'],
           ['更多', '历史快照', '历史快照'],
           ['更多', '后台任务', '后台任务'],
-          ['更多', '存为我的成片模板', '存为我的成片模板…'],
+          ['更多', '存为我的风格包', '存为我的风格包…'],
         ]) {
           await activate(trigger, Boolean(title));
           if (menuItem) await activate(menuItem);

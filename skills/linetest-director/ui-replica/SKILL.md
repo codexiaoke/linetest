@@ -52,6 +52,8 @@ description: 当片子里要出现软件、网页或手机 App 的界面，或�
 - **滚动。** 长列表用 `ctx.ui.scrollTo("list", "save", { at, duration, align })`。给容器固定高度并标 ID，内容用一层包住，滚到位后再点击。
 - **取景。**
   - `camera: { target: "save", padding: 0.1 }` 可以对准一个元素，也可以用归一化的 `{ x, y, zoom }`。按钮和结果需要同时出现时，对准它们共同的容器。
+  - 要立体感时给 `camera` 加 `tilt: { pitch, yaw, roll }`，单位是度，几度就够，最大 30。平台会按推近后的尺寸重新排字，近看也清楚。运动镜头用 `ctx.motion.cameraSequence`，关键帧里和 `zoom` 并列写 `pitch`、`yaw`、`roll`。
+  - 不要在一个 `transform` 里同时写 `rotateX`、`rotateY` 和大于 1 的 `scale`。浏览器会先按原尺寸出图再拉大，界面一推近字就糊。
   - 读字的时候让镜头停稳。
   - 内置 `highlights` 支持 `glow` 和 `sweep`，也可以按题材自己画标注。
 

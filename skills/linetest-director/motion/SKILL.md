@@ -90,6 +90,7 @@ description: 当要给图解、字卡、包装或界面画面设计动效、段�
 
 - 镜头推近细节时 `zoom` 一般在 1.1–1.6 之间，推近后停稳再讲，讲完再拉回。避免整段持续漂移。
 - 照片和静止画面的缓推在 3–8 秒内放大不超过 5%，方向和画面的视觉动线一致。
+- HTML 画面推近用返回值里的 `camera`，要倾斜时加 `camera.tilt`。自己写 3D 旋转时不要在同一个 `transform` 里放大，否则字和图标会先按原尺寸出图再拉大，一推近就糊。
 - 相邻两个片段里的同一对象，位置尽量衔接：上一段结束在右上角，下一段就从右上角开始。
 - 画面里有一个在走的主角，比如线头、飞行的卡片、光标，镜头就跟着它走。镜头比主角晚一点起步、晚一点停下，主角停稳后镜头再落定。主角要去画面外的目标时，镜头先甩过去，再让主角跟进来。
 - 分清看过程的段落和读内容的段落。看过程的段落镜头可以一直跟着走，每个落点 0.4–0.8 秒。读内容的段落镜头停稳，至少留出读完的时间，再开始下一个动作。
@@ -134,7 +135,7 @@ description: 当要给图解、字卡、包装或界面画面设计动效、段�
 - `interpolate(value, [输入节点], [输出节点], { ease?, clamp? })`：多段映射，例如 `interpolate(t, [0, 1, 2.5], [0, 120, 80])`。输入节点必须递增，默认两端夹住。
 - `springPop(t, startSec, { stiffness, damping })`：弹性出场。
 - `keyframes(t, [{ at, value, ease? }])`：标量关键帧，适合一个属性的多段变化。
-- `cameraSequence(t, [{ at, x, y, zoom, ease? }])`：关键帧镜头，返回 `{ x, y, zoom }`。
+- `cameraSequence(t, [{ at, x, y, zoom, pitch?, yaw?, roll?, ease? }])`：关键帧镜头，返回 `{ x, y, zoom, tilt? }`，可以直接当 HTML 画面的 `camera`。省略的值沿用上一帧，回到正视时把角度写成 0。
 - `spotlightDim(t, startSec, endSec, { dimOpacity, fadeSec })`：其余元素的透明度。
 - `mixHex(a, b, p)`、`withAlpha(hex, alpha)`：颜色过渡与透明度。
 - `lerp(a, b, p)`、`clamp(v, min, max)`、`smoothstep(e0, e1, x)`：插值与限幅。

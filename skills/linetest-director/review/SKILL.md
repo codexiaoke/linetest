@@ -19,7 +19,7 @@ description: 当需要检查剪辑、制作混音小样，或交付视频、透�
   - 贯穿对象：在开头、转折和结尾各抽一帧，它要在画面里，状态和逐拍表写的一致。中途消失或换成了别的图形，按 `concept-visual` 补。
   - 同一景别撑了十几秒的段落，也加一次推近。
 - 用 `inspect_work` 核对主轨每个接口有没有转场。没有转场的接口抽前一段最后一帧和后一段第一帧对比，接不上就按 `motion` 的「片段之间」补 `transitionIn`。
-- 对代码画面多的段落，用 `motionCheck: true` 配合 `clipId` 或 `rangeSec` 做逐帧体检，修掉 `jumps` 里的突变，做法见 `motion`。
+- 对代码画面多的段落，用 `motionCheck: true` 配合 `clipId` 或 `rangeSec` 做逐帧体检，修掉 `jumps` 里的突变和 `layoutIssues` 里的叠字、出画，做法见 `motion` 和 `ui-replica`。
 - 加 `video: true` 出不超过 30 秒的带混音 MP4 小样。连看动作与切点，听字头、尾音、重复原声、口型和底乐闪避。未能看图或试听时说明哪些只做了结构检查。
 
 ## 按需交付

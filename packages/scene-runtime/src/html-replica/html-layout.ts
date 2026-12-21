@@ -4,6 +4,7 @@ import { sceneTextSnippets } from './html-sanitizer.js';
 import type { Box, LayoutIssue } from '../core/frame-types.js';
 import { intersection } from '../core/geometry.js';
 import { clamp, sampleEase } from '../motion/math-sampling.js';
+import { cameraView, screenBox, type ViewTransform } from './html-camera.js';
 import { isTarget } from './ui-replica.js';
 import type { HtmlCamera, HtmlLayoutProbe, HtmlSceneUi } from './types.js';
 export type { HtmlCamera, HtmlLayoutProbe } from './types.js';
@@ -85,7 +86,7 @@ function resolveCameraTransform(input: CameraResolutionInput) {
     );
     if (input.required) return { centerX: 0.5, centerY: 0.5, scale: 1 };
   }
-  if (target === undefined) return { centerX, centerY, scale };
+  if (target === undefined) return { centerX, centerY, scale, tilt: input.camera?.tilt };
   const focus = input.targetBox?.box;
   if (!focus || !intersection(input.targetBox.visible, { x: 0, y: 0, ...input.size })) {
     if (input.layout) {
@@ -103,24 +104,13 @@ function resolveCameraTransform(input: CameraResolutionInput) {
   const fit =
     (1 - 2 * margin) * Math.min(input.size.width / focus.width, input.size.height / focus.height);
   scale = clamp(finiteOr(zoom, fit), 1, 3);
-  return { centerX, centerY, scale };
-}
-
-interface ViewTransform {
-  readonly dx: number;
-  readonly dy: number;
-  readonly scale: number;
-  readonly size: Size;
+  return { centerX, centerY, scale, tilt: input.camera?.tilt };
 }
 
 function outside(box: Box, view: ViewTransform): boolean {
-  const x = view.dx + box.x * view.scale;
-  const y = view.dy + box.y * view.scale;
+  const { x, y, width, height } = screenBox(view, box);
   return (
-    x < -0.5 ||
-    y < -0.5 ||
-    x + box.width * view.scale > view.size.width + 0.5 ||
-    y + box.height * view.scale > view.size.height + 0.5
+    x < -0.5 || y < -0.5 || x + width > view.size.width + 0.5 || y + height > view.size.height + 0.5
   );
 }
 
@@ -185,12 +175,7 @@ function auditTextOcclusion(
     if (!line.coveredBy || hits.has(line.textIndex)) continue;
     const rect = computeMovedNode(line, nodes, offsets)?.visible;
     if (!rect) continue;
-    const projected = {
-      x: view.dx + rect.x * view.scale,
-      y: view.dy + rect.y * view.scale,
-      width: rect.width * view.scale,
-      height: rect.height * view.scale,
-    };
+    const projected = screenBox(view, rect);
     if (!intersection(projected, stage)) continue;
     hits.set(line.textIndex, { selector: line.selector, coveredBy: line.coveredBy });
   }
@@ -215,12 +200,7 @@ function auditSubtitleOverlap(
   for (const line of lines) {
     const rect = computeMovedNode(line, nodes, offsets)?.visible;
     if (!rect) continue;
-    const projected = {
-      x: view.dx + rect.x * view.scale,
-      y: view.dy + rect.y * view.scale,
-      width: rect.width * view.scale,
-      height: rect.height * view.scale,
-    };
+    const projected = screenBox(view, rect);
     for (const band of subtitleBands) {
       const overlap = intersection(projected, band);
       if (!overlap || overlap.height <= 4 || overlap.width <= 8) continue;
@@ -322,18 +302,13 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
       targetBox: moved(target),
       report,
     });
-    // 先量化倍率再算位移，排版审计与实际镜头使用完全相同的可见边界。
-    const scale = Math.max(1, Math.round(raw.scale * 2000) / 2000);
-    const dx = Math.round(size.width * (0.5 - raw.centerX * scale) * 16) / 16;
-    const dy = Math.round(size.height * (0.5 - raw.centerY * scale) * 16) / 16;
-    const view = { dx, dy, scale, size };
+    const view = cameraView(size, raw);
     auditLayoutNodes({ layout, ...content, nodes, offsets, view, pointer, report });
     return {
       required,
       view,
       pointerBox: moved(pointer)?.box,
       scrolls: [...scrolls.values()],
-      transform: `translate(${dx}px,${dy}px) scale(${scale})`,
       issues: problems.map(layoutIssue),
       diagnostics: problems.map(({ code, message }) => ({ code, message })),
     };

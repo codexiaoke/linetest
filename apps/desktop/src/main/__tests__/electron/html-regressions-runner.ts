@@ -102,6 +102,60 @@ async function pointer(host: WorkbenchHostController, dir: string) {
   });
 }
 
+async function tiltedCamera(host: WorkbenchHostController, dir: string) {
+  await add(
+    host,
+    `
+    export function pointerPath(){return [{at:2,target:'save',click:true}]}
+    export function renderFrame({timeSec,ui}){
+      ui.scrollTo('list','save',{at:.5,duration:1});
+      const transforms=['perspective(2400px) rotateX(8deg) scale(3)','rotate(3deg) scale(3)',
+        'perspective(2400px) rotateY(-15deg)','rotateX(8deg) scale(1.05)','none'];
+      return {
+        html:'<main data-lt-id="list"><div><div style="height:420px"></div><div data-lt-id="save"><i></i>保存</div><div style="height:200px"></div></div></main><b>标题</b><b>正文</b>',
+        css:'main{width:640px;height:240px;margin:300px auto}[data-lt-id=save]{position:relative;width:160px;height:60px}i{position:absolute;left:50%;top:50%}b{display:block;transform:'+transforms[Math.min(4,Math.floor(timeSec*2))]+'}',
+        camera:timeSec<=2?{target:'save',zoom:3,tilt:{pitch:-3,yaw:-5,roll:-2}}:
+          {x:.45,y:.4,zoom:1.75,tilt:{yaw:12,pitch:10}},
+        highlights:[{target:'save',kind:'glow',from:1,to:3}]
+      };
+    }`,
+  );
+  const preview = VideoToolSchemas.preview_canvas.output.parse(
+    await callDirector(host, 'preview_canvas', { aspectRatio: '16:9', atSec: [0, 0.5, 1, 1.5, 2] }),
+  );
+  assert('frames' in preview);
+  const warnings = preview.frames.map((f) => f.issues.filter((i) => i.kind === 'blurry_3d_scale'));
+  assert.deepEqual(
+    warnings.map((items) => items.length),
+    [1, 0, 0, 0, 0],
+  );
+  assert(warnings[0]?.[0]?.message.includes('camera.tilt'));
+  const frames = await prepareOffscreenFrames(currentWork(host), view, signal, { directory: dir });
+  await withRasterizer(view, signal, async (raster) => {
+    for (const frameIndex of [75, 60]) {
+      const shot = await frames.at(frameIndex, 'export', raster.callPage);
+      await raster.capture(shot.html);
+      const positions = await Promise.all(
+        BrowserWindow.getAllWindows().map((w) =>
+          w.webContents.executeJavaScript(`(()=>{
+            const pointer=document.querySelector('#scene [data-lt-pointer]');
+            if(!pointer)return null;
+            // 透视后的外接矩形左上角并非光标尖端，只量原点与按钮中心的零尺寸标记。
+            pointer.style.width=pointer.style.height='0px';
+            const p=pointer.getBoundingClientRect();
+            const t=document.querySelector('#scene [data-lt-id=save] i').getBoundingClientRect();
+            return [p.x,p.y,t.x,t.y];
+          })()`),
+        ),
+      );
+      const point = positions.find(Boolean);
+      assert(point && Math.hypot(point[0] - 960, point[1] - 540) < 0.1, JSON.stringify(positions));
+      if (frameIndex === 60)
+        assert(Math.hypot(point[2] - 960, point[3] - 540) < 0.1, JSON.stringify(point));
+    }
+  });
+}
+
 async function geometry(host: WorkbenchHostController, dir: string) {
   let code = list;
   if (scenario === 'anchor')
@@ -504,6 +558,7 @@ app
   .then(() =>
     withMediaWork(
       async (host, dir) => {
+        if (scenario === 'tilt') return tiltedCamera(host, dir);
         if (scenario === 'pointer') return pointer(host, dir);
         if (scenario === 'cover') return diagnostics(host);
         if (scenario === 'ellipsis') {

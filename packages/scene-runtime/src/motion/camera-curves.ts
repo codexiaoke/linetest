@@ -15,6 +15,7 @@ import type {
   Camera2DState,
   CameraKeyframe,
   CameraPosition,
+  CameraTilt,
   MotionEaseName,
   PointerState,
   PointerStep,
@@ -134,18 +135,39 @@ export function sampleCamera2D(
   return makeCamera2DState(last.x, last.y, last.zoom, last.rotate);
 }
 
+/** 直接镜头和关键帧共用角度边界。零角度省略 tilt，保留旧场景的返回结构和序列化结果。 */
+export function cameraTilt({ pitch, yaw, roll }: CameraTilt = {}) {
+  const angle = (value = 0) => (Number.isFinite(value) ? clamp(value, -30, 30) : 0);
+  const tilt = { pitch: angle(pitch), yaw: angle(yaw), roll: angle(roll) };
+  return tilt.pitch || tilt.yaw || tilt.roll ? { tilt } : {};
+}
+
+function keyframeTilt(key: CameraKeyframe, previous?: CameraTilt) {
+  return cameraTilt({
+    pitch: key.pitch ?? previous?.pitch ?? 0,
+    yaw: key.yaw ?? previous?.yaw ?? 0,
+    roll: key.roll ?? previous?.roll ?? 0,
+  });
+}
+
+function mixTilt(a: CameraTilt | undefined, b: CameraTilt | undefined, t: number) {
+  const axis = (name: keyof CameraTilt) => mix(a?.[name] ?? 0, b?.[name] ?? 0, t);
+  return cameraTilt({ pitch: axis('pitch'), yaw: axis('yaw'), roll: axis('roll') });
+}
+
 /** 从头解析稀疏关键帧，不保留上次播放位置。首尾之外保持端点，弹性缓动也不能越界。 */
 export function cameraSequence(
   timeSec: number,
   keyframes: readonly CameraKeyframe[],
 ): CameraPosition {
-  let previous = { x: 0.5, y: 0.5, zoom: 1 };
+  let previous: CameraPosition = { x: 0.5, y: 0.5, zoom: 1 };
   let previousAt: number | undefined;
   for (const key of keyframes) {
     const next = {
       x: clamp(key.x ?? previous.x),
       y: clamp(key.y ?? previous.y),
       zoom: Math.max(1, key.zoom ?? previous.zoom),
+      ...keyframeTilt(key, previous.tilt),
     };
     if (timeSec < key.at) {
       if (previousAt === undefined) return next;
@@ -157,6 +179,7 @@ export function cameraSequence(
         x: clamp(mix(previous.x, next.x, t)),
         y: clamp(mix(previous.y, next.y, t)),
         zoom: Math.max(1, mix(previous.zoom, next.zoom, t)),
+        ...mixTilt(previous.tilt, next.tilt, t),
       };
     }
     previous = next;

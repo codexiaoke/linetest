@@ -401,11 +401,15 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
     'preview_canvas',
     {},
     {
-      frames: [{ issues: [{ kind: 'font_too_small' }] }, { issues: [{ kind: 'text_overflow' }] }],
+      frames: [
+        { issues: [{ kind: 'font_too_small' }, { kind: 'blurry_3d_scale' }] },
+        { issues: [{ kind: 'text_overflow' }] },
+      ],
       review: { staticWarnings: ['停顿'], transitionOverlapSec: 0 },
     },
   );
-  expect(tips.advice).toHaveLength(4);
+  expect(tips.advice).toHaveLength(5);
+  expect(tips.advice).toContain('blurry_3d_scale');
   expect(tips.hard).toEqual([]);
   expect(tips.advice).toContain('text_overflow');
   expect(

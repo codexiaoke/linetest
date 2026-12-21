@@ -2,6 +2,7 @@ import type { HtmlLayout } from '@linetest/contracts';
 import { maskProbeMedia } from '../core/inline-media.js';
 import { intersection } from '../core/geometry.js';
 import type { Box, LayoutIssue, Point } from '../core/frame-types.js';
+import { cameraStyle, localPoint, screenPoint, type ViewTransform } from './html-camera.js';
 import { frameLayout, type HtmlCamera, type HtmlLayoutProbe } from './html-layout.js';
 import { fontName } from '../compositor/render-html.js';
 import {
@@ -94,8 +95,8 @@ function resolvePointerStyle(
   return explicit ?? (height > width ? 'touch' : 'cursor');
 }
 
-function cameraLayer(transform: string, content: string): string {
-  return `<div data-lt-camera="" style="position:relative;width:100%;height:100%;transform-origin:0 0;transform:${transform}">${content}</div>`;
+function cameraLayer(view: ViewTransform | undefined, content: string): string {
+  return `<div data-lt-camera="" style="position:relative;${cameraStyle(view)}">${content}</div>`;
 }
 
 function scopedStyles(clipId: string, css: string, interactions: string): string {
@@ -190,11 +191,11 @@ function sampleScene(jsSource: string, ctx: HtmlSceneContext, layout?: HtmlLayou
   // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
   const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%${background}">${clean.html}</div>`;
   const { anchors, effects } = interactionStyles(clean.html, highlights, ui, frame.timeSec);
-  const envelope = (styles: string, transform: string, pointer: string) =>
+  const envelope = (styles: string, view: ViewTransform | undefined, pointer: string) =>
     `<foreignObject width="${frame.width}" height="${frame.height}">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" inert="" data-lt-scene="${escapeMarkup(ctx.clipId)}" ` +
     `style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all${background}">` +
-    `${scopedStyles(ctx.clipId, clean.css, anchors + styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
+    `${scopedStyles(ctx.clipId, clean.css, anchors + styles + geometry.scrollStyles())}${cameraLayer(view, content + pointer)}</div></foreignObject>`;
   // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
   const probe =
     layout === undefined
@@ -202,7 +203,7 @@ function sampleScene(jsSource: string, ctx: HtmlSceneContext, layout?: HtmlLayou
           required: resolved.required || localBands.length > 0,
           scrolls: resolved.scrolls,
           svg: maskProbeMedia(
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(scene.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(scene.theme.fontFamily))},sans-serif">${envelope('', undefined, '')}</svg>`,
           ),
         }
       : undefined;
@@ -253,10 +254,7 @@ function pointerStart(
   // 到达时缺席的目标沿用该步的坐标回退，之后才出现的同名元素不能重新接管光标。
   const x = box ? box.x + box.width / 2 : arrival.previous.x * arrival.size.width;
   const y = box ? box.y + box.height / 2 : arrival.previous.y * arrival.size.height;
-  return {
-    x: (from.dx + x * from.scale - to.dx) / to.scale,
-    y: (from.dy + y * from.scale - to.dy) / to.scale,
-  };
+  return localPoint(to, screenPoint(from, { x, y }));
 }
 
 /**
@@ -281,7 +279,7 @@ export function evaluateHtmlCustomScene(
         style: resolvePointerStyle(current.pointerStyle, frame.width, frame.height),
         start: pointerStart(current, arrival),
       });
-  const svg = current.envelope(current.effects, resolved.transform, pointer);
+  const svg = current.envelope(current.effects, resolved.view, pointer);
   return {
     svg,
     diagnostics: [...current.clean.diagnostics, ...resolved.diagnostics],

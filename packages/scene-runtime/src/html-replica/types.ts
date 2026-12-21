@@ -1,8 +1,14 @@
-import type { CameraPosition, PointerStep } from '../motion/motion-toolkit.js';
+import type { CameraPosition, CameraTilt, PointerStep } from '../motion/types.js';
 
 /** 目标镜头单边留白为视口比例，省略倍率时在验收过的三倍清晰度范围内自适应。 */
 export type HtmlCamera =
-  CameraPosition | { readonly target: string; readonly zoom?: number; readonly padding?: number };
+  | CameraPosition
+  | {
+      readonly tilt?: CameraTilt;
+      readonly target: string;
+      readonly zoom?: number;
+      readonly padding?: number;
+    };
 
 /** 仅由未绑定几何快照的求值生成，供宿主准备。净化标记不携带光标和镜头运动。 */
 export interface HtmlLayoutProbe {

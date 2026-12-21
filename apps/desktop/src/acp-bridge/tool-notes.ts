@@ -16,6 +16,7 @@ const HARD_CODES = new Set([
 
 const ADVICE_CODES = new Set([
   'small_text',
+  'blurry_3d_scale',
   'font_too_small',
   'text_overflow',
   'empty_opening',

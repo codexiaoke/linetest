@@ -281,6 +281,66 @@ describe('离屏几何快照的纯帧求值', () => {
   const code = `export function renderFrame({props}){
     return {html:'<div data-lt-id="box">试验</div>',camera:props}
   }`;
+  it('坐标和目标镜头缺省或零倾角时，完整 SVG 与 36336cd2 的基线逐字节一致', async () => {
+    const source = `export default ({props}) => ({html:'<b data-lt-id="box">文字</b>',camera:props})`;
+    for (const [camera, hash] of [
+      [
+        { x: 0.32147, y: 0.61221, zoom: 3.00047 },
+        'f45f74ae6426814455e7be36764e16f10eaf4d95abb8c8eb4cd408755de17594',
+      ],
+      [{ target: 'box' }, '699af5ba6d42875840bd7e0b8702b36dbfa8fb4755f7acf271f83f41ed926551'],
+    ] as const) {
+      const render = (props: Record<string, unknown>) =>
+        evaluateHtmlCustomScene(source, { ...ctx, props }, 'target' in camera ? layout : undefined);
+      const baseline = render(camera);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(baseline.svg));
+      expect(
+        Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(''),
+      ).toBe(hash);
+      expect(render({ ...camera, tilt: { pitch: 0, yaw: 0, roll: 0 } })).toEqual(baseline);
+      expect(render({ ...camera, tilt: { yaw: Infinity, pitch: NaN } })).toEqual(baseline);
+    }
+  });
+
+  it('倾角逐轴限幅，变焦只用 zoom，测量探针和目标缺失时仍是全景', () => {
+    const tilt = { pitch: 45, yaw: -50, roll: Infinity };
+    const props = { x: 0.4, y: 0.44, zoom: 2 };
+    const flat = evaluateHtmlCustomScene(code, { ...ctx, props });
+    const shot = evaluateHtmlCustomScene(code, { ...ctx, props: { ...props, tilt } });
+    expect(shot.probe).toEqual(flat.probe);
+    expect(shot.svg).toContain('width:1000px;height:500px;zoom:2;transform-origin:250px 125px');
+    expect(shot.svg).toContain(
+      'perspective(625px) rotateZ(0deg) rotateX(30deg) rotateY(-30deg) translate(-150px,-95px)',
+    );
+    expect(shot.svg).not.toContain('scale(');
+    const target = { ...ctx, props: { target: 'box', tilt } };
+    expect(evaluateHtmlCustomScene(code, target, layout).svg).toBe(shot.svg);
+    expect(evaluateHtmlCustomScene(code, target, null).svg).toContain(
+      'translate(0px,0px) scale(1)',
+    );
+    expect(evaluateHtmlCustomScene(code, { ...target, ignoreCamera: true }, layout).svg).toContain(
+      'translate(0px,0px) scale(1)',
+    );
+  });
+
+  it('滚动后对准锚点并保留高亮，镜头转动后按到达时的屏幕点反算光标', () => {
+    const scroll = `export function pointerPath(){return [{at:1,target:'row'}]}
+      export function renderFrame({ui,timeSec}){
+        ui.scrollTo('box','row',{at:0,duration:1});
+        return {html:'<div data-lt-id="box"><div><b data-lt-id="row">目标</b></div></div>',
+          camera:timeSec===1?{target:'row',zoom:2,tilt:{pitch:8,yaw:-10}}:{x:.6,y:.4,zoom:2,tilt:{roll:12}},
+          highlights:[{target:'row',kind:'glow',from:0,to:3}]};
+      }`;
+    const measured = { ...layout, arrivalNodes: layout.nodes };
+    const click = evaluateHtmlCustomScene(scroll, { ...ctx, timeSec: 1 }, measured);
+    expect(click.svg).toContain('top:-360px!important');
+    expect(click.svg).toContain('rotateY(-10deg) translate(-70px,-95px)');
+    expect(click.svg).toContain('anchor(--lt-row center');
+    expect(click.svg).toContain('outline:3px solid');
+    const after = evaluateHtmlCustomScene(scroll, { ...ctx, timeSec: 2 }, measured);
+    expect(after.svg).toContain('left:600px;top:200px');
+  });
+
   it('按盒子算中心和比例，明示倍率保留量化，缩放上限为三倍', () => {
     const camera = (props: Record<string, unknown>) =>
       evaluateHtmlCustomScene(code, { ...ctx, props }, layout).svg;

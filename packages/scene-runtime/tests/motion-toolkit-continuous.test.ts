@@ -98,6 +98,18 @@ describe('创意舞台的秒级动效', () => {
     ).toEqual({ x: 1, y: 0, zoom: 1 });
   });
 
+  it('倾角继承缺项，沿目标缓动插值，归零后恢复二维返回结构', () => {
+    const frames = [
+      { at: 0 },
+      { at: 1, pitch: 60, yaw: -8, roll: 4 },
+      { at: 2, yaw: Infinity },
+      { at: 3, pitch: 0, roll: 0 },
+    ];
+    expect(cameraSequence(0.25, frames).tilt).toEqual({ pitch: 1.875, yaw: -0.5, roll: 0.25 });
+    expect(cameraSequence(1.5, frames).tilt).toEqual({ pitch: 30, yaw: -4, roll: 4 });
+    expect(cameraSequence(3, frames)).toEqual({ x: 0.5, y: 0.5, zoom: 1 });
+  });
+
   it('弹入从零开始，有过冲，支持覆盖弹簧参数', () => {
     expect(springPop(1, 2)).toBe(0);
     expect(springPop(2, 2)).toBe(0);

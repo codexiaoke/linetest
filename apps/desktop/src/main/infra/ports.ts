@@ -61,7 +61,8 @@ export type FrameInspectionIssue = Omit<ReturnType<typeof LayoutIssueSchema.pars
   kind:
     | ReturnType<typeof LayoutIssueSchema.parse>['kind']
     | 'media_decode_failed'
-    | 'transition_fallback';
+    | 'transition_fallback'
+    | 'blurry_3d_scale';
 };
 
 /** 离屏按帧号抽检入参。 */

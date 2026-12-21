@@ -70,11 +70,20 @@ export interface Camera2DState {
   ): void;
 }
 
+/** HTML 镜头绕 X、Y、Z 轴的角度（度），每轴限制在 ±30°，非有限数归零。 */
+export interface CameraTilt {
+  readonly pitch?: number;
+  readonly yaw?: number;
+  readonly roll?: number;
+}
+
 /** 坐标镜头按秒升序排列。省略的轴沿用上一帧，ease 控制进入这一帧的曲线。 */
-export type CameraKeyframe = Omit<Camera2DKeyframe, 'rotate'>;
+export type CameraKeyframe = Omit<Camera2DKeyframe, 'rotate'> & CameraTilt;
 
 /** 可直接交给 HTML 镜头的归一化焦点和倍率。 */
-export type CameraPosition = Pick<Camera2DState, 'x' | 'y' | 'zoom'>;
+export type CameraPosition = Pick<Camera2DState, 'x' | 'y' | 'zoom'> & {
+  readonly tilt?: CameraTilt;
+};
 
 /** 非焦点元素的不透明度下限及单侧淡变秒数。 */
 export interface SpotlightDimOptions {

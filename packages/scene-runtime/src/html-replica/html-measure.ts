@@ -237,16 +237,31 @@ function measureText({ content, root, shadow, scrollIds, svg }: MeasureTextInput
   return { overflow, textBoxes };
 }
 
-function enablePointerEventsForProbe(content: Element): void {
-  // 只改临时测量树，让不接收点击的遮罩也出现在按绘制顺序返回的命中栈里。
-  const ignored = [...content.querySelectorAll('*')].filter(
-    (el) => getComputedStyle(el).pointerEvents === 'none',
-  );
+// 计算样式已合并同一 transform 内的变换。取平面两条基向量的长度，排除单纯旋转、Z 平移和 CSS zoom。
+function blurry3dScale(transform: string): boolean {
+  if (!transform.startsWith('matrix3d(')) return false;
+  const m = new DOMMatrixReadOnly(transform);
+  if (!(m.m14 || m.m24 || m.m34 || m.m13 || m.m23 || m.m31 || m.m32)) return false;
+  // Chromium 输出矩阵只有约六位有效数字，避免刚好 1.05 的旋转因舍入误报。
+  const scale = Math.max(Math.hypot(m.m11, m.m12, m.m13), Math.hypot(m.m21, m.m22, m.m23));
+  return Number(scale.toPrecision(6)) > 1.05;
+}
+
+function inspectProbeStyles(content: Element): boolean {
+  // 在临时测量树上先读完作者样式，再让不接收点击的遮罩也出现在命中栈里。
+  const ignored: Element[] = [];
+  let blurry = blurry3dScale(getComputedStyle(content).transform);
+  for (const el of content.querySelectorAll('*')) {
+    const style = getComputedStyle(el);
+    if (style.pointerEvents === 'none') ignored.push(el);
+    blurry ||= blurry3dScale(style.transform);
+  }
   for (const el of ignored) {
     if (el instanceof HTMLElement || el instanceof SVGElement) {
       el.style.setProperty('pointer-events', 'auto', 'important');
     }
   }
+  return blurry;
 }
 
 function measurePostScrollOcclusion(params: {
@@ -299,7 +314,7 @@ export async function measureHtmlLayout({ svg, scrolls }: HtmlLayoutProbe): Prom
       [...root.querySelectorAll('img')].map((image) => image.decode().catch(() => {})),
     );
     await document.fonts.ready;
-    enablePointerEventsForProbe(content);
+    const blurry = inspectProbeStyles(content);
     const scrollIds = new Set(scrolls.map((s) => s.id));
     const elements = new Map<string, Element>();
     const nodes = new Map<string, HtmlLayout['nodes'][number]>();
@@ -313,7 +328,7 @@ export async function measureHtmlLayout({ svg, scrolls }: HtmlLayoutProbe): Prom
     }
     const text = measureText({ content, root, shadow, scrollIds, svg });
     measurePostScrollOcclusion({ scrolls, nodes, elements, root, shadow });
-    return { nodes: [...nodes.values()], ...text };
+    return { nodes: [...nodes.values()], ...text, ...(blurry && { blurry3dScale: true }) };
   } finally {
     host.remove();
   }

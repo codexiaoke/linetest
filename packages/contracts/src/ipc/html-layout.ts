@@ -54,6 +54,8 @@ const layoutNodes = z.array(
 /** 离屏测得的镜头变换前 CSS 像素。只传文字节点序号，诊断文案由求值端从本帧净化稿取得。 */
 export const HtmlLayoutSchema = z.strictObject({
   nodes: layoutNodes,
+  /** 只记录作者元素自身的三维放大，宿主镜头与到达帧均不参与当前帧的清晰度建议。 */
+  blurry3dScale: z.literal(true).optional(),
   /** 最近目标航点在到达时刻的盒子，和当前帧分开，避免滚动与镜头重复变换。 */
   arrivalNodes: layoutNodes.optional(),
   /** 每行只回传字形范围和定位信息，旧测量快照没有行框时跳过字幕审计。 */

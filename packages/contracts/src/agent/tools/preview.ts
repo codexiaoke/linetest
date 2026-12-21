@@ -4,9 +4,11 @@ import { IdSchema } from '../../shared/fields.js';
 import { AspectRatioSchema, FrameIndexSchema } from '../../shared/time.js';
 import { LayoutIssueSchema, sec, durationSec } from './shared.js';
 
-// 素材占位由宿主在解码后报告，不属于纯画面运行时的排版问题。
+// 抽帧时由宿主汇总解码、转场和浏览器栅格化风险，避免影响导出预检。
 const previewIssueSchema = LayoutIssueSchema.extend({
-  kind: LayoutIssueSchema.shape.kind.or(z.enum(['media_decode_failed', 'transition_fallback'])),
+  kind: LayoutIssueSchema.shape.kind.or(
+    z.enum(['media_decode_failed', 'transition_fallback', 'blurry_3d_scale']),
+  ),
 });
 
 /** ACP 图片输入与模型能力必须同时可用；纯文本通道收到同一条明确说明。 */

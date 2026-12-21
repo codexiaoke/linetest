@@ -79,6 +79,22 @@ async function measureRequiredHtmlLayouts(
   return entries;
 }
 
+// 同一帧多个元素或多个片段触发时只给一条建议，不进入导出流程。
+function htmlScaleAdvice(
+  entries: Awaited<ReturnType<typeof measureRequiredHtmlLayouts>>,
+): InspectionIssues {
+  const elementIds = entries.flatMap(([id, layout]) => (layout?.blurry3dScale ? [id] : []));
+  if (!elementIds.length) return [];
+  return [
+    {
+      kind: 'blurry_3d_scale',
+      elementIds,
+      message:
+        '这一帧有元素在同一个 transform 里同时用了 3D 旋转和放大（scale 大于 1）。浏览器会先按原尺寸出图再拉大，字和图标会发糊。推近改用返回值 camera 的 zoom，要倾斜时加 camera.tilt；自己写变换时，放大写成外层的 CSS zoom，transform 里只留 perspective 和旋转。',
+    },
+  ];
+}
+
 function assertExportCustomScene(state: FrameEvaluatorState, clipId: string): void {
   const clip = state.prepared.clips.find((c) => c.id === clipId);
   const scenePath = clip?.payload.kind === 'custom_scene' ? clip.payload.path : undefined;
@@ -243,6 +259,7 @@ async function evaluatePreparedFrame(
   const { frame } = composed;
   const issues: InspectionIssues = [
     ...composed.issues,
+    ...(purpose === 'inspect' ? htmlScaleAdvice(entries) : []),
     ...collectMissingMediaIssues(state, frame, frameImages, purpose),
   ];
   const surfaceImages: Record<string, string> = Object.create(null);

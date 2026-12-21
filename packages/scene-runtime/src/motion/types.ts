@@ -202,6 +202,19 @@ export interface MotionToolkit {
     outputRange: readonly number[],
     options?: InterpolateOptions,
   ) => number;
+  /** 按顺序插值等数量的闭合 SVG 轮廓，进度夹到 [0, 1]，两端保留原路径字符串。 */
+  readonly morphPath: (from: string, to: string, progress: number) => string;
+  /** SVG 各子路径的弧长之和，移笔不计长度，非法路径抛错。 */
+  readonly pathLength: (d: string) => number;
+  /** 按弧长比例取点，u 夹到 [0, 1]，angle 为切线弧度，零长度时为 0。 */
+  readonly pathPoint: (d: string, u: number) => { x: number; y: number; angle: number };
+  /** 在弧长比例区间（默认 0 到 1）含端点等距取样，正整数 count 上限 2048，单点取起点。 */
+  readonly pathPoints: (
+    d: string,
+    count: number,
+    start?: number,
+    end?: number,
+  ) => { x: number; y: number }[];
   readonly createRng: (seed: string | number) => DeterministicRng;
   readonly noise2D: (x: number, y: number, seed?: number) => number;
   readonly fbm2D: (x: number, y: number, octaves?: number, seed?: number) => number;

@@ -1,5 +1,6 @@
 import { measureSpring, spring } from './spring.js';
 import { easeCubicInOut } from 'd3-ease';
+import { morphPath, pathLength, pathPoint, pathPoints } from './path-geometry.js';
 import { clamp, mix, sampleSpring } from './math-sampling.js';
 import {
   cameraSequence,
@@ -159,6 +160,10 @@ export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
   spring,
   measureSpring,
   interpolate,
+  morphPath,
+  pathLength,
+  pathPoint,
+  pathPoints,
   createRng: createDeterministicRng,
   noise2D: valueNoise2D,
   fbm2D,

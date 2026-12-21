@@ -25,8 +25,12 @@ export function sampleSpring(
 ): number {
   return spring({ from: 0, to: 1, ...options }).next(Math.max(0, elapsedMs)).value;
 }
-/** 创建闭合 SVG 轮廓插值器；生成器留在内存中，缓存只保存路径字符串。 */
-export function interpolateClosedPath(from: string, to: string): (progress: number) => string {
-  const interpolate = flubber.interpolate(from, to);
+/** 创建闭合 SVG 轮廓插值器，最长线段默认沿用 flubber 的 10 个坐标单位。 */
+export function interpolateClosedPath(
+  from: string,
+  to: string,
+  maxSegmentLength = 10,
+): (progress: number) => string {
+  const interpolate = flubber.interpolate(from, to, { maxSegmentLength });
   return (p) => interpolate(clamp(p));
 }

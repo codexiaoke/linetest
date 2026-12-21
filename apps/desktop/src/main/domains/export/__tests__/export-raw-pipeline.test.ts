@@ -130,11 +130,13 @@ describe('FFmpeg 原始 BGRA 管道参数构造', () => {
     ]);
     const fullArgs = buildFfmpegEncodeArgs({
       preset: ntscPreset,
+      totalFrames: 24,
       pipeFormat: 'raw-bgra',
       audio: [],
       videoEncoderArgs: ['-c:v', 'h264_videotoolbox', '-q:v', '65'],
       tempPath: '/tmp/out.tmp.mp4',
     });
+    expect(fullArgs).toContain('-an');
     expect(fullArgs).toContain('rawvideo');
     expect(fullArgs).toContain('bgra');
     expect(fullArgs).toContain('1920x1080');

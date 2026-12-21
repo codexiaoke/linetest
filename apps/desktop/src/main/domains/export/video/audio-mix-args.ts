@@ -200,13 +200,23 @@ function buildClipFilterChain(clip: AudioMixClip, index: number): string {
 }
 
 /** 为 FFmpeg 生成限长循环及逐采样混音滤镜。第 0 路输入保留给视频。 */
-export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined): string[] {
+export function audioArgs(
+  inputs: AudioInput[],
+  targetLufs: number | undefined,
+  outputSamples?: number,
+): string[] {
   if (!inputs.length) return ['-map', '0:v:0', '-an'];
   const filters = inputs.map(({ clip }, i) => buildClipFilterChain(clip, i));
   const labels = inputs.map((_, i) => '[a' + i + ']').join('');
   const loudness =
     targetLufs === undefined ? '' : `,loudnorm=I=${targetLufs}:TP=-1.5:LRA=11,aresample=48000`;
-  filters.push(`${labels}amix=inputs=${inputs.length}:normalize=0${loudness}[mix]`);
+  // amix 只到最后一路音频结束。成片在响度处理后按画面样本数补静音或截尾，单独混音保留自然长度。
+  // loudnorm 的尾块时间戳可能跳变，封装前按最终样本序号重建连续时钟。
+  const fit =
+    outputSamples === undefined
+      ? ''
+      : `,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples},asetpts=N/SR/TB`;
+  filters.push(`${labels}amix=inputs=${inputs.length}:normalize=0${loudness}${fit}[mix]`);
   return [
     ...inputs.flatMap(({ path }) => ['-i', path]),
     '-filter_complex',

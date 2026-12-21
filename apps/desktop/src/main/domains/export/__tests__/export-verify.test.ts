@@ -28,22 +28,72 @@ frame= 1653 fps=412 q=-0.0 Lsize=N/A time=00:00:55.10 bitrate=N/A speed=13.7x
   True peak:
     Peak:       -1.5 dBFS
 `;
-    const res = parseFfmpegVerifyOutput(stderr, 15_000_000, {
-      expectedWidthPx: 1920,
-      expectedHeightPx: 1080,
-      expectedFps: 30,
-      expectAudio: true,
-      targetLufs: -16,
-    });
+    const res = parseFfmpegVerifyOutput(
+      stderr,
+      15_000_000,
+      {
+        expectedWidthPx: 1920,
+        expectedHeightPx: 1080,
+        expectedFps: 30,
+        expectAudio: true,
+        targetLufs: -16,
+      },
+      'video,55.100000\naudio,55.100000',
+    );
     expect(res.ok).toBe(true);
     expect(res.widthPx).toBe(1920);
     expect(res.heightPx).toBe(1080);
     expect(res.fps).toBe(30);
     expect(res.durationSec).toBe(55.1);
+    expect(res.audioDurationSec).toBe(55.1);
+    expect(res.durationDriftMs).toBe(0);
     expect(res.lufs).toBe(-16.1);
     expect(res.truePeakDb).toBe(-1.5);
     expect(res.blackSegments).toBe(0);
     expect(res.warnings).toEqual([]);
+  });
+
+  const log = `Duration: 00:00:04.00
+  Stream #0:0: Video: h264, yuv420p, 1280x720, 30 fps
+  Stream #0:1: Audio: aac, 48000 Hz, stereo
+frame=90 time=00:00:04.00`;
+
+  it('只比较流时长，差值恰好 100 ms 不告警，音轨超长时不误报缺声', () => {
+    const check = (audio: string) =>
+      parseFfmpegVerifyOutput(log, 1000, {}, `video,3.000000\naudio,${audio}`);
+    expect(check('2.900000')).toMatchObject({ ok: true, durationDriftMs: 100 });
+    const longer = check('3.101000');
+    expect(longer).toMatchObject({
+      ok: false,
+      durationSec: 3,
+      audioDurationSec: 3.101,
+      durationDriftMs: 101,
+    });
+    expect(longer.warnings[0]).toContain('超出');
+  });
+
+  it('没有流时长时不拿容器和整体进度补数，也不判为一致', () => {
+    const missing = parseFfmpegVerifyOutput(log, 1000);
+    expect(missing.ok).toBe(false);
+    expect(missing.durationSec).toBeUndefined();
+    expect(missing.audioDurationSec).toBeUndefined();
+    expect(missing.durationDriftMs).toBeUndefined();
+    const partial = parseFfmpegVerifyOutput(log, 1000, {}, 'video,3.000000\naudio,N/A');
+    expect(partial.ok).toBe(false);
+    expect(partial.durationSec).toBe(3);
+    expect(partial.durationDriftMs).toBeUndefined();
+  });
+
+  it('纯视频只报画面时长', () => {
+    const result = parseFfmpegVerifyOutput(
+      'Stream #0:0: Video: h264, 1280x720, 30 fps',
+      1000,
+      { expectAudio: false },
+      'video,3.000000',
+    );
+    expect(result).toMatchObject({ ok: true, durationSec: 3 });
+    expect(result.audioDurationSec).toBeUndefined();
+    expect(result.durationDriftMs).toBeUndefined();
   });
 
   it('检出分辨率偏差、响度偏离与黑场告警', () => {
@@ -57,13 +107,18 @@ Summary:
     I:         -24.2 LUFS
     Peak:       -0.1 dBFS
 `;
-    const res = parseFfmpegVerifyOutput(stderr, 1_000_000, {
-      expectedWidthPx: 1920,
-      expectedHeightPx: 1080,
-      expectedFps: 30,
-      expectAudio: true,
-      targetLufs: -16,
-    });
+    const res = parseFfmpegVerifyOutput(
+      stderr,
+      1_000_000,
+      {
+        expectedWidthPx: 1920,
+        expectedHeightPx: 1080,
+        expectedFps: 30,
+        expectAudio: true,
+        targetLufs: -16,
+      },
+      'video,10.000000\naudio,10.000000',
+    );
     expect(res.ok).toBe(false);
     expect(res.blackSegments).toBe(1);
     expect(res.warnings.some((w) => w.includes('1280×720'))).toBe(true);

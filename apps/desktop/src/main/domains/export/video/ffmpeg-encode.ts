@@ -4,6 +4,7 @@ import type { Readable, Writable } from 'node:stream';
 import { promisify } from 'node:util';
 import type { ExportPreset } from '@linetest/contracts';
 import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
+import { audioSamples } from '../export-bridge.js';
 import { OVERLAY_ENCODER_ARGS } from '../overlay-export.js';
 import { withRasterizer } from '../rasterizer/electron-rasterizer.js';
 import type { FrameRasterizer } from '../rasterizer/types.js';
@@ -103,6 +104,8 @@ export function buildFfmpegVideoInputArgs(
 /** 构造 FFmpeg 完整命令行参数（供生产编码与单元测试共用）。 */
 export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string[] {
   const { preset, pipeFormat, audio, videoEncoderArgs, tempPath, pixelFormat = 'yuv420p' } = input;
+  const { numerator, denominator } = preset.fps;
+  const outputSamples = audioSamples((input.totalFrames * denominator) / numerator);
   return [
     '-hide_banner',
     '-loglevel',
@@ -111,7 +114,7 @@ export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string
     'pipe:1',
     '-y',
     ...buildFfmpegVideoInputArgs(preset, pipeFormat),
-    ...audioArgs(audio, normalizationTarget(preset)),
+    ...audioArgs(audio, normalizationTarget(preset), outputSamples),
     ...videoEncoderArgs,
     '-pix_fmt',
     pixelFormat,
@@ -244,6 +247,7 @@ async function spawnFfmpegAndEncode(input: SpawnEncodeInput): Promise<void> {
   const args = buildFfmpegEncodeArgs({
     preset: ctx.preset,
     pipeFormat,
+    totalFrames: ctx.endFrame - ctx.startFrame,
     audio: ctx.audio,
     videoEncoderArgs: video,
     tempPath: ctx.temp,

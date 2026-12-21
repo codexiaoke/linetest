@@ -98,7 +98,7 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     expect(filter).toContain('clip((t-(' + 5005 / 60000 + '))/0.04,0,1)');
     expect(filter).toContain('clip((t-(' + 10010 / 60000 + '))/0.16,0,1)');
     expect(filter).toContain(
-      'amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[mix]',
+      'amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=whole_len=8008,atrim=end_sample=8008,asetpts=N/SR/TB[mix]',
     );
     expect(basename(result.args.at(-1) ?? '')).toContain('.' + basename(state.outputPath) + '.');
     expect(result.args.at(-1)).toMatch(/\.tmp\.mp4$/);
@@ -138,10 +138,11 @@ it.each([
     );
     const { args } = JSON.parse(readFileSync(result, 'utf8')) as { args: string[] };
     const filter = args[args.indexOf('-filter_complex') + 1];
+    expect(filter).toContain('apad=whole_len=8008,atrim=end_sample=8008,asetpts=N/SR/TB[mix]');
     if (expected === undefined) expect(filter).not.toContain('loudnorm');
     else {
       expect(filter).toContain(
-        `amix=inputs=2:normalize=0,loudnorm=I=${expected}:TP=-1.5:LRA=11,aresample=48000[mix]`,
+        `amix=inputs=2:normalize=0,loudnorm=I=${expected}:TP=-1.5:LRA=11,aresample=48000,`,
       );
     }
     expect(existsSync(join(root, 'version'))).toBe(true);

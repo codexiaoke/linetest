@@ -1,7 +1,11 @@
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { findVerifiedFfmpeg } from '../../infra/media/ffmpeg-bin.js';
+import {
+  findVerifiedFfmpeg,
+  findVerifiedFfprobe,
+  type VerifiedFfmpeg,
+} from '../../infra/media/ffmpeg-bin.js';
 
 const run = promisify(execFile);
 
@@ -20,8 +24,11 @@ export interface ExportVerificationResult {
   readonly widthPx?: number | undefined;
   readonly heightPx?: number | undefined;
   readonly fps?: number | undefined;
+  /** 主视频流的实际时长，不能用容器总时长代替。 */
   readonly durationSec?: number | undefined;
+  /** 主音频流的实际时长，无音轨或无法测量时省略。 */
   readonly audioDurationSec?: number | undefined;
+  /** 两条流的时长绝对差，不表示播放时的同步偏移。 */
   readonly durationDriftMs?: number | undefined;
   readonly lufs?: number | undefined;
   readonly truePeakDb?: number | undefined;
@@ -44,10 +51,6 @@ interface ParsedVerifyMetrics {
   readonly blackSegments: number;
 }
 
-function parseClockSeconds(hh: string, mm: string, ss: string): number {
-  return Math.round((Number(hh) * 3600 + Number(mm) * 60 + Number(ss)) * 1000) / 1000;
-}
-
 function parseVideoStreamMeta(stderr: string) {
   const videoLine = /Stream #\d+:\d+[^\n]*Video:[^\n]+/.exec(stderr)?.[0];
   if (!videoLine) return { videoLine, widthPx: undefined, heightPx: undefined, fps: undefined };
@@ -61,11 +64,6 @@ function parseVideoStreamMeta(stderr: string) {
   };
 }
 
-function parseClockMatch(match: RegExpMatchArray | null | undefined): number | undefined {
-  if (!match) return undefined;
-  return parseClockSeconds(match[1] ?? '0', match[2] ?? '0', match[3] ?? '0');
-}
-
 function parseLoudnessMetrics(stderr: string) {
   const summaryIdx = stderr.lastIndexOf('Summary:');
   const summary = summaryIdx >= 0 ? stderr.slice(summaryIdx) : stderr;
@@ -77,19 +75,20 @@ function parseLoudnessMetrics(stderr: string) {
   };
 }
 
-function parseVerifyMetrics(stderr: string): ParsedVerifyMetrics {
-  const durationSec = parseClockMatch(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(stderr));
+function parseVerifyMetrics(stderr: string, streams: string): ParsedVerifyMetrics {
   const video = parseVideoStreamMeta(stderr);
-  const hasAudioStream = /Stream #\d+:\d+[^\n]*Audio:/.test(stderr);
+  const hasAudioStream = /^audio,/m.test(streams) || /Stream #\d+:\d+[^\n]*Audio:/.test(stderr);
   const { lufs, truePeakDb } = parseLoudnessMetrics(stderr);
   const blackSegments = stderr.match(/black_duration:\s*\d+(?:\.\d+)?/g)?.length ?? 0;
 
-  const timeMatches = [...stderr.matchAll(/time=(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/g)];
-  const decodedSec = parseClockMatch(timeMatches[timeMatches.length - 1]);
-  const audioDurationSec = hasAudioStream ? (decodedSec ?? durationSec) : undefined;
+  // FFmpeg 的 Duration 和 time= 都可能跟随较长的流。只读 ffprobe 的流级秒数，保留微秒精度。
+  const videoSeconds = /^video,(\d+(?:\.\d+)?)/m.exec(streams)?.[1];
+  const audioSeconds = /^audio,(\d+(?:\.\d+)?)/m.exec(streams)?.[1];
+  const durationSec = videoSeconds === undefined ? undefined : Number(videoSeconds);
+  const audioDurationSec = audioSeconds === undefined ? undefined : Number(audioSeconds);
   const durationDriftMs =
     durationSec !== undefined && audioDurationSec !== undefined
-      ? Math.round(Math.abs(durationSec - audioDurationSec) * 1000)
+      ? Math.round(Math.abs(durationSec - audioDurationSec) * 1_000_000) / 1000
       : undefined;
 
   return {
@@ -161,19 +160,34 @@ function collectTimingWarnings(metrics: ParsedVerifyMetrics): string[] {
   if (metrics.blackSegments > 0) {
     warnings.push(`检出 ${metrics.blackSegments} 处持续 ≥ 0.4 秒的黑场画面`);
   }
-  if (metrics.durationDriftMs !== undefined && metrics.durationDriftMs > 300) {
-    warnings.push(`解码时长与封装时长偏差 ${metrics.durationDriftMs} ms`);
+  const { durationSec, audioDurationSec, durationDriftMs } = metrics;
+  if (durationSec === undefined || (metrics.hasAudioStream && audioDurationSec === undefined)) {
+    warnings.push('未能读取成片的流时长，无法确认音画时长是否一致。');
+  } else if (
+    durationDriftMs !== undefined &&
+    durationDriftMs > 100 &&
+    audioDurationSec !== undefined
+  ) {
+    const difference = Number((durationDriftMs / 1000).toFixed(6));
+    const lengths = `导出的音轨长 ${audioDurationSec} 秒，画面长 ${durationSec} 秒，相差 ${difference} 秒`;
+    warnings.push(
+      audioDurationSec < durationSec
+        ? lengths +
+            '，结尾有一段没有声音轨。重新导出一次；仍不一致就如实告诉用户，并说明是结尾哪一段没有声音。'
+        : lengths + '，音轨超出了画面结尾。重新导出一次；仍不一致就如实告诉用户。',
+    );
   }
   return warnings;
 }
 
-/** 从 FFmpeg `blackdetect + ebur128` 标准错误日志解析实文件画幅、时长、响度与黑场信息。 */
+/** 流时长来自 ffprobe 的 codec_type,duration 两列，画幅、响度与黑场来自 FFmpeg 解码日志。 */
 export function parseFfmpegVerifyOutput(
   stderr: string,
   sizeBytes: number,
   options: ExportVerificationOptions = {},
+  streams = '',
 ): ExportVerificationResult {
-  const metrics = parseVerifyMetrics(stderr);
+  const metrics = parseVerifyMetrics(stderr, streams);
   const warnings = [
     ...collectVideoWarnings(metrics, options),
     ...collectAudioWarnings(metrics, options),
@@ -212,6 +226,27 @@ function extractStderrFromError(err: unknown): string {
     : '';
 }
 
+async function probeStreamDurations(
+  filePath: string,
+  ffmpeg: VerifiedFfmpeg,
+  signal?: AbortSignal,
+) {
+  try {
+    const probe = await findVerifiedFfprobe(ffmpeg, signal);
+    if (!probe) return '';
+    const { stdout } = await run(
+      probe.command,
+      ['-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'csv=p=0', filePath],
+      { env: probe.env, signal, windowsHide: true, timeout: 10_000, killSignal: 'SIGKILL' },
+    );
+    return stdout;
+  } catch {
+    signal?.throwIfAborted();
+    // 缺少探测器或流信息时仍可校验画面和响度，回执明确标出时长未验证。
+    return '';
+  }
+}
+
 /** 导出写盘后立即用随包 LGPL FFmpeg 对真实成片做一次快速核验（画幅、帧率、响度与黑场）。 */
 export async function verifyExportArtifact(
   filePath: string,
@@ -225,7 +260,10 @@ export async function verifyExportArtifact(
   const ffmpeg = await findVerifiedFfmpeg(options.ffmpegPath, options.signal).catch(
     () => undefined,
   );
+  options.signal?.throwIfAborted();
   if (!ffmpeg) return undefined;
+  const streams = await probeStreamDurations(filePath, ffmpeg, options.signal);
+  options.signal?.throwIfAborted();
 
   const args = [
     '-nostdin',
@@ -252,13 +290,13 @@ export async function verifyExportArtifact(
   options.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const { stderr } = await query;
-    return parseFfmpegVerifyOutput(stderr, sizeBytes, options);
+    return parseFfmpegVerifyOutput(stderr, sizeBytes, options, streams);
   } catch (err) {
     options.signal?.throwIfAborted();
-    // 若成片本身无音轨导致 -af ebur128 报错，降级为纯视频流核验再试一次。
+    // 解码失败时保留日志中已取得的指标。
     const rawStderr = extractStderrFromError(err);
     return rawStderr.includes('Video:')
-      ? parseFfmpegVerifyOutput(rawStderr, sizeBytes, options)
+      ? parseFfmpegVerifyOutput(rawStderr, sizeBytes, options, streams)
       : undefined;
   } finally {
     options.signal?.removeEventListener('abort', onAbort);

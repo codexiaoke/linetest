@@ -30,6 +30,8 @@ export interface AudioInputsOptions {
 export interface BuildFfmpegEncodeArgsInput {
   readonly preset: ExportPreset;
   readonly pipeFormat: FfmpegVideoPipeFormat;
+  /** 实际送入视频管道的连续帧数，局部导出和精华版均按输出区间计算。 */
+  readonly totalFrames: number;
   readonly audio: AudioInput[];
   readonly videoEncoderArgs: readonly string[];
   readonly tempPath: string;

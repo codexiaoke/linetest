@@ -118,6 +118,8 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
    - **MP4 编码参数**：macOS 用 `h264_videotoolbox -q:v 65` 按质量编码，平均码率随画面复杂度变化。Windows 用 `h264_mf` 按画幅设置目标码率。两端均用导出参数试编码一帧，失败时回退 `mpeg4 -q:v 3`。
    - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
    - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
+   - **成片音轨长度**：FFmpeg 在混音和可选响度归一化后，按输出帧数与有理数帧率换算目标采样数（48 kHz），用 `apad` 补尾部静音、`atrim` 截去超长部分，再用 `asetpts` 按样本序号重建连续时间戳。没有可混入的音频时仍只导出画面。
+   - **导出回执**：`verification.durationSec` 与 `audioDurationSec` 分别取自 ffprobe 的视频流和音频流时长。`durationDriftMs` 是两者的绝对差，超过 100 ms 时告警，不代表播放中的音画偏移。缺少音轨时省略音轨时长与差值。流时长无法测量时告警，不用容器总时长或整体解码进度代填。
 4. **创作模板、画件、风格包与界面复刻（`html` 运行时）**：
    - 个人创作模板使用独立的 `SKILL.md` 目录，选用时将文字副本写入作品，供导演按需读取。
    - `TemplateRegistry` 管理内置和个人画件与风格包，支持画件离屏首帧缩略图缓存、个人风格保存与声明式 `.ltpack` 安全导入导出。

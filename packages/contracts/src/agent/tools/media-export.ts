@@ -25,8 +25,11 @@ const videoResult = z.strictObject({
       widthPx: z.int().positive().optional(),
       heightPx: z.int().positive().optional(),
       fps: z.number().positive().optional(),
+      /** 主视频流的实际秒数。外层 durationSec 仍为任务计划时长。 */
       durationSec: z.number().nonnegative().optional(),
+      /** 主音频流的实际秒数，无音轨或测量失败时省略。 */
       audioDurationSec: z.number().nonnegative().optional(),
+      /** 音频流与视频流时长的绝对差（毫秒），任一未测得时省略。 */
       durationDriftMs: z.number().nonnegative().optional(),
       lufs: z.number().optional(),
       truePeakDb: z.number().optional(),

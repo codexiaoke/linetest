@@ -127,7 +127,10 @@ export async function scanHtmlLayouts(
     const time = frameToSeconds(frame, work.fps);
     return scenes.inspectHtmlAt(frame, async (id, source, probe) => {
       const layout = await measure(source, view, { ...probe, required: true }, signal);
-      if (!layout) throw new Error(`第 ${frame} 帧界面测量不可用，无法完成排版检查`);
+      if (!layout)
+        throw new Error(
+          `第 ${frame} 帧的界面没能测量，这次排版检查没做完。稍后对同一段再跑一次 motionCheck；仍然失败就用 atSec 逐帧抽查这一段。`,
+        );
       hasInput ||= layout.nodes.some((node) => node.inputRevision !== undefined);
       const track = tracks.get(id) ?? trackInteraction();
       tracks.set(id, track);

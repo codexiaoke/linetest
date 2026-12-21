@@ -115,6 +115,7 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
    - 导入视频由后台纯 LGPL FFmpeg 生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引（v2 含 `proxySha256` 校验与损坏自愈）；渲染层经 `linetest-media://proxy/<assetId>?g=<n>` 流式取帧，代理不可用或解码失败时上报并回退原件，陈旧帧沿用上限 1 秒。
 3. **离屏精确导出双管道**：
    - **主路径（纯 LGPL FFmpeg）**：主进程驱动离屏窗口两阶段同步提交（`prepareSceneFrame` → `webContents.on('paint')` 屏障 → `commitPreparedScene`），按帧将原始 BGRA 像素经有界异步队列送入 `ffmpeg`（macOS VideoToolbox / Windows Media Foundation `h264_mf` / 兜底 `mpeg4`），异常时自动无缝回退 PNG 管道；支持纯包装层 ProRes 4444 透明 `.mov` 导出与 EBU R128 `-16 LUFS` 响度归一化。
+   - **MP4 编码参数**：macOS 用 `h264_videotoolbox -q:v 65` 按质量编码，平均码率随画面复杂度变化。Windows 用 `h264_mf` 按画幅设置目标码率。两端均用导出参数试编码一帧，失败时回退 `mpeg4 -q:v 3`。
    - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
    - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
 4. **创作模板、画件、风格包与界面复刻（`html` 运行时）**：

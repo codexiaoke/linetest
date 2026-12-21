@@ -31,7 +31,8 @@ function windowsMediaFoundationArgs(preset: ExportPreset): string[] {
 
 /**
  * 探测并选择当前平台的视频编码器参数：
- * - darwin：先试编码 1 帧 `h264_videotoolbox -q:v 65`，失败回退 `mpeg4 -q:v 3`；
+ * - darwin：试编码 1 帧 `h264_videotoolbox -q:v 65`，失败回退 `mpeg4 -q:v 3`。
+ *   质量模式允许简单画面降低码率。调整前应对照编码前的离屏帧，区分压缩损失与渲染模糊。
  * - win32：先试编码 1 帧 `h264_mf`（按画幅设合理码率），失败回退 `mpeg4 -q:v 3`；
  * - 其他平台：直接回退 `mpeg4 -q:v 3`。
  */

@@ -512,6 +512,34 @@ describe('FFmpeg 原始 BGRA 极速管线、回退、取消与看门狗', () => 
     expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 
+  it('darwin 用正式导出的 VideoToolbox 质量参数试编码一帧，失败时回退 mpeg4', async () => {
+    const root = temporary();
+    const command = nodeExecutable(root, 'ffmpeg-vt');
+    const logPath = join(root, 'probe-args.json');
+    writeFileSync(
+      command,
+      `#!${process.execPath}
+require('node:fs').writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(process.argv.slice(2)));
+`,
+      { mode: 0o755 },
+    );
+    const hdPreset = { ...preset, widthPx: 1920, heightPx: 1080 };
+    const probe = (file: string) =>
+      resolveVideoEncoderArgs(
+        { command: file, env: process.env, source: 'bundled' },
+        hdPreset,
+        new AbortController().signal,
+        'darwin',
+      );
+    const args = await probe(command);
+    expect(args).toEqual(['-c:v', 'h264_videotoolbox', '-q:v', '65']);
+    const recorded = JSON.parse(readFileSync(logPath, 'utf8')) as string[];
+    expect(recorded).toContain('color=s=1920x1080:r=30/1');
+    const start = recorded.indexOf('-frames:v');
+    expect(recorded.slice(start, start + 2 + args.length)).toEqual(['-frames:v', '1', ...args]);
+    expect(await probe(createFakeFfmpeg(root))).toEqual(['-c:v', 'mpeg4', '-q:v', '3']);
+  });
+
   it('win32 优先探测 h264_mf 并按分辨率选择码率，试编码失败时回退 mpeg4', async () => {
     const root = temporary();
     const okFfmpeg = nodeExecutable(root, 'ffmpeg-mf-ok');

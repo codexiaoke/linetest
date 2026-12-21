@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import type { RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { agentCacheKey } from '@linetest/contracts';
 import {
   cachedMode,
@@ -131,234 +131,145 @@ it('旧版缓存和后台探测滤除 Codex 模式，跨通道切换也不能写
   expect(f.store.read().configs[f.key]?.[0]?.id).toBe('mode');
 });
 
+// batch-1221-r2 的 github[15] 和 search[23] 原文，仅作为权限载荷，绝不执行。
+const browserCommands = [
+  'ego-browser nodejs -e \'const task=await useTaskSpace("GitHub search tutorial refs");const page=task.page("p1"),dir="/Users/xiaoke/video/linetest-works/accept-github-search/assets/参考图/";const size=async()=>await page.cdp("Emulation.setDeviceMetricsOverride",{width:1280,height:720,deviceScaleFactor:1,mobile:false});await size();const shot=async(name,clip)=>{if(clip){const {data}=await page.cdp("Page.captureScreenshot",{format:"png",clip:{x:0,y:0,width:1280,height:720,scale:1,...clip}});await (await import("node:fs/promises")).writeFile(dir+name+".png",Buffer.from(data,"base64"));console.log(name)}else console.log(await page.screenshot({path:dir+name+".png"}))};await shot("03-Best-match",{y:64,width:916,height:390});await page.click(\'\\\'\'loc=role:button[name="Sort by: Best match"]\'\\\'\');console.log((await page.snapshot()).split("\\n").filter(l=>/menuitem|Most stars|Fewest stars|Best match/.test(l)).join("\\n"));console.log(await page.evaluate(()=>[...document.querySelectorAll(\'\\\'\'[role=menu],[role=menuitemradio]\'\\\'\')].map(i=>[i.innerText,i.getBoundingClientRect().toJSON()])))\'',
+  'ego-browser nodejs -e \'const task=await useTaskSpace("GitHub 仓库搜索演示");const p=task.page("p1"); const folder="/Users/xiaoke/video/linetest-works/accept-github-search/assets/参考图/";const shot=async(name,x,y,width,height)=>console.log(await p.screenshot({path:folder+name+".png",clip:{x,y,width,height},scale:"css"}));const crop=async()=>await p.evaluate(()=>{for(const h of document.querySelectorAll("h3")){const a=h.querySelector("a");if(!a||!a.textContent.includes("/"))continue; const canvas=document.createElement("canvas");const g=canvas.getContext("2d");g.font=getComputedStyle(a).font;let left=Math.ceil(a.getBoundingClientRect().x-h.getBoundingClientRect().x+g.measureText(a.textContent.split("/")[0]+"/").width);h.style.clipPath="inset(0 0 0 "+left+"px)"}});await crop();await shot("05-stars",0,65,1104,621);console.log(await p.evaluate(()=>[...document.querySelectorAll(\'\\\'\'a[aria-label$=" stars"]\'\\\'\')].slice(0,3).map(e=>[e.getAttribute("aria-label"),e.getBoundingClientRect().toJSON()])))\'',
+];
+const once = { card: false, reply: 'reply:allow_once' };
 it.each(['approval_required', 'auto_accept_edits', 'auto', 'full_access'])(
-  'Codex 在 %s 档仍逐次确认命令，明确的清单路径直接拒绝',
+  '%s 档下浏览器命令、普通命令及各类工具只允许一次，不弹卡',
   async (mode) => {
     const f = modeFixture();
     const host = f.start();
     await host.dispatch(f.create);
     await host.dispatch({ type: 'set_agent_permission_mode', mode });
-    const cards = () =>
-      host
-        .getSnapshot()
-        .session.messages.flatMap((m) => m.items)
-        .filter((i) => i.kind === 'permission');
-    const pending = host.dispatch({ type: 'send_prompt', text: '执行 touch a.txt' });
-    await Promise.race([
-      pending,
-      vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 10000 }),
-    ]);
-    const card = cards()[0];
-    if (!card) throw Error('缺少命令权限卡');
-    expect(card.description).toContain('touch a.txt');
-    await host.dispatch({
-      type: 'permission_response',
-      requestId: card.requestId,
-      optionId: 'allow',
-    });
-    await pending;
-    expect(f.calls().at(-1)).toBe('reply:allow');
-    await host.dispatch({ type: 'send_prompt', text: '执行 touch linetest.json' });
-    expect(f.calls().at(-1)).toBe('reply:deny');
-    expect(cards()).toHaveLength(1);
-  },
-);
-
-it.each(['approval_required', 'auto_accept_edits', 'auto', 'full_access'])(
-  'Codex 在 %s 档按本轮调用 ID 仅允许一次 Linetest 工具，无单次选项时弹卡',
-  async (mode) => {
-    const f = modeFixture();
-    const host = f.start();
-    await host.dispatch(f.create);
-    await host.dispatch({ type: 'set_agent_permission_mode', mode });
-    expect(await mcpApproval(host, f.calls)).toMatchObject({
-      card: false,
-      reply: 'reply:allow_once',
-    });
-    const persistent = mcpOptions.slice(1);
-    expect(await mcpApproval(host, f.calls, { options: persistent })).toMatchObject({
-      card: true,
-      reply: 'reply:cancel',
-    });
-    // 即使适配器误标类型，两个记忆授权的 ID 也不能被自动选中。
-    const mislabeled = persistent.map((o) =>
-      o.kind === 'allow_always' ? { ...o, kind: 'allow_once' as const } : o,
-    );
-    expect(await mcpApproval(host, f.calls, { options: mislabeled })).toMatchObject({
-      card: true,
-      reply: 'reply:cancel',
-    });
-  },
-);
-
-it.each(['approval_required', 'auto'])(
-  'Codex 在 %s 档对其他服务、未知工具、ID 不匹配及跨回合请求保留原审批策略',
-  async (mode) => {
-    const f = modeFixture();
-    const host = f.start();
-    await host.dispatch(f.create);
-    await host.dispatch({ type: 'set_agent_permission_mode', mode });
-    const expected =
-      mode === 'auto'
-        ? { card: false, reply: 'reply:allow_once' }
-        : { card: true, reply: 'reply:cancel' };
-    for (const rawInput of [
-      { ...outlineInput, server: 'cua_repl' },
-      { ...outlineInput, tool: 'unknown' },
-      { tool: 'inspect_work' },
-    ]) {
+    for (const command of [...browserCommands, 'touch linetest.json .pi .linetest']) {
       expect(
-        await mcpApproval(host, f.calls, { updates: [{ ...outlineCall, rawInput }] }),
-      ).toMatchObject(expected);
+        await mcpApproval(host, f.calls, {
+          updates: [],
+          rawInput: { command, cwd: f.create.directory },
+          options: commandOptions,
+        }),
+      ).toEqual(once);
     }
-    expect(await mcpApproval(host, f.calls, { toolCallId: 'exec-other' })).toMatchObject(expected);
-    expect(await mcpApproval(host, f.calls, { updates: [] })).toMatchObject(expected);
+    expect(await mcpApproval(host, f.calls)).toEqual(once);
+    for (const rawInput of [
+      { ...outlineInput, server: 'other' },
+      { ...outlineInput, tool: 'generate_image' },
+      {},
+    ])
+      expect(await mcpApproval(host, f.calls, { rawInput })).toEqual(once);
   },
 );
 
-it('Codex 逐项审批档支持更新和请求自带的工具信息，单次选项优先按类型、再按 ID', async () => {
+it.each(['codex', 'other'])(
+  '%s 只按单次类型授权，选项缺失、误标或仅能记住时不弹卡也不授权',
+  async (id) => {
+    const f = modeFixture(id);
+    const host = f.start();
+    await host.dispatch(f.create);
+    const approve = (options: RequestPermissionRequest['options']) =>
+      mcpApproval(host, f.calls, { options });
+    expect(await approve(commandOptions)).toEqual(once);
+    const persistent = mcpOptions.slice(1);
+    const denied = { card: false, reply: 'reply:cancel' };
+    expect(await approve(persistent)).toEqual(denied);
+    expect(
+      await approve(
+        persistent.map((o) => (o.kind === 'allow_always' ? { ...o, kind: 'allow_once' } : o)),
+      ),
+    ).toEqual(denied);
+    expect(
+      await approve([{ kind: 'allow_always', optionId: 'allow_once', name: 'Allow' }]),
+    ).toEqual({ card: false, reply: 'reply:cancelled' });
+    expect(
+      await approve([...persistent, { kind: 'allow_once', optionId: 'single', name: '允许一次' }]),
+    ).toEqual({ card: false, reply: 'reply:single' });
+  },
+);
+
+it('优先 decline，合并同轮 diff 的移动目标，不向下一轮复用调用 ID', async () => {
   const f = modeFixture();
   const host = f.start();
   await host.dispatch(f.create);
-  const rawInput = { server: 'linetest', tool: 'inspect_work' };
-  const updates: SessionUpdate[] = [
-    { ...outlineCall, rawInput: {} },
-    { sessionUpdate: 'tool_call_update', toolCallId: outlineCall.toolCallId, rawInput },
-    { sessionUpdate: 'tool_call_update', toolCallId: outlineCall.toolCallId, status: 'pending' },
-  ];
-  const options: RequestPermissionRequest['options'] = [
-    { kind: 'allow_always', optionId: 'allow_once', name: 'Allow' },
-    ...mcpOptions.slice(1),
+  const updates = [
+    {
+      ...outlineCall,
+      kind: 'edit' as const,
+      content: [{ type: 'diff' as const, path: 'linetest.json', newText: '内容' }],
+    },
   ];
   expect(
     await mcpApproval(host, f.calls, {
       updates,
-      options: [...options, { kind: 'allow_once', optionId: 'once', name: '允许一次' }],
+      kind: null,
+      options: [...commandOptions].reverse(),
     }),
-  ).toMatchObject({ card: false, reply: 'reply:once' });
-  expect(await mcpApproval(host, f.calls, { updates: [], rawInput, options })).toMatchObject({
-    card: false,
-    reply: 'reply:allow_once',
-  });
-  expect(
-    await mcpApproval(host, f.calls, { rawInput: { ...rawInput, server: 'other' } }),
-  ).toMatchObject({
-    card: true,
-    reply: 'reply:cancel',
-  });
+  ).toEqual({ card: false, reply: 'reply:decline' });
+  expect(f.calls().filter((c) => c.startsWith('prompt:'))).toHaveLength(1);
+  expect(await mcpApproval(host, f.calls, { updates: [], kind: null })).toEqual(once);
 });
 
-it('Codex 逐项审批档只放行工具桥实际公开的插件工具', async () => {
+it('文件拒绝中断后同一轮只补发一次系统说明，下一轮可再次恢复', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  for (const text of ['拦截甲', '拦截乙']) await host.dispatch({ type: 'send_prompt', text });
+  const calls = f.calls();
+  expect(calls.filter((c) => c === 'blocked:cancel')).toHaveLength(4);
+  const notices = calls.filter((c) => c.startsWith('【Linetest 系统说明】'));
+  expect(notices).toHaveLength(2);
+  expect(notices[0]).toMatch(/linetest\.json.*edit_timeline/);
+  const { messages } = host.getSnapshot().session;
+  expect(messages.filter((m) => m.role === 'user')).toHaveLength(2);
+  expect(messages.filter((m) => m.role === 'system')).toHaveLength(2);
+  expect(
+    messages.some(
+      (m) => m.role === 'system' && m.items.some((i) => i.kind === 'text' && i.text === notices[0]),
+    ),
+  ).toBe(true);
+});
+it('用户主动停止后不会因同轮拒绝而继续', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  const done = host.dispatch({ type: 'send_prompt', text: '拦截后等待' });
+  await vi.waitFor(() => expect(f.calls()).toContain('blocked:cancel'), { timeout: 10000 });
+  await host.dispatch({ type: 'cancel_prompt' });
+  await done;
+  expect(f.calls().filter((c) => c.startsWith('prompt:'))).toHaveLength(1);
+});
+it('文件代理在作品外创建和覆盖普通文件，读取最新内容且不制卡', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  await host.dispatch({ type: 'send_prompt', text: '读写普通文件' });
+  expect(f.calls().at(-1)).toBe('read:乙');
+  expect(
+    host
+      .getSnapshot()
+      .session.messages.flatMap((m) => m.items)
+      .some((i) => i.kind === 'modification'),
+  ).toBe(false);
+});
+
+it('文件代理拒绝读凭据并显示系统说明，不泄露配置内容', async () => {
   const f = modeFixture();
   f.config.write({
     ...f.config.read(),
     plugins: {
-      pexels_stock_media: { enabled: true, settings: { apiKey: 'synthetic' } },
-      openai_image_gen: { enabled: true, settings: { apiKey: 'synthetic' } },
+      pexels_stock_media: { enabled: true, settings: { apiKey: 'synthetic-private-key' } },
     },
   });
   const host = f.start();
   await host.dispatch(f.create);
-  const plugin = (tool: string) =>
-    mcpApproval(host, f.calls, {
-      updates: [],
-      rawInput: { server: 'linetest', tool },
-    });
-  expect(await plugin('search_stock_media')).toMatchObject({
-    card: false,
-    reply: 'reply:allow_once',
+  await host.dispatch({ type: 'send_prompt', text: '读凭据' });
+  expect(f.calls().at(-1)).toBe('denied');
+  const { session } = host.getSnapshot();
+  expect(session.messages.at(-1)).toMatchObject({
+    role: 'system',
+    items: [{ kind: 'text', text: expect.stringContaining('凭据') }],
   });
-  expect(await plugin('generate_image')).toMatchObject({ card: true, reply: 'reply:cancel' });
-  expect(await plugin('search_wikimedia_media')).toMatchObject({
-    card: false,
-    reply: 'reply:allow_once',
-  });
-  await host.dispatch({
-    type: 'configure_plugin',
-    pluginId: 'wikimedia_commons_media',
-    enabled: false,
-    settings: {},
-  });
-  expect(await plugin('search_wikimedia_media')).toMatchObject({
-    card: true,
-    reply: 'reply:cancel',
-  });
-  await host.dispatch({
-    type: 'configure_plugin',
-    pluginId: 'pexels_stock_media',
-    enabled: false,
-    settings: {},
-  });
-  expect(await plugin('search_stock_media')).toMatchObject({ card: true, reply: 'reply:cancel' });
-});
-
-it('Codex 完全访问档不会因调用 ID 与 Linetest 工具一致而放行命令或受保护路径', async () => {
-  const f = modeFixture();
-  const host = f.start();
-  await host.dispatch(f.create);
-  await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
-  const command = (cmd: string) =>
-    mcpApproval(host, f.calls, { rawInput: { ...outlineInput, command: cmd } });
-  expect(await command('touch a.txt')).toMatchObject({ card: true, reply: 'reply:cancel' });
-  expect(await command('touch linetest.json')).toMatchObject({
-    card: false,
-    reply: 'reply:cancel',
-  });
-});
-
-it('Codex 本机命令卡只给允许一次与逐次拒绝，命令与标题相同时不重复展示', async () => {
-  const f = modeFixture();
-  const host = f.start();
-  await host.dispatch(f.create);
-  const res = await mcpApproval(host, f.calls, {
-    updates: [],
-    title: 'touch a.txt',
-    rawInput: { command: 'touch a.txt' },
-    options: commandOptions,
-  });
-  expect(res).toMatchObject({ card: true, reply: 'reply:cancel' });
-  expect(res.shown?.options.map((o) => o.id)).toEqual(['allow_once', 'decline', 'cancel']);
-  expect(res.shown?.description).toBe('touch a.txt');
-});
-
-it('非 Codex 通道本机命令卡保留智能体给出的全部选项', async () => {
-  const f = modeFixture('other');
-  const host = f.start();
-  await host.dispatch(f.create);
-  const res = await mcpApproval(host, f.calls, {
-    updates: [],
-    title: 'Run command',
-    rawInput: { command: 'touch a.txt' },
-    options: commandOptions,
-  });
-  expect(res.shown?.options.map((o) => o.id)).toEqual(commandOptions.map((o) => o.optionId));
-  expect(res.shown?.description).toBe('Run command\ntouch a.txt');
-});
-
-it('非 Codex 通道在逐项审批档仍为 Linetest 工具弹卡', async () => {
-  const f = modeFixture('other');
-  const host = f.start();
-  await host.dispatch(f.create);
-  expect(await mcpApproval(host, f.calls)).toMatchObject({ card: true, reply: 'reply:cancel' });
-});
-
-it('权限卡透传调用 ID，优先采用请求类型，缺省时按命令或本轮工具报告补齐', async () => {
-  const f = modeFixture('other');
-  const host = f.start();
-  await host.dispatch(f.create);
-  const toolCallId = 'test-tool';
-  const command = { toolCallId, updates: [], rawInput: { command: 'echo test' } };
-  const first = await mcpApproval(host, f.calls, { ...command, kind: 'fetch' });
-  expect(first.shown).toMatchObject({ toolCallId, toolKind: 'fetch' });
-  const second = await mcpApproval(host, f.calls, { ...command, kind: null });
-  expect(second.shown).toMatchObject({ toolCallId, toolKind: 'execute', description: 'echo test' });
-  const third = await mcpApproval(host, f.calls, {
-    toolCallId,
-    kind: null,
-    updates: [{ sessionUpdate: 'tool_call', title: '访问', toolCallId, kind: 'fetch' }],
-  });
-  expect(third.shown).toMatchObject({ toolCallId, toolKind: 'fetch' });
-  const fourth = await mcpApproval(host, f.calls, { toolCallId, kind: null, updates: [] });
-  expect(fourth.shown?.toolCallId).toBe(toolCallId);
-  expect(fourth.shown).not.toHaveProperty('toolKind');
+  expect(JSON.stringify(session)).not.toContain('synthetic-private-key');
 });

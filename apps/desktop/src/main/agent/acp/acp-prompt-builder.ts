@@ -234,6 +234,7 @@ export interface ManagedPromptTurnDeps {
   readonly primedGuide: () => boolean;
   readonly lastPermissionMode: () => AgentPermissionMode | undefined;
   readonly setPermissionMode: (mode: AgentPermissionMode) => void;
+  readonly recoveryNotice: () => string | undefined;
   readonly isReleased: () => boolean;
   readonly onStartStream: () => void;
   readonly onEndStream: (outcome: 'completed' | 'interrupted' | 'failed') => void;
@@ -266,6 +267,7 @@ export async function runManagedPromptTurn(deps: ManagedPromptTurnDeps): Promise
       prompt: built.prompt,
       turnAbort: turnAbort.signal,
       lifetime,
+      recoveryNotice: deps.recoveryNotice,
       isReleased: deps.isReleased,
       onStartStream: deps.onStartStream,
       onEndStream: deps.onEndStream,
@@ -295,6 +297,7 @@ export async function executeAcpPromptTurn(input: {
   prompt: ContentBlock[];
   turnAbort: AbortSignal;
   lifetime: AbortSignal;
+  recoveryNotice: () => string | undefined;
   isReleased: () => boolean;
   onStartStream: () => void;
   onEndStream: (outcome: 'completed' | 'interrupted' | 'failed') => void;
@@ -304,11 +307,18 @@ export async function executeAcpPromptTurn(input: {
   let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
   input.onStartStream();
   try {
-    const { stopReason } = await input.connection.agent.request(
-      'session/prompt',
-      { sessionId: input.sessionId, prompt: input.prompt },
-      { cancellationSignal: input.turnAbort, stopWaitingOnCancel: true },
-    );
+    const send = (prompt: ContentBlock[]) =>
+      input.connection.agent.request(
+        'session/prompt',
+        { sessionId: input.sessionId, prompt },
+        { cancellationSignal: input.turnAbort, stopWaitingOnCancel: true },
+      );
+    let { stopReason } = await send(input.prompt);
+    // 文件拒绝可能让适配器中断整轮。在同一用户回合内只补发一次宿主说明，不重放用户输入或附件。
+    const notice = stopReason === 'cancelled' ? input.recoveryNotice() : undefined;
+    if (notice && !input.turnAbort.aborted && !input.lifetime.aborted) {
+      ({ stopReason } = await send([{ type: 'text', text: notice }]));
+    }
     if (stopReason === 'cancelled') turnOutcome = 'interrupted';
   } catch (error) {
     if (input.turnAbort.aborted && !input.lifetime.aborted) {

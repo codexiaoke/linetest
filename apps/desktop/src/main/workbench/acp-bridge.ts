@@ -46,7 +46,7 @@ export function makeAcpHost(ctx: WorkbenchHostContext, work: OpenWork): Director
     log: editor.log,
     referenceSource: () => referenceSource(ctx, work),
     skills: ctx.skills,
-    policy: new AcpPolicy(directory, ctx.options.authorizedSources?.(directory), ctx.config.path),
+    policy: new AcpPolicy(directory, ctx.config.path),
     cachedConfigs: (agent) => ctx.agents.cachedConfigsFor(agent),
     onConfigs: (agent, options) => ctx.agents.saveConfigs(agent, options),
     pluginTools: () => ctx.pluginHost.listAgentTools(),

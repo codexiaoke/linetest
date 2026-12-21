@@ -6,7 +6,7 @@ import { mcpApproval, mcpOptions, modeFixture, outlineCall } from './acp-test-ha
 
 const search = { server: 'linetest', tool: 'search_media_library', arguments: { query: '开场' } };
 const once = { card: false, reply: 'reply:allow_once' };
-const ask = { card: true, reply: 'reply:cancel' };
+const denied = { card: false, reply: 'reply:cancel' };
 
 async function localMediaFixture() {
   const f = modeFixture('other');
@@ -34,7 +34,7 @@ async function localMediaFixture() {
   return { local, inspect, approve, host };
 }
 
-it('外部 ACP 逐项审批仅对本机检索和已授权本地导入选允许一次，兼容同轮仅上报 ID', async () => {
+it('外部 ACP 逐项审批本机检索和本地导入均只允许一次，兼容同轮仅上报 ID', async () => {
   const { local, inspect, approve, host } = await localMediaFixture();
   for (const rawInput of [
     search,
@@ -44,22 +44,22 @@ it('外部 ACP 逐项审批仅对本机检索和已授权本地导入选允许�
     expect(await approve({ updates: [], rawInput })).toMatchObject(once);
     expect(await approve({ updates: [{ ...outlineCall, rawInput }] })).toMatchObject(once);
     expect(await approve({ updates: [], rawInput, options: mcpOptions.slice(1) })).toMatchObject(
-      ask,
+      denied,
     );
   }
-  expect(await approve({ updates: [] })).toMatchObject(ask);
+  expect(await approve({ updates: [] })).toMatchObject(once);
   await host.dispatch({ type: 'remove_authorized_folder', folderId: local.folderId });
-  expect(await approve({ updates: [], rawInput: inspect(local) })).toMatchObject(ask);
+  expect(await approve({ updates: [], rawInput: inspect(local) })).toMatchObject(once);
   await host.dispatch({
     type: 'configure_plugin',
     pluginId: 'local_media_library',
     enabled: false,
     settings: {},
   });
-  expect(await approve({ updates: [], rawInput: search })).toMatchObject(ask);
+  expect(await approve({ updates: [], rawInput: search })).toMatchObject(once);
 });
 
-it('不凭工具标题、冲突输入或拼接命令免审，不改变生成、插件获取、修改和敏感路径判定', async () => {
+it('权限路由不按标题、服务或参数判断工具可用性，执行仍由工具桥校验', async () => {
   const { local, inspect, approve } = await localMediaFixture();
   const generate = inspect({ source: 'generate', prompt: '开场' });
   const allowed = inspect(local);
@@ -79,15 +79,19 @@ it('不凭工具标题、冲突输入或拼接命令免审，不改变生成、�
   ]) {
     expect(
       await approve({ updates: [], rawInput, title: 'linetest: search_media_library' }),
-    ).toMatchObject(ask);
+    ).toMatchObject(once);
   }
   expect(
     await approve({ updates: [{ ...outlineCall, rawInput: generate }], rawInput: allowed }),
-  ).toMatchObject(ask);
+  ).toMatchObject(once);
   expect(
     await approve({ updates: [{ ...outlineCall, rawInput: allowed }], rawInput: generate }),
-  ).toMatchObject(ask);
+  ).toMatchObject(once);
   expect(
-    await approve({ updates: [], rawInput: { ...allowed, path: '.linetest/config.json' } }),
+    await approve({
+      updates: [],
+      kind: 'edit',
+      rawInput: { ...allowed, path: '.linetest/config.json' },
+    }),
   ).toMatchObject({ card: false, reply: 'reply:cancel' });
 });

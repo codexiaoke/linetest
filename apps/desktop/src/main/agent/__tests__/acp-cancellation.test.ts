@@ -28,38 +28,30 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-it('取消卡片的落盘失败时，信号取消与关闭仍结算所有权限和澄清请求', async () => {
+it('取消卡片的落盘失败时，信号取消与关闭仍结算所有澄清请求', async () => {
   const interactions = new AcpInteractions(log);
   const requester = new AbortController();
-  const request = {
-    sessionId: 'session',
-    toolCall: { toolCallId: 'tool', title: '合成请求' },
-    options: [{ kind: 'allow_once' as const, optionId: 'yes', name: '允许' }],
-  };
-  const first = interactions.permission(request, requester.signal);
-  const second = interactions.permission(request, new AbortController().signal);
-  const form = interactions.clarify(
-    {
-      sessionId: 'session',
-      mode: 'form',
-      message: '合成澄清',
-      requestedSchema: { type: 'object', properties: { reply: { type: 'string' } } },
-    },
-    new AbortController().signal,
-  );
+  const form = (signal: AbortSignal) =>
+    interactions.clarify(
+      {
+        sessionId: 'session',
+        mode: 'form',
+        message: '合成澄清',
+        requestedSchema: { type: 'object', properties: { reply: { type: 'string' } } },
+      },
+      signal,
+    );
+  const first = form(requester.signal);
+  const second = form(new AbortController().signal);
   const stored = vi.spyOn(repo.index, 'saveMessage').mockImplementation(() => {
     throw new Error('磁盘已满');
   });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   requester.abort();
   interactions.close();
-  expect(await Promise.all([first, second, form])).toEqual([
-    { outcome: { outcome: 'cancelled' } },
-    { outcome: { outcome: 'cancelled' } },
-    { action: 'cancel' },
-  ]);
+  expect(await Promise.all([first, second])).toEqual([{ action: 'cancel' }, { action: 'cancel' }]);
   interactions.close();
-  expect(stored).toHaveBeenCalledTimes(3);
+  expect(stored).toHaveBeenCalledTimes(2);
 });
 
 it('断开工具桥同时取消运行中及排队的抽帧请求，原会话凭密钥重连后仍可调用', async () => {

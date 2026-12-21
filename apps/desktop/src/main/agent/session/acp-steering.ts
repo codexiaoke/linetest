@@ -11,10 +11,31 @@ export function formatSteers(texts: readonly string[]) {
 
 /** 每轮独占一份。并发工具中只让一个结果携带这批插话，直到 stdio 确认或撤销。 */
 export class AcpSteering {
+  private notice: string | undefined;
+  private offeredNotice = false;
   private readonly pending: string[] = [];
   private offered: { id: string; count: number } | undefined;
 
   constructor(private readonly log: SessionLog) {}
+
+  /** 权限说明独立于用户插话，不计入用户排队项，也不带到下一轮。 */
+  reportDenial(text: string) {
+    if (this.notice !== text) this.log.add('system', { kind: 'text', text });
+    this.notice = text;
+    this.offeredNotice = false;
+  }
+
+  /** 并行工具可在取消回执之前返回，不能让它取走中断恢复所需的说明。 */
+  offerNotice() {
+    if (this.offeredNotice) return;
+    this.offeredNotice = true;
+    return this.notice;
+  }
+
+  recoveryNotice() {
+    this.offeredNotice = true;
+    return this.notice;
+  }
 
   add(text: string) {
     this.log.add('user', { kind: 'text', text: '[插话] ' + text });

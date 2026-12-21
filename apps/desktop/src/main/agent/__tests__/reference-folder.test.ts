@@ -125,14 +125,14 @@ it('参考图沿用每个目录 6 层和 1000 个文件的扫描上限', async (
   expect(limited?.truncated).toBe(true);
 });
 
-it('ACP 原生编辑只准新增参考媒体，不混入画面暂存，不放行链接和混合越界请求', async () => {
+it('ACP 原生编辑允许普通读写，参考媒体不混入画面暂存，混合清单写入仍被拒绝', async () => {
   const f = modeFixture('other');
   const host = f.start();
   await host.dispatch(f.create);
   const work = f.create.directory;
   const dir = join(work, referenceDir);
   mkdirSync(dir);
-  const policy = new AcpPolicy(work, [], f.config.path);
+  const policy = new AcpPolicy(work, f.config.path);
   const permission = (...names: string[]) =>
     policy.permission({
       toolCallId: 'reference',
@@ -147,22 +147,21 @@ it('ACP 原生编辑只准新增参考媒体，不混入画面暂存，不放行
   for (const file of [
     'assets/其他.png',
     'assets/参考图旁/图.png',
-    'assets/参考图/../图.png',
     'assets/参考图/跳转/图.png',
     'assets/参考图/记录.json',
     'assets/参考图/声音.wav',
     'assets/参考图/.隐藏.png',
     'assets/参考图/api-key.jpg',
   ])
-    expect(permission(file).decision).toBe('deny');
+    expect(permission(file).decision).toBe('allow');
   writeFileSync(target, png);
-  expect(permission(target).decision).toBe('deny');
+  expect(permission(target).decision).toBe('allow');
   expect(policy.file('read', target)).toBe(target);
   const hidden = join(dir, 'api-key.jpg');
   writeFileSync(hidden, png);
-  expect(policy.decide('read', hidden)).toBe('deny');
-  fixtureLink(target, join(dir, '替身.png'));
-  expect(policy.decide('read', join(dir, '替身.png'))).toBe('deny');
+  expect(policy.file('read', hidden)).toBe(hidden);
+  fixtureLink(dir, join(work, '替身'), 'dir');
+  expect(policy.file('read', join(work, '替身/截图.png'))).toBe(target);
   expect(
     await mcpApproval(host, f.calls, {
       updates: [],
@@ -172,7 +171,7 @@ it('ACP 原生编辑只准新增参考媒体，不混入画面暂存，不放行
   ).toMatchObject({ card: false, reply: 'reply:allow_once' });
 });
 
-it('ACP 文件代理解码参考图和视频，拒绝伪装文本、覆盖与其他作品路径', async () => {
+it('ACP 文件代理解码参考图和视频，拒绝伪装文本，允许更新和其他作品路径', async () => {
   const f = modeFixture('other');
   const host = f.start();
   await host.dispatch(f.create);
@@ -188,10 +187,10 @@ it('ACP 文件代理解码参考图和视频，拒绝伪装文本、覆盖与其
   const mp4 = Buffer.from('0000ftypisom0000');
   expect(await write(image, png)).toBe('written');
   expect(await write(video, mp4)).toBe('written');
-  expect(await write(image, png)).toBe('denied');
+  expect(await write(image, png)).toBe('written');
   expect(await write(referenceDir + '/伪装.png', Buffer.from('script'))).toBe('denied');
   expect(await write(referenceDir + '/假视频.mp4', png)).toBe('denied');
-  expect(await write('assets/其他.png', png)).toBe('denied');
+  expect(await write('assets/其他.png', png)).toBe('written');
   expect(readFileSync(join(f.create.directory, image))).toEqual(png);
   expect(readFileSync(join(f.create.directory, video))).toEqual(mp4);
   expect(host.getSnapshot().authorizedFolders).toEqual([]);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,17 +55,22 @@ async function setup(host: WorkbenchHostController, directory: string) {
 }
 
 async function hold(host: WorkbenchHostController, kind: string) {
-  const done = host.dispatch({ type: 'send_prompt', text: '引导验证' + kind });
-  const card = () =>
-    host
-      .getSnapshot()
-      .session.messages.flatMap((m) => m.items)
-      .find((item) => item.kind === 'permission' && item.response.status === 'pending');
-  await Promise.race([done, vi.waitFor(() => expect(card()).toBeDefined(), { timeout: 10000 })]);
-  const item = card();
-  assert(item?.kind === 'permission');
-  const proceed = () =>
-    host.dispatch({ type: 'permission_response', requestId: item.requestId, optionId: 'yes' });
+  const marker = randomUUID();
+  const workDirectory = host['current']?.workDirectory;
+  assert(workDirectory);
+  const done = host.dispatch({ type: 'send_prompt', text: '引导验证' + kind + ' ' + marker });
+  await Promise.race([
+    done,
+    vi.waitFor(
+      () =>
+        expect(host.getSnapshot().session.messages.at(-1)?.items.at(-1)).toMatchObject({
+          kind: 'text',
+          text: marker,
+        }),
+      { timeout: 10000 },
+    ),
+  ]);
+  const proceed = () => writeFileSync(join(workDirectory, marker), '');
   return { done, proceed };
 }
 
@@ -289,5 +295,18 @@ it('握手阶段还没有工具通道时，插话排到队首，正常结束后�
     turns.finish(true);
     await vi.waitFor(() => expect(sent).toEqual(['握手时补充']));
     lifetime.abort();
+  });
+});
+
+it('并行工具回执不会取走中断恢复说明，系统说明不进入用户插话队列', async () => {
+  await withMediaWork(async (host) => {
+    const log = host['current']?.editor.log;
+    assert(log);
+    const steering = new AcpSteering(log);
+    steering.reportDenial('保护清单');
+    expect(steering.offerNotice()).toBe('保护清单');
+    expect(steering.offerNotice()).toBeUndefined();
+    expect(steering.recoveryNotice()).toBe('保护清单');
+    expect(steering.finish()).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { AcpHostManager } from '../../agent/acp/acp-host.js';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +8,7 @@ import { callDirector, withTemplateWork } from '../fixtures/media-fixtures.js';
 app.setPath('userData', process.cwd());
 
 async function run() {
-  await withTemplateWork(async (host) => {
+  await withTemplateWork(async (host, directory) => {
     const win = new BrowserWindow({
       show: false,
       width: 1080,
@@ -77,32 +77,21 @@ async function run() {
         assert(!(await dom('document.body.innerText.includes("操作失败")')));
         return;
       }
-      const acp = host['current']?.acp;
-      assert(acp instanceof AcpHostManager);
-      const ask = (rawInput: unknown) =>
-        acp.interactions.permission(
-          {
-            sessionId: 'demo',
-            toolCall: {
-              toolCallId: 'cmd',
-              kind: 'execute',
-              title: '检查视频',
-              rawInput,
-              content: [{ type: 'diff', path: '片名.txt', newText: '不应显示正文' }],
-            },
-            options: [
-              { kind: 'allow_once', optionId: 'allow_once', name: 'Allow' },
-              { kind: 'reject_once', optionId: 'reject_once', name: 'Reject' },
-            ],
-          },
-          new AbortController().signal,
-        );
-      const dock = 'document.querySelector(\'[aria-label="等你确认"]\')';
-      const request = ask({
-        argv: ['查看', '视频', '--token', 'private-demo', '参数'.repeat(120)],
-        cwd: '/示例',
+      const command = process.env.LINETEST_CARD_AGENT;
+      assert(command);
+      await host.dispatch({
+        type: 'set_preferred_agent',
+        preferredAgent: { id: 'synthetic', command, args: ['--test-mode', '--recover'] },
       });
-      await wait(dock);
+      await host.dispatch({ type: 'send_prompt', text: '执行 echo /menuitem/' });
+      await host.dispatch({ type: 'send_prompt', text: '拦截清单' });
+      const calls = readFileSync(join(directory, 'calls.txt'), 'utf8');
+      assert.match(calls, /reply:allow/);
+      assert.equal(calls.split('【Linetest 系统说明】').length, 2);
+      assert.equal(host.getSnapshot().session.messages.filter((m) => m.role === 'user').length, 2);
+      assert.equal(host.getSnapshot().session.queuePaused, false);
+      const system = `document.querySelector('[data-role="system"]')`;
+      await wait(system + '?.innerText.includes("linetest.json")');
       for (const [requestedWidth, requestedHeight] of [
         [1440, 831],
         [1080, 680],
@@ -119,41 +108,14 @@ async function run() {
           await wait(
             `innerWidth===${width} && innerHeight===${height} && document.querySelector('#workbench').dataset.theme==='${uiTheme}'`,
           );
+          assert(!(await dom(`Boolean(document.querySelector('[aria-label="等你确认"]'))`)));
           assert(
-            await dom(`(()=>{
-            const card = ${dock};
-            const code = card.querySelector('code');
-            return card.scrollWidth<=card.clientWidth+1 && card.getBoundingClientRect().bottom < innerHeight
-              && Math.abs(code.clientHeight - 3 * parseFloat(getComputedStyle(code).lineHeight)) < 1;
-          })()`),
+            await dom(
+              `(()=>{const note=${system}; return note.scrollWidth<=note.clientWidth+1 && note.innerText.includes('edit_timeline')})()`,
+            ),
           );
         }
       }
-      assert(await dom('document.body.innerText.includes("导演做好的修改，接受后会出现在这里。")'));
-      assert(!(await dom('document.body.innerText.includes("会说话，就会做视频")')));
-      const body = await dom(dock + '.innerText');
-      assert.match(body, /检查视频.*查看 视频.*在：\/示例.*片名.txt/s);
-      assert.doesNotMatch(body, /private-demo|不应显示正文|execute/);
-      await wait(
-        dock +
-          '.querySelector("code")?.scrollHeight > ' +
-          dock +
-          '.querySelector("code")?.clientHeight',
-      );
-      await dom(dock + '.querySelector("code").click()');
-      await wait(dock + '.querySelector("code").clientHeight > 65');
-      await click('为什么问我');
-      await wait(dock + '.innerText.includes("Linetest 不会替你决定")');
-      await click('拒绝');
-      assert.deepEqual((await request).outcome, { outcome: 'selected', optionId: 'reject_once' });
-      const missing = ask({});
-      await wait(dock + '?.innerText.includes("导演没有说明要运行什么，建议拒绝。")');
-      assert.equal(
-        await dom(dock + `.querySelector('[data-variant="primary"]').innerText`),
-        '拒绝',
-      );
-      await click('拒绝');
-      assert.deepEqual((await missing).outcome, { outcome: 'selected', optionId: 'reject_once' });
     } finally {
       unsubscribe();
       win.destroy();

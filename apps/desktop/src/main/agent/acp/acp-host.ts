@@ -12,11 +12,7 @@ import { AcpTurns } from '../session/acp-turns.js';
 import type { PendingPrompt } from '../session/prompt-queue.js';
 import { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import { AcpInteractions } from './acp-interactions.js';
-import {
-  createAcpClientHandlers,
-  relativeWorkPath,
-  type AcpRouterHooks,
-} from './acp-permission-router.js';
+import { createAcpClientHandlers, type AcpRouterHooks } from './acp-permission-router.js';
 import { runManagedPromptTurn } from './acp-prompt-builder.js';
 import {
   applySessionConfigOption,
@@ -39,7 +35,7 @@ export type { AcpHostOptions, AcpPromptOptions };
 
 /** 单个作品会话的生命周期。支持后台预热连接、单回合停止与会话恢复；关闭及握手失败共用回收路径。 */
 export class AcpHostManager implements DirectorRuntime {
-  readonly interactions: AcpInteractions;
+  private readonly interactions: AcpInteractions;
   private readonly chunks: StreamChunkCoalescer;
   private streamFailure?: Error;
   private readonly lifetime = new AbortController();
@@ -52,8 +48,7 @@ export class AcpHostManager implements DirectorRuntime {
   private sessionId?: string;
   private resolvedAgent?: PreferredAgent;
   private isCodex = false;
-  private readonly mcpCalls: AcpRouterHooks['mcpCalls'] = new Map();
-  private readonly codexPluginTools = new Set<string>();
+  private readonly files: AcpRouterHooks['files'] = new Map();
   private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
   private options: SessionConfigOption[] = [];
@@ -69,7 +64,7 @@ export class AcpHostManager implements DirectorRuntime {
 
   constructor(private readonly host: AcpHostOptions) {
     this.turns = new AcpTurns(host, this.lifetime.signal, (input) => this.run(input));
-    this.interactions = new AcpInteractions(host.log, host.redactSecrets);
+    this.interactions = new AcpInteractions(host.log);
     // 外部 ACP 一次只绑定一条对话，切换前会先关闭连接；每轮结束单独刷清缓冲。
     this.chunks = new StreamChunkCoalescer(
       (kind, text) => host.log.chunk(kind, text, host.redactSecrets),
@@ -124,8 +119,7 @@ export class AcpHostManager implements DirectorRuntime {
   }
 
   private stage(path: string) {
-    const target = this.host.policy.file('write', path);
-    this.host.staged(relativeWorkPath(this.host.directory, target), this.turns.selection);
+    this.host.staged(this.host.policy.stagedPath(path), this.turns.selection);
   }
 
   private finishNative(id: string) {
@@ -145,8 +139,8 @@ export class AcpHostManager implements DirectorRuntime {
       replayingLoad: () => this.replayingLoad,
       acceptStreamUpdates: () => this.acceptStreamUpdates,
       redact: this.host.redactSecrets,
-      mcpCalls: this.mcpCalls,
-      codexPluginTools: this.codexPluginTools,
+      files: this.files,
+      reportDenial: (text) => this.bridge?.steering?.reportDenial(text),
       nativeWrites: this.nativeWrites,
       assertSession: (id) => this.assertSession(id),
       setDraftOptions: (options) => (this.options = options),
@@ -185,10 +179,7 @@ export class AcpHostManager implements DirectorRuntime {
           this.child = child;
           this.connection = connection;
         },
-        onLaunchSetup: ({ isCodex, codexPluginTools }) => {
-          this.isCodex = isCodex;
-          for (const name of codexPluginTools) this.codexPluginTools.add(name);
-        },
+        onLaunchSetup: (isCodex) => (this.isCodex = isCodex),
         onReplayChange: (flag) => (this.replayingLoad = flag),
         onLoadFallback: () => {
           if (this.isCodex) this.options = [];
@@ -261,6 +252,7 @@ export class AcpHostManager implements DirectorRuntime {
       lastPermissionMode: () => this.lastInformedPermissionMode,
       setPermissionMode: (mode) => (this.lastInformedPermissionMode = mode),
       isReleased: () => this.released,
+      recoveryNotice: () => this.bridge?.steering?.recoveryNotice(),
       onStartStream: () => {
         this.acceptStreamUpdates = true;
         const steering = this.turns.startStream();
@@ -270,7 +262,7 @@ export class AcpHostManager implements DirectorRuntime {
       onEndStream: (outcome) => {
         this.chunks.flush();
         this.acceptStreamUpdates = false;
-        this.mcpCalls.clear();
+        this.files.clear();
         this.host.log.finishTurn(this.streamFailure ? 'failed' : outcome);
         if (this.streamFailure) throw this.streamFailure;
         completed = outcome === 'completed';
@@ -333,9 +325,9 @@ export class AcpHostManager implements DirectorRuntime {
     this.configs(await this.ensureCodexReadOnly(nextOptions));
   }
 
-  respondPermission(id: string, option: string | null) {
-    this.chunks.flush();
-    this.interactions.respondPermission(id, option);
+  /** 旧记录仍能展示权限卡，外接会话已不再挂起此类请求。 */
+  respondPermission() {
+    throw new Error('权限请求已失效');
   }
 
   respondClarification(id: string, answers: Record<string, string | string[]> | null) {
@@ -355,7 +347,7 @@ export class AcpHostManager implements DirectorRuntime {
     if (!failure) this.released = true;
     this.acceptStreamUpdates = false;
     this.lifetime.abort();
-    this.mcpCalls.clear();
+    this.files.clear();
     try {
       this.turns.disconnect();
       this.interactions.close();

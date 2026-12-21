@@ -224,10 +224,7 @@ export interface ConnectSessionDeps {
     child: ReturnType<typeof launchAgent>,
     connection: ClientConnection,
   ) => void;
-  readonly onLaunchSetup: (setup: {
-    isCodex: boolean;
-    codexPluginTools: readonly string[];
-  }) => void;
+  readonly onLaunchSetup: (isCodex: boolean) => void;
   readonly onReplayChange: (flag: boolean) => void;
   readonly onLoadFallback: () => void;
   readonly onSessionNegotiated: (info: {
@@ -264,10 +261,7 @@ export async function establishAcpSession(deps: ConnectSessionDeps): Promise<{
     onProcessLaunched: deps.onProcessLaunched,
     onUnexpectedClose: deps.onUnexpectedClose,
   });
-  deps.onLaunchSetup({
-    isCodex: launched.setup.isCodex,
-    codexPluginTools: launched.codexPluginTools,
-  });
+  deps.onLaunchSetup(launched.setup.isCodex);
   const negotiated = await negotiateAcpSession({
     host,
     connection: launched.connection,

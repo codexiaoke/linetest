@@ -81,6 +81,14 @@
 
 内置导演与外部 ACP 会话共用这套剪辑协议。主进程经 `apps/desktop/src/acp-bridge/` 对接外部会话，插件扩展和联网查证能力单独计数。字段类型与可选项以 `packages/contracts/src/agent/tools/` 和会话实际公布的 Schema 为准。
 
+**外接 ACP 权限**
+
+- `session/request_permission` 在全部档位自动选 `allow_once`，不弹权限卡，不记住授权。没有安全的单次选项时拒绝。命令交给智能体自身沙箱，宿主不解析命令文字。授权可让命令在沙箱外执行，只应接入可信智能体。Linetest 工具仍由工具桥校验。
+- 结构化文件操作合并同轮同一调用的 `locations`、diff 路径及 `rawInput` 中的文件字段。与文件代理一样，按真实路径禁止修改、移动或删除作品的 `linetest.json`、`.linetest/`、`.pi/`，禁止读写 `~/.linetest/config.json`。作品内外其他普通文件允许读写、删除与移动。`scenes/.staging/` 下必须用新文件名提交画面源码并转为修改卡。
+- 拒绝时显示系统说明，优先选不中断的 `decline`，在下一次宿主工具回执中附上 `permissionNotice`。若适配器因此返回 `cancelled`，同一用户回合最多通过 `session/prompt` 补发一次系统说明。用户主动停止或连接关闭后不补发。
+- 外接导演的 `approval_required` 等待修改卡审阅，`auto_accept_edits`、`auto` 和 `full_access` 自动接受符合条件的修改卡。所有档位均保留定稿锁、澄清与素材导入校验。
+
+
 导演用秒（`sec`）表达时间，允许小数。宿主转换为工程的整数时间基，按有理数帧率定位源帧。`inSec`、`outSec` 和 `framesAtSec` 属于原素材，入轨的 `atSec`、画布抽帧和章节位置属于作品，`durationSec` 表示时长。画面函数的 `timeSec` 从本片段开头算。
 
 ### 1. 看作品与素材
@@ -126,7 +134,7 @@
 ```
 
 - `outline.inventory.authorizedFolders` 沿用授权目录扫描限制，最多下探 6 层，列出 1000 个文件，超出时标记 `truncated`。只接收独立普通文件，拒绝路径穿越、链接、隐藏项和敏感文件名。
-- ACP 结构化编辑仅可在参考图目录新增 PNG、JPEG、WebP、MP4、MOV、WebM，不可覆盖，不产生画面修改卡。使用 `fs/write_text_file` 时，`content` 传标准 Base64 文本，宿主核对文件头后解码落盘。原生编辑的权限请求只能检查声明的路径，外部工具自行写盘的字节不经过文件代理。命令审批规则保持不变。
+- 参考图目录里的普通文件可新增或更新，不产生画面修改卡。通过 `fs/write_text_file` 保存支持的图片或视频时，`content` 传标准 Base64 文本，宿主核对文件头后解码落盘。外部工具自行写盘的字节不经过文件代理。素材入库仍按授权目录规则校验。
 
 ### 2. 画面、剪辑与声音
 

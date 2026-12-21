@@ -19,11 +19,8 @@ export * from './builtin-config.js';
 /** 全局外观偏好，系统选项由主进程解析为当前实际主题。 */
 export const UiThemeSchema = z.enum(['dark', 'light', 'system']);
 /**
- * ACP 智能体权限与修改卡审批档位（任何档位均严守定稿锁与作品目录边界红线）：
- * - approval_required：修改卡与敏感权限均需手动确认（默认）；
- * - auto_accept_edits：无定稿锁冲突的修改卡由宿主自动接受落盘（可撤销），命令权限仍需确认；
- * - auto：自动接受未锁定修改卡并自动放行常规工具权限；
- * - full_access：除定稿锁与路径红线外全部自动放行，适合端到端自动成片。
+ * 外接 ACP 档位只控制修改卡审阅，始终保留定稿锁。命令和工具仅授权一次，由智能体负责命令沙箱。
+ * approval_required 等待用户确认。auto_accept_edits、auto、full_access 自动接受符合条件的修改卡。
  */
 export const AgentPermissionModeSchema = z.enum([
   'approval_required',

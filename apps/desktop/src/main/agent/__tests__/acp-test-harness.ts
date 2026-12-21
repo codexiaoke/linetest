@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { onTestFinished, vi } from 'vitest';
 import type { RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
-import { agentCacheKey, VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
+import { agentCacheKey, VideoToolSchemas } from '@linetest/contracts';
 import { AppConfigStore } from '../../infra/config/config-store.js';
 import { AgentCacheStore } from '../acp/agent-cache-store.js';
 import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
@@ -14,15 +14,12 @@ import { WorkbenchHostController } from '../../workbench/workbench-controller.js
 // 常规适配器接受 session/new 的清单；合成 Pi 只从私有 cwd 加载 MCP，并实际执行包装器。
 export const syntheticAgentScript = String.raw`
 import { spawn, execFileSync } from 'node:child_process';
-import { writeFileSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, readFileSync, statSync, existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { agent, ndJsonStream, PROTOCOL_VERSION } from 'ACP_SDK';
-let bridge,
-  request,
-  cwd,
-  count = 0;
+let bridge, request, cwd, count = 0;
 const sessionId = 'synthetic-session';
 const option = {
   id: 'model',
@@ -174,18 +171,41 @@ const app = agent()
         if (stop === 'fail') throw Error('合成回合失败');
         if (stop === 'wait') await new Promise(() => {});
       }
+      if (text === '读凭据') {
+        await client.request('fs/read_text_file', {sessionId,path:resolve(cwd,'../config/config.json')})
+          .then(() => record('read'), () => record('denied'));
+      }
+      if (text === '读写普通文件') {
+        const path = resolve(cwd, '../outside.txt');
+        for (const content of ['甲', '乙']) await client.request('fs/write_text_file', {sessionId,path,content});
+        const read = await client.request('fs/read_text_file', {sessionId,path});
+        record('read:' + read.content);
+      }
+      if (text.startsWith('拦截') || text.startsWith('【Linetest 系统说明】')) {
+        if (!text.startsWith('拦截')) {
+          record(text);
+          if (process.argv.includes('--recover')) return {stopReason:'end_turn'};
+        }
+        const reply = await client.request('session/request_permission', {
+          sessionId, toolCall: {toolCallId: 'edit', kind: 'edit', locations:[{path: join(cwd,'linetest.json')}]},
+          options: [{kind:'reject_once',optionId:'cancel',name:'Cancel'}],
+        });
+        record('blocked:' + reply.outcome.optionId);
+        if (text === '拦截后等待') await new Promise(() => {});
+        return {stopReason:'cancelled'};
+      }
       if (text.startsWith('写文件 ')) {
         const { path, content } = JSON.parse(text.slice(4));
         await client.request('fs/write_text_file', { sessionId, path: join(cwd, path), content })
           .then(() => record('written'), () => record('denied'));
       }
       if (text.startsWith('MCP ')) {
-        const { updates, toolCall, options } = JSON.parse(text.slice(4));
+        const { updates, toolCall, options } = JSON.parse(Buffer.from(text.slice(4), 'base64url').toString('utf8'));
         for (const update of updates) await client.notify('session/update', { sessionId, update });
         const reply = await client.request('session/request_permission', {
           sessionId, toolCall, options, _meta: { is_mcp_tool_approval: true },
         });
-        record('reply:' + reply.outcome.optionId);
+        record('reply:' + (reply.outcome.optionId ?? reply.outcome.outcome));
       }
       if (text.startsWith('执行 ')) {
         const reply = await client.request('session/request_permission', {
@@ -199,7 +219,7 @@ const app = agent()
             { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
           ],
         });
-        record('reply:' + reply.outcome.optionId);
+        record('reply:' + (reply.outcome.optionId ?? reply.outcome.outcome));
       }
       return { stopReason: 'end_turn' };
     }
@@ -208,15 +228,14 @@ const app = agent()
       return { stopReason: 'end_turn' };
     }
     if (text.startsWith('引导验证')) {
-      const task = text.slice(4);
+      const [task, marker] = text.slice(4).split(' ');
       if (task === '取消工具') {
         void request('tools/call', { name: 'preview_canvas', arguments: { atSec: [0] } }).catch(() => {});
       }
       const requestId = count;
-      await client.request('session/request_permission', {
-        sessionId, toolCall: { toolCallId: 'wait-' + requestId, kind: 'execute', title: '等待补充' },
-        options: [{ kind: 'allow_once', name: '继续', optionId: 'yes' }],
-      });
+      const gate = join(cwd, marker);
+      await client.notify('session/update', {sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:marker}}});
+      while (!existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10));
       if (task === '断线') process.exit(1);
       if (task === '失败') throw Error('合成回合失败');
       if (task === '结束') return { stopReason: 'end_turn' };
@@ -322,10 +341,9 @@ const proposals=[
       return { stopReason: 'end_turn' };
     }
     if (text === '挂起') {
-      await client.request('session/request_permission', {
-        sessionId,
-        toolCall: { toolCallId: 'last', kind: 'execute', title: '等待关闭' },
-        options: [{ kind: 'allow_once', name: '同意', optionId: 'yes' }],
+      await client.request('elicitation/create', {
+        sessionId, mode: 'form', message: '等待关闭',
+        requestedSchema: {type:'object',properties:{reply:{type:'string'}}},
       });
       return { stopReason: 'end_turn' };
     }
@@ -363,6 +381,9 @@ const proposals=[
         commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
       },
     });
+    if (!result.structuredContent?.permissionNotice?.includes('linetest.json') ||
+        result.structuredContent.userSteer || !result.content.at(-1).text.includes('edit_timeline'))
+      throw Error('拒绝原因未通过宿主说明交给导演');
     if (result.isError || result.structuredContent?.card.status !== 'pending')
       throw Error('未生成待审卡 ' + JSON.stringify(result.content));
     await client.request('fs/write_text_file', {
@@ -391,7 +412,7 @@ const proposals=[
       toolCall: { toolCallId: 'exec', kind: 'execute', title: '运行合成任务' },
       options: [{ kind: 'allow_once', name: '允许一次', optionId: 'allow' }],
     });
-    if (choice.outcome.optionId !== 'allow') throw Error('用户选择没有回传');
+    if (choice.outcome.optionId !== 'allow') throw Error('没有自动放行一次');
     const answers = await client.request('elicitation/create', {
       sessionId,
       mode: 'form',
@@ -538,11 +559,6 @@ export const commandOptions: RequestPermissionRequest['options'] = [
   { kind: 'reject_once', optionId: 'cancel', name: 'No, and tell Codex what to do differently' },
 ];
 
-export type PermissionItem = Extract<
-  WorkbenchSnapshot['session']['messages'][number]['items'][number],
-  { kind: 'permission' }
->;
-
 export interface McpApprovalOptions {
   updates?: SessionUpdate[];
   toolCallId?: string;
@@ -552,7 +568,7 @@ export interface McpApprovalOptions {
   title?: string;
 }
 
-/** 模拟 Codex 先报告工具、再用同一 ID 无标题申请权限。只要弹卡就取消，区分人工取消和宿主拒绝。 */
+/** 模拟 Codex 先报告工具、再用同一 ID 无标题申请权限。订阅快照捕获短暂出现的权限卡。 */
 export async function mcpApproval(
   host: WorkbenchHostController,
   calls: () => string[],
@@ -564,30 +580,19 @@ export async function mcpApproval(
     options = mcpOptions,
     title,
   }: McpApprovalOptions = {},
-): Promise<{ card: boolean; reply: string | undefined; shown: PermissionItem | undefined }> {
+) {
   const toolCall = { toolCallId, kind: kind ?? undefined, status: 'pending', rawInput, title };
-  const text = 'MCP ' + JSON.stringify({ updates, toolCall, options });
-  let unsubscribe: (() => void) | undefined;
-  let shown: PermissionItem | undefined;
-  const card = new Promise<string>((resolve) => {
-    unsubscribe = host.subscribe(({ session }) => {
-      for (const item of session.messages.flatMap((m) => m.items)) {
-        if (item.kind === 'permission' && item.response.status === 'pending') {
-          shown = item;
-          resolve(item.requestId);
-        }
-      }
-    });
+  // 原始命令作为模拟工具输入传递，避免用户消息中的路径识别触及复现材料指向的真实作品。
+  const text =
+    'MCP ' + Buffer.from(JSON.stringify({ updates, toolCall, options })).toString('base64url');
+  let card = false;
+  const unsubscribe = host.subscribe(({ session }) => {
+    card ||= session.messages.some((m) => m.items.some((item) => item.kind === 'permission'));
   });
   try {
-    const prompt = host.dispatch({ type: 'send_prompt', text });
-    const requestId = await Promise.race([card, prompt]);
-    if (requestId) {
-      await host.dispatch({ type: 'permission_response', requestId, optionId: 'cancel' });
-    }
-    await prompt;
-    return { card: Boolean(requestId), reply: calls().at(-1), shown };
+    await host.dispatch({ type: 'send_prompt', text });
+    return { card, reply: calls().at(-1) };
   } finally {
-    unsubscribe?.();
+    unsubscribe();
   }
 }

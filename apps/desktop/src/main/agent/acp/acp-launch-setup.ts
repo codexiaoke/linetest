@@ -184,9 +184,6 @@ export async function launchConnectedAgent(input: {
   lifetime.throwIfAborted();
   const mcp = buildMcpServerConfig(host, bridge);
   const setup = prepareAgentLaunchSetup({ host, agent, dirs, bridge, mcp, pluginTools });
-  const codexPluginTools = setup.isCodex
-    ? pluginTools.filter((t) => !t.requiresConfirmation).map((t) => t.name)
-    : [];
   const child = launchAgent(setup.cwd, agent, dirs, setup.env);
   child.stderr.resume();
   const stream = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
@@ -198,7 +195,7 @@ export async function launchConnectedAgent(input: {
       if (!lifetime.aborted) input.onUnexpectedClose();
     })
     .catch((e) => console.error(e));
-  return { connection, mcp, setup, codexPluginTools };
+  return { connection, mcp, setup };
 }
 
 /** 统一关闭 ACP 连接、等待工具桥监听结算、终止子进程并释放隔离临时目录。 */

@@ -39,7 +39,7 @@ const READY_SCHEMA = z.strictObject({
     .optional(),
 });
 
-const replyFields = { id: z.string(), steer: z.string().optional() };
+const replyFields = { id: z.string(), notice: z.string().optional(), steer: z.string().optional() };
 const REPLY_SCHEMA = z.union([
   z.strictObject({ ...replyFields, output: z.unknown() }),
   z.strictObject({ ...replyFields, error: z.string() }),
@@ -182,17 +182,24 @@ function registerToolCallHandler(
     }
     const reply = await invoke(name, checked, mcpReq.signal, validationError);
     const result = toolResult(server, name, Boolean(plugin), reply);
-    if (!reply.steer) return result;
-    transport.track(mcpReq.id, reply.id, mcpReq.signal);
+    if (!reply.steer && !reply.notice) return result;
+    if (reply.steer) transport.track(mcpReq.id, reply.id, mcpReq.signal);
+    const notes = [reply.notice, reply.steer].flatMap((text) =>
+      text ? [{ type: 'text' as const, text }] : [],
+    );
     // 只读 structuredContent 的客户端看不到追加的文本块，插话同时放在结构化结果的最前面。
     const structured: unknown =
       'structuredContent' in result ? result.structuredContent : undefined;
     return {
       ...result,
-      content: [...result.content, { type: 'text' as const, text: reply.steer }],
+      content: [...result.content, ...notes],
       ...(structured !== null &&
         typeof structured === 'object' && {
-          structuredContent: { userSteer: reply.steer, ...structured },
+          structuredContent: {
+            ...(reply.steer && { userSteer: reply.steer }),
+            ...(reply.notice && { permissionNotice: reply.notice }),
+            ...structured,
+          },
         }),
     };
   });

@@ -130,9 +130,8 @@ it('模板正文随作品移动，封面只留在库中，库中编辑、删除�
     const current = host['current'];
     if (!current || !(current.acp instanceof AcpHostManager)) throw new Error('未连接 ACP');
     expect(current.acp['host'].permissionMode?.()).toBe('approval_required');
-    expect(current.acp['host'].policy.decide('read', join(root, 'config', 'config.json'))).toBe(
-      'deny',
-    );
+    const policy = current.acp['host'].policy;
+    expect(() => policy.file('read', join(root, 'config', 'config.json'))).toThrow('凭据');
     expect(current.editor['shouldAutoAccept']()).toBe(false);
     expect(directorWorkPort(host['ctx'], current).getPermissionMode()).toBe('approval_required');
     await host.dispatch(select(null));

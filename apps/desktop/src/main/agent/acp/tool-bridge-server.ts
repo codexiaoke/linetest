@@ -124,9 +124,11 @@ export class ToolBridgeServer {
     }
     if (socket.destroyed || socket !== this.active) return;
     const known = coreToolNames.has(name) || this.extraTools.has(name);
-    const steer =
-      known && !signal.aborted && steering === this.steering ? steering?.offer(id) : undefined;
-    const reply = { id, ...result, steer };
+    const active = known && !signal.aborted && steering === this.steering ? steering : undefined;
+    const steer = active?.offer(id);
+    // decline 可以直接续做，适配器只读取选项 ID。下次工具回执单独附上宿主说明。
+    const notice = active?.offerNotice();
+    const reply = { id, ...result, steer, notice };
     const reference =
       name === 'inspect_work' && 'output' in result
         ? outlineReferenceFolder(result.output)
@@ -140,7 +142,7 @@ export class ToolBridgeServer {
         }) + '\n',
       );
     } catch (error) {
-      socket.write(JSON.stringify({ id, error: publicToolError(error), steer }) + '\n');
+      socket.write(JSON.stringify({ id, error: publicToolError(error), steer, notice }) + '\n');
     }
   }
 

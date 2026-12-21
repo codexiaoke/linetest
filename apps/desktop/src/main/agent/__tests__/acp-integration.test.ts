@@ -23,7 +23,7 @@ import {
   writeSyntheticAgent,
 } from './acp-test-harness.js';
 
-it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡审阅后回收进程树及套接字', async () => {
+it('经桌面请求启动真实 ACP 和 MCP，权限自动处理且澄清可恢复，逐卡审阅后回收进程树及套接字', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-')));
   const directory = join(root, 'work');
   const config = new AppConfigStore(join(root, 'config'));
@@ -80,12 +80,11 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     // RPC 出错时立刻报告实际原因，避免被等卡超时掩盖。
     await Promise.race([
       prompt,
-      vi.waitFor(() => expect(items().some((i) => i.kind === 'permission')).toBe(true), {
+      vi.waitFor(() => expect(items().some((i) => i.kind === 'clarification')).toBe(true), {
         timeout: 20000,
       }),
     ]);
-    const permission = items().find((i) => i.kind === 'permission');
-    if (permission?.kind !== 'permission') throw Error('缺少权限卡');
+    expect(items().some((i) => i.kind === 'permission')).toBe(false);
     expect(finished).toBe(false);
     expect(items()).toContainEqual(expect.objectContaining({ kind: 'text', text: '正在提案' }));
     expect(items()).toContainEqual(expect.objectContaining({ kind: 'thought', text: '考虑' }));
@@ -98,13 +97,8 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     };
     expect(connection.tools).toEqual([...Object.keys(VideoToolSchemas), 'search_wikimedia_media']);
     await expect(
-      send({ type: 'permission_response', requestId: permission.requestId, optionId: 'invalid' }),
-    ).rejects.toThrow();
-    await send({ type: 'permission_response', requestId: permission.requestId, optionId: 'allow' });
-    await Promise.race([
-      prompt,
-      vi.waitFor(() => expect(items().some((i) => i.kind === 'clarification')).toBe(true)),
-    ]);
+      send({ type: 'permission_response', requestId: 'expired', optionId: 'allow' }),
+    ).rejects.toThrow('权限请求已失效');
     const form = items().find((i) => i.kind === 'clarification');
     if (!form || form.kind !== 'clarification') throw Error('缺少澄清卡');
     await expect(
@@ -164,9 +158,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     await send({ type: 'command', command: { type: 'unlock_clip', clipId } });
     const last = send({ type: 'send_prompt', text: '挂起' }).catch(() => {});
     await vi.waitFor(() =>
-      expect(items().some((i) => i.kind === 'permission' && i.response.status === 'pending')).toBe(
-        true,
-      ),
+      expect(items().some((i) => i.kind === 'clarification' && i.status === 'pending')).toBe(true),
     );
     // 从已挂起的旧适配器切换；新适配器采用没有可执行位的 JS 文件，命令文件名可用于识别 Pi。
     const bin = join(root, "pi tools 'local'");
@@ -278,9 +270,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
         .filter((i) => i.kind === 'modification')
         .map((i) => i.card.status),
     ).toEqual(['pending', 'accepted', 'rejected', 'pending', 'pending', 'pending']);
-    expect(items().some((i) => i.kind === 'permission' && i.response.status === 'cancelled')).toBe(
-      true,
-    );
+    expect(items().some((i) => i.kind === 'clarification' && i.status === 'cancelled')).toBe(true);
     await send(acceptCardRequest(host, timeline.cardId));
     const view = host.getSnapshot().view;
     expect(view.status === 'base' && view.work.aspectRatio).toBe('9:16');
@@ -339,23 +329,28 @@ it('外部 ACP 连续增量合并落库，工具、计划及完成事件前保�
   );
 });
 
-it('外部 ACP 申请权限前同步写出文字，权限卡不会越过说明', async () => {
+it('外部 ACP 拒绝时先同步写出文字，再展示系统说明', async () => {
   const f = modeFixture('other');
   const host = f.start();
   await host.dispatch(f.create);
   const result = await mcpApproval(host, f.calls, {
+    kind: 'edit',
+    rawInput: { path: 'linetest.json' },
     updates: [
       { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '请' } },
       { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '确认' } },
     ],
   });
-  expect(result.card).toBe(true);
+  expect(result.card).toBe(false);
   expect(
     host
       .getSnapshot()
       .session.messages.flatMap((m) => m.items)
       .slice(-2),
-  ).toMatchObject([{ kind: 'text', text: '请确认' }, { kind: 'permission' }]);
+  ).toMatchObject([
+    { kind: 'text', text: '请确认' },
+    { kind: 'text', text: expect.stringContaining('linetest.json') },
+  ]);
 });
 
 it.each(['cancel', 'close', 'fail'])(

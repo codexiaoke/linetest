@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -316,9 +316,9 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
     expect(existsSync(fullPreviewPath)).toBe(true);
 
     // 验证 AcpPolicy 对 .linetest/agent-preview/ 仅允许只读、拒绝写入。
-    const policy = new AcpPolicy(dir);
-    expect(policy.decide('read', fullPreviewPath)).toBe('allow');
-    expect(policy.decide('write', fullPreviewPath)).toBe('deny');
+    const policy = new AcpPolicy(dir, join(dir, 'config.json'));
+    expect(policy.file('read', fullPreviewPath)).toBe(realpathSync.native(fullPreviewPath));
+    expect(() => policy.file('write', fullPreviewPath)).toThrow();
 
     // 2. 单片段连续采样 + saveOnly 不返回内联图像
     const clipMotion = (await videoTool({

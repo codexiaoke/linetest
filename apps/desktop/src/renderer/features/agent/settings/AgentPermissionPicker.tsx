@@ -15,20 +15,20 @@ interface PermissionOption {
   readonly icon: typeof ShieldCheckIcon;
 }
 
-/** 面向创作者的 2 档智能体权限：默认自动模式，高权限可切完全访问；均严守定稿锁与作品目录边界。 */
+/** 面向创作者的 2 档智能体权限：两档均保留定稿锁，外接命令授权与档位无关。 */
 export const PERMISSION_OPTIONS: readonly PermissionOption[] = [
   {
     mode: 'auto',
     shortLabel: '自动模式',
     title: '自动模式',
-    description: '自动应用未锁定的视频修改并放行常规工具；涉及定稿锁、选素材或敏感命令时请你确认。',
+    description: '自动应用未定稿的修改。外接导演运行命令和工具时，Linetest 每次只授权一次。',
     icon: ShieldCheckIcon,
   },
   {
     mode: 'full_access',
     shortLabel: '完全访问',
     title: '完全访问',
-    description: '允许执行命令与自动应用修改，无需逐项确认（仍守定稿锁与作品目录边界）。',
+    description: '自动应用未定稿的修改，内置导演会跳过普通提问。外接导演的授权方式与自动模式相同。',
     icon: ShieldOffIcon,
   },
 ];

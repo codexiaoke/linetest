@@ -159,7 +159,7 @@ Linetest 作为标准 **ACP（Agent Client Protocol）客户端宿主** 运行�
 1. **外部本机智能体**：经官方 `@agentclientprotocol/sdk` 对接 Codex、Claude、Pi、OpenCode、Gemini 或自定义命令，在 `session/new` 通过内置极薄 `stdio` MCP 桥（`acp-bridge`）注入当前作品专用的 18 个核心视频工具与启用的插件工具。
 2. **第一方随包内置导演（`builtin`）**：基于精确版本的 `@earendil-works/pi-ai@1.9.0` 与 `@earendil-works/pi-agent-core@1.9.0` 打包为约 2.5 MiB 单文件 ESM，在独立 Electron `utilityProcess` + `MessagePort` 中运行（零磁盘文件读写权限、清空敏感环境变量、仅允许向用户配置模型端点发请求）。支持多厂商账号池、分角色模型路由（主模型 / 视觉模型 / 同账号备用模型）、无损跨厂商切换、运行中插话、Prompt Cache 稳态压缩、默认开启且受 SSRF 保护的联网查证（`web_search` / `web_fetch`），以及托盘防休眠、同作品多对话并行与多作品后台运行池（Level 1–3）。构建期经 `scripts/lib/bundle-builtin-worker.mjs` 强制全量依赖许可闸门（11 个第三方包与 3 项内嵌许可，零 GPL / Mbed TLS 豁免）。
 3. **安全围栏与对话主导审阅**：
-   - 所有路径经 `fs.realpath` 规范化，硬性拒绝直接修改 `linetest.json`、解锁定稿或访问作品及授权目录外路径（含 `~/.linetest/config.json`）。
+   - 外接智能体负责命令沙箱。宿主按真实路径拒绝结构化改写作品清单、索引及 Pi 配置，禁止读写凭据配置。普通文件可在作品外读写，宿主工具仍按各自的授权范围执行。详见 [ADR-0009](adr/0009-acp-permissions.md)。
    - 所有时间轴与画面修改均以修改卡或整片方案卡呈现，支持零污染内存投影试看、定稿锁拦截与按卡撤销。详见 [ADR-0007](adr/0007-conversation-first-review-cards.md)。
 
 ---

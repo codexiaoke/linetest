@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { PlanEntry, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
 import {
   IMAGE_INPUT_NOTICE,
@@ -27,7 +26,6 @@ import type { DirectorSkillsLoader } from '../session/skills-loader.js';
 import type { AgentResolutionOptions } from './agent-process.js';
 
 export const LINETEST_MCP_SERVER = 'linetest';
-export const mcpToolSchema = z.object({ server: z.string(), tool: z.string() });
 
 /** 单轮对话附加选项，与 workbench 层约定签名严格对齐。 */
 export interface AcpPromptOptions {

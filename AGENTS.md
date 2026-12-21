@@ -30,7 +30,7 @@
 3. **状态唯一源与原子落盘**：Electron 主进程持有 `linetest.json` 与 `.linetest/index.sqlite` 的唯一写权；渲染进程只消费不可变快照并经 Preload 窄桥派发请求。`linetest.json` 与 `~/.linetest/config.json`（权限 `0600`）一律通过同目录临时文件 + 原子 `rename` 写盘；SQLite 只用短事务与参数化 SQL。
 4. **双主题与成片绝对隔离**：工作台 UI 通过语义 CSS Token 支持 `dark` / `light` 切换，严禁硬编码色值，业务控件一律使用 `shared/ui`；工作台外观主题绝不渗透进 `scene-runtime` 视频成片画布。
 5. **整数时间基与纯帧确定性**：时间轴底层统一 `60,000 ticks/s` 与有理数帧换算；`scene-runtime` 与自定义画面严格遵循「`prepare` 固化 + `evalFrame(frame)` 纯函数」，禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.randomUUID` 与不受控 CSS 动画。
-6. **对话主导、修改卡与安全沙箱**：所有剪辑修改经修改卡或整片方案卡审阅，任何权限档位下定稿锁（`blocked_by_lock`）与路径硬拒绝红线不可绕过；路径校验须经 `fs.realpath` 规范化，绝不允许访问作品及授权目录外路径（含 `~/.linetest/config.json`），凭据绝不进入快照、作品目录或日志。
+6. **对话主导、修改卡与安全沙箱**：所有剪辑修改经修改卡或整片方案卡审阅，任何档位都不可绕过定稿锁（`blocked_by_lock`）。外接 ACP 命令由智能体沙箱负责，命令和工具只授权一次。结构化文件操作与文件代理按 `fs.realpath` 保护作品内的 `linetest.json`、`.linetest/` 和 `.pi/` 免遭改写，禁止读写 `~/.linetest/config.json`，凭据绝不进入快照、作品目录或日志。宿主工具仍须校验授权。
 7. **Plugin SDK 表面锁定**：改动 `packages/plugin-sdk/src/index.ts` 时须评估 SemVer 影响、执行 `pnpm architecture:api-surface:update` 并同步更新文档。
 8. **许可证红线**：严禁引入 GPL 传染依赖或受限商业库（Remotion、GSAP、`elkjs`、`waveform-data`、启用 GPL/nonfree 的 FFmpeg）；随包 FFmpeg 与内置导演须通过构建期许可闸门。
 

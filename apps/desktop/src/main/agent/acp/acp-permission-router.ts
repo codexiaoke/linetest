@@ -1,29 +1,20 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname, relative, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import {
   client,
   type RequestPermissionRequest,
   type SessionConfigOption,
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
-import { isMp4Header, VideoToolSchemas, type AcpAvailableCommand } from '@linetest/contracts';
-import { z } from 'zod';
-import { LOCAL_MEDIA_LIBRARY_PLUGIN_ID } from '../../domains/plugins/index.js';
+import { isMp4Header, StagingScenePathSchema, type AcpAvailableCommand } from '@linetest/contracts';
 import { mediaMime } from '../../domains/media/index.js';
-import {
-  classifyLocalFile,
-  isSafeLocalRelativePath,
-  resolveAuthorizedFile,
-} from '../../domains/work/index.js';
-import { createFileAtomic } from '../../infra/atomic-fs.js';
+import { fileAccess, FileDenied } from '../../infra/acp-policy.js';
+import { createFileAtomic, writeFileAtomic } from '../../infra/atomic-fs.js';
 import { isReferenceMediaPath } from '../../infra/local-path-policy.js';
 import type { TextRedaction } from '../builtin/engine/redaction.js';
 import type { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import type { AcpInteractions } from './acp-interactions.js';
 import {
-  LINETEST_MCP_SERVER,
-  mcpToolSchema,
   normalizeAvailableCommands,
   normalizePlanEntries,
   toToolCallPatch,
@@ -40,8 +31,8 @@ export interface AcpRouterHooks {
   readonly replayingLoad: () => boolean;
   readonly acceptStreamUpdates: () => boolean;
   readonly redact: TextRedaction | undefined;
-  readonly mcpCalls: Map<string, z.infer<typeof localToolSchema>>;
-  readonly codexPluginTools: ReadonlySet<string>;
+  readonly files: Map<string, ReturnType<typeof fileAccess>>;
+  readonly reportDenial: (text: string) => void;
   readonly nativeWrites: Map<string, string[]>;
   readonly assertSession: (id: string) => void;
   readonly setDraftOptions: (options: SessionConfigOption[]) => void;
@@ -54,109 +45,50 @@ export interface AcpRouterHooks {
   readonly finishNative: (id: string) => void;
 }
 
-// 仅接受已明确标明服务与工具的 MCP 调用，混入命令、工作目录等额外字段时不能借用本地权限。
-const localToolSchema = mcpToolSchema.strict().extend({ arguments: z.unknown().optional() });
-const importOnly = z.strictObject({
-  importFrom: VideoToolSchemas.inspect_media.input.shape.importFrom,
-});
+// 不能把记住授权的 ID 当成单次授权，即使适配器误标了 kind。
+const persistent = new Set([
+  'allow_always',
+  'allow_session',
+  'allow_for_session',
+  'allow_permissions_session',
+  'accept_execpolicy_amendment',
+]);
 
-function parseMcpCall(hooks: AcpRouterHooks, raw: unknown) {
-  if (hooks.isCodex()) return mcpToolSchema.safeParse(raw).data;
-  const input = localToolSchema.safeParse(raw).data;
-  if (input?.tool === 'inspect_media') return input;
-  if (input?.tool === 'search_media_library') return { arguments: {}, ...input };
-  return mcpToolSchema.safeParse(raw).data;
+function reportDenial(hooks: AcpRouterHooks, reason: string) {
+  const text = '【Linetest 系统说明】' + reason + ' 请继续原任务。';
+  hooks.reportDenial(hooks.host.redactSecrets?.(text) ?? text);
 }
 
-/** 非 Codex 只免去这两类本地调用的额外审批。工具执行时仍由作品宿主按实时授权清单解析。 */
-function isLocalMediaCall(host: AcpHostOptions, input: z.infer<typeof localToolSchema>): boolean {
-  const search = host
-    .pluginTools?.()
-    .find(
-      (tool) =>
-        tool.pluginId === LOCAL_MEDIA_LIBRARY_PLUGIN_ID &&
-        tool.name === 'search_media_library' &&
-        !tool.requiresConfirmation,
-    );
-  if (input.tool === 'search_media_library') {
-    return search?.inputSchema.safeParse(input.arguments).success === true;
-  }
-  if (input.tool !== 'inspect_media') return false;
-  const source = importOnly.safeParse(input.arguments).data?.importFrom;
-  // 批次可能混有联网下载或生成请求，不能借用单个本地文件的免审权限。
-  if (Array.isArray(source)) return false;
-  if (source?.source !== 'local' || !isSafeLocalRelativePath(source.relativePath)) return false;
-  const kind = classifyLocalFile(source.relativePath);
-  if (!kind || kind === 'document') return false;
-  if (source.folderId === LOCAL_MEDIA_LIBRARY_PLUGIN_ID) return Boolean(search);
+function proxyFile(hooks: AcpRouterHooks, action: 'read' | 'write', path: string) {
   try {
-    resolveAuthorizedFile(host.directory, source.folderId, source.relativePath);
-    return true;
-  } catch {
-    return false;
+    return hooks.host.policy.file(action, path);
+  } catch (error) {
+    if (error instanceof FileDenied) reportDenial(hooks, error.message);
+    throw error;
   }
 }
 
-/** 只信任本轮结构化输入。仅有调用 ID 时沿用本轮报告，不能用相同 ID 把生成请求改成免审操作。 */
-function canAllowOnce(hooks: AcpRouterHooks, call: RequestPermissionRequest['toolCall']): boolean {
-  const recorded = hooks.mcpCalls.get(call.toolCallId);
-  const input = call.rawInput == null ? recorded : parseMcpCall(hooks, call.rawInput);
-  if (input?.server !== LINETEST_MCP_SERVER) return false;
-  if (recorded && !isDeepStrictEqual(recorded, input)) return false;
-  if (hooks.isCodex()) {
-    return Object.hasOwn(VideoToolSchemas, input.tool) || hooks.codexPluginTools.has(input.tool);
-  }
-  if (call.kind && call.kind !== 'execute' && call.kind !== 'other') return false;
-  if (call.locations?.length || call.content?.length) return false;
-  return isLocalMediaCall(hooks.host, input);
-}
-
-/** Codex 本机命令逐次确认：只给用户“允许这一次”和逐次拒绝，去掉会话级、前缀规则与网络白名单等记住授权的选项。 */
-function askPermission(hooks: AcpRouterHooks, req: RequestPermissionRequest, signal: AbortSignal) {
-  if (!hooks.isCodex()) return hooks.interactions.permission(req, signal);
-  const options = req.options.filter((o) => o.kind === 'allow_once' || o.kind === 'reject_once');
-  return hooks.interactions.permission({ ...req, options }, signal);
-}
-
-function selectOnceOption(req: RequestPermissionRequest, codex: boolean) {
-  return (
-    req.options.find(
-      (o) =>
-        o.kind === 'allow_once' && o.optionId !== 'allow_session' && o.optionId !== 'allow_always',
-    ) ?? (codex ? req.options.find((o) => o.optionId === 'allow_once') : undefined)
-  );
-}
-
-function decidePermission(
-  hooks: AcpRouterHooks,
-  req: RequestPermissionRequest,
-  signal: AbortSignal,
-) {
+function decidePermission(hooks: AcpRouterHooks, req: RequestPermissionRequest) {
   hooks.assertSession(req.sessionId);
   hooks.chunks.flush();
-  const { decision, staging } = hooks.host.policy.permission(req.toolCall, hooks.isCodex());
-  if (decision === 'confirm') return askPermission(hooks, req, signal);
-  if (staging.length && req.options.some((option) => option.kind === 'allow_once')) {
-    hooks.nativeWrites.set(req.toolCall.toolCallId, staging);
-  }
-  // 宿主工具仍由工具桥校验并走修改卡流程，每次只准许本次调用，不让 Codex 记住授权。
-  if (decision === 'ask' && canAllowOnce(hooks, req.toolCall)) {
-    const once = selectOnceOption(req, hooks.isCodex());
-    if (!once) return askPermission(hooks, req, signal);
+  const id = req.toolCall.toolCallId;
+  const result = hooks.host.policy.permission(req.toolCall, hooks.files.get(id));
+  const once = req.options.find((o) => o.kind === 'allow_once' && !persistent.has(o.optionId));
+  if (result.decision === 'allow' && once) {
+    if (result.staging.length) hooks.nativeWrites.set(id, result.staging);
     return { outcome: { outcome: 'selected' as const, optionId: once.optionId } };
   }
-  if (decision === 'ask') {
-    const mode = hooks.host.permissionMode?.() ?? 'approval_required';
-    // 越界与清单路径仍由 AcpPolicy 硬拒绝（deny）；仅在 auto / full_access 下自动放行可审批项（ask）。
-    if (mode === 'auto' || mode === 'full_access') {
-      const allow = req.options.find((o) => o.kind === 'allow_once');
-      if (allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
-    }
-    return askPermission(hooks, req, signal);
-  }
-  const option = req.options.find(
-    (o) => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'),
+
+  const reason =
+    result.decision === 'deny'
+      ? result.reason
+      : '智能体没有提供单次授权选项。请改用只需本次授权的工具。';
+  reportDenial(hooks, reason);
+  // Codex 的 decline 和 cancel 同为 reject_once，只有前者让导演直接继续。
+  const rejections = req.options.filter(
+    (o) => o.kind === 'reject_once' && !persistent.has(o.optionId),
   );
+  const option = rejections.find((o) => o.optionId === 'decline') ?? rejections[0];
   return {
     outcome: option
       ? { outcome: 'selected' as const, optionId: option.optionId }
@@ -169,13 +101,16 @@ function handleToolCallUpdate(
   u: Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>,
   key: TextRedaction | undefined,
 ) {
-  // 仅状态更新不覆盖原输入；新调用或替换输入失去身份时清除旧关联。
-  if (u.sessionUpdate === 'tool_call' || u.rawInput != null) {
-    const input = parseMcpCall(hooks, u.rawInput);
-    if (input) hooks.mcpCalls.set(u.toolCallId, input);
-    else hooks.mcpCalls.delete(u.toolCallId);
-  }
+  // Codex 可能只在开始通知的 diff 里给出移动目标，权限请求本身只带源位置。
+  if (u.sessionUpdate === 'tool_call') hooks.files.delete(u.toolCallId);
+  const access = fileAccess(u);
+  const previous = hooks.files.get(u.toolCallId);
+  if (previous) {
+    for (const path of access.paths) previous.paths.add(path);
+    previous.write ||= access.write;
+  } else if (access.paths.size || access.write) hooks.files.set(u.toolCallId, access);
   hooks.host.log.upsertToolCall(toToolCallPatch(u, key));
+  if (u.status === 'completed' || u.status === 'failed') hooks.files.delete(u.toolCallId);
   if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') {
     hooks.finishNative(u.toolCallId);
   }
@@ -240,7 +175,7 @@ async function handleSessionUpdate(hooks: AcpRouterHooks, params: SessionNotific
 }
 
 const INVALID_REFERENCE =
-  '参考图文件夹只收图片或视频：内容用 Base64 传入，扩展名要和实际格式一致，不能覆盖已有文件。';
+  '参考图文件夹只收图片或视频：内容用 Base64 传入，扩展名要和实际格式一致。';
 
 function matchesMediaHeader(mime: string, bytes: Buffer) {
   switch (mime) {
@@ -271,15 +206,13 @@ function writeReference(host: AcpHostOptions, file: string, content: string) {
     throw new Error(INVALID_REFERENCE);
   }
   mkdirSync(dirname(file), { recursive: true });
-  createFileAtomic(host.policy.file('write', file), bytes);
+  writeFileAtomic(host.policy.file('write', file), bytes);
 }
 
 /** 构造 ACP 客户端协议处理器：统一接管权限路由、澄清表单、受限文件读写与流式会话更新。 */
 export function createAcpClientHandlers(hooks: AcpRouterHooks) {
   return client()
-    .onRequest('session/request_permission', ({ params, signal }) =>
-      decidePermission(hooks, params, signal),
-    )
+    .onRequest('session/request_permission', ({ params }) => decidePermission(hooks, params))
     .onRequest('elicitation/create', ({ params, signal }) => {
       if ('sessionId' in params && typeof params.sessionId === 'string') {
         hooks.assertSession(params.sessionId);
@@ -291,7 +224,7 @@ export function createAcpClientHandlers(hooks: AcpRouterHooks) {
     .onRequest('fs/read_text_file', ({ params }) => {
       hooks.assertSession(params.sessionId);
       hooks.chunks.flush();
-      const content = readFileSync(hooks.host.policy.file('read', params.path), 'utf8');
+      const content = readFileSync(proxyFile(hooks, 'read', params.path), 'utf8');
       if (params.line == null && params.limit == null) return { content };
       const start = (params.line ?? 1) - 1;
       return {
@@ -304,12 +237,16 @@ export function createAcpClientHandlers(hooks: AcpRouterHooks) {
     .onRequest('fs/write_text_file', ({ params }) => {
       hooks.assertSession(params.sessionId);
       hooks.chunks.flush();
-      const file = hooks.host.policy.file('write', params.path);
-      if (isReferenceMediaPath(relativeWorkPath(hooks.host.directory, file))) {
+      const file = proxyFile(hooks, 'write', params.path);
+      const name = relativeWorkPath(hooks.host.directory, file);
+      if (isReferenceMediaPath(name)) {
         writeReference(hooks.host, file, params.content);
         return {};
       }
-      if (existsSync(file)) throw new Error('候选文件已存在，请使用新名称');
+      if (!StagingScenePathSchema.safeParse(name).success) {
+        writeFileAtomic(file, params.content);
+        return {};
+      }
       createFileAtomic(file, params.content);
       try {
         hooks.stagePath(file);
@@ -328,6 +265,6 @@ export function createAcpClientHandlers(hooks: AcpRouterHooks) {
     .onNotification('session/update', ({ params }) => handleSessionUpdate(hooks, params));
 }
 
-export function relativeWorkPath(directory: string, target: string): string {
+function relativeWorkPath(directory: string, target: string): string {
   return relative(directory, target).split(sep).join('/');
 }

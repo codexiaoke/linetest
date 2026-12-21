@@ -1,13 +1,8 @@
 import type { ToolCallUpdate } from '@agentclientprotocol/sdk';
-import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { StagingScenePathSchema } from '@linetest/contracts';
-import {
-  isReferenceMediaPath,
-  REFERENCE_FOLDER_REL,
-  verifiedLocalPath,
-} from './local-path-policy.js';
 
 /** 从最近的已存在祖先解析缺失的末端；悬空软链、不可访问祖先及穿越段均失败关闭。 */
 export function canonicalPath(path: string): string {
@@ -37,143 +32,142 @@ export function workPath(workDir: string, name: string): string {
   return path;
 }
 
-function pathsOf(call: ToolCallUpdate) {
+/** 权限请求可能只带调用 ID。仅保留本轮报告中的结构化路径，不缓存命令、补丁正文或工具参数。 */
+export function fileAccess(call: ToolCallUpdate) {
   const paths = new Set(call.locations?.map((l) => l.path));
-  for (const item of call.content ?? []) if (item.type === 'diff') paths.add(item.path);
+  let write = call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move';
+  for (const item of call.content ?? []) {
+    if (item.type !== 'diff') continue;
+    write = true;
+    paths.add(item.path);
+  }
   if (call.rawInput && typeof call.rawInput === 'object') {
-    for (const key of ['path', 'file', 'file_path', 'filePath', 'cwd', 'destination', 'source']) {
+    for (const key of [
+      'path',
+      'file',
+      'file_path',
+      'filePath',
+      'destination',
+      'source',
+      'move_path',
+    ]) {
       const v: unknown = Reflect.get(call.rawInput, key);
       if (typeof v === 'string') paths.add(v);
     }
   }
-  return [...paths];
+  return { paths, write };
 }
-/** ACP 文件操作只信任宿主显式授权的根；一般敏感操作挂起，未知文件操作直接拒绝。 */
+
+type FileAccess = ReturnType<typeof fileAccess>;
+type Permission =
+  { decision: 'allow'; staging: string[] } | { decision: 'deny'; staging: []; reason: string };
+
+/** 只有政策拒绝的说明可以原样送给导演，不外发系统异常或文件内容。 */
+export class FileDenied extends Error {}
+
+function sameFile(path: string, protectedPath: string) {
+  if (relative(protectedPath, path) === '') return true;
+  const file = statSync(path, { throwIfNoEntry: false });
+  if (!file || file.nlink < 2 || !file.isFile()) return false;
+  const other = statSync(protectedPath, { throwIfNoEntry: false });
+  return other?.dev === file.dev && other.ino === file.ino;
+}
+
+/** 只核对显式文件目标。外接智能体负责命令沙箱，宿主工具仍须各自验证输入与授权。 */
 export class AcpPolicy {
   private readonly root: string;
-  private readonly sources: string[];
+  private readonly staging: string;
   constructor(
     workDir: string,
-    sources: readonly string[] = [],
-    private readonly configPath = join(homedir(), '.linetest', 'config.json'),
+    private readonly configPath: string,
   ) {
     this.root = realpathSync.native(workDir);
-    this.sources = sources.map((p) => realpathSync.native(p));
+    this.staging = join(this.root, 'scenes/.staging');
   }
-  private isProtectedPath(target: string): boolean {
-    return (
-      target === join(this.root, 'linetest.json') ||
-      within(join(this.root, '.linetest'), target) ||
-      within(join(this.root, '.pi'), target)
-    );
-  }
-  private classifyRead(raw: string, target: string): 'allow' | 'deny' {
-    // 文件代理也不能借作品内其他路径的链接绕开参考图的文件名和独立文件检查。
-    const references = join(this.root, REFERENCE_FOLDER_REL);
-    if (within(references, raw) || within(references, target)) {
-      if (target !== resolve(raw)) return 'deny';
-      const { stat } = verifiedLocalPath(target);
-      const name = relative(this.root, target).split(sep).join('/');
-      return stat.isDirectory() || isReferenceMediaPath(name) ? 'allow' : 'deny';
+
+  private managedPath(path: string) {
+    if (sameFile(path, join(this.root, 'linetest.json'))) return 'linetest.json';
+    for (const dir of ['.linetest', '.pi']) {
+      if (within(join(this.root, dir), path)) return relative(this.root, path).split(sep).join('/');
     }
-    if (![this.root, ...this.sources].some((root) => within(root, target))) return 'deny';
+  }
+
+  /** 原生编辑完成后再次检查候选文件，避免等待期间路径被替换成链接。 */
+  stagedPath(path: string) {
+    const name = relative(this.root, path).split(sep).join('/');
+    const target = workPath(this.root, name);
     const stat = statSync(target);
-    return stat.isDirectory() || (stat.isFile() && stat.nlink === 1) ? 'allow' : 'deny';
+    if (!this.isStaging(target) || !stat.isFile() || stat.nlink !== 1)
+      throw new Error('画面暂存文件无效');
+    return name;
   }
-  private classifyWrite(raw: string, target: string): 'allow' | 'deny' {
+
+  private isStaging(target: string) {
     const name = relative(this.root, target).split(sep).join('/');
-    if (target !== resolve(raw)) return 'deny';
-    // 参考文件导入后可能已被片段引用，永远只准新增，不覆盖或改写。
-    if (isReferenceMediaPath(name)) {
-      return lstatSync(target, { throwIfNoEntry: false }) ? 'deny' : 'allow';
-    }
-    if (!/^scenes\/\.staging\/[^/]+$/.test(name) || !StagingScenePathSchema.safeParse(name).success)
-      return 'deny';
-    const stat = lstatSync(target, { throwIfNoEntry: false });
-    return !stat || (stat.isFile() && stat.nlink === 1) ? 'allow' : 'deny';
+    return dirname(target) === this.staging && StagingScenePathSchema.safeParse(name).success;
   }
-  private classify(
-    action: 'read' | 'write' | 'execute' | 'sensitive',
-    raw: string,
-    target: string,
-  ): 'allow' | 'deny' | 'ask' {
-    if (target === canonicalPath(this.configPath)) return 'deny';
-    if (action === 'read') return this.classifyRead(raw, target);
-    if (!within(this.root, target)) return 'deny';
-    // 宿主管理的清单、索引与 Pi 配置不能通过工具权限卡取得写入或执行许可。
-    if (this.isProtectedPath(target)) return 'deny';
-    if (action === 'write') return this.classifyWrite(raw, target);
-    return 'ask';
+
+  private checkWrite(raw: string, target: string) {
+    const managed = this.managedPath(target) ?? this.managedPath(raw);
+    if (managed)
+      throw new FileDenied(
+        `「${managed}」由 Linetest 管理，不能直接修改。请用 inspect_work 查看作品，用 edit_timeline 或 write_scene 提交修改。`,
+      );
+    if (!within(this.staging, raw) && !within(this.staging, target)) return;
+    if (target !== resolve(raw) || !this.isStaging(target))
+      throw new FileDenied(
+        `「${relative(this.root, raw).split(sep).join('/')}」不是有效的画面暂存路径。请在 scenes/.staging/ 下直接新建 .ts 或 .tsx 文件，不要使用链接。`,
+      );
+    if (lstatSync(target, { throwIfNoEntry: false }))
+      throw new FileDenied(
+        `「scenes/.staging/${basename(target)}」可能已被修改卡引用。请换一个新文件名。`,
+      );
   }
-  decide(
-    action: 'read' | 'write' | 'execute' | 'sensitive',
-    path?: string,
-  ): 'allow' | 'deny' | 'ask' {
-    if (path === undefined) return action === 'execute' || action === 'sensitive' ? 'ask' : 'deny';
-    if (!path.trim()) return 'deny';
-    try {
-      const raw = isAbsolute(path) ? path : this.root + sep + path;
-      return this.classify(action, raw, canonicalPath(raw));
-    } catch {
-      return 'deny';
-    }
-  }
-  /**
-   * Codex 常只上报 command 和 cwd。尽力拦截命令里明示的受保护路径，无法识别动态拼接的路径，
-   * 因此即使工作目录合法，普通命令也必须由用户逐次确认。没有命令的 MCP 请求仍按档位处理。
-   */
-  private codexCommand(input: unknown): 'confirm' | 'deny' | undefined {
-    if (!input || typeof input !== 'object') return;
-    const command: unknown = Reflect.get(input, 'command');
-    const args: unknown = Reflect.get(input, 'args');
-    if (typeof command !== 'string' && !Array.isArray(command)) return;
-    const text = [command, args]
-      .flat()
-      .filter((part) => typeof part === 'string')
-      .join(' ');
-    if (/(?:^|[^\w.-])(?:linetest\.json|\.linetest|\.pi)(?![\w.-])/iu.test(text)) return 'deny';
-    // 带引号的绝对路径按整体校验，避免含空格的作品目录被截成外部父目录。
-    const words = text.matchAll(/(["'])((?:[a-z]:)?[\\/].*?)\1|[^\s"'`=<>|&;(),]+/giu);
-    for (const word of words) {
-      const part = word[2] ?? word[0];
-      if (!isAbsolute(part) && !/^(?:~|\.\.)[\\/]/u.test(part)) continue;
-      if (this.decide('execute', part) === 'deny') return 'deny';
-    }
-    return 'confirm';
-  }
-  private actionForKind(kind: ToolCallUpdate['kind']): 'read' | 'write' | 'execute' | 'sensitive' {
-    if (kind === 'edit') return 'write';
-    if (kind === 'read' || kind === 'search') return 'read';
-    return kind === 'execute' ? 'execute' : 'sensitive';
-  }
-  /** 收集结构化编辑中所有声明的路径；批量操作只要有一项越界便整体拒绝。 */
-  permission(
-    call: ToolCallUpdate,
-    isCodex = false,
-  ): { decision: 'ask' | 'confirm' | 'allow' | 'deny'; staging: string[] } {
-    const deny = { decision: 'deny' as const, staging: [] };
-    if (call.kind === 'delete' || call.kind === 'move') return deny;
-    const paths = pathsOf(call);
-    const action = this.actionForKind(call.kind);
-    const decisions = (paths.length ? paths : [undefined]).map((path) => this.decide(action, path));
-    if (decisions.includes('deny')) return deny;
-    if (isCodex && action !== 'write') {
-      const decision = this.codexCommand(call.rawInput);
-      if (decision) return { decision, staging: [] };
-    }
-    if (decisions.includes('ask')) return { decision: 'ask', staging: [] };
-    const writes = action === 'write' ? paths.map((path) => this.file('write', path)) : [];
-    // 原生编辑完成后只把画面源码交给修改卡，参考图由导演另行导入。
-    const staging = writes.filter((path) => within(join(this.root, 'scenes/.staging'), path));
-    // 已存在的暂存字节可能被待审卡引用，新提案使用独立文件名。
-    return staging.some((path) => existsSync(path)) ? deny : { decision: 'allow', staging };
-  }
-  /** 返回本次校验使用的同一真实路径；后续文件代理不再重新解析原始请求路径。 */
-  file(action: 'read' | 'write', path: string) {
-    const raw = isAbsolute(path) ? path : this.root + sep + path;
+
+  private resolveFile(write: boolean, path: string) {
+    if (!path.trim()) throw new Error('文件路径为空');
+    const raw =
+      path === '~/.linetest/config.json'
+        ? this.configPath
+        : isAbsolute(path)
+          ? path
+          : this.root + sep + path;
     const target = canonicalPath(raw);
-    if (!path.trim() || this.classify(action, raw, target) !== 'allow')
-      throw new Error('宿主拒绝访问该路径');
+    // 使用自定义配置目录时仍保护默认凭据位置，不读取另一份配置。
+    if (
+      relative(join(homedir(), '.linetest', 'config.json'), target) === '' ||
+      sameFile(target, canonicalPath(this.configPath))
+    )
+      throw new FileDenied(
+        '「~/.linetest/config.json」含本机凭据，禁止读写。请通过 Linetest 已配置的工具完成任务。',
+      );
+    if (write) this.checkWrite(raw, target);
+    return target;
+  }
+
+  /** 批量操作逐项核对，包括移动的两端。没有文件目标的命令与工具无需宿主推断路径。 */
+  permission(call: ToolCallUpdate, reported?: FileAccess): Permission {
+    const access = fileAccess(call);
+    const write = access.write || reported?.write === true;
+    const staging = new Set<string>();
+    for (const path of new Set([...access.paths, ...(reported?.paths ?? [])])) {
+      try {
+        const target = this.resolveFile(write, path);
+        if (write && this.isStaging(target)) staging.add(target);
+      } catch (error) {
+        const reason =
+          error instanceof FileDenied
+            ? error.message
+            : `无法确认「${path}」的真实位置。请使用不含穿越段或悬空链接的文件路径。`;
+        return { decision: 'deny', staging: [], reason };
+      }
+    }
+    return { decision: 'allow', staging: [...staging] };
+  }
+
+  /** 文件代理始终打开校验后的真实路径，不再解析请求中的别名。 */
+  file(action: 'read' | 'write', path: string) {
+    const target = this.resolveFile(action === 'write', path);
     if (action === 'read' && !statSync(target).isFile()) throw new Error('只能读取普通文件');
     return target;
   }

@@ -4,16 +4,12 @@ import {
   ElicitationPropertySchema,
   MultiSelectItems,
   type CreateElicitationResponse,
-  type RequestPermissionRequest,
-  type RequestPermissionResponse,
 } from '@agentclientprotocol/sdk';
 import {
   ClarificationCardSchema,
   type ClarificationCard,
   type ChatMessage,
-  type PermissionCard,
 } from '@linetest/contracts';
-import { permissionDetails, permissionText } from './permission-details.js';
 import type { SessionLog } from '../../domains/work/index.js';
 
 type Answers = Record<string, string | string[]>;
@@ -78,75 +74,8 @@ function checkAnswers(card: ClarificationCard, answers: Answers) {
 }
 /** 仅内存中挂起本次连接的 RPC；用户回答或会话终止时同步保存卡状态并结算对应请求。 */
 export class AcpInteractions {
-  private readonly permissions = new Map<string, (option: string | null) => void>();
   private readonly forms = new Map<string, (answers: Answers | null) => void>();
-  constructor(
-    private readonly log: SessionLog,
-    private readonly redact: (value: string) => string = (value) => value,
-  ) {}
-  // 仅回看本轮的工具报告，避免复用历史调用 ID 时错标权限。推断结果不参与权限决策。
-  private reportedKind(toolCallId: string) {
-    const messages = this.log.state.messages;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
-      if (!message || message.role === 'user') break;
-      for (const item of message.items) {
-        if (item.kind === 'tool_call' && item.toolCallId === toolCallId) return item.toolKind;
-      }
-    }
-  }
-  permission(
-    request: RequestPermissionRequest,
-    signal: AbortSignal,
-  ): Promise<RequestPermissionResponse> {
-    const call = request.toolCall;
-    const { details, description } = permissionDetails(call, this.redact);
-    const toolKind =
-      call.kind ?? (details.command ? 'execute' : this.reportedKind(call.toolCallId));
-    const card: PermissionCard = {
-      kind: 'permission',
-      toolCallId: call.toolCallId,
-      ...(toolKind ? { toolKind } : {}),
-      requestId: randomUUID(),
-      description,
-      details,
-      options: request.options.map((o) => ({
-        id: o.optionId,
-        label: permissionText(o.name, this.redact, 160) || '其他选项',
-      })),
-      response: { status: 'pending' },
-    };
-    return new Promise((resolve, reject) => {
-      const cancel = () => this.permissions.get(card.requestId)?.(null);
-      this.permissions.set(card.requestId, (option) => {
-        if (option !== null && !card.options.some((o) => o.id === option))
-          throw new Error('无效权限选项');
-        const response =
-          option === null
-            ? { status: 'cancelled' as const }
-            : { status: 'answered' as const, optionId: option };
-        this.settle({ ...card, response }, option === null, () => {
-          this.permissions.delete(card.requestId);
-          signal.removeEventListener('abort', cancel);
-          resolve({
-            outcome:
-              option === null
-                ? { outcome: 'cancelled' }
-                : { outcome: 'selected', optionId: option },
-          });
-        });
-      });
-      try {
-        this.log.add('agent', card);
-      } catch (e) {
-        this.permissions.delete(card.requestId);
-        reject(e);
-        return;
-      }
-      signal.addEventListener('abort', cancel, { once: true });
-      if (signal.aborted) cancel();
-    });
-  }
+  constructor(private readonly log: SessionLog) {}
   clarify(req: CreateElicitationRequest, signal: AbortSignal): Promise<CreateElicitationResponse> {
     const card = formCard(req);
     return new Promise((resolve, reject) => {
@@ -188,7 +117,7 @@ export class AcpInteractions {
     });
   }
   /** 用户回答持久化后才交给智能体；取消即使落盘失败也必须释放监听并结算 RPC。 */
-  private settle(card: PermissionCard | ClarificationCard, cancelled: boolean, finish: () => void) {
+  private settle(card: ClarificationCard, cancelled: boolean, finish: () => void) {
     const matches = (item: ChatMessage['items'][number]) =>
       item.kind === card.kind && item.requestId === card.requestId;
     try {
@@ -209,18 +138,12 @@ export class AcpInteractions {
   get awaitingClarification() {
     return this.forms.size > 0;
   }
-  respondPermission(id: string, option: string | null) {
-    const respond = this.permissions.get(id);
-    if (!respond) throw new Error('权限请求已失效');
-    respond(option);
-  }
   respondClarification(id: string, answers: Answers | null) {
     const respond = this.forms.get(id);
     if (!respond) throw new Error('澄清请求已失效');
     respond(answers);
   }
   close() {
-    for (const respond of this.permissions.values()) respond(null);
     for (const respond of this.forms.values()) respond(null);
   }
 }

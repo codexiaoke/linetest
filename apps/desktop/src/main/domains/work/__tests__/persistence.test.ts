@@ -1,4 +1,5 @@
 import {
+  linkSync,
   mkdtempSync,
   mkdirSync,
   statSync,
@@ -62,79 +63,100 @@ describe('磁盘边界', () => {
     writeFileSync(store.path, '{"uiTheme":"invalid"}');
     expect(() => store.read()).toThrow();
   });
-  it('校验真实路径、已授权读目录、隐藏配置、缺失路径、悬空链接和借道暂存目录的写入', () => {
-    const work = join(root, 'work'),
-      src = join(root, 'src');
-    mkdirSync(join(work, 'scenes/.staging'), { recursive: true });
-    mkdirSync(src);
-    const config = join(src, 'config.json');
-    writeFileSync(config, '{}');
-    writeFileSync(join(src, 'source.ts'), '');
-    writeFileSync(join(work, 'linetest.json'), '{}');
-    const policy = new AcpPolicy(work, [src], config);
-    expect(policy.decide('read', join(src, 'source.ts'))).toBe('allow');
-    expect(policy.decide('read', config)).toBe('deny');
-    expect(policy.decide('write', join(src, 'source.ts'))).toBe('deny');
-    expect(policy.decide('write', 'scenes/.staging/demo.tsx')).toBe('allow');
-    for (const path of [
-      'linetest.json',
-      'scenes/.staging/../bad.ts',
-      'scenes/ok.ts',
-      'scenes/.staging/foo.js',
-      '~/test',
-      'a\0b',
-      'scenes/.staging/nested/file.ts',
-    ])
-      expect(policy.decide('write', path)).toBe('deny');
-    expect(policy.decide('read', 'missing')).toBe('deny');
-    expect(policy.decide('write')).toBe('deny');
-    expect(policy.decide('execute')).toBe('ask');
-    for (const path of ['.pi', '.pi/mcp.json', '.linetest/index.sqlite', 'linetest.json']) {
-      expect(() => policy.file('write', path)).toThrow();
-      expect(
-        policy.permission({ toolCallId: 'pi-config', kind: 'edit', locations: [{ path }] })
-          .decision,
-      ).toBe('deny');
-      expect(policy.decide('sensitive', path)).toBe('deny');
+  it('结构化操作及文件代理按真实路径保护清单、私有目录和凭据，允许作品内外普通文件', () => {
+    const work = join(root, 'work');
+    mkdirSync(join(work, '.linetest'), { recursive: true });
+    const config = join(root, 'config.json');
+    const outside = join(root, 'outside.txt');
+    const manifest = join(work, 'linetest.json');
+    for (const path of [config, outside, manifest]) writeFileSync(path, '{}');
+    fixtureLink(work, join(root, 'alias'), 'dir');
+    fixtureLink(root, join(work, 'config-dir'), 'dir');
+    linkSync(manifest, join(root, 'manifest-copy'));
+    linkSync(config, join(work, 'config-copy'));
+    fixtureLink(join(work, '.linetest'), join(root, 'index'), 'dir');
+    const policy = new AcpPolicy(work, config);
+    const toolCallId = 'file';
+    for (const kind of ['edit', 'delete', 'move'] as const) {
+      for (const path of [
+        'linetest.json',
+        '.linetest/x',
+        '.pi/mcp.json',
+        join(root, 'alias/linetest.json'),
+        join(root, 'manifest-copy'),
+        join(root, 'index/x'),
+      ]) {
+        expect(() => policy.file('write', path)).toThrow();
+        expect(policy.permission({ toolCallId, kind, locations: [{ path }] }).decision).toBe(
+          'deny',
+        );
+        expect(
+          policy.permission({ toolCallId, kind, rawInput: { source: outside, destination: path } })
+            .decision,
+        ).toBe('deny');
+      }
+      for (const path of [
+        outside,
+        join(root, 'linetest.json'),
+        'scenes/ok.ts',
+        'linetest.json.bak',
+        '.pi-backup/x',
+      ]) {
+        expect(policy.permission({ toolCallId, kind, rawInput: { file_path: path } })).toEqual({
+          decision: 'allow',
+          staging: [],
+        });
+        expect(policy.file('write', path)).toBe(path.startsWith(root) ? path : join(work, path));
+      }
     }
-    fixtureLink(join(src, 'source.ts'), join(work, 'scenes/.staging/alias.ts'));
-    fixtureLink(join(root, 'missing'), join(work, 'scenes/.staging/dangling.ts'));
-    expect(policy.decide('write', 'scenes/.staging/alias.ts')).toBe('deny');
-    expect(policy.decide('write', 'scenes/.staging/dangling.ts')).toBe('deny');
-    renameSync(join(work, 'scenes/.staging'), join(work, 'scenes/old'));
-    fixtureLink(src, join(work, 'scenes/.staging'), 'dir');
-    expect(policy.decide('write', 'scenes/.staging/new.ts')).toBe('deny');
-  });
-  it('Codex 命令逐次确认，明示清单、私有目录和作品外路径时硬拒绝，结构化编辑仍按路径审批', () => {
-    const cwd = join(root, 'work files');
-    mkdirSync(cwd);
-    const policy = new AcpPolicy(cwd, [], join(root, 'config.json'));
-    const call = { toolCallId: 'cmd', kind: 'execute' as const };
-    const decision = (command: string, args?: string[]) =>
-      policy.permission({ ...call, rawInput: { command, args, cwd } }, true).decision;
-    for (const command of [
-      'echo x>./linetest.json',
-      'cat ".linetest/index.sqlite"',
-      'cat ~/.linetest/config.json',
-      'ls ~/Documents',
-      'touch ../a.txt',
-      'touch "' + join(root, 'outside.txt') + '"',
-      'touch --reference=' + join(root, 'outside.txt'),
-    ])
-      expect(decision(command)).toBe('deny');
-    expect(decision('touch', ['linetest.json'])).toBe('deny');
-    expect(decision('touch "' + join(cwd, 'a.txt') + '"')).toBe('confirm');
-    expect(decision('touch linetest.json.bak')).toBe('confirm');
-    expect(policy.permission({ ...call, title: 'MCP tool call approval' }, true).decision).toBe(
-      'ask',
-    );
-    const edit = { toolCallId: 'edit', kind: 'edit' as const };
+    for (const path of [config, 'config-dir/config.json', 'config-copy']) {
+      for (const kind of ['read', 'edit'] as const) {
+        expect(policy.permission({ toolCallId, kind, rawInput: { path } }).decision).toBe('deny');
+        expect(() => policy.file(kind === 'read' ? 'read' : 'write', path)).toThrow('凭据');
+      }
+    }
+    expect(policy.file('read', outside)).toBe(outside);
+    expect(policy.file('read', manifest)).toBe(manifest);
     expect(
-      policy.permission({ ...edit, locations: [{ path: 'linetest.json' }] }, true).decision,
+      policy.permission({ toolCallId, content: [{ type: 'diff', path: manifest, newText: 'x' }] })
+        .decision,
     ).toBe('deny');
-    expect(
-      policy.permission({ ...edit, locations: [{ path: 'scenes/.staging/test.tsx' }] }, true),
-    ).toEqual({ decision: 'allow', staging: [join(cwd, 'scenes/.staging/test.tsx')] });
+  });
+
+  it('暂存画面只准新建独立源码文件，拒绝悬空链接、替换目录和穿越段', () => {
+    const work = join(root, 'work');
+    const staging = join(work, 'scenes/.staging');
+    mkdirSync(staging, { recursive: true });
+    const policy = new AcpPolicy(work, join(root, 'config.json'));
+    const edit = { toolCallId: 'edit', kind: 'edit' as const };
+    const path = join(staging, 'demo.tsx');
+    const propose = () => policy.permission({ ...edit, rawInput: { filePath: path } });
+    expect(propose()).toEqual({ decision: 'allow', staging: [path] });
+    writeFileSync(path, '候选');
+    expect(propose().decision).toBe('deny');
+    expect(() => policy.file('write', path)).toThrow();
+    expect(policy.stagedPath(path)).toBe('scenes/.staging/demo.tsx');
+    fixtureLink(join(root, 'missing'), join(staging, 'dangling.ts'));
+    fixtureLink(path, join(staging, 'alias.ts'));
+    for (const file of ['alias.ts', 'dangling.ts', '../bad.ts', 'foo.js', 'nested/file.ts', 'a\0b'])
+      expect(() => policy.file('write', 'scenes/.staging/' + file)).toThrow();
+    renameSync(staging, join(work, 'scenes/old'));
+    fixtureLink(root, staging, 'dir');
+    expect(() => policy.file('write', path)).toThrow();
+  });
+
+  it('命令内容、参数、标题和工作目录都不作为文件目标', () => {
+    const policy = new AcpPolicy(root, join(root, 'config.json'));
+    const call = { toolCallId: 'cmd', kind: 'execute' as const, title: 'linetest.json' };
+    for (const command of [
+      'echo >linetest.json',
+      'cat ~/.linetest/config.json',
+      'touch ../a.txt',
+      ['rm', '.pi/mcp.json'],
+    ])
+      expect(
+        policy.permission({ ...call, rawInput: { command, args: ['.linetest'], cwd: root } }),
+      ).toEqual({ decision: 'allow', staging: [] });
   });
   it('旧对话只剩通道名时不续接，含 NUL 和中文参数的完整旧键按原值读回', () => {
     const repo = WorkRepository.create(join(root, 'work'), basicDomain.create('旧对话', '16:9'));

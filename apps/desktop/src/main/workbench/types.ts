@@ -142,7 +142,6 @@ export interface HostOptions {
   /** 语音识别服务的可替换测试替身（如无随包 FFmpeg 时的 WAV 准备器与短超时）。 */
   speechRecognition?: SpeechRecognitionDependencies;
   ttsSynthesizer?: TtsSynthesizer;
-  authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
   /** 可注入测试替身以覆盖后台 720p 视频代理生成。 */
   ensureVideoProxy?: typeof ensureVideoProxy;

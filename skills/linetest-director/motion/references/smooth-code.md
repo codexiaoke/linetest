@@ -24,11 +24,11 @@ const zoom = M.interpolate(t, [3, 3.6, 6, 6.6], [1, 1.3, 1.3, 1], {
   ease: ['easeInOutCubic', 'linear', 'easeInOutCubic'],
 });
 
-// 透明度为 0 时整组不画，可见时才输出
-const layer = (opacity, x, y, body, scale = 1) =>
+// 透明度为 0 时整组不画，可见时才输出；deg 是旋转角度
+const layer = (opacity, x, y, body, scale = 1, deg = 0) =>
   opacity <= 0.001
     ? ''
-    : `<g opacity="${opacity.toFixed(3)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(4)})">${body}</g>`;
+    : `<g opacity="${opacity.toFixed(3)}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(4)}) rotate(${deg.toFixed(2)})">${body}</g>`;
 ```
 
 ## 段落先出后进，替代 if/else 硬切
@@ -49,6 +49,41 @@ out += layer(1, M.lerp(340, 1460, k), M.lerp(520, 480, k), character(), M.lerp(1
 ```
 
 判断是否写对：在 `SWITCH - 0.04` 和 `SWITCH + 0.04` 各抽一帧，两帧应几乎一样；再看切换中点那一帧，不应看到两组内容在同一位置半透明重叠。
+
+## 按来处和去处进出
+
+```js
+// 线从起点画到终点：pathLength="1" 把总长归一，dashoffset 从 1 走到 0；线头的亮点用 pathPoint 取位置
+const LINK = 'M 300 540 C 640 300, 1100 780, 1520 540';
+const grow = M.beat(t, 4.2, 0.9, 'easeInOutCubic');
+const head = M.pathPoint(LINK, grow);
+out += `<path d="${LINK}" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${(1 - grow).toFixed(4)}"
+  fill="none" stroke="#7cc4ff" stroke-width="6" stroke-linecap="round"/>`;
+if (grow > 0 && grow < 1) out += `<circle cx="${head.x}" cy="${head.y}" r="10" fill="#fff"/>`;
+
+// 菜单从按钮处展开：缩放原点放在按钮上，收起时缩回同一点
+const BTN = { x: 1380, y: 120 };
+const open = Math.min(enter(6.0, 0.35), leave(8.4, 0.2));
+out += `<g transform="translate(${BTN.x} ${BTN.y}) scale(${M.lerp(0.6, 1, open)}) translate(${-BTN.x} ${-BTN.y})"
+  opacity="${Math.min(1, open * 1.6).toFixed(3)}">${menu()}</g>`;
+
+// 卡片沿来路飞进来，飞行中略微倾斜，落位时转正，带一点惯性
+const ROUTE = 'M -200 900 Q 500 200 960 520';
+const fly = move(10.0, 0.8);
+const at = M.pathPoint(ROUTE, fly);
+out += layer(1, at.x, at.y, card(), 1, -12 * (1 - fly));
+
+// 旧卡被新卡推出画面：两者共用一个进度，新卡的左边贴着旧卡的右边
+const push = move(14.0, 0.6);
+out += layer(1, M.lerp(0, -1920, push), 0, oldCard());
+out += layer(1, M.lerp(1920, 0, push), 0, newCard());
+
+// 一个形状变成另一个：两条闭合路径之间插值，颜色同时过渡
+const morph = M.beat(t, 18.0, 0.8, 'easeInOutCubic');
+out += `<path d="${M.morphPath(CIRCLE_D, LOGO_D, morph)}" fill="${M.mixHex('#7cc4ff', '#ffb347', morph)}"/>`;
+```
+
+Canvas 里画长到一半的线：用 `M.pathPoints(d, 120, 0, grow)` 取点，再依次 `lineTo`。多股线收拢成一个形状：每股先用 `pathPoints` 在自己的曲线上取同样多的点，再在目标形状上取对应的一段点，逐点用 `lerp` 过去。各股错开起步时间，最后一股落位时整个形状才合上。
 
 ## 文字换内容
 

@@ -546,12 +546,12 @@ it('对照只读取同一作品内指纹匹配的图片，拒绝错误素材时�
       new AbortController().signal,
       root,
     );
-  await expect(inspect('unknown')).rejects.toThrow(/找不到对照截图/);
+  await expect(inspect('unknown')).rejects.toThrow(/找不到这张截图/);
   await expect(inspect(asset.id)).rejects.toThrow(
-    /^无法读取对照截图，请检查图片是否损坏或已更换。$/,
+    /^读不出这张截图，文件可能损坏或被替换了。换一张截图重新导入再对照。$/,
   );
   asset.kind = 'audio';
-  await expect(inspect(asset.id)).rejects.toThrow(/必须是图片素材/);
+  await expect(inspect(asset.id)).rejects.toThrow(/这个 assetId 不是图片/);
   expect(factory).not.toHaveBeenCalled();
 });
 

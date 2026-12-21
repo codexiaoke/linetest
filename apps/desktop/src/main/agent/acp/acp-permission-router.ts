@@ -239,7 +239,8 @@ async function handleSessionUpdate(hooks: AcpRouterHooks, params: SessionNotific
   handleActiveStreamUpdate(hooks, u);
 }
 
-const INVALID_REFERENCE = '请用 Base64 传入与扩展名一致的参考图片或视频';
+const INVALID_REFERENCE =
+  '参考图文件夹只收图片或视频：内容用 Base64 传入，扩展名要和实际格式一致，不能覆盖已有文件。';
 
 function matchesMediaHeader(mime: string, bytes: Buffer) {
   switch (mime) {

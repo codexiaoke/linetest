@@ -218,7 +218,9 @@ const noteInput = VisualNoteSchema.strip();
 const importItemSchema = z.discriminatedUnion('source', [
   z.object({
     source: z.literal('local'),
-    folderId: IdSchema.describe('授权目录 ID 或 outline.referenceFolder.folderId'),
+    folderId: IdSchema.describe(
+      '授权素材文件夹的 ID，或参考图文件夹 referenceFolder 的 folderId。',
+    ),
     relativePath: nonblank,
   }),
   z.object({ source: z.literal('plugin'), pluginId: IdSchema, itemId: IdSchema }),

@@ -15,7 +15,7 @@ import {
 } from '../../../infra/local-path-policy.js';
 
 const REFERENCE_ID = 'work_references';
-const INVALID_REFERENCE_FILE = '参考图目录只支持图片和视频';
+const INVALID_REFERENCE_FILE = '参考图文件夹里只能导入图片和视频。';
 const STORAGE_REL = join('.linetest', 'authorized-folders.json');
 const MAX_SCAN_DEPTH = 6;
 const MAX_SCAN_FILES = 1000;

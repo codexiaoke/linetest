@@ -34,10 +34,11 @@ type InspectInput = FrameInspectionInput;
 type InspectOutput = FrameInspectionResult;
 
 const COMPARISON_ERRORS = {
-  missing: '找不到对照截图，请用 inspect_work 核对 assetId。',
-  kind: 'compareWith.assetId 必须是图片素材。',
-  unreadable: '无法读取对照截图，请检查图片是否损坏或已更换。',
-  unavailable: '截图对照需要离屏图片解码。',
+  missing:
+    '找不到这张截图。用 inspect_work 看素材清单里的图片 assetId，或先用 inspect_media 的 importFrom 导入。',
+  kind: 'compareWith 只能对照图片素材，这个 assetId 不是图片。先把截图导入成图片素材再对照。',
+  unreadable: '读不出这张截图，文件可能损坏或被替换了。换一张截图重新导入再对照。',
+  unavailable: '当前环境做不了截图对照。改用 atSec 抽帧，再用 inspect_media 看截图，两边对着比。',
 };
 
 /** 只传经作品素材指纹核验的字节给离屏页，不向导演返回本地路径。 */

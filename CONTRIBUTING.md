@@ -54,7 +54,7 @@ PRs are **squash-merged** into `main` using the PR title as the final commit mes
 
 - **Allowed types**: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `style`, `revert` (append `!` before `:` for breaking changes, e.g. `feat(contracts)!: ...`).
 - **Recommended scopes** (optional): `desktop`, `core`, `scene`, `contracts`, `plugin-sdk`, `director`, `skills`, `audio`, `speech`, `asr`, `export`, `docs`, `release`, `deps`.
-- **Language & style**: Write commit messages (subject and body) and PR titles in English only. The checker rejects Chinese, Japanese and Korean characters and full-width punctuation. Keep the subject concise, skip trailing periods and avoid vague placeholders such as `wip` or `update`.
+- **Language & style**: Write commit messages (subject and body) and PR titles in English only. The checker rejects Chinese, Japanese and Korean characters and full-width punctuation. Do not credit AI tools: no `Co-Authored-By: Claude/Codex/...` trailers or "Generated with" footers. Keep the subject concise, skip trailing periods and avoid vague placeholders such as `wip` or `update`.
 - **Checks**: `pnpm install` configures the local [commit-msg hook](.githooks/commit-msg) automatically (or run `pnpm hooks:install`). GitHub Actions also validates every PR title with the same [validator](scripts/check-commit-msg.mjs).
 
 You keep copyright in your contributions. Only submit original work you can license under [MIT](LICENSE). For third-party material, identify its source and license and retain the required notices.

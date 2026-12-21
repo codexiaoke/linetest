@@ -41,4 +41,4 @@
 - **本地全量门禁**：交付前必须通过 `pnpm check:local`（Prettier、`eslint --max-warnings 0`、`tsc -b`、`check:boundaries` 含 SDK API 表面核验、全量 Vitest 与桌面端/导演/适配器构建）。GitHub Actions 仅跑双平台发布打包与 PR 标题校验。
 - **测试隔离**：Vitest 默认重定向 `LINETEST_CONFIG_DIR` 至临时目录；任何测试严禁读写用户真实 `~/.linetest/config.json` 或真实作品目录，且须使用合成夹具并自行清理临时文件。
 - **真实 AI 导演端到端验收铁律**：涉及成片质感、导演技能、修改卡流转、配音/配乐或剪辑体验的验收，**严禁用脚本直拼工程冒充验收**；须在隔离配置的真实桌面端经真实 ACP 通道用自然语言驱动导演完整导出 MP4 并视听检查。脚本直建仅限底层引擎定向验证。
-- **提交与汇报**：所有本地提交与 PR 标题遵循 Conventional Commits（`<type>(<scope>): <subject>`），且提交信息（标题和正文）与 PR 标题必须全部用英文，由 `.githooks/commit-msg` 与 PR 标题检查自动拦截。检查通过后在当前分支创建本地提交并报告提交号，**未经授权不合并、不推送**。汇报严格区分「已实现」「已验证」「未验证」，未运行或失败项如实说明。
+- **提交与汇报**：所有本地提交与 PR 标题遵循 Conventional Commits（`<type>(<scope>): <subject>`），且提交信息（标题和正文）与 PR 标题必须全部用英文，且不得署 AI 工具的名（不加 `Co-Authored-By: Claude/Codex` 等署名行或「Generated with」落款），由 `.githooks/commit-msg` 与 PR 标题检查自动拦截。检查通过后在当前分支创建本地提交并报告提交号，**未经授权不合并、不推送**。汇报严格区分「已实现」「已验证」「未验证」，未运行或失败项如实说明。

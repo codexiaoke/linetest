@@ -54,7 +54,7 @@ PR 统一通过 **Squash and Merge** 合入 `main`，并使用 PR 标题作为�
 
 - **允许类型**：`feat`、`fix`、`docs`、`refactor`、`perf`、`test`、`build`、`ci`、`chore`、`style`、`revert`（破坏性变更在冒号前加 `!`，如 `feat(contracts)!: ...`）。
 - **推荐作用域（可选）**：`desktop`、`core`、`scene`、`contracts`、`plugin-sdk`、`director`、`skills`、`audio`、`speech`、`asr`、`export`、`docs`、`release`、`deps`。
-- **语言与写法**：提交信息（标题和正文）与 PR 标题必须全部用英文，出现中文、日文、韩文字符或全角标点会被拦下；请使用半角冒号加空格（`: `），末尾不加句号，避免 `wip`、`update` 等笼统占位词。
+- **语言与写法**：提交信息（标题和正文）与 PR 标题必须全部用英文，出现中文、日文、韩文字符或全角标点会被拦下；不要署 AI 工具的名，不加 `Co-Authored-By: Claude/Codex` 等署名行或「Generated with」落款；请使用半角冒号加空格（`: `），末尾不加句号，避免 `wip`、`update` 等笼统占位词。
 - **自动检查**：执行 `pnpm install` 会自动启用本地 [commit-msg 钩子](.githooks/commit-msg)（也可手动运行 `pnpm hooks:install`）；GitHub Actions 会使用同一份[校验脚本](scripts/check-commit-msg.mjs)检查每个 PR 的标题。
 
 你保留自己贡献的版权。提交原创内容时，请确认你有权按项目的 [MIT 许可证](LICENSE) 授权。引入第三方内容时，请注明来源和许可并保留原有声明。

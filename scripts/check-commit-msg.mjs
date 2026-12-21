@@ -49,6 +49,18 @@ const HEADER_PATTERN =
 const NON_ENGLISH_PATTERN =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 
+// 提交里不署 AI 工具的名：拒绝 AI 合著者署名行与「由某工具生成」落款。
+// 只看署名与落款的写法，正文里正常提到 Codex 等导演接入功能不受影响。
+const AI_TOOL_NAMES =
+  'claude|anthropic|codex|openai|chatgpt|gpt-?\\d*|gemini|copilot|cursor|antigravity';
+const AI_ATTRIBUTION_PATTERNS = [
+  new RegExp(
+    `^\\s*co-authored-by:.*(?:\\b(?:${AI_TOOL_NAMES})\\b|noreply@(?:anthropic|openai|google)\\.com)`,
+    'i',
+  ),
+  new RegExp(`generated\\s+(?:with|by|using)\\b.*\\b(?:${AI_TOOL_NAMES})\\b`, 'i'),
+];
+
 const GIT_GENERATED_PATTERNS = [
   /^Merge\s+(?:branch|pull request|remote-tracking branch|tag)\b/,
   /^Merge\s+.+\s+into\s+.+/,
@@ -141,6 +153,17 @@ function collectLanguageErrors(lines, mode, errors) {
   );
 }
 
+/** 报出第一处 AI 署名或落款，提示作者整行删掉。 */
+function collectAttributionErrors(lines, errors) {
+  const attribution = lines.find((line) =>
+    AI_ATTRIBUTION_PATTERNS.some((pattern) => pattern.test(line)),
+  );
+  if (attribution === undefined) return;
+  errors.push(
+    `Remove AI tool attribution such as Co-Authored-By or "Generated with" lines; found: "${attribution.trim()}". / 提交里不要署 AI 工具的名，请删掉这一行："${attribution.trim()}"。`,
+  );
+}
+
 /**
  * 校验单条提交信息或 PR 标题是否符合 Conventional Commits 约定。
  */
@@ -168,6 +191,7 @@ export function validateCommitMessage(raw, options = {}) {
   }
   const errors = collectHeaderFormatErrors(header, lines, mode);
   collectLanguageErrors(lines, mode, errors);
+  collectAttributionErrors(lines, errors);
   const match = HEADER_PATTERN.exec(header);
   if (!match) {
     errors.push(
@@ -195,6 +219,7 @@ export function formatValidationFailure(result, mode = 'commit') {
     '',
     'Format / 格式:',
     '  <type>(<scope>): <subject>   (scope optional / scope 可选, English only / 必须全英文)',
+    '  No AI attribution lines (Co-Authored-By: Claude/Codex/...) / 不署 AI 工具的名',
     `Allowed types / 允许类型: ${ALLOWED_TYPES.join(', ')}`,
     'Examples / 示例:',
     '  feat(director): add multi-shot plan preview',

@@ -162,7 +162,9 @@ function collectTimingWarnings(metrics: ParsedVerifyMetrics): string[] {
   }
   const { durationSec, audioDurationSec, durationDriftMs } = metrics;
   if (durationSec === undefined || (metrics.hasAudioStream && audioDurationSec === undefined)) {
-    warnings.push('未能读取成片的流时长，无法确认音画时长是否一致。');
+    warnings.push(
+      '没能读出成片里画面和音轨各自的时长，音画是否等长没有核对。告诉用户这一项没核对，请用户播放片尾确认声音完整。',
+    );
   } else if (
     durationDriftMs !== undefined &&
     durationDriftMs > 100 &&
@@ -174,7 +176,8 @@ function collectTimingWarnings(metrics: ParsedVerifyMetrics): string[] {
       audioDurationSec < durationSec
         ? lengths +
             '，结尾有一段没有声音轨。重新导出一次；仍不一致就如实告诉用户，并说明是结尾哪一段没有声音。'
-        : lengths + '，音轨超出了画面结尾。重新导出一次；仍不一致就如实告诉用户。',
+        : lengths +
+            '，音轨比画面多出一段。重新导出一次；仍不一致就如实告诉用户，片尾多出的声音播放时可能被截掉。',
     );
   }
   return warnings;

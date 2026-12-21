@@ -69,7 +69,7 @@ frame=90 time=00:00:04.00`;
       audioDurationSec: 3.101,
       durationDriftMs: 101,
     });
-    expect(longer.warnings[0]).toContain('超出');
+    expect(longer.warnings[0]).toContain('音轨比画面多出一段');
   });
 
   it('没有流时长时不拿容器和整体进度补数，也不判为一致', () => {

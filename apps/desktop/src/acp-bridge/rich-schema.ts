@@ -184,13 +184,13 @@ function normalizeObjectProperties(
 }
 
 function normalizeArray(node: JsonSchema, out: JsonSchema, nextCtx: WalkContext) {
-  // 秒区间是定长数值元组，兼容只理解 items 的模型端，不改写插件的混合元组。
+  // 秒区间和截图窗口是定长数值元组，兼容只理解 items 的模型端，不改写插件的混合元组。
   if (
-    node.prefixItems?.length === 2 &&
+    node.prefixItems?.length &&
     node.prefixItems.every((item) => asSchema(item)?.type === 'number') &&
     node.items === false
   ) {
-    out.minItems = out.maxItems = 2;
+    out.minItems = out.maxItems = node.prefixItems.length;
     out.items = normalizeNode(asSchema(node.prefixItems[0]) ?? {}, nextCtx);
     return;
   }

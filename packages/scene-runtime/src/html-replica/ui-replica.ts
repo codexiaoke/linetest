@@ -100,21 +100,6 @@ export function frameUi(
   });
 }
 
-function pointerPosition(
-  steps: readonly Step[],
-  index: number,
-  axis: 'x' | 'y',
-  size: number,
-): string {
-  const step = steps[index];
-  if (!step) return '0px';
-  let fallback = step[axis] * size + 'px';
-  if (!step.target) return fallback;
-  const previous = steps[index - 1];
-  if (previous?.target) fallback = `anchor(--lt-${previous.target} center, ${fallback})`;
-  return `anchor(--lt-${step.target} center, ${fallback})`;
-}
-
 function renderTouchPointer(
   style: string,
   size: HtmlScenePointerContext,
@@ -140,12 +125,12 @@ function renderTouchPointer(
   );
 }
 
-/** 只让浏览器排版解析锚点，缓动、按压和波纹全部由当前帧采样。光标与界面共用镜头坐标系。 */
+/** 出发位置由到达帧固化，终点保持实时 CSS 锚点，目标暂时缺席时留在出发处。 */
 export function renderPointer(
   steps: readonly Step[],
   timeSec: number,
   size: HtmlScenePointerContext,
-  pointerStyle: HtmlPointerStyle = 'cursor',
+  options: { style: HtmlPointerStyle; start: { x: number; y: number } | undefined },
 ): string {
   const { visible, pressing, clickRipple } = samplePointerPath(timeSec, steps);
   if (!visible) return '';
@@ -157,15 +142,20 @@ export function renderPointer(
     ? MOTION_TOOLKIT.ease(to.ease ?? 'easeInOutCubic', (timeSec - from.at) / (to.at - from.at))
     : 0;
   const position = (axis: 'x' | 'y', length: number) => {
-    const start = pointerPosition(steps, index, axis, length);
-    if (!p) return start;
-    const end = pointerPosition(steps, index + 1, axis, length);
+    const fallback = from[axis] * length + 'px';
+    const start = options.start
+      ? options.start[axis] + 'px'
+      : from.target
+        ? `anchor(--lt-${from.target} center, ${fallback})`
+        : fallback;
+    if (!p || !to) return start;
+    const end = to.target ? `anchor(--lt-${to.target} center, ${start})` : to[axis] * length + 'px';
     return `calc(${start} * (1 - ${p}) + ${end} * ${p})`;
   };
   const style =
     'position:absolute;pointer-events:none;z-index:2147483647;overflow:visible;' +
     `left:${position('x', size.width)};top:${position('y', size.height)}`;
-  if (pointerStyle === 'touch') {
+  if (options.style === 'touch') {
     return renderTouchPointer(style, size, pressing, clickRipple);
   }
   const px = Math.min(size.width, size.height) / 30;

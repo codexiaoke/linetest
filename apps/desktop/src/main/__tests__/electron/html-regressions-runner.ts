@@ -60,6 +60,48 @@ const list = `export function renderFrame({ui}){
   }
 }`;
 
+async function pointer(host: WorkbenchHostController, dir: string) {
+  await add(
+    host,
+    `export function pointerPath(){
+    return [{at:1,target:'add',click:true},{at:2,target:'next',ease:'linear'}]
+  }
+  export function renderFrame({timeSec}){
+    return {
+      pointerStyle:'touch',
+      html:'<div data-lt-id="add" style="left:'+(timeSec>1?2200:200)+'px"></div>'+
+        '<div data-lt-id="next" style="left:'+(400+400*timeSec)+'px"></div>',
+      css:'div{position:absolute;top:400px;width:100px;height:60px;background:blue}'
+    }
+  }`,
+  );
+  inspector.clearHtmlLayouts();
+  const frames = await prepareOffscreenFrames(currentWork(host), view, signal, { directory: dir });
+  await withRasterizer(view, signal, async (raster) => {
+    for (const [frameIndex, x] of [
+      [75, 1250],
+      [45, 650],
+      [30, 250],
+      [60, 1250],
+      [45, 650],
+    ] as const) {
+      const shot = await frames.at(frameIndex, 'export', raster.callPage);
+      await raster.capture(shot.html);
+      const positions = await Promise.all(
+        BrowserWindow.getAllWindows().map((w) =>
+          w.webContents.executeJavaScript(`(()=>{
+          const el=document.querySelector('#scene [data-lt-pointer]');
+          if(!el)return null;
+          const box=el.getBoundingClientRect();
+          return [box.x+box.width/2,box.y+box.height/2];
+        })()`),
+        ),
+      );
+      assert.deepEqual(positions.find(Boolean), [x, 430], '触点位置错误，第' + frameIndex + '帧');
+    }
+  });
+}
+
 async function geometry(host: WorkbenchHostController, dir: string) {
   let code = list;
   if (scenario === 'anchor')
@@ -462,6 +504,7 @@ app
   .then(() =>
     withMediaWork(
       async (host, dir) => {
+        if (scenario === 'pointer') return pointer(host, dir);
         if (scenario === 'cover') return diagnostics(host);
         if (scenario === 'ellipsis') {
           await diagnostics(host);

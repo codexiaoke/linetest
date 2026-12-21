@@ -1,4 +1,5 @@
 import type { HtmlLayout } from '@linetest/contracts';
+import { maskProbeMedia } from '../core/inline-media.js';
 import { intersection } from '../core/geometry.js';
 import type { Box, LayoutIssue, Point } from '../core/frame-types.js';
 import { frameLayout, type HtmlCamera, type HtmlLayoutProbe } from './html-layout.js';
@@ -34,6 +35,8 @@ export interface HtmlSceneContext extends CustomSceneContext {
   readonly durationSec?: number;
   /** 片段原点和当前帧实际字幕框使用画布输出像素，仅供宿主审计，不向作者脚本暴露。 */
   readonly origin?: Point;
+  /** 仅供宿主在截图对照时取全景，不传给作者模块。 */
+  readonly ignoreCamera?: boolean | undefined;
   readonly subtitleBands?: readonly Box[];
 }
 
@@ -139,17 +142,16 @@ function renderHtmlFrame(mod: CompiledCustomSceneModule, input: HtmlSceneRenderC
   };
 }
 
-/**
- * 在词法沙箱求值纯帧模块，先净化作者内容，再由宿主构造 foreignObject。
- * 生成的外壳已可信，不能再交给只接受静态 SVG 的净化器。缺少有效 HTML 时抛错。
- */
-export function evaluateHtmlCustomScene(
-  jsSource: string,
-  ctx: HtmlSceneContext,
-  layout?: HtmlLayout | null,
-  hidePointer?: boolean,
-): HtmlSceneResult {
-  const { subtitleBands = [], origin = { x: 0, y: 0 }, ...scene } = ctx;
+/** 两端只核对播放实际需要的几何，纯坐标镜头或页面动画不应使航点缓存失效。 */
+export function htmlPlaybackLayoutKey(probe: HtmlLayoutProbe): string {
+  const current = probe.required ? probe.svg + JSON.stringify(probe.scrolls) : '';
+  return probe.arrival
+    ? JSON.stringify([current, probe.arrival.svg, probe.arrival.scrolls])
+    : current;
+}
+
+function sampleScene(jsSource: string, ctx: HtmlSceneContext, layout?: HtmlLayout | null) {
+  const { subtitleBands = [], origin = { x: 0, y: 0 }, ignoreCamera, ...scene } = ctx;
   const frame = freezeCustomSceneContext(scene);
   const durationSec =
     ctx.durationSec ?? (ctx.totalFrames * ctx.fps.denominator) / ctx.fps.numerator;
@@ -176,10 +178,15 @@ export function evaluateHtmlCustomScene(
         const hit = intersection(band, { ...origin, width: ctx.width, height: ctx.height });
         return hit ? [{ ...hit, x: hit.x - origin.x, y: hit.y - origin.y }] : [];
       });
-  const resolved = geometry.resolve(camera, previous?.target, ctx.clipId, {
-    html: clean.html,
-    subtitleBands: localBands,
-  });
+  const resolved = geometry.resolve(
+    ignoreCamera ? undefined : camera,
+    previous?.target,
+    ctx.clipId,
+    {
+      html: clean.html,
+      subtitleBands: localBands,
+    },
+  );
   // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
   const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%${background}">${clean.html}</div>`;
   const { anchors, effects } = interactionStyles(clean.html, highlights, ui, frame.timeSec);
@@ -188,32 +195,98 @@ export function evaluateHtmlCustomScene(
     `<div xmlns="http://www.w3.org/1999/xhtml" inert="" data-lt-scene="${escapeMarkup(ctx.clipId)}" ` +
     `style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all${background}">` +
     `${scopedStyles(ctx.clipId, clean.css, anchors + styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
-  const svg = envelope(
-    effects,
-    resolved.transform,
-    hidePointer
-      ? ''
-      : renderPointer(
-          steps,
-          frame.timeSec,
-          size,
-          resolvePointerStyle(pointerStyle, frame.width, frame.height),
-        ),
-  );
   // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
   const probe =
     layout === undefined
       ? {
           required: resolved.required || localBands.length > 0,
           scrolls: resolved.scrolls,
-          svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(scene.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
+          svg: maskProbeMedia(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(scene.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
+          ),
         }
       : undefined;
   return {
+    frame,
+    size,
+    steps,
+    previous,
+    resolved,
+    envelope,
+    effects,
+    clean,
+    probe,
+    pointerStyle,
+    elements,
+    transparent,
+  };
+}
+
+// 片段时间可落在两帧之间。秒数与进度取精确时刻，数组下标与帧号仍取整数。
+function arrivalScene(
+  source: string,
+  ctx: HtmlSceneContext,
+  at: number,
+  layout: HtmlLayout | null | undefined,
+) {
+  const phase = (at * ctx.fps.numerator) / ctx.fps.denominator;
+  const localFrame = Math.floor(phase + 1e-9);
+  const context = {
+    ...ctx,
+    frameIndex: ctx.frameIndex - ctx.localFrame + localFrame,
+    localFrame,
+    timeSec: at,
+    progress: ctx.totalFrames <= 1 ? 1 : Math.min(1, phase / (ctx.totalFrames - 1)),
+    subtitleBands: [],
+  };
+  return sampleScene(source, context, layout && { nodes: layout.arrivalNodes ?? [], overflow: [] });
+}
+
+// 先还原到达时的屏幕点，再逆变换至当前镜头内，避免点击后的推近和滚动带走光标。
+function pointerStart(
+  current: ReturnType<typeof sampleScene>,
+  arrival: ReturnType<typeof sampleScene> | undefined,
+) {
+  if (!arrival || arrival.probe || !arrival.previous) return;
+  const { pointerBox: box, view: from } = arrival.resolved;
+  const to = current.resolved.view;
+  // 到达时缺席的目标沿用该步的坐标回退，之后才出现的同名元素不能重新接管光标。
+  const x = box ? box.x + box.width / 2 : arrival.previous.x * arrival.size.width;
+  const y = box ? box.y + box.height / 2 : arrival.previous.y * arrival.size.height;
+  return {
+    x: (from.dx + x * from.scale - to.dx) / to.scale,
+    y: (from.dy + y * from.scale - to.dy) / to.scale,
+  };
+}
+
+/**
+ * 在词法沙箱求值纯帧模块，先净化作者内容，再由宿主构造 foreignObject。
+ * 生成的外壳已可信，不能再交给只接受静态 SVG 的净化器。缺少有效 HTML 时抛错。
+ */
+export function evaluateHtmlCustomScene(
+  jsSource: string,
+  ctx: HtmlSceneContext,
+  layout?: HtmlLayout | null,
+  hidePointer?: boolean,
+): HtmlSceneResult {
+  const current = sampleScene(jsSource, ctx, layout);
+  const { frame, previous, resolved, probe, elements, transparent } = current;
+  const arrival =
+    !hidePointer && previous?.target && previous.at < frame.timeSec && layout !== null
+      ? arrivalScene(jsSource, ctx, previous.at, layout)
+      : undefined;
+  const pointer = hidePointer
+    ? ''
+    : renderPointer(current.steps, frame.timeSec, current.size, {
+        style: resolvePointerStyle(current.pointerStyle, frame.width, frame.height),
+        start: pointerStart(current, arrival),
+      });
+  const svg = current.envelope(current.effects, resolved.transform, pointer);
+  return {
     svg,
-    diagnostics: [...clean.diagnostics, ...resolved.diagnostics],
+    diagnostics: [...current.clean.diagnostics, ...resolved.diagnostics],
     issues: resolved.issues,
-    ...(probe && { probe }),
+    ...(probe && { probe: arrival?.probe ? { ...probe, arrival: arrival.probe } : probe }),
     ...(transparent && { opaqueBackdrop: false }),
     ...(elements && (transparent || elements.length) ? { elements } : {}),
   };

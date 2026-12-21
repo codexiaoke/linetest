@@ -24,6 +24,13 @@ it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套�
     maxItems: 2,
     items: { type: 'number' },
   });
+  expect(mcpInputSchemaFor('preview_canvas').properties?.compareWith).toMatchObject({
+    required: ['assetId'],
+    properties: {
+      region: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'number' } },
+      ignoreCamera: { type: 'boolean' },
+    },
+  });
   const timeline = mcpInputSchemaFor('edit_timeline');
   expect(timeline.properties).toHaveProperty('ops');
   expect(timeline.properties).toHaveProperty('withdrawCardId');

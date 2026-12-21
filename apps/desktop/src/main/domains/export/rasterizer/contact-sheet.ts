@@ -94,3 +94,36 @@ export function buildContactSheetHtml(
     .join('');
   return `<!doctype html><html><body style="margin:0;background:#090d16;overflow:hidden"><svg xmlns="http://www.w3.org/2000/svg" width="${widthPx}" height="${heightPx}" viewBox="0 0 ${widthPx} ${heightPx}"><rect width="${widthPx}" height="${heightPx}" fill="#090d16"/>${tiles}</svg></body></html>`;
 }
+
+/** 上排两幅共用整帧坐标。下排先按相同坐标合成，再裁出窗口等比放大，避免两次缩放造成假错位。 */
+export function buildComparisonHtml(
+  frame: Buffer,
+  screenshot: string,
+  { widthPx: width, heightPx: height }: FrameViewport,
+  region?: readonly [number, number, number, number],
+) {
+  const [x, y, w, h] = region ?? [0, 0, 1, 1];
+  const left = x * width;
+  const top = y * height;
+  const windowWidth = w * width;
+  const windowHeight = h * height;
+  const size = `width="${width}" height="${height}"`;
+  const crop = `${left} ${top} ${windowWidth} ${windowHeight}`;
+  const fit = region ? 'none' : 'xMidYMid meet';
+  return `<!doctype html><html><body style="margin:0;overflow:hidden;background:#202124">
+    <svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 ${2 * width} ${2 * height}">
+      <rect width="100%" height="100%" fill="#202124"/>
+      <defs>
+        <image id="frame" ${size} href="data:image/png;base64,${frame.toString('base64')}"/>
+        <g id="reference">
+          <rect ${size} fill="#101114"/>
+          <image x="${left}" y="${top}" width="${windowWidth}" height="${windowHeight}" preserveAspectRatio="${fit}" href="data:image/jpeg;base64,${screenshot}"/>
+        </g>
+      </defs>
+      <use href="#frame"/><use href="#reference" x="${width}"/>
+      <svg x="0" y="${height}" width="${2 * width}" height="${height}" viewBox="${crop}" preserveAspectRatio="xMidYMid meet">
+        <clipPath id="crop"><rect x="${left}" y="${top}" width="${windowWidth}" height="${windowHeight}"/></clipPath>
+        <g clip-path="url(#crop)"><use href="#frame"/><use href="#reference" opacity="0.5"/></g>
+      </svg>
+    </svg></body></html>`;
+}

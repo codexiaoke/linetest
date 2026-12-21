@@ -326,6 +326,85 @@ describe('离屏几何快照的纯帧求值', () => {
     expect(frame(3)).toBe(click);
   });
 
+  it('乱序跳到点击之后，移动离场的按钮不会带走触点，镜头变化也保持按下的屏幕位置', () => {
+    const moving = `export function pointerPath(){return [{at:.85,target:"add",click:true}]}
+      export function renderFrame({timeSec,localFrame,ui}){
+        return {html:'<b data-lt-id="add" style="left:'+timeSec*100+'px">'+localFrame+'|'+ui.since('add')+'</b>',
+          camera:{x:.5,y:.5,zoom:timeSec>.9?2:1},pointerStyle:'touch'}
+      }`;
+    const shot = { ...ctx, timeSec: 2, localFrame: 60, frameIndex: 70 };
+    const arrivalNodes = [{ ...panel, id: 'add', x: 85 }];
+    const moved = { nodes: [{ ...panel, id: 'add', x: 1300 }], overflow: [], arrivalNodes };
+    // 原屏幕点 (285,220) 经当前镜头逆变换，位于局部 (392.5,235)。
+    expect(evaluateHtmlCustomScene(moving, shot, moved).svg).toContain('left:392.5px;top:235px');
+    const probe = evaluateHtmlCustomScene(moving, shot).probe;
+    expect(probe?.arrival?.svg).toContain('left:85px');
+    expect(probe?.arrival?.svg).toContain('>25|0</b>');
+    expect(probe?.svg).toContain('left:200px');
+    expect(evaluateHtmlCustomScene(moving, { ...shot, timeSec: 0.9 }, moved).svg).toContain(
+      'left:285px;top:220px',
+    );
+  });
+
+  it('出发点固定，移向动画中的下一目标时用实时锚点，抵达瞬间对准其中心', () => {
+    const moving =
+      path +
+      `export function renderFrame({timeSec}){
+      return '<b data-lt-id="save">保存</b><b data-lt-id="ok" style="left:'+timeSec*200+'px">好</b>'
+    }`;
+    const arrivalNodes = [{ ...panel, id: 'save' }];
+    const frame = (timeSec: number) =>
+      evaluateHtmlCustomScene(
+        moving,
+        { ...ctx, timeSec },
+        {
+          nodes: [
+            { ...panel, id: 'save', x: 900 },
+            { ...panel, id: 'ok', x: timeSec * 200 },
+          ],
+          overflow: [],
+          arrivalNodes,
+        },
+      ).svg;
+    expect(frame(1.5)).toContain(
+      'left:calc(400px * (1 - 0.5) + anchor(--lt-ok center, 400px) * 0.5)',
+    );
+    expect(frame(2)).toContain('left:anchor(--lt-ok center');
+    expect(frame(2)).toContain('left:400px');
+  });
+
+  it('到达时没有目标的航点保留回退位置，同名元素随后出现也不追踪', () => {
+    const late = `export function pointerPath(){return [{at:0,x:.1,y:.2},{at:1,target:'late'}]}
+      export function renderFrame({timeSec}){return timeSec>1?'<b data-lt-id="late">迟到</b>':''}`;
+    const result = evaluateHtmlCustomScene(
+      late,
+      { ...ctx, timeSec: 2 },
+      {
+        nodes: [{ ...panel, id: 'late' }],
+        overflow: [],
+        arrivalNodes: [],
+      },
+    );
+    expect(result.svg).toContain('left:100px;top:100px');
+  });
+
+  it('忽略目标镜头只影响这次取景，仍按到达时刻的滚动定位', () => {
+    const scroll = `export function pointerPath(){return [{at:2,target:'row'}]}
+      export function renderFrame({ui}){
+        ui.scrollTo('box','row',{at:1,duration:1});
+        return {html:'<div data-lt-id="box"><div><b data-lt-id="row">完成</b></div></div>',camera:{target:'row',zoom:2}};
+      }`;
+    const shot = { ...ctx, timeSec: 2.5 };
+    const measured = { ...layout, arrivalNodes: layout.nodes };
+    const full = evaluateHtmlCustomScene(scroll, { ...shot, ignoreCamera: true }, measured).svg;
+    expect(full).toContain('translate(0px,0px) scale(1)');
+    expect(full).toContain('top:-360px!important');
+    expect(full).toContain('left:320px;top:220px');
+    expect(evaluateHtmlCustomScene(scroll, shot, measured).svg).toContain(
+      'translate(-140px,-190px) scale(2)',
+    );
+  });
+
   it('失败快照保留全景和提示，未测量时光标与变焦不影响探测内容', () => {
     const code =
       path +

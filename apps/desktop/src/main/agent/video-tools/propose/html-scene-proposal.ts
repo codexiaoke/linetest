@@ -147,7 +147,8 @@ async function evaluateSingleHtmlSample(
         ? ((await inspector.measureHtml?.(
             options.source,
             shared.viewport,
-            result.probe,
+            // 试跑每个采样点都检查当前排版，即使合成只依赖航点布局。
+            { ...result.probe, required: true },
             request,
           )) ?? null)
         : null;

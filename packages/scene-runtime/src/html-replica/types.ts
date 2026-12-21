@@ -6,7 +6,10 @@ export type HtmlCamera =
 
 /** 仅由未绑定几何快照的求值生成，供宿主准备。净化标记不携带光标和镜头运动。 */
 export interface HtmlLayoutProbe {
+  /** 仅在到达目标之后附带该时刻的净化布局，跳帧无需先播放到点击帧。 */
+  readonly arrival?: Pick<HtmlLayoutProbe, 'svg' | 'scrolls'>;
   readonly svg: string;
+  /** 当前布局是否参与合成。只有航点需要测量时，播放无需逐帧测动态页面。 */
   readonly required: boolean;
   readonly scrolls: readonly { id: string; target: string; align: 'start' | 'center' | 'end' }[];
 }

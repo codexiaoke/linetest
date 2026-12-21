@@ -95,10 +95,25 @@ const videoResult = z.strictObject({
 // ACP 桥与宿主会重复解析同一请求，第二次解析可见第一次补齐的默认值。
 const defaults = { sampleCount: 9, maxEdge: 640, fps: 15 };
 
+const compareWith = z.strictObject({
+  assetId: IdSchema.describe('已登记的截图图片素材 ID。'),
+  region: z
+    .tuple([z.number(), z.number(), z.number(), z.number()])
+    .refine(
+      ([x, y, w, h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1,
+      'region 必须在画布内，宽高须大于 0。',
+    )
+    .optional()
+    .describe(
+      '界面窗口 [左, 上, 宽, 高]，按画布比例填写。截图缩放至窗口，叠加图只看窗口。省略时按整帧等比适配并留边。',
+    ),
+  ignoreCamera: z.boolean().optional().describe('仅本次对照忽略 HTML 画面的 camera，显示全景。'),
+});
+
 /** 预览时间相对作品。待审投影只接受一种身份，避免误把单卡和整片方案叠加。 */
 export const previewCanvasTool = {
   description:
-    'atSec 按秒抽帧，或选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。motionCheck=true 配合 clipId 或 rangeSec 逐帧查跳变，需单独调用。',
+    'atSec 按秒抽帧，单帧可用 compareWith 对照截图。也可选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。motionCheck=true 配合 clipId 或 rangeSec 逐帧查跳变，需单独调用。',
   input: z
     .object({
       motionCheck: z
@@ -108,6 +123,9 @@ export const previewCanvasTool = {
           '逐帧检查画面是否在一帧之内突然出现、消失或跳变。配合 clipId 或 rangeSec，按 clipId 检查时包含它和前后片段的两个接口，单次最多 30 秒，不与抽帧、分镜或视频参数同用。',
         ),
       atSec: z.array(sec).min(1).optional(),
+      compareWith: compareWith
+        .optional()
+        .describe('配合 atSec: [秒数] 返回一张图。左上为作品帧，右上为截图，下方为 50% 叠加。'),
       clipId: IdSchema.optional(),
       rangeSec: z
         .tuple([sec, durationSec])
@@ -125,6 +143,24 @@ export const previewCanvasTool = {
       cardId: IdSchema.optional(),
       planId: IdSchema.optional(),
     })
+    .refine(
+      (v) => !v.compareWith || v.atSec?.length === 1,
+      '截图对照请用 atSec 指定一个时刻，如 [1.5]。',
+    )
+    .refine(
+      (v) =>
+        !v.compareWith ||
+        !(
+          v.motionCheck ||
+          v.video ||
+          v.clipId ||
+          v.rangeSec ||
+          v.strategy ||
+          v.saveOnly ||
+          v.cutId
+        ),
+      '截图对照只能用于单帧抽检，请与分镜、体检和视频预览分开调用。',
+    )
     .refine(
       (v) => !v.motionCheck || Boolean(v.clipId) !== Boolean(v.rangeSec),
       '体检请选择 clipId 或 rangeSec 其中一项',

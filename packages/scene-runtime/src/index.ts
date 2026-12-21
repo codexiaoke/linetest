@@ -92,6 +92,7 @@ export {
 export { normalizeSceneCss, type HtmlSceneDiagnostic } from './html-replica/html-css.js';
 export {
   evaluateHtmlCustomScene,
+  htmlPlaybackLayoutKey,
   evaluateHtmlScenePointerClicks,
   type HtmlSceneContext,
   type HtmlSceneFrame,

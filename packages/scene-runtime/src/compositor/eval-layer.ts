@@ -1,5 +1,5 @@
 import { TICKS_PER_SECOND, type FrameIndex } from '@linetest/contracts';
-import { extractInlineMediaRequests, resolveInlineMediaMarkup } from '../core/inline-media.js';
+import { extractInlineMediaRequests } from '../core/inline-media.js';
 import type {
   Box,
   FrameElement,
@@ -197,10 +197,7 @@ function attachLayerInlineMedia(
     mediaSources: work.mediaSources,
   });
   if (inlineMedia.length > 0) layer.inlineMedia = inlineMedia;
-  if (!probe) return;
-  layer.htmlProbe = inlineMedia.length
-    ? { ...probe, svg: resolveInlineMediaMarkup(probe.svg, inlineMedia, {}) }
-    : probe;
+  if (probe) layer.htmlProbe = probe;
 }
 
 function resolveClipHtmlLayout(work: PreparedWorkScenes, frameIndex: number, clipId: string) {
@@ -258,6 +255,7 @@ function populateMarkupCustomScene(
             ...context,
             clipId: clip.id,
             origin: box,
+            ignoreCamera: input.view.ignoreHtmlCamera,
             subtitleBands: subtitleBands(input, clipLayoutSnapshot === undefined, layer.opacity),
             durationSec:
               (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,

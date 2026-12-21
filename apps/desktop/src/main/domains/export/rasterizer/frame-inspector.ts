@@ -10,12 +10,14 @@ import type {
   MotionInspectionInput,
 } from '../../../infra/ports.js';
 import {
+  readAssetBytes,
   compositionAudit,
   compositionSnapshot,
   type CompositionSource,
 } from '../../media/index.js';
 import { cachedHtmlLayout, clearHtmlLayouts } from '../html-layout-cache.js';
 import {
+  buildComparisonHtml,
   buildContactSheetHtml,
   CONTACT_SHEET_MAX_EDGE,
   encodeInspectionImage,
@@ -30,6 +32,33 @@ import type { FrameRasterizer, InspectionIssues, RasterizerFactory } from './typ
 
 type InspectInput = FrameInspectionInput;
 type InspectOutput = FrameInspectionResult;
+
+const COMPARISON_ERRORS = {
+  missing: '找不到对照截图，请用 inspect_work 核对 assetId。',
+  kind: 'compareWith.assetId 必须是图片素材。',
+  unreadable: '无法读取对照截图，请检查图片是否损坏或已更换。',
+  unavailable: '截图对照需要离屏图片解码。',
+};
+
+/** 只传经作品素材指纹核验的字节给离屏页，不向导演返回本地路径。 */
+async function comparisonImage(
+  work: WorkDocument,
+  assetId: string,
+  directory: string | undefined,
+  signal: AbortSignal,
+) {
+  const asset = work.assets.find((item) => item.id === assetId);
+  if (!asset) throw new Error(COMPARISON_ERRORS.missing);
+  if (asset.kind !== 'image') throw new Error(COMPARISON_ERRORS.kind);
+  if (!directory) throw new Error(COMPARISON_ERRORS.unreadable);
+  try {
+    const { bytes, mimeType } = await readAssetBytes(directory, asset, signal);
+    if (mimeType.startsWith('image/')) return bytes;
+  } catch {
+    signal.throwIfAborted();
+  }
+  throw new Error(COMPARISON_ERRORS.unreadable);
+}
 
 interface CapturedFrame {
   readonly frameIndex: number;
@@ -135,8 +164,8 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
   ) {
     const stop = AbortSignal.any([signal, this.layoutSession.signal, AbortSignal.timeout(3000)]);
     try {
-      return await cachedHtmlLayout({ source, viewport: view, probe, signal: stop }, () =>
-        this.measureOnPage(view, probe, stop),
+      return await cachedHtmlLayout({ source, viewport: view, probe, signal: stop }, (item) =>
+        this.measureOnPage(view, item, stop),
       );
     } catch (error) {
       signal.throwIfAborted();
@@ -199,10 +228,15 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     ]
   ): Promise<InspectOutput> {
     const [workDirectory, stagedSources, analysis] = rest;
+    const { compareWith } = input;
+    const screenshot = compareWith
+      ? await comparisonImage(work, compareWith.assetId, workDirectory, signal)
+      : undefined;
     const aspectRatio = input.aspectRatio ?? work.aspectRatio;
     const portrait = aspectRatio === '9:16';
     const viewport: FrameViewport = {
       aspectRatio,
+      ...(compareWith?.ignoreCamera && { ignoreHtmlCamera: true }),
       widthPx: portrait ? 1080 : 1920,
       heightPx: portrait ? 1920 : 1080,
     };
@@ -228,6 +262,17 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
           input.frameIndices,
           rasterizer,
         );
+        const frame = captured[0];
+        if (screenshot && frame) {
+          if (!rasterizer.callPage) throw new Error(COMPARISON_ERRORS.unavailable);
+          const { data } = await rasterizer.callPage('inspectImage', screenshot).catch(() => {
+            signal.throwIfAborted();
+            throw new Error(COMPARISON_ERRORS.unreadable);
+          });
+          const html = buildComparisonHtml(frame.png, data, viewport, compareWith?.region);
+          const png = await rasterizer.capture(html);
+          return buildInspectionResponse([{ ...frame, png }], work, viewport, rasterizer);
+        }
         return buildInspectionResponse(captured, work, viewport, rasterizer);
       },
       { factory: this.factory },

@@ -63,14 +63,15 @@ async function measureRequiredHtmlLayouts(
   const entries = [];
   for (const layer of initial.layers) {
     const probe = layer.htmlProbe;
-    if (!probe || (!probe.required && purpose !== 'inspect')) continue;
+    if (!probe || (!probe.required && !probe.arrival && purpose !== 'inspect')) continue;
     const payload = state.prepared.clips.find((c) => c.id === layer.clipId)?.payload;
     if (payload?.kind !== 'custom_scene') continue;
     const source = state.customScenes[payload.path];
     if (source === undefined) continue;
     const layout = await cachedHtmlLayout(
       { source, viewport: state.viewport, probe, signal: state.signal },
-      async () => callPage?.('measureHtmlLayout', probe),
+      async (item) => callPage?.('measureHtmlLayout', item),
+      purpose === 'inspect',
     );
     if (!layout && purpose === 'export') throw new Error('无法测量复刻界面，请重试导出');
     entries.push([layer.clipId, layout] as const);

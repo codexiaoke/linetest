@@ -67,6 +67,7 @@ export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'
       targetWork,
       {
         frameIndices,
+        ...(args.compareWith && { compareWith: args.compareWith }),
         cardId: args.cardId,
         planId: args.planId,
         aspectRatio: args.aspectRatio ?? targetWork.aspectRatio,

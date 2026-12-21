@@ -16,6 +16,7 @@ import {
   type ModificationCard,
   type MotionInspection,
   type ResolvedTimeline,
+  type VideoToolInput,
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -66,6 +67,8 @@ export type FrameInspectionIssue = Omit<ReturnType<typeof LayoutIssueSchema.pars
 /** 离屏按帧号抽检入参。 */
 export interface FrameInspectionInput {
   frameIndices: FrameIndex[];
+  /** 只对指定的单帧生成截图对照图，截图必须来自同一作品投影。 */
+  compareWith?: VideoToolInput<'preview_canvas'>['compareWith'];
   aspectRatio?: AspectRatio | undefined;
   cardId?: string | undefined;
   planId?: string | undefined;

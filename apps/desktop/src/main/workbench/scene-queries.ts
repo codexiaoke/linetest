@@ -5,7 +5,7 @@ import {
   type HtmlLayoutResponse,
   type WorkDocument,
 } from '@linetest/contracts';
-import { evalFrame, prepareWorkScenes } from '@linetest/scene-runtime';
+import { evalFrame, htmlPlaybackLayoutKey, prepareWorkScenes } from '@linetest/scene-runtime';
 import {
   loadCompiledCustomScene,
   loadRawCustomScene,
@@ -86,12 +86,12 @@ async function evaluateHtmlLayout(
     { [resolved.path]: resolved.source },
   );
   const probe = frame.layers[0]?.htmlProbe;
-  if (!probe?.required) return null;
+  if (!probe?.required && !probe?.arrival) return null;
   const layout = await ctx.options.frames.measureHtml(resolved.source, view, probe, signal);
   if (!layout || signal.aborted || current !== ctx.current || editor.view().work !== work) {
     return null;
   }
-  return { digest: sha256(probe.svg + JSON.stringify(probe.scrolls)), layout };
+  return { digest: sha256(htmlPlaybackLayoutKey(probe)), layout };
 }
 
 /** A/B 只允许指定当前投影片段内的候选。按候选取消过期预览，不改变已采用版本和共享时间轴。 */

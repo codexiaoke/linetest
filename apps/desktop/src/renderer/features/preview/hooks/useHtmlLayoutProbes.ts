@@ -1,6 +1,11 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import { useContext, useEffect, useMemo, useState } from 'react';
-import type { EvaluatedFrame, FrameViewport, ProjectedWork } from '@linetest/scene-runtime';
+import {
+  htmlPlaybackLayoutKey,
+  type EvaluatedFrame,
+  type FrameViewport,
+  type ProjectedWork,
+} from '@linetest/scene-runtime';
 import { SceneBridgeContext } from '../../../shared/state';
 
 interface HtmlProbeItem {
@@ -20,7 +25,7 @@ function collectHtmlProbes(
 ): HtmlProbeItem[] {
   return (
     evaluated?.layers.flatMap(({ clipId, htmlProbe }) => {
-      if (!htmlProbe?.required) return [];
+      if (!htmlProbe?.required && !htmlProbe?.arrival) return [];
       // 对比窗的 work 已指向该窗候选，不能用作品默认采用的版本代测。
       const takeId = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId)?.activeTakeId;
       if (!takeId) return [];
@@ -31,7 +36,7 @@ function collectHtmlProbes(
         viewport.widthPx,
         viewport.heightPx,
       ]);
-      const input = htmlProbe.svg + JSON.stringify(htmlProbe.scrolls);
+      const input = htmlPlaybackLayoutKey(htmlProbe);
       return [{ clipId, takeId, scope, input, key: scope + input }];
     }) ?? []
   );

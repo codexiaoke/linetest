@@ -240,3 +240,26 @@ it('按作品清理后在途旧测量迟到的失败不会删除新条目', asyn
   expect(await cachedHtmlLayout(request, measure)).toBe(fresh);
   expect(measure).toHaveBeenCalledOnce();
 });
+
+it('播放只测一次航点，抽帧审计另测当前页，相同布局共用缓存', async () => {
+  const measure = vi.fn(async () => geometry);
+  const arrival = { svg: 'at', scrolls: [] };
+  const read = (svg: string, audit = false) =>
+    cachedHtmlLayout(
+      {
+        source: 'moving',
+        viewport,
+        probe: { svg, scrolls: [], required: false, arrival },
+        signal,
+      },
+      measure,
+      audit,
+    );
+  expect(await read('after')).toEqual({ ...geometry, arrivalNodes: [] });
+  await read('later');
+  expect(measure).toHaveBeenCalledExactlyOnceWith({ ...arrival, required: true });
+  await read('at', true);
+  await read('later', true);
+  expect(measure).toHaveBeenCalledTimes(2);
+  expect(measure).toHaveBeenLastCalledWith({ svg: 'later', scrolls: [], required: false });
+});

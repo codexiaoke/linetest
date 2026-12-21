@@ -38,6 +38,33 @@ function checkPixels(data: string, whiteTop: boolean, x = 0.5, y = 0.75) {
   return { width, height };
 }
 
+function checkComparison(data: string, cropped: boolean) {
+  const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'));
+  const { width, height } = image.getSize();
+  assert.deepEqual({ width, height }, { width: 960, height: 540 });
+  const pixels = image.toBitmap();
+  function check(x: number, y: number, bgr: number[]) {
+    const offset = 4 * (Math.floor(height * y) * width + Math.floor(width * x));
+    const color = pixels.subarray(offset, offset + 3);
+    assert(
+      bgr.every((v, i) => Math.abs(v - color.readUInt8(i)) < 10),
+      `对照图 ${x},${y} 应为 ${bgr}，实际 ${[...color]}`,
+    );
+  }
+  // 作品左半为蓝色，取景推近后全屏变绿。截图上白下红，左半窗口叠加后应为紫色。
+  check(0.1, 0.35, cropped ? [255, 0, 0] : [0, 255, 0]);
+  check(0.65, 0.34, [0, 0, 255]);
+  check(0.65, 0.15, [255, 255, 255]);
+  if (cropped) {
+    check(0.9, 0.34, [20, 17, 16]);
+    check(0.5, 0.875, [128, 0, 128]);
+    check(0.3, 0.875, [36, 33, 32]);
+  } else {
+    check(0.75, 0.01, [20, 17, 16]);
+    check(0.5, 0.875, [0, 128, 128]);
+  }
+}
+
 async function run() {
   const directory = join(process.cwd(), 'work');
   const repo = WorkRepository.create(directory, coreDomain.create('查看图片', '16:9'));
@@ -109,6 +136,35 @@ async function run() {
       }),
     );
     await checkFrame(scene.card.cardId);
+    editor.review(scene.card.cardId, 'reject');
+    const replica = VideoToolSchemas.write_scene.output.parse(
+      await call('write_scene', {
+        runtime: 'html',
+        summary: '对照截图',
+        label: '界面',
+        durationSec: 1,
+        clickSound: false,
+        code: `export function renderFrame(){ return {
+          html:'<div style="width:100%;height:100%;background:linear-gradient(90deg,blue 50%,lime 50%)"></div>',
+          camera:{x:.75,y:.5,zoom:2}
+        }}`,
+      }),
+    );
+    for (const cropped of [true, false]) {
+      const result = VideoToolSchemas.preview_canvas.output.parse(
+        await call('preview_canvas', {
+          cardId: replica.card.cardId,
+          atSec: [0],
+          compareWith: {
+            assetId: asset.id,
+            ...(cropped && { region: [0, 0, 0.5, 1], ignoreCamera: true }),
+          },
+        }),
+      );
+      assert('frames' in result && result.frames[0]?.image && !result.contactSheet);
+      checkComparison(result.frames[0].image.data, cropped);
+    }
+    inspector.clearHtmlLayouts();
   } finally {
     queue.close();
     repo.close();

@@ -532,3 +532,58 @@ it('OffscreenFrameInspector 批量抽帧对不同帧 Canvas 2D 自定义画面�
   expect(tileUrls[0]).not.toBe(tileUrls[1]);
   expect(result.contactSheet?.data).toBeTruthy();
 });
+
+it('对照只读取同一作品内指纹匹配的图片，拒绝错误素材时不泄露宿主路径', async () => {
+  const { root, work } = captureWork();
+  const asset = work.assets[0];
+  if (!asset) throw new Error('缺少夹具图片');
+  const factory = vi.fn(() => ({ capture: async () => png, dispose() {} }));
+  const inspector = new OffscreenFrameInspector(factory);
+  const inspect = (assetId: string) =>
+    inspector.inspect(
+      work,
+      { frameIndices: [0], compareWith: { assetId } },
+      new AbortController().signal,
+      root,
+    );
+  await expect(inspect('unknown')).rejects.toThrow(/找不到对照截图/);
+  await expect(inspect(asset.id)).rejects.toThrow(
+    /^无法读取对照截图，请检查图片是否损坏或已更换。$/,
+  );
+  asset.kind = 'audio';
+  await expect(inspect(asset.id)).rejects.toThrow(/必须是图片素材/);
+  expect(factory).not.toHaveBeenCalled();
+});
+
+it('截图对照复用单帧回执，指定窗口裁切叠加，整帧等比适配', async () => {
+  const { root, work } = captureWork();
+  const asset = work.assets[0];
+  if (!asset) throw new Error('缺少夹具图片');
+  asset.sha256 = createHash('sha256').update(png).digest('hex');
+  const capture = vi.fn<(html: string) => Promise<Buffer>>().mockResolvedValue(png);
+  const callPage = vi.fn(async () => ({ width: 1, height: 1, data: 'YQ==' }));
+  const inspector = new OffscreenFrameInspector(() => ({
+    capture,
+    callPage: callPage as NonNullable<FrameRasterizer['callPage']>,
+    dispose() {},
+  }));
+  const inspect = (region?: [number, number, number, number]) =>
+    inspector.inspect(
+      work,
+      { frameIndices: [0], compareWith: { assetId: asset.id, region } },
+      new AbortController().signal,
+      root,
+    );
+  const result = await inspect([0.25, 0.1, 0.5, 0.8]);
+  expect(result.frames[0]?.image?.data).toBe(png.toString('base64'));
+  expect(result.contactSheet).toBeUndefined();
+  expect(callPage).toHaveBeenCalledWith('inspectImage', png);
+  const cropped = capture.mock.lastCall?.[0];
+  expect(cropped).toContain('viewBox="480 108 960 864"');
+  expect(cropped).toContain('preserveAspectRatio="none"');
+  expect(cropped).toContain('href="#reference" opacity="0.5"');
+  await inspect();
+  expect(capture.mock.lastCall?.[0]).toContain(
+    'preserveAspectRatio="xMidYMid meet" href="data:image/jpeg;base64,YQ=="',
+  );
+});

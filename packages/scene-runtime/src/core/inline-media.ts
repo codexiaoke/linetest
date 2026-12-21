@@ -182,6 +182,11 @@ export function extractInlineMediaRequests(
   return [...byToken.values()];
 }
 
+/** 几何探针一律使用相同占位，航点布局里的引用可能已不在当前帧的解码清单中。 */
+export function maskProbeMedia(markup: string) {
+  return markup.replace(INLINE_ASSET_RE, TRANSPARENT_MEDIA_PLACEHOLDER);
+}
+
 const VALID_DATA_IMAGE_RE =
   /^data:image\/[a-z0-9.+-]+(?:;charset=[^;,]+)?;base64,[A-Za-z0-9+/]+=*$/i;
 

@@ -309,32 +309,29 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
   ) {
     const target = camera && 'target' in camera ? camera.target : undefined;
     const required = target !== undefined || offsets.size > 0;
-    const found = isTarget(target) ? nodes.get(target) : undefined;
-    const targetBox = found ? computeMovedNode(found, nodes, offsets) : undefined;
+    const moved = (id: string | undefined) => {
+      const node = isTarget(id) ? nodes.get(id) : undefined;
+      return node && computeMovedNode(node, nodes, offsets);
+    };
     const raw = resolveCameraTransform({
       camera,
       layout,
       size,
       clipId,
       required,
-      targetBox,
+      targetBox: moved(target),
       report,
     });
     // 先量化倍率再算位移，排版审计与实际镜头使用完全相同的可见边界。
     const scale = Math.max(1, Math.round(raw.scale * 2000) / 2000);
     const dx = Math.round(size.width * (0.5 - raw.centerX * scale) * 16) / 16;
     const dy = Math.round(size.height * (0.5 - raw.centerY * scale) * 16) / 16;
-    auditLayoutNodes({
-      layout,
-      ...content,
-      nodes,
-      offsets,
-      view: { dx, dy, scale, size },
-      pointer,
-      report,
-    });
+    const view = { dx, dy, scale, size };
+    auditLayoutNodes({ layout, ...content, nodes, offsets, view, pointer, report });
     return {
       required,
+      view,
+      pointerBox: moved(pointer)?.box,
       scrolls: [...scrolls.values()],
       transform: `translate(${dx}px,${dy}px) scale(${scale})`,
       issues: problems.map(layoutIssue),

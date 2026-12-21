@@ -77,8 +77,24 @@ function getOrStartLayoutTask(
   return task;
 }
 
-/** 跳过光标与变焦的不相关变动；动态换字、滚动容器、画幅和源码变更均重新测量。 */
+/** 两次测量串行共用离屏页。航点和当前帧分开缓存，页面推走时只需复用到达时的节点。 */
 export async function cachedHtmlLayout(
+  request: HtmlLayoutCacheRequest,
+  measure: (probe: HtmlLayoutProbe) => Promise<unknown>,
+  audit = false,
+): Promise<HtmlLayout | null> {
+  const { arrival, ...current } = request.probe;
+  const read = (probe: HtmlLayoutProbe) =>
+    cachedSingleLayout({ ...request, probe }, () => measure(probe));
+  if (!arrival) return read(current);
+  const anchor = await read({ ...arrival, required: true });
+  if (!anchor) return null;
+  const layout = audit || current.required ? await read(current) : { nodes: [], overflow: [] };
+  return layout && { ...layout, arrivalNodes: anchor.nodes };
+}
+
+/** 跳过光标与变焦的不相关变动；动态换字、滚动容器、画幅和源码变更均重新测量。 */
+async function cachedSingleLayout(
   request: HtmlLayoutCacheRequest,
   measure: () => Promise<unknown>,
 ): Promise<HtmlLayout | null> {

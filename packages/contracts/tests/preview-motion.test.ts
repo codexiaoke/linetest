@@ -56,3 +56,34 @@ it('体检回执独立校验帧窗、百分比、切点和片段内时间，不�
   ])
     expect(output.safeParse({ motion: { ...motion, ...invalid } }).success).toBe(false);
 });
+
+it('截图对照只接受一个抽帧时刻和画布内的正面积窗口，重复解析保留所有选项', () => {
+  const compareWith = { assetId: 'shot', region: [0.1, 0.25, 0.9, 0.75], ignoreCamera: true };
+  const args = { compareWith, atSec: [0], cardId: 'card' };
+  const parsed = input.parse(args);
+  expect(parsed).toMatchObject(args);
+  expect(input.parse(parsed)).toStrictEqual(parsed);
+  expect(() => input.parse({ compareWith })).toThrow(/atSec/);
+  expect(() => input.parse({ ...args, atSec: [1, 2] })).toThrow(/atSec/);
+  for (const extra of [
+    { video: true },
+    { motionCheck: true },
+    { clipId: 'clip' },
+    { rangeSec: [1, 2] },
+    { saveOnly: true },
+  ]) {
+    expect(() => input.parse({ ...args, ...extra })).toThrow(/截图对照/);
+  }
+  for (const region of [
+    [0, 0, 1],
+    [-0.1, 0, 0.5, 0.5],
+    [0, 0, 0, 1],
+    [0, 0, 1, -1],
+    [0.2, 0, 0.9, 1],
+    [0, 0.25, 0.5, 0.76],
+  ]) {
+    expect(() => input.parse({ ...args, compareWith: { ...compareWith, region } })).toThrow(
+      /region/,
+    );
+  }
+});

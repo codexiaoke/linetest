@@ -38,20 +38,24 @@ const overflowAxis = z.strictObject({
   clipped: z.boolean(),
 });
 
+const layoutNodes = z.array(
+  clippedRect.extend({
+    id: IdSchema,
+    scaleY: z.number().positive(),
+    clientHeight: z.number().nonnegative(),
+    scrollHeight: z.number().nonnegative(),
+    clientTop: z.number(),
+    singleChild: z.boolean(),
+    coveredBy: IdSchema.optional(),
+    coveredAfterScroll: IdSchema.optional(),
+  }),
+);
+
 /** 离屏测得的镜头变换前 CSS 像素。只传文字节点序号，诊断文案由求值端从本帧净化稿取得。 */
 export const HtmlLayoutSchema = z.strictObject({
-  nodes: z.array(
-    clippedRect.extend({
-      id: IdSchema,
-      scaleY: z.number().positive(),
-      clientHeight: z.number().nonnegative(),
-      scrollHeight: z.number().nonnegative(),
-      clientTop: z.number(),
-      singleChild: z.boolean(),
-      coveredBy: IdSchema.optional(),
-      coveredAfterScroll: IdSchema.optional(),
-    }),
-  ),
+  nodes: layoutNodes,
+  /** 最近目标航点在到达时刻的盒子，和当前帧分开，避免滚动与镜头重复变换。 */
+  arrivalNodes: layoutNodes.optional(),
   /** 每行只回传字形范围和定位信息，旧测量快照没有行框时跳过字幕审计。 */
   textBoxes: z
     .array(

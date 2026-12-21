@@ -159,13 +159,10 @@ function auditText(params: LayoutAudit) {
   if (!layout.overflow.length && !lines.length) return;
   const snippets = sceneTextSnippets(html);
   auditOverflow(layout.overflow, offsets, snippets, report);
-  const stage = { x: 0, y: 0, ...params.view.size };
   auditTextPairs(
     lines,
-    (line) => {
-      const rect = computeMovedNode(line, params.nodes, offsets)?.visible;
-      return rect && intersection(screenBox(params.view, rect), stage);
-    },
+    params.view,
+    (line) => computeMovedNode(line, params.nodes, offsets)?.visible,
     (ids, a, b) =>
       report(
         'text_overlap',

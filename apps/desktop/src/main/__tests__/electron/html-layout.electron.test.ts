@@ -52,3 +52,12 @@ it.skipIf(!electron)(
   },
   60000,
 );
+
+it.skipIf(!electron)(
+  '倾斜推镜时快门底图不带光标，导出每帧保留移动箭头',
+  async () => {
+    if (!electron) return;
+    await runElectronTest(electron, new URL('./html-pointer-runner.ts', import.meta.url));
+  },
+  60000,
+);

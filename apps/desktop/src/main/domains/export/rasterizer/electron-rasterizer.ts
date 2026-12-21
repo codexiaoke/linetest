@@ -18,6 +18,8 @@ import type {
 
 const INITIAL_PAINT_SETTLE_TIMEOUT_MS = 1_500;
 const PAINT_FALLBACK_TIMEOUT_MS = 1_500;
+// HTML 变更也可能只改变画外内容。已收到相同像素时给迟到的新图留出合成时间，再回读当前表面。
+const DUPLICATE_PAINT_TIMEOUT_MS = 100;
 
 const windows = new Set<Electron.BrowserWindow>();
 
@@ -29,36 +31,15 @@ export function destroyOffscreenWindows(): void {
 type OffscreenReply =
   { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 
-interface PaintSync {
-  ensureInitialPaintSettled(): Promise<void>;
-  armNextPaint(): { promise: Promise<Electron.NativeImage | undefined>; cancel: () => void };
-  cleanup(): void;
-}
-
-function createPaintSync(window: Electron.BrowserWindow): PaintSync {
-  let initialPaintSeen = false;
+function createPaintSync(window: Electron.BrowserWindow, view: FrameViewport) {
   let initialPaintSettled = false;
   let pendingInitialPaint: (() => void) | undefined;
-  let pendingPaint:
-    | { resolve: (image: Electron.NativeImage | undefined) => void; timer: NodeJS.Timeout }
-    | undefined;
-
-  const clearPendingPaint = (value?: Electron.NativeImage) => {
-    if (!pendingPaint) return;
-    const waiter = pendingPaint;
-    pendingPaint = undefined;
-    clearTimeout(waiter.timer);
-    waiter.resolve(value);
-  };
+  let pendingPaint: ((image?: Electron.NativeImage) => void) | undefined;
 
   window.webContents.on('paint', (_event, _dirty, image) => {
-    initialPaintSeen = true;
-    if (pendingInitialPaint) {
-      const done = pendingInitialPaint;
-      pendingInitialPaint = undefined;
-      done();
-    }
-    clearPendingPaint(image);
+    initialPaintSettled = true;
+    pendingInitialPaint?.();
+    pendingPaint?.(image);
   });
 
   return {
@@ -66,41 +47,51 @@ function createPaintSync(window: Electron.BrowserWindow): PaintSync {
       // 首次抓帧前先等空页面初始 paint 落定，避免首帧被 loadFile 的空白帧抢先满足。
       if (initialPaintSettled) return;
       initialPaintSettled = true;
-      if (initialPaintSeen) return;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          pendingInitialPaint = undefined;
-          resolve();
-        }, INITIAL_PAINT_SETTLE_TIMEOUT_MS);
+        const timer = setTimeout(() => pendingInitialPaint?.(), INITIAL_PAINT_SETTLE_TIMEOUT_MS);
         pendingInitialPaint = () => {
+          pendingInitialPaint = undefined;
           clearTimeout(timer);
           resolve();
         };
         if (typeof window.webContents.invalidate === 'function') window.webContents.invalidate();
       });
     },
-    armNextPaint() {
-      let finishWaiter: ((img: Electron.NativeImage | undefined) => void) | undefined;
-      const promise = new Promise<Electron.NativeImage | undefined>((resolve) => {
-        finishWaiter = (img) => resolve(img);
-        const timer = setTimeout(() => {
-          if (pendingPaint?.resolve === finishWaiter) pendingPaint = undefined;
-          finishWaiter?.(undefined);
-        }, PAINT_FALLBACK_TIMEOUT_MS);
-        pendingPaint = { resolve: finishWaiter, timer };
+    armNextPaint(previous: Buffer | undefined) {
+      const promise = new Promise<{
+        image: Electron.NativeImage | undefined;
+        bitmap: Buffer | undefined;
+      }>((resolve) => {
+        let duplicate = false;
+        const finish = (image?: Electron.NativeImage, bitmap?: Buffer) => {
+          pendingPaint = undefined;
+          clearTimeout(timer);
+          resolve({ image, bitmap });
+        };
+        let timer = setTimeout(finish, PAINT_FALLBACK_TIMEOUT_MS);
+        pendingPaint = (image) => {
+          if (!image || !previous || image.isEmpty()) return finish(image);
+          try {
+            // 倾斜镜头可能重复提交上一帧。快门底图不含光标，错收一次就会把后续样本也错开。
+            const visible = capturedViewport(image, view.widthPx, view.heightPx);
+            const pixels = visible.toBitmap({ scaleFactor: 1 });
+            if (!pixels.equals(previous)) return finish(visible, pixels);
+            if (!duplicate) {
+              duplicate = true;
+              clearTimeout(timer);
+              timer = setTimeout(finish, DUPLICATE_PAINT_TIMEOUT_MS);
+            }
+          } catch {
+            // 不在 Electron 回调内抛错，交给正常的视口和位图校验路径。
+            finish(image);
+          }
+        };
       });
-      return {
-        promise,
-        cancel: () => clearPendingPaint(undefined),
-      };
+      return { promise, cancel: () => pendingPaint?.() };
     },
     cleanup() {
-      if (pendingInitialPaint) {
-        const done = pendingInitialPaint;
-        pendingInitialPaint = undefined;
-        done();
-      }
-      clearPendingPaint(undefined);
+      pendingInitialPaint?.();
+      pendingPaint?.();
     },
   };
 }
@@ -192,7 +183,7 @@ interface SyncedCaptureDeps {
   readonly widthPx: number;
   readonly heightPx: number;
   readonly callPage: CallPage;
-  readonly paintSync: PaintSync;
+  readonly paintSync: ReturnType<typeof createPaintSync>;
   readonly cache: CaptureState;
   readonly timing: ExportTimingRecorder | undefined;
 }
@@ -230,7 +221,10 @@ async function captureSyncedImage(
     return { image, reused: true };
   }
 
-  const waiter = paintSync.armNextPaint();
+  const previous = html.includes('data-lt-camera=')
+    ? (cache.rawBitmap ?? cache.image?.toBitmap({ scaleFactor: 1 }))
+    : undefined;
+  const waiter = paintSync.armNextPaint(previous);
   try {
     await runMeasured(timing, 'renderSceneHtmlMs', () => callPage('commitPreparedScene'));
   } catch (error) {
@@ -239,13 +233,14 @@ async function captureSyncedImage(
     throw error;
   }
   signal.throwIfAborted();
-  const surface = await runMeasured(timing, 'capturePageMs', async () => {
-    return readViewportImage(window, await waiter.promise, !cache.image);
+  const { image, bitmap } = await runMeasured(timing, 'capturePageMs', async () => {
+    const painted = await waiter.promise;
+    const surface = await readViewportImage(window, painted.image, !cache.image);
+    return { image: capturedViewport(surface, widthPx, heightPx), bitmap: painted.bitmap };
   });
-  const image = capturedViewport(surface, widthPx, heightPx);
   cache.image = image;
   cache.png = undefined;
-  cache.rawBitmap = undefined;
+  cache.rawBitmap = bitmap;
   return { image, reused: false };
 }
 
@@ -291,7 +286,7 @@ export const createElectronRasterizer: RasterizerFactory = async (viewport, sign
   // 初始化即可能取消，加载被销毁窗口的拒绝仍由实际调用方取得。
   ready.catch(() => {});
   const ipc = createIpcCaller(window, ipcMain, ready, signal);
-  const paintSync = createPaintSync(window);
+  const paintSync = createPaintSync(window, viewport);
   const cache: CaptureState = { image: undefined, png: undefined, rawBitmap: undefined };
   const cleanupAll = (reason: string) => {
     paintSync.cleanup();
@@ -330,10 +325,9 @@ export const createElectronRasterizer: RasterizerFactory = async (viewport, sign
     },
     async captureRaw(html, surfaces) {
       const { image, reused } = await captureSyncedImage(deps, html, surfaces);
-      if (reused && cache.rawBitmap) return { bytes: cache.rawBitmap, reused: true };
-      const bitmap = await runMeasured(timing, 'imageEncodeMs', () =>
-        image.toBitmap({ scaleFactor: 1 }),
-      );
+      const bitmap =
+        cache.rawBitmap ??
+        (await runMeasured(timing, 'imageEncodeMs', () => image.toBitmap({ scaleFactor: 1 })));
       const expectedBytes = widthPx * heightPx * 4;
       if (bitmap.length !== expectedBytes) {
         throw new Error(`离屏原始位图字节数不匹配：期望 ${expectedBytes}，实际 ${bitmap.length}`);

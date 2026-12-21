@@ -1,4 +1,6 @@
 import type { HtmlLayout } from '@linetest/contracts';
+import { clipRect, corners, polygonArea2 } from '../audit/geometry-ops.js';
+import { screenBox, screenPoint, type ViewTransform } from './html-camera.js';
 import type { Box } from '../core/frame-types.js';
 import { intersection } from '../core/geometry.js';
 import { colorAlpha, effectiveOpacity } from './html-occlusion.js';
@@ -52,20 +54,31 @@ function label(line: Line) {
   return line.owner ?? (line.ancestors[0] ?? line.selector) + '@' + path;
 }
 
-function overlaps(a: Box, b: Box) {
+// 两行在同一镜头平面上，先取局部交集再投影，等价于求两个投影四边形的交集。
+// 三个面积都裁到画幅内，上沿只剩一角的文字也按实际可见部分比较。
+function overlaps(a: Box, b: Box, area: (rect: Box) => number) {
   const hit = intersection(a, b);
-  return hit && hit.width * hit.height > 0.2 * Math.min(a.width * a.height, b.width * b.height);
+  return hit && area(hit) > 0.2 * Math.min(area(a), area(b));
 }
 
 /** 按可见行框的上沿排序，垂直方向不再相交时结束本行。多行只报一次节点对。 */
 export function auditTextPairs(
   lines: readonly Line[],
-  project: (line: Line) => Box | null | undefined,
+  view: ViewTransform,
+  moved: (line: Line) => Box | undefined,
   report: (ids: string[], a: number, b: number) => void,
 ) {
+  const stage = { x: 0, y: 0, ...view.size };
+  const area = (rect: Box) => {
+    if (!view.plane) return rect.width * rect.height;
+    const quad = corners(rect).map((point) => screenPoint(view, point));
+    return polygonArea2(clipRect(quad, stage)) / 2;
+  };
   const visible = lines
     .flatMap((line) => {
-      const rect = (line.opacity ?? 1) > 0.15 && project(line);
+      const local = (line.opacity ?? 1) > 0.15 && moved(line);
+      if (!local) return [];
+      const rect = view.plane ? local : intersection(screenBox(view, local), stage);
       return rect ? [{ line, rect }] : [];
     })
     .sort((a, b) => a.rect.y - b.rect.y);
@@ -74,7 +87,7 @@ export function auditTextPairs(
     for (let j = index + 1; j < visible.length; j++) {
       const other = visible[j];
       if (!other || other.rect.y >= rect.y + rect.height) break;
-      if (!overlaps(rect, other.rect) || related(line, other.line)) continue;
+      if (!overlaps(rect, other.rect, area) || related(line, other.line)) continue;
       const [a, b] =
         line.textIndex < other.line.textIndex ? [line, other.line] : [other.line, line];
       const key = a.textIndex + '/' + b.textIndex;

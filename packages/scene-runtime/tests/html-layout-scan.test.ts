@@ -123,3 +123,24 @@ it('最近点击按片段时钟保留 1.5 秒，未操作的画外背景不跟�
   ]);
   expect(evaluate(code, layout, 46)).toEqual([]);
 });
+
+it('倾斜推镜时只比较画内的实际行框，长行的外接框相交不算叠印', () => {
+  const code = `export default ()=>({
+    html:'<span>第一行很长的文字</span><span>相邻的另一行文字</span>',
+    camera:{zoom:2,x:.5,y:.5,tilt:{pitch:4,yaw:-6,roll:-4}}
+  })`;
+  const pair = (y: number, firstY = 120) =>
+    evaluate(code, {
+      nodes: [],
+      overflow: [],
+      textBoxes: [
+        { ...line, x: 300, y: firstY, width: 400 },
+        { ...second, x: 300, y, width: 400 },
+      ],
+    });
+  expect(pair(150)).toEqual([]);
+  // 第一行完全出画，局部行框相交也不算。只余下沿时，重叠占比按可见部分计算。
+  expect(pair(78, 60)).toEqual([]);
+  expect(pair(140)).toMatchObject([{ kind: 'text_overlap' }]);
+  expect(pair(130)).toMatchObject([{ kind: 'text_overlap', elementIds: ['span@1', 'span@2'] }]);
+});

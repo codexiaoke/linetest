@@ -84,6 +84,8 @@ export interface HostOptions {
   preflightTimeoutMs?: number;
   updateService?: UpdateService;
   updateFetch?: typeof fetch;
+  /** 由 Electron 入口同步配置宿主和内置导演的网络会话。 */
+  setSystemProxy?: (enabled: boolean) => Promise<void>;
   builtinSkillsDir?: string;
   /** 内置创作模板只供用户主动选择，不加入导演系统技能。 */
   builtinGuidesDir?: string;

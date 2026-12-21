@@ -16,6 +16,7 @@ import { emptySnapshot } from './fixtures.js';
 
 const defaultPrefs = {
   closeToTray: true,
+  useSystemProxy: true,
   notifications: {
     enabled: true,
     onDirectorEvent: true,
@@ -57,6 +58,7 @@ it('桌面偏好填充部分字段并拒绝未知字段与更新渠道', () => {
   });
   for (const desktopPrefs of [
     { unexpected: true },
+    { useSystemProxy: 'false' },
     { notifications: { unknownEvent: true } },
     { updates: { channel: 'nightly' } },
     { updates: { feedUrl: 'http://updates.example.com' } },

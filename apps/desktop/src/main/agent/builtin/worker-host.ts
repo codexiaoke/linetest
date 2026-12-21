@@ -24,6 +24,9 @@ import {
 /** 每个宿主只拥有一个进程。失败和关闭都是终态，重建须分配新端口与请求编号。 */
 export type WorkerState = 'idle' | 'starting' | 'ready' | 'disposing' | 'disposed' | 'failed';
 
+// 桌面启动时预先配置同一内存分区，避免首次模型请求早于代理设置。
+export const BUILTIN_DIRECTOR_PARTITION = 'linetest-builtin-director';
+
 interface WorkerOptions {
   entryPath?: string;
   onStateChange?: (state: WorkerState) => void;
@@ -57,7 +60,7 @@ function launch(options: WorkerOptions) {
   return utilityProcess.fork(options.entryPath ?? workerPath(), [], {
     env,
     serviceName: 'Linetest Builtin Director',
-    partition: 'linetest-builtin-director',
+    partition: BUILTIN_DIRECTOR_PARTITION,
     stdio: 'ignore',
   });
 }

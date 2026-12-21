@@ -110,12 +110,13 @@ async function bootstrapDesktop(): Promise<void> {
   setupApplicationMenuAndDock();
   await cleanVoiceFiles(config.configDir);
   if (quitting) return;
-  const host = createWorkbenchController({
+  const host = await createWorkbenchController({
     config,
     windowManager,
     isQuitting: () => quitting,
     exportsInProgress,
   });
+  if (quitting) return host.close();
   controller = host;
   disposeIpc = registerWorkbenchIpc({ host, config, authorize: windowManager.authorize });
   disposeDesktopEvents = connectDesktopEvents({

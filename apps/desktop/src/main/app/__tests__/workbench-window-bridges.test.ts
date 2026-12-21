@@ -148,7 +148,7 @@ it('在 app ready 前声明只读媒体特权协议，仅在工作台专用会�
   expect(main?.options).toMatchObject({
     webPreferences: { partition: 'linetest-workbench' },
   });
-  expect(fromPartition).toHaveBeenCalledExactlyOnceWith('linetest-workbench');
+  expect(fromPartition).toHaveBeenCalledWith('linetest-workbench');
   expect(protocolHandle).toHaveBeenCalledExactlyOnceWith('linetest-media', expect.any(Function));
 
   await import('../../../preload/index.js');

@@ -104,12 +104,19 @@ it('作品库位置展示当前解析路径，点击「更改…」发送目录�
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'choose_projects_directory' });
 });
 
-it('托盘、通知和自动检查开关写入完整偏好并保留其他字段', async () => {
+it('系统代理、托盘、通知和自动检查开关写入完整偏好并保留其他字段', async () => {
   const desktopPrefs = {
     ...DEFAULT_SNAPSHOT.desktopPrefs,
     updates: { autoCheck: true, channel: 'beta', feedUrl: 'https://updates.example.test' },
   } as const;
   const { switchFor, send } = renderGeneral({ ...DEFAULT_SNAPSHOT, desktopPrefs });
+  const proxy = switchFor('使用系统代理');
+  expect(proxy.checked).toBe(true);
+  await proxy.onChange(false);
+  expect(send).toHaveBeenLastCalledWith({
+    type: 'set_desktop_prefs',
+    desktopPrefs: { ...desktopPrefs, useSystemProxy: false },
+  });
   const tray = switchFor('关闭主窗口时保留在菜单栏');
   expect(tray.checked).toBe(true);
   await tray.onChange(false);

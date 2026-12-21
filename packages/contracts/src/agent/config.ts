@@ -196,6 +196,8 @@ export type DesktopUpdatePrefs = z.infer<typeof DesktopUpdatePrefsSchema>;
 /** 桌面生命周期偏好，关闭主窗时默认保留菜单栏托盘。 */
 export const DesktopPrefsSchema = z.strictObject({
   closeToTray: z.boolean().default(true),
+  /** 只保存是否跟随系统，代理地址和凭据始终由操作系统管理。 */
+  useSystemProxy: z.boolean().default(true),
   notifications: DesktopNotificationPrefsSchema.default(() =>
     DesktopNotificationPrefsSchema.parse({}),
   ),

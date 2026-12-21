@@ -94,7 +94,31 @@ async function handleAnalysisCache(
   if (req.type === 'clear_analysis_cache' || previous !== ctx.analysisCache.bytes) ctx.broadcast();
 }
 
+/** 切换与偏好写盘串行执行。任一会话或写盘失败，都要恢复旧线路再向界面报错。 */
+async function saveDesktopPrefs(ctx: WorkbenchHostContext, { desktopPrefs }: SetDesktopPrefsReq) {
+  const previous = ctx.preferences.desktopPrefs;
+  const changed = previous.useSystemProxy !== desktopPrefs.useSystemProxy;
+  const apply = changed && ctx.options.setSystemProxy;
+  try {
+    if (apply) await apply(desktopPrefs.useSystemProxy);
+    ctx.writeConfig({ ...ctx.preferences, desktopPrefs });
+  } catch (error) {
+    if (apply) await apply(previous.useSystemProxy);
+    throw error;
+  }
+  if (
+    changed ||
+    previous.updates.feedUrl !== desktopPrefs.updates.feedUrl ||
+    previous.updates.channel !== desktopPrefs.updates.channel
+  ) {
+    invalidateUpdateCheck(ctx);
+  }
+  ctx.broadcast();
+}
+
 export const settingsLifecycleHandlers = {
+  set_desktop_prefs: (ctx: WorkbenchHostContext, req: SetDesktopPrefsReq) =>
+    ctx.sequence(() => saveDesktopPrefs(ctx, req)),
   configure_plugin: (ctx: WorkbenchHostContext, req: ConfigurePluginReq) =>
     ctx.sequence(() => configurePlugin(ctx, req)),
 };
@@ -108,15 +132,6 @@ export const settingsAppHandlers = {
   complete_onboarding: (ctx: WorkbenchHostContext) => {
     if (ctx.preferences.onboardingCompletedAt) return;
     ctx.writeConfig({ ...ctx.preferences, onboardingCompletedAt: new Date().toISOString() });
-    ctx.broadcast();
-  },
-  set_desktop_prefs: (ctx: WorkbenchHostContext, req: SetDesktopPrefsReq) => {
-    const previous = ctx.preferences.desktopPrefs.updates;
-    const next = req.desktopPrefs.updates;
-    ctx.writeConfig({ ...ctx.preferences, desktopPrefs: req.desktopPrefs });
-    if (previous.feedUrl !== next.feedUrl || previous.channel !== next.channel) {
-      invalidateUpdateCheck(ctx);
-    }
     ctx.broadcast();
   },
   refresh_analysis_cache: handleAnalysisCache,

@@ -21,6 +21,10 @@
 
 Linetest is an open-source video editor for macOS and Windows. Connect Codex, Claude or your own model and describe the video you want. The AI director builds the visuals, voiceover, captions and music together. To change something, select that part of the timeline and say what you want.
 
+https://github.com/user-attachments/assets/daa3220d-b87f-4695-9693-e431eee658ae
+
+One sentence makes a sunrise at sea. A second turns it orange and adds a flock of birds. This promo was made in Linetest too, with the interface redrawn as animation and the waiting shortened.
+
 <img src=".github/assets/workbench.jpg" alt="The Linetest workbench. The chat on the right holds the request for a science short on why the sky is blue and the director's summary. The noon segment is selected, with a new request to add a gold dot gliding toward the lighthouse.">
 
 This is a real project. The director went from a blank project to the exported film in 13 minutes. We then selected the noon segment and sent the request shown in the input box. Two minutes later it was done.

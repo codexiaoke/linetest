@@ -21,7 +21,7 @@
 
 Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 Codex、Claude 或你自己的模型，说出你想讲什么，AI 导演会把画面、旁白、字幕和配乐一起做好。想改哪里，就在时间轴上选中那一段，再说一句。
 
-https://github.com/user-attachments/assets/daa3220d-b87f-4695-9693-e431eee658ae
+https://github.com/user-attachments/assets/f0933bd2-01ce-40d9-89f8-9f63968cd143
 
 说一句话，做出一段海上日出；再说一句，换成橘红色，加一群鸟。这支宣传片也是用 Linetest 做的，片中界面用动画重现，等待时间有压缩。
 

@@ -128,11 +128,14 @@ export function CourseManagerDialog({
                   episodeDirectory(course.courseDirectory, episode),
                 )}
                 isCurrent={episode.episodeId === activeEpisodeId}
-                onSelect={() => {
-                  onClose();
-                  if (episode.episodeId !== activeEpisodeId) {
-                    void send({ type: 'open_course_episode', episodeId: episode.episodeId });
-                  }
+                onSelect={async () => {
+                  // 切换可能被用户取消，确实打开了才关闭，否则还停在课节列表里重新选。
+                  const { episodeId } = episode;
+                  if (
+                    episodeId === activeEpisodeId ||
+                    (await send({ type: 'open_course_episode', episodeId }))
+                  )
+                    onClose();
                 }}
               />
             ))}

@@ -10,6 +10,7 @@ import {
 import type { Send } from '../../../shared/model';
 import * as ui from '../../../shared/ui';
 import { CourseEpisodeBar, CourseSwitcherTrigger, CreateCourseDialog, RecentCourses } from '..';
+import { CourseManagerDialog } from '../CourseManagerDialog';
 import { CourseProvenancePanel } from '../CourseProvenancePanel';
 // 片段保留 Vite 的原始文本加载，同时避开 Vitest 对普通 CSS 模块的替身处理。
 import css from '../CourseWorkspace.module.css#source?raw';
@@ -408,4 +409,30 @@ it.each([
   expect(html.indexOf(label)).toBeGreaterThan(html.indexOf('第二课 请求队列'));
   await click('02-query');
   expect(send).toHaveBeenCalledWith({ type: 'open_course_episode', episodeId: 'query' });
+});
+
+it.each([true, false])('课节管理弹窗只在切换成功后关闭，打开结果=%s', async (opened) => {
+  const buttons = vi.spyOn(ui, 'Button');
+  const send = vi.fn<Send>().mockResolvedValue(opened);
+  const onClose = vi.fn();
+  renderToStaticMarkup(
+    <CourseManagerDialog
+      course={course}
+      episodes={course.episodes}
+      backgroundWorks={[]}
+      send={send}
+      previewing={false}
+      onOpenEpisode={vi.fn()}
+      onOpenProvenance={vi.fn()}
+      onClose={onClose}
+    />,
+  );
+  const target = buttons.mock.calls.find(([props]) => props.title === episode.relativeDir)?.[0];
+  if (!target?.onClick) throw Error('缺少课节按钮');
+  await Reflect.apply(target.onClick, undefined, []);
+  expect(send).toHaveBeenCalledWith({
+    type: 'open_course_episode',
+    episodeId: episode.episodeId,
+  });
+  expect(onClose).toHaveBeenCalledTimes(opened ? 1 : 0);
 });

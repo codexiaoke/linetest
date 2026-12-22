@@ -118,6 +118,7 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
    - **MP4 编码参数**：macOS 用 `h264_videotoolbox -q:v 65` 按质量编码，平均码率随画面复杂度变化。Windows 用 `h264_mf` 按画幅设置目标码率。两端均用导出参数试编码一帧，失败时回退 `mpeg4 -q:v 3`。
    - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
    - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
+   - **成片响度**：编码前用 `ebur128` 完整测量混音的综合响度与真峰值，再对整片施加同一个固定增益，不使用会边播边调音量的单遍 `loudnorm`。预计真峰值超过 -1.5 dBTP 时才用 `alimiter` 处理瞬时峰值；静音、极弱底噪和不足一个测量块的短音频不放大。WebCodecs 回退同样是固定增益，但只按近似响度和采样峰值计算。
    - **成片音轨长度**：FFmpeg 在混音和可选响度归一化后，按输出帧数与有理数帧率换算目标采样数（48 kHz），用 `apad` 补尾部静音、`atrim` 截去超长部分，再用 `asetpts` 按样本序号重建连续时间戳。没有可混入的音频时仍只导出画面。
    - **导出回执**：`verification.durationSec` 与 `audioDurationSec` 分别取自 ffprobe 的视频流和音频流时长。`durationDriftMs` 是两者的绝对差，超过 100 ms 时告警，不代表播放中的音画偏移。缺少音轨时省略音轨时长与差值。流时长无法测量时告警，不用容器总时长或整体解码进度代填。
 4. **创作模板、画件、风格包与界面复刻（`html` 运行时）**：

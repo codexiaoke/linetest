@@ -161,7 +161,7 @@ for enc in h264_videotoolbox mpeg4 aac png pcm_f32le; do
 done
 
 FILTERS_OUT="$("${VENDOR_DIR}/ffmpeg" -hide_banner -filters)"
-for flt in loudnorm aresample atrim aeval aformat aloop volume adelay amix settb showinfo scale setpts fps color; do
+for flt in loudnorm ebur128 alimiter aresample atrim aeval aformat aloop volume adelay amix settb showinfo scale setpts fps color; do
   if ! grep -Eq "^[[:space:]]*[T.][S.][C.]?[[:space:]]+${flt}[[:space:]]" <<<"${FILTERS_OUT}"; then
     echo "错误：ffmpeg -filters 缺少必需滤镜：${flt}" >&2
     exit 1

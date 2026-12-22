@@ -181,7 +181,8 @@ function buildAgentTurnBlock(input: {
   const startedAt = lastUserCreatedAt ?? firstMsg?.createdAt;
   const completedAt = active ? undefined : lastActivity(group);
   return {
-    id: firstMsg?.turnId ?? firstMsg?.id ?? 'turn',
+    // 插话会把同一回合分成多行。每段首消息 ID 在续写和追加工具时不变，切换对话也不会遗留同键的旧行。
+    id: firstMsg?.id ?? 'turn',
     kind: 'agent_turn',
     workEntries,
     workSections: buildWorkSections(workEntries),

@@ -181,7 +181,7 @@ export function SceneViewport({
 }: Props) {
   const v = useMemo(() => viewport(work.aspectRatio), [work.aspectRatio]);
   const { fit, scale, realtime, surfaceScale } = useContainerSize(v, playing, scrubbing);
-  const { svg, canvas, issues, evaluated, failed, scene, faces } = useSceneFrame({
+  const result = useSceneFrame({
     work,
     scene: preparation?.scene,
     playhead: frame,
@@ -190,10 +190,8 @@ export function SceneViewport({
     viewport: v,
     report,
   });
+  const { svg, canvas, issues, evaluated, failed, scene } = result;
   const screen = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    if (canvas) screen.current?.getContext('2d')?.drawImage(canvas, 0, 0);
-  }, [canvas, evaluated]);
   // 点选时才从已显示帧生成引用图，不能让下一个解码帧覆盖用户选中的内容。
   const attachDisplayed: Attach = (selection, source) => {
     const media = evaluated?.layers[0]?.media;
@@ -220,40 +218,28 @@ export function SceneViewport({
         >
           {isBlankWork ? (
             <EmptyStageNotice />
-          ) : canvas ? (
-            <canvas
-              ref={screen}
-              data-scene-canvas=""
-              data-source-frame={evaluated?.layers[0]?.media?.sourceFrame}
-              width={canvas.width}
-              height={canvas.height}
-              aria-label="成片预览"
-              className={s.playback}
-            />
+          ) : failed ? (
+            <div className={s.emptyStage} role="status">
+              当前帧无法预览
+            </div>
           ) : (
-            <SceneBuffers
-              key={scene?.cacheKey ?? 'empty'}
-              doc={svg}
-              faces={faces}
-              playing={realtime}
-              scale={scale}
-              view={v}
-            />
+            <SceneBuffers frame={result} screen={screen} playing={realtime} scale={scale} view={v}>
+              <StageOverlays
+                interactive={interactive}
+                boxing={boxing}
+                inspect={inspect}
+                evaluated={evaluated}
+                issues={issues}
+                svg={svg}
+                view={v}
+                selectionBase={selectionBase}
+                activeClipId={activeLayer?.clipId}
+                pick={pick}
+                attach={attachDisplayed}
+                pause={pause}
+              />
+            </SceneBuffers>
           )}
-          <StageOverlays
-            interactive={interactive}
-            boxing={boxing}
-            inspect={inspect}
-            evaluated={evaluated}
-            issues={issues}
-            svg={svg}
-            view={v}
-            selectionBase={selectionBase}
-            activeClipId={activeLayer?.clipId}
-            pick={pick}
-            attach={attachDisplayed}
-            pause={pause}
-          />
         </div>
       </div>
       {inspect && <InspectionAside issues={issues} status={inspectionStatus} />}

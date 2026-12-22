@@ -138,7 +138,7 @@ it('等待少于 STALE_FRAME_HOLD_MS 时保持旧帧，超过上限切到「素�
   }
 });
 
-it('首帧等待与换场景等待超过 STALE_FRAME_HOLD_MS 时保持既有行为不变', async () => {
+it('首帧和换场景等待期间不交付占位文档或旧场景的求值结果', async () => {
   vi.useFakeTimers();
   const { container } = installReactDomShim();
   const sceneA = await createPreviewWork('scene-a');
@@ -169,7 +169,7 @@ it('首帧等待与换场景等待超过 STALE_FRAME_HOLD_MS 时保持既有行�
     expect(latest?.svg).toBe('');
     expect(latest?.scene).toBeUndefined();
 
-    // 2. 场景 A 首帧就绪后切换到场景 B 并等待超过 1000 ms：仍保持场景 A 避免提前切换 iframe key
+    // 2. 切换场景后只由显示槽保留旧像素，不返回旧场景的交互数据。
     currentMedia = {
       pending: false,
       frames: { [sceneA.assetId]: { 0: frameAImage } },
@@ -188,8 +188,9 @@ it('首帧等待与换场景等待超过 STALE_FRAME_HOLD_MS 时保持既有行�
     await act(async () => {
       vi.advanceTimersByTime(STALE_FRAME_HOLD_MS + 500);
     });
-    expect(latest?.svg).toContain(frameAImage);
-    expect(latest?.scene).toBe(sceneA.scene);
+    expect(latest?.svg).toBe('');
+    expect(latest?.scene).toBeUndefined();
+    expect(latest?.evaluated).toBeUndefined();
   } finally {
     await act(async () => {
       root.unmount();

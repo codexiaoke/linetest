@@ -10,6 +10,7 @@ import {
   type Send,
   type WorkView,
 } from '../../shared/model';
+import { workKey } from '../../shared/state';
 import { usePreparedScenes } from './hooks/usePreparedScenes';
 import { SceneViewport } from './SceneViewport';
 import { CandidateCompareView } from './ui/CandidateCompareView';
@@ -136,11 +137,16 @@ export const PreviewMonitor = memo(function PreviewMonitor({
   const tick = frameTick(transport.frame, view.work.fps);
   const totalTick = frameTick(frameCount, view.work.fps);
   const v = viewport(view.work.aspectRatio);
+  // 前台像素只在同一作品、同一次试看内保留，切换来源时连同解码器和在途导航一起卸载。
+  const scope =
+    view.status === 'preview'
+      ? JSON.stringify([workKey(view), view.cardId, view.planId])
+      : workKey(view);
 
   return (
     <section className={s.preview} aria-label="成片监看">
       {comparing && clip && first && second ? (
-        <div className={s.comparison}>
+        <div key={scope} className={s.comparison}>
           {(['A', 'B'] as const).map((slot, i) => (
             <CandidateCompareView
               key={slot}
@@ -160,6 +166,7 @@ export const PreviewMonitor = memo(function PreviewMonitor({
         </div>
       ) : (
         <SceneViewport
+          key={scope}
           scrubbing={scrubbing}
           work={view.work}
           preparation={preparation}

@@ -199,7 +199,7 @@ export function useSceneFrame({
   });
   useSyncSamplingLock({ playing, busy, scene, frame, sampling, setSampling });
   return {
-    ...formatSceneFrameOutput(displayed, displayedScene, Boolean(evalError)),
+    ...formatSceneFrameOutput(displayed, displayedScene, !waiting && !displayed),
     faces: preview.faces,
   };
 }

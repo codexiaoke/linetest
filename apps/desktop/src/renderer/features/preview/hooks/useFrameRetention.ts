@@ -33,9 +33,9 @@ export function useFrameRetention<T>({
   const [expiredRequest, setExpiredRequest] = useState<
     { scene: PreparedWorkScenes | null | undefined; frame: number } | undefined
   >(undefined);
-  const last = previous.current;
-  // 仅在同一场景内持有旧帧且继续等待时计入旧帧滞留上限；首帧等待（last 为空）与换场景（last.scene !== scene）保持既有行为不变。
-  const holdingStaleFrame = waiting && last !== undefined && last.scene === scene;
+  // 新投影只能沿用前台像素，不能沿用旧场景的求值、命中区域和引用。
+  const last = previous.current?.scene === scene ? previous.current : undefined;
+  const holdingStaleFrame = waiting && last !== undefined;
   const staleHoldExpired =
     holdingStaleFrame &&
     expiredRequest !== undefined &&
@@ -43,8 +43,9 @@ export function useFrameRetention<T>({
     expiredRequest.frame === frame;
 
   useLayoutEffect(() => {
-    if (!waiting) previous.current = rendered !== undefined ? { scene, rendered } : undefined;
-    if (!holdingStaleFrame) setExpiredRequest(undefined);
+    if (holdingStaleFrame) return;
+    previous.current = !waiting && rendered !== undefined ? { scene, rendered } : undefined;
+    setExpiredRequest(undefined);
   }, [waiting, holdingStaleFrame, scene, rendered]);
 
   useEffect(() => {
@@ -57,11 +58,8 @@ export function useFrameRetention<T>({
     return () => clearTimeout(timer);
   }, [holdingStaleFrame, staleHoldExpired, scene, frame, last]);
 
-  // 新场景首帧等待真实媒体与自定义画面均就绪后再切换 iframe 的 key，避免先挂载占位文档导致漏绘；
-  // 同场景旧帧滞留超过 STALE_FRAME_HOLD_MS 后改为渲染当前帧（呈现「素材帧待解码」占位），等待结束后恢复正常逻辑。
-  const holdPrevious = waiting && (!holdingStaleFrame || !staleHoldExpired);
-  return {
-    displayed: holdPrevious ? last?.rendered : rendered,
-    displayedScene: holdPrevious ? last?.scene : scene,
-  };
+  // 首帧未完成时由显示槽继续持有原画面，求值层不向新投影回传旧场景。
+  if (waiting && !staleHoldExpired)
+    return { displayed: last?.rendered, displayedScene: last?.scene };
+  return { displayed: rendered, displayedScene: scene };
 }

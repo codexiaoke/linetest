@@ -8,12 +8,7 @@ import { unavailableFrames } from '../../infra/ports.js';
 import { invalidateAuthorizedFolders } from '../snapshot-cache.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
-import { switchWork } from '../work-lifecycle.js';
 
-type CreateWorkReq = Extract<HostRequest, { type: 'create_work' }>;
-type OpenWorkReq = Extract<HostRequest, { type: 'open_work' }>;
-type CloseWorkReq = Extract<HostRequest, { type: 'close_work' }>;
-type OpenEpisodeReq = Extract<HostRequest, { type: 'open_course_episode' }>;
 type StartCaptureReq = Extract<HostRequest, { type: 'start_capture' }>;
 type StopCaptureReq = Extract<HostRequest, { type: 'stop_capture' }>;
 type CommandReq = Extract<HostRequest, { type: 'command' }>;
@@ -72,13 +67,6 @@ function handleCardOrPlanReview(current: OpenWork, req: ReviewPlanReq | ReviewCa
     throw error;
   }
 }
-
-export const workLifecycleHandlers = {
-  create_work: (ctx: WorkbenchHostContext, req: CreateWorkReq) => switchWork(ctx, req),
-  open_work: (ctx: WorkbenchHostContext, req: OpenWorkReq) => switchWork(ctx, req),
-  close_work: (ctx: WorkbenchHostContext, req: CloseWorkReq) => switchWork(ctx, req),
-  open_course_episode: (ctx: WorkbenchHostContext, req: OpenEpisodeReq) => switchWork(ctx, req),
-};
 
 export const workRequestHandlers = {
   cancel_capture: (_ctx: WorkbenchHostContext, current: OpenWork) => current.capture.cancel(),

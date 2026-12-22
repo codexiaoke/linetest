@@ -1,9 +1,9 @@
-import { userError } from '../model';
+import { userError } from '../model/user-error.js';
+import type { CreationDraft, Send } from '../model/workbench-view.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DesktopBridgeApi, DesktopRequest, WorkbenchSnapshot } from '@linetest/contracts';
-import { workKey } from './editor-session';
-import { shareSnapshot } from './snapshot-sharing';
-import { attachVideoProxyStore } from './video-proxies';
+import { isOpenRequest, type DesktopBridgeApi, type WorkbenchSnapshot } from '@linetest/contracts';
+import { shareSnapshot } from './snapshot-sharing.js';
+import { attachVideoProxyStore } from './video-proxies.js';
 
 declare global {
   interface Window {
@@ -49,41 +49,34 @@ export function subscribeWorkbench(
     unsubscribe?.();
   };
 }
-const OPENING = new Set<DesktopRequest['type']>([
-  'open_work',
-  'create_work',
-  'open_course',
-  'create_course',
-]);
 
-/** 取消目录或中断确认也会正常返回，须对照快照确认真的切换，否则不能清错或把首句发给旧作品。 */
-function switched(
-  request: DesktopRequest,
-  before: WorkbenchSnapshot | undefined,
-  { view, course }: WorkbenchSnapshot,
-) {
-  const directory = 'directory' in request ? request.directory : undefined;
-  if (request.type === 'open_course' || request.type === 'create_course') {
-    const opened = course?.courseDirectory;
-    return Boolean(opened) && (opened === directory || opened !== before?.course?.courseDirectory);
-  }
-  if (request.type === 'open_work' && view.status !== 'empty' && view.workDirectory === directory)
-    return true;
-  return view.status === 'base' && workKey(view) !== workKey(before?.view);
+/** 取消时表单通常仍在；另一次切换的快照可能在取消前或取消后才卸载它。 */
+function recoverOnDetach(draft: CreationDraft | undefined, recover: (text: string) => void) {
+  if (!draft) return;
+  const { formDetached, initialPrompt } = draft;
+  if (formDetached.aborted) recover(initialPrompt);
+  else formDetached.addEventListener('abort', () => recover(initialPrompt), { once: true });
 }
 
 /** 每次挂载只订阅一次；先订阅再读取，避免慢到的初始响应覆盖推送，卸载时注销。 */
 export function useWorkSnapshot(bridge: DesktopBridgeApi) {
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot>();
   const [error, showError] = useState('');
-  const opening = useRef({ issued: 0, settled: 0, ownsError: false });
-  // 请求发出时的画面作为对照，用引用读取，避免每次推送都更换 send。
-  const latest = useRef<WorkbenchSnapshot>(undefined);
-  latest.current = snapshot;
-  const setError = useCallback((message: string) => {
-    opening.current.ownsError = false;
+  const [unsentPrompt, setUnsentPrompt] = useState<string>();
+  const order = useRef({ issued: 0, settled: 0, openingError: false });
+  // 所有错误和主动关闭共用顺序，不能让迟到的失败覆盖更新的提示。
+  const display = useCallback((id: number, message: string, openingError = false) => {
+    if (id < order.current.settled) return;
+    order.current.settled = id;
+    order.current.openingError = openingError;
     showError(message);
   }, []);
+  const setError = useCallback(
+    (message: string) => {
+      display(++order.current.issued, message);
+    },
+    [display],
+  );
   const report = useCallback((e: unknown) => setError(userError(e)), [setError]);
   useEffect(() => {
     let lastFailure: string | undefined;
@@ -103,31 +96,40 @@ export function useWorkSnapshot(bridge: DesktopBridgeApi) {
       proxyStore.dispose();
     };
   }, [bridge, report]);
-  const send = useCallback(
-    async (request: DesktopRequest) => {
-      const progress = opening.current;
-      const before = latest.current;
-      const id = OPENING.has(request.type) ? ++progress.issued : 0;
+  const send = useCallback<Send>(
+    async (request, creation) => {
+      const progress = order.current;
+      const id = ++progress.issued;
       try {
-        await bridge.dispatch(request);
-        if (!id) return true;
-        if (!switched(request, before, await bridge.getSnapshot()) || id < progress.settled)
+        const result = await bridge.dispatch(request);
+        if (!isOpenRequest(request)) return true;
+        // 次序只约束错误条；本次是否打开由主进程决定，取消保留原提示。
+        if (id >= progress.settled) {
+          progress.settled = id;
+          if (result?.opened && progress.openingError) display(id, '');
+        }
+        if (!result?.opened) {
+          recoverOnDetach(creation, setUnsentPrompt);
           return false;
-        progress.settled = id;
-        if (progress.ownsError) setError('');
+        }
+        const text = creation?.initialPrompt;
+        if (request.type === 'create_work' && text?.trim() && 'workId' in result.target) {
+          // 新建表单会随路由卸载。首句独立派发，失败时在窗口内保留原文供复制。
+          void bridge
+            .dispatch({ type: 'send_prompt', text, expectedWork: result.target })
+            .catch((error) => {
+              setUnsentPrompt(text);
+              display(id, userError(error));
+            });
+        }
         return true;
       } catch (e) {
-        // 只比较打开请求的完成顺序。其他来源即使报错文案相同，也不能被成功打开清除。
-        if (!id) report(e);
-        else if (id > progress.settled) {
-          progress.settled = id;
-          progress.ownsError = true;
-          showError(userError(e));
-        }
+        recoverOnDetach(creation, setUnsentPrompt);
+        display(id, userError(e), isOpenRequest(request));
         return false;
       }
     },
-    [bridge, report, setError],
+    [bridge, display],
   );
-  return { snapshot, send, error, setError, report };
+  return { snapshot, send, error, setError, report, unsentPrompt, setUnsentPrompt };
 }

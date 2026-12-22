@@ -7,7 +7,15 @@ import {
   type CSSProperties,
 } from 'react';
 import { RefreshIcon } from '@hugeicons/core-free-icons';
-import { Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
+import {
+  Button,
+  Dialog,
+  ErrorBanner,
+  ErrorContext,
+  FieldLabel,
+  Icon,
+  TextArea,
+} from '../shared/ui';
 import { isMacPlatform, isWindowsPlatform } from '../shared/model';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
@@ -142,9 +150,23 @@ function activePreflight(
   return !snapshot.onboardingCompleted && status !== 'idle' ? snapshot : undefined;
 }
 
+/** 草稿留在窗口内，避免切换作品后把创作要求填进别的对话。 */
+function WorkbenchFeedback({ text, close }: { text: string | undefined; close: () => void }) {
+  if (!text) return <ErrorBanner />;
+  return (
+    <Dialog title="创作要求未能发送" close={close}>
+      <FieldLabel>
+        请先复制这段话，确认打开了目标作品后再发送。
+        <TextArea readOnly rows={5} value={text} />
+      </FieldLabel>
+    </Dialog>
+  );
+}
+
 /** 固定预加载桥的 React 入口，所有请求的异常收敛到可关闭的错误条。 */
 export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
-  const { snapshot, send, error, setError, report } = useWorkSnapshot(bridge);
+  const { snapshot, send, error, setError, report, unsentPrompt, setUnsentPrompt } =
+    useWorkSnapshot(bridge);
   const hud =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mode') === 'capture-hud';
@@ -215,7 +237,10 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
                         />
                       </>
                     ) : (
-                      <ErrorBanner />
+                      <WorkbenchFeedback
+                        text={unsentPrompt}
+                        close={() => setUnsentPrompt(undefined)}
+                      />
                     )}
                   </WorkbenchRoot>
                 </AssetUnderstandingContext.Provider>

@@ -266,10 +266,14 @@ describe('课程工作区', () => {
 
     await click('重新扫描全课出处');
     expect(close).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce(false);
+    await click('examples/queue.ts');
+    expect(close).not.toHaveBeenCalled();
     await click('examples/queue.ts');
     expect(close).toHaveBeenCalledOnce();
     expect(send.mock.calls.map(([request]) => request)).toEqual([
       { type: 'scan_course_provenance' },
+      { type: 'open_course_episode', episodeId: 'query', seekToTick: 78_000 },
       { type: 'open_course_episode', episodeId: 'query', seekToTick: 78_000 },
     ]);
   });

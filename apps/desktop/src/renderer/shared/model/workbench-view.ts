@@ -14,8 +14,13 @@ export type WorkView = Exclude<WorkbenchSnapshot['view'], { status: 'empty' }>;
 export type TrackView = WorkView['work']['tracks'][number];
 export type ClipView = TrackView['clips'][number];
 export type Timing = WorkView['timeline']['clips'][number];
-/** 请求由宿主执行，失败提示由入口统一展示；结果供表单决定是否清空草稿。 */
-export type Send = (request: DesktopRequest) => Promise<boolean>;
+/** 仅在窗口内跟随新建请求。切换作品卸载表单后，窗口负责保留未发出的原文。 */
+export interface CreationDraft {
+  initialPrompt: string;
+  formDetached: AbortSignal;
+}
+/** 打开类请求仅在实际打开时成功，供表单和定位弹窗决定是否关闭。 */
+export type Send = (request: DesktopRequest, creation?: CreationDraft) => Promise<boolean>;
 export function command(command: WorkCommand): DesktopRequest {
   return { type: 'command', command };
 }

@@ -15,6 +15,8 @@ function render(onboardingCompleted: boolean, patch: Partial<WorkbenchSnapshot['
     send: vi.fn(),
     report: vi.fn(),
     error: '',
+    unsentPrompt: undefined,
+    setUnsentPrompt: vi.fn(),
     setError: vi.fn(),
   });
   const html = renderToStaticMarkup(

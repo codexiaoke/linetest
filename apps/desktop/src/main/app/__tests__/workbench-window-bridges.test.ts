@@ -298,3 +298,38 @@ it('模型列表窄桥仅允许工作台主帧发送合法账号参数，拒绝�
   app.emit('before-quit', { preventDefault() {} });
   expect(removeHandler).toHaveBeenCalledWith(channel);
 });
+
+it('打开结果经鉴权 IPC 原样送达，预加载按请求校验目标并拒绝缺失或畸形响应', async () => {
+  const { app, dispatch, invoke, exposeInMainWorld } = await start(true);
+  await import('../../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  if (typeof bridge !== 'object') throw Error('缺少预加载桥');
+  const work = {
+    opened: true,
+    target: { workDirectory: '/synthetic/work', workId: 'id' },
+  } as const;
+  const course = { opened: true, target: { courseDirectory: '/synthetic/course' } } as const;
+  dispatch
+    .mockResolvedValueOnce(work)
+    .mockResolvedValueOnce(course)
+    .mockResolvedValueOnce({ opened: false });
+  expect(await bridge.dispatch({ type: 'create_work', title: '作品' })).toEqual(work);
+  expect(await bridge.dispatch({ type: 'open_course' })).toEqual(course);
+  expect(await bridge.dispatch({ type: 'open_course_episode', episodeId: 'intro' })).toEqual({
+    opened: false,
+  });
+  expect(await bridge.dispatch({ type: 'close_work' })).toBeUndefined();
+  for (const malformed of [
+    undefined,
+    course,
+    { opened: true },
+    { opened: false, target: work.target },
+    { opened: true, target: { workDirectory: '', workId: 'id' } },
+  ]) {
+    invoke.mockResolvedValueOnce(malformed);
+    await expect(bridge.dispatch({ type: 'open_work' })).rejects.toThrow();
+  }
+  invoke.mockResolvedValueOnce(work);
+  await expect(bridge.dispatch({ type: 'create_course', title: '课程' })).rejects.toThrow();
+  app.emit('before-quit', { preventDefault() {} });
+});

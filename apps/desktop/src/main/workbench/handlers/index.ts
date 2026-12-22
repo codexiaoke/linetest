@@ -1,6 +1,6 @@
-import { DesktopRequestSchema } from '@linetest/contracts';
-import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
-import { cancelBackgroundWork } from '../work-lifecycle.js';
+import { DesktopRequestSchema, isOpenRequest, type OpenResult } from '@linetest/contracts';
+import type { HostRequest, OpenWork, WorkbenchHostContext, WorkSwitchRequest } from '../types.js';
+import { cancelBackgroundWork, switchWork } from '../work-lifecycle.js';
 import { builtinProviderHandlers } from './builtin-provider-handlers.js';
 import { agentAppHandlers, agentLifecycleHandlers, agentWorkHandlers } from './agent-handlers.js';
 import { courseAppHandlers, courseLifecycleHandlers } from './course-handlers.js';
@@ -12,13 +12,12 @@ import {
   speechLifecycleHandlers,
   speechWorkHandlers,
 } from './speech-handlers.js';
-import { workLifecycleHandlers, workRequestHandlers } from './work-handlers.js';
+import { workRequestHandlers } from './work-handlers.js';
 import { templateAppHandlers, templateWorkHandlers } from './template-handlers.js';
 
 /** 自行决定是否入队或无需等待当前作品生命周期的顶层请求。 */
 const LIFECYCLE_HANDLERS = {
   cancel_background_work: cancelBackgroundWork,
-  ...workLifecycleHandlers,
   ...courseLifecycleHandlers,
   ...mediaLifecycleHandlers,
   ...agentLifecycleHandlers,
@@ -49,7 +48,7 @@ const WORK_HANDLERS = {
 type LifecycleKey = keyof typeof LIFECYCLE_HANDLERS;
 type AppKey = keyof typeof APP_HANDLERS;
 type WorkKey = keyof typeof WORK_HANDLERS;
-type RegisteredKey = LifecycleKey | AppKey | WorkKey;
+type RegisteredKey = WorkSwitchRequest['type'] | LifecycleKey | AppKey | WorkKey;
 
 // 编译期完整性校验：保证 DesktopRequestSchema 定义的每一种请求类型均有唯一落点。
 type MissingRequestType = Exclude<HostRequest['type'], RegisteredKey>;
@@ -93,10 +92,30 @@ function invokeWork(
   return handler(ctx, current, req);
 }
 
-/** 校验并按三类注册表分派桌面端工作台请求。 */
-export async function dispatchHostRequest(ctx: WorkbenchHostContext, raw: unknown): Promise<void> {
+/** 必须在排队的切换结束后核对首句，且不能把本机目录作为导演参数传出。 */
+function checkWorkTarget(current: OpenWork | undefined, req: HostRequest) {
+  if (req.type !== 'send_prompt' || !req.expectedWork) return req;
+  const { expectedWork, ...prompt } = req;
+  if (
+    current?.workDirectory !== expectedWork.workDirectory ||
+    current.workId !== expectedWork.workId
+  )
+    throw new Error('作品已切换，新建作品时填写的创作要求未发送。');
+  return prompt;
+}
+
+/** 打开结果只从切换流程返回，其他处理器的内部返回值不向窗口透传。 */
+export async function dispatchHostRequest(
+  ctx: WorkbenchHostContext,
+  raw: unknown,
+): Promise<OpenResult | void> {
   const req = DesktopRequestSchema.parse(raw);
   if (ctx.closed) throw new Error('工作台已关闭');
+  if (isOpenRequest(req)) return (await switchWork(ctx, req)) ?? { opened: false };
+  if (req.type === 'close_work' || req.type === 'close_course') {
+    await switchWork(ctx, req);
+    return;
+  }
   if (isLifecycleKey(req.type)) {
     await invokeLifecycle(ctx, req);
     return;
@@ -108,9 +127,10 @@ export async function dispatchHostRequest(ctx: WorkbenchHostContext, raw: unknow
     return;
   }
   const current = ctx.current;
+  const workRequest = checkWorkTarget(current, req);
   if (!current) throw new Error('请先打开作品');
   if (req.type !== 'cancel_capture' && current.editor.repo.requiresReopen) {
     throw new Error('请重新打开作品以恢复磁盘状态');
   }
-  await invokeWork(ctx, current, req);
+  await invokeWork(ctx, current, workRequest);
 }

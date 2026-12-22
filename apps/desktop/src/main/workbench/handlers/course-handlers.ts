@@ -1,10 +1,6 @@
 import { realpathSync } from 'node:fs';
 import type { HostRequest, WorkbenchHostContext } from '../types.js';
-import { switchWork } from '../work-lifecycle.js';
 
-type CreateCourseReq = Extract<HostRequest, { type: 'create_course' }>;
-type OpenCourseReq = Extract<HostRequest, { type: 'open_course' }>;
-type CloseCourseReq = Extract<HostRequest, { type: 'close_course' }>;
 type ApplyCourseStyleReq = Extract<HostRequest, { type: 'apply_course_style' }>;
 type CreateEpisodeReq = Extract<HostRequest, { type: 'create_course_episode' }>;
 type SaveStyleTemplateReq = Extract<HostRequest, { type: 'save_course_style_template' }>;
@@ -37,9 +33,6 @@ async function applyCourseStyle(
 }
 
 export const courseLifecycleHandlers = {
-  create_course: (ctx: WorkbenchHostContext, req: CreateCourseReq) => switchWork(ctx, req),
-  open_course: (ctx: WorkbenchHostContext, req: OpenCourseReq) => switchWork(ctx, req),
-  close_course: (ctx: WorkbenchHostContext, req: CloseCourseReq) => switchWork(ctx, req),
   apply_course_style: (ctx: WorkbenchHostContext, req: ApplyCourseStyleReq) =>
     ctx.sequence(() => applyCourseStyle(ctx, req)),
 };

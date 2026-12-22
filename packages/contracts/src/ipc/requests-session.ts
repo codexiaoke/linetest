@@ -69,6 +69,9 @@ const providerRequest = {
   preserveSecret: z.boolean().optional(),
 };
 
+/** 复制作品可能沿用 ID，同一目录也可能已重建；首句必须同时命中两者。 */
+export const WorkTargetSchema = z.strictObject({ workDirectory: IdSchema, workId: IdSchema });
+
 const promptFields = {
   text: z.string(),
   selection: CanvasSelectionContextSchema.optional(),
@@ -173,7 +176,11 @@ const SESSION_AND_SETTINGS_REQUESTS = [
     paramId: IdSchema,
     value: z.union([z.string(), z.number(), z.boolean()]),
   }),
-  z.strictObject({ type: z.literal('send_prompt'), ...promptFields }),
+  z.strictObject({
+    type: z.literal('send_prompt'),
+    ...promptFields,
+    expectedWork: WorkTargetSchema.optional(),
+  }),
   // 排队只冻结本次输入，引用和语音批注等到实际发送时再按作品现状解析。
   z.strictObject({ type: z.literal('queue_prompt'), ...promptFields }),
   z.strictObject({ type: z.literal('remove_queued_prompt'), id: IdSchema }),

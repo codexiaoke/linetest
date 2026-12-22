@@ -64,7 +64,13 @@ it.each(['completed', 'failed'])(
       expect(adapter.stop).toHaveBeenCalledWith(0);
       expect(options.powerSave.activeCount).toBe(0);
       expect(options.scheduler.snapshot().ffmpeg.active).toBe(0);
-      await host.dispatch({ type: 'open_work', directory });
+      const resumed = await host.dispatch({ type: 'open_work', directory });
+      expect(resumed).toEqual({
+        opened: true,
+        target: { workDirectory: directory, workId: snapshot.backgroundWorks[0]?.workId },
+      });
+      // 切回后台作品后再选同一目录，也应返回同一个目标。
+      expect(await host.dispatch({ type: 'open_work', directory })).toEqual(resumed);
       expect(host.getSnapshot().jobs[0]?.state.status).toBe(status);
     }, options);
   },
@@ -220,4 +226,86 @@ it('满池时自动腾出已完成且无待审卡的后台作品，软链接路�
       realpathSync.native(secondDir),
     );
   }, options);
+});
+
+it('打开课程、同课节重新定位和拒绝切换各自返回实际结果，关闭仍无返回值', async () => {
+  const { options } = exporting();
+  await withMediaWork(
+    async (host, _directory, root) => {
+      const directory = join(root, 'course');
+      const course = { opened: true, target: { courseDirectory: directory } };
+      expect(await host.dispatch({ type: 'create_course', title: '原课', directory })).toEqual(
+        course,
+      );
+      expect(await host.dispatch({ type: 'open_course', directory })).toEqual(course);
+      for (const title of ['第一课', '第二课'])
+        await host.dispatch({ type: 'create_course_episode', title });
+      const [first, second] = host.getSnapshot().course?.episodes ?? [];
+      if (!first || !second) throw Error('缺少课节');
+      const open = { type: 'open_course_episode', episodeId: first.episodeId };
+      const result = await host.dispatch(open);
+      const { view } = host.getSnapshot();
+      if (view.status !== 'base') throw Error('缺少第一课');
+      expect(result).toEqual({
+        opened: true,
+        target: { workDirectory: view.workDirectory, workId: view.work.metadata.id },
+      });
+      await host.dispatch({ type: 'start_export' });
+      expect(await host.dispatch({ ...open, seekToTick: 0 })).toEqual(result);
+      expect(host.getSnapshot().pendingSeekTick).toBe(0);
+      expect(options.confirmInterruptWork).not.toHaveBeenCalled();
+      const next = { ...open, episodeId: second.episodeId };
+      expect(await host.dispatch(next)).toEqual({ opened: false });
+      expect(host.getSnapshot().course?.activeEpisodeId).toBe(first.episodeId);
+      options.confirmInterruptWork.mockResolvedValueOnce('interrupt');
+      expect(await host.dispatch(next)).toMatchObject({ opened: true });
+      expect(host.getSnapshot().course?.activeEpisodeId).toBe(second.episodeId);
+      expect(await host.dispatch({ type: 'close_course' })).toBeUndefined();
+    },
+    { ...options, maxBackgroundWorks: 0 },
+  );
+});
+
+it('确认框返回前已切走，失效的新建请求明确返回未打开', async () => {
+  const { options } = exporting();
+  let interrupt = () => {};
+  options.confirmInterruptWork
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          interrupt = () => resolve('interrupt');
+        }),
+    )
+    .mockResolvedValueOnce('interrupt');
+  await withMediaWork(
+    async (host, _directory, root) => {
+      await host.dispatch({ type: 'start_export' });
+      const directory = join(root, 'late');
+      const pending = host.dispatch({ type: 'create_work', title: '迟到', directory });
+      await vi.waitFor(() => expect(options.confirmInterruptWork).toHaveBeenCalledOnce());
+      expect(await host.dispatch({ type: 'close_work' })).toBeUndefined();
+      interrupt();
+      expect(await pending).toEqual({ opened: false });
+      expect(existsSync(directory)).toBe(false);
+    },
+    { ...options, maxBackgroundWorks: 0 },
+  );
+});
+
+it('新建首句按目录和作品 ID 双重校验，只向匹配作品的导演传递正文', async () => {
+  await withMediaWork(async (host, workDirectory) => {
+    const current = host['current'];
+    if (!current) throw Error('缺少测试作品');
+    const prompt = vi.spyOn(current.acp, 'prompt').mockResolvedValue(undefined);
+    const expectedWork = { workDirectory, workId: current.workId };
+    const request = { type: 'send_prompt', text: '剪一段落日', expectedWork };
+    for (const patch of [{ workDirectory: join(workDirectory, 'copy') }, { workId: 'replaced' }]) {
+      await expect(
+        host.dispatch({ ...request, expectedWork: { ...expectedWork, ...patch } }),
+      ).rejects.toThrow('作品已切换');
+    }
+    expect(prompt).not.toHaveBeenCalled();
+    expect(await host.dispatch(request)).toBeUndefined();
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(request.text, {});
+  });
 });

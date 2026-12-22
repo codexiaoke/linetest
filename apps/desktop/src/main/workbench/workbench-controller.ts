@@ -287,7 +287,8 @@ export class WorkbenchHostController {
     return readCaptureEvents(this.ctx, raw);
   }
 
-  dispatch(raw: unknown): Promise<void> {
+  /** 保留打开请求自己的结果，快照广播可能已被后续切换合并。 */
+  dispatch(raw: unknown) {
     return dispatchHostRequest(this.ctx, raw);
   }
 
@@ -323,9 +324,13 @@ export class WorkbenchHostController {
     return alignVoiceClip(this.ctx, current, clipId);
   }
 
-  private sequence(action: () => Promise<void>) {
+  private sequence<T>(action: () => Promise<T>) {
     const result = this.lifecycle.then(action);
-    this.lifecycle = result.catch(() => {});
+    // 队列只等待任务结束，结果和异常分别交还给发起该任务的调用方。
+    this.lifecycle = result.then(
+      () => {},
+      () => {},
+    );
     return result;
   }
 }

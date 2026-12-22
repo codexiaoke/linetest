@@ -14,6 +14,7 @@ vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
 
 const title = '青岛三日游 Vlog';
+const formDetached = expect.any(AbortSignal);
 const create = { type: 'create_work', title, aspectRatio: '16:9', useDefaultLibrary: true };
 const text = '  海边的镜头放开头。\n配轻快的音乐。  ';
 
@@ -75,10 +76,8 @@ it('不填标题时从创作要求自动推导作品名，并写入默认作品�
     aspectRatio: '16:9',
     useDefaultLibrary: true,
   });
-  expect(send.mock.calls[1]?.[0]).toEqual({
-    type: 'send_prompt',
-    text: '云南三日游海边 Vlog',
-  });
+  expect(send.mock.calls[0]?.[1]).toEqual({ initialPrompt: '云南三日游海边 Vlog', formDetached });
+  expect(send).toHaveBeenCalledOnce();
   expect(done).toHaveBeenCalledOnce();
 });
 
@@ -90,29 +89,29 @@ it.each(['', '  \n '])('未填写创作要求时只创建作品（%j）', async 
   expect(done).toHaveBeenCalledOnce();
 });
 
-it('创建失败或取消时不发首句，也不关闭表单', async () => {
-  const send = vi.fn<Send>().mockResolvedValue(false);
+it.each([true, false])('首句只随新建意图交给工作台，创建成功才关闭表单（%s）', async (created) => {
   const done = vi.fn();
-  await submit(text, send, done);
-  expect(send).toHaveBeenCalledExactlyOnceWith(create);
-  expect(done).not.toHaveBeenCalled();
-});
-
-it.each([true, false])('创建成功后关闭表单并原样发送首句，发送结果为 %s', async (sent) => {
-  const done = vi.fn();
-  const send = vi
-    .fn<Send>()
-    .mockResolvedValueOnce(true)
-    .mockImplementation(async () => {
-      expect(done).toHaveBeenCalledOnce();
-      return sent;
-    });
+  const send = vi.fn<Send>().mockResolvedValueOnce(created);
   const submitted = submit(text, send, done);
-  expect(send).toHaveBeenCalledExactlyOnceWith(create);
+  expect(send).toHaveBeenCalledExactlyOnceWith(create, { initialPrompt: text, formDetached });
   expect(done).not.toHaveBeenCalled();
   await submitted;
-  expect(send.mock.calls).toEqual([[create], [{ type: 'send_prompt', text }]]);
-  expect(done).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  expect(done).toHaveBeenCalledTimes(created ? 1 : 0);
+});
+
+it('新建取消后，切换作品导致表单卸载时通知工作台保留原文', async () => {
+  let unmount: () => void = () => {};
+  vi.mocked(React.useEffect).mockImplementationOnce((setup) => {
+    const release = setup();
+    if (release) unmount = release;
+  });
+  const send = vi.fn<Send>().mockResolvedValue(false);
+  await submit(text, send, vi.fn());
+  const signal = send.mock.calls[0]?.[1]?.formDetached;
+  expect(signal?.aborted).toBe(false);
+  unmount();
+  expect(signal?.aborted).toBe(true);
 });
 
 it('新建只提交模板 ID，首句独立发送，模板里的竖屏建议不改用户画幅', async () => {
@@ -120,8 +119,10 @@ it('新建只提交模板 ID，首句独立发送，模板里的竖屏建议不�
   const guide = { id: 'my-guide', name: '旅行', description: '风光', body: '竖屏剪辑' };
   await submit('只参考运镜', send, vi.fn(), { guide });
   expect(send.mock.calls).toEqual([
-    [{ ...create, guideId: guide.id }],
-    [{ type: 'send_prompt', text: '只参考运镜' }],
+    [
+      { ...create, guideId: guide.id },
+      { initialPrompt: '只参考运镜', formDetached },
+    ],
   ]);
 });
 
@@ -131,8 +132,10 @@ it('用模板给活动做海报时，以活动名称取名，首句完整交给�
   const text = '给我们周末的陶艺市集做张六秒的动态海报吧，配点轻快的音乐，做好帮我导出。';
   await submit(text, send, vi.fn(), { guide, customTitle: '' });
   expect(send.mock.calls).toEqual([
-    [{ ...create, guideId: guide.id, title: '周末的陶艺市集' }],
-    [{ type: 'send_prompt', text }],
+    [
+      { ...create, guideId: guide.id, title: '周末的陶艺市集' },
+      { initialPrompt: text, formDetached },
+    ],
   ]);
 });
 

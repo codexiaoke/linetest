@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CreationOptions, CreationFooter } from './CreationOptions';
 import { Dialog } from './overlays/Dialog';
 import { TextArea } from './controls/Field';
-import type { AspectRatio, LibraryGuide } from '@linetest/contracts';
+import type { AspectRatio, DesktopRequest, LibraryGuide } from '@linetest/contracts';
 import type { Send } from '../model/workbench-view';
 import { GuidePicker } from './guides/GuidePicker';
 import { GuidePanel, guidePanelTitle, guidePanelSize, type Panel } from './guides/GuidePanel';
@@ -33,6 +33,9 @@ export function CreateWorkForm({
   const [guideId, setGuideId] = useState(initialGuideId);
   const [panel, show] = useState<Panel>();
   const idea = useRef<HTMLTextAreaElement>(null);
+  // 只在表单被切换作品带走时恢复提交过的原文。主动关闭、修改或重提均放弃旧草稿。
+  const draft = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => draft.current?.abort(), []);
   const guide = guides.find((item) => item.id === guideId);
   // 只有在用户尚未指定画幅时才跟随所选样片。
   const aspect = chosenAspect ?? guide?.design?.aspectRatio ?? '16:9';
@@ -41,6 +44,10 @@ export function CreateWorkForm({
   function back() {
     show(undefined);
     requestAnimationFrame(() => idea.current?.focus());
+  }
+  function close() {
+    draft.current = undefined;
+    done?.();
   }
   async function choose(item?: LibraryGuide) {
     setGuideId(item?.id);
@@ -52,7 +59,7 @@ export function CreateWorkForm({
     setCreating(true);
     const text = String(fields.get('prompt') ?? '');
     try {
-      const created = await send({
+      const request: DesktopRequest = {
         type: 'create_work',
         title: deriveWorkTitle(String(fields.get('title') ?? ''), text),
         ...(trimmedDir
@@ -62,11 +69,12 @@ export function CreateWorkForm({
             : { useDefaultLibrary: true }),
         aspectRatio: aspect,
         ...(guide && { guideId: guide.id }),
-      });
-      if (!created) return;
-      // 创建成功才离开弹窗；首句发送失败由工作台统一提示。
-      done?.();
-      if (text.trim()) await send({ type: 'send_prompt', text });
+      };
+      draft.current = text.trim() ? new AbortController() : undefined;
+      const created = draft.current
+        ? await send(request, { initialPrompt: text, formDetached: draft.current.signal })
+        : await send(request);
+      if (created) close();
     } finally {
       setCreating(false);
     }
@@ -76,7 +84,7 @@ export function CreateWorkForm({
     <Dialog
       size={panel ? guidePanelSize(panel) : 'creation'}
       title={panel ? guidePanelTitle(panel) : '新建作品'}
-      close={() => (panel ? back() : done?.())}
+      close={panel ? back : close}
     >
       <form
         className={s.create}
@@ -105,7 +113,10 @@ export function CreateWorkForm({
           name="prompt"
           rows={4}
           value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
+          onChange={(event) => {
+            draft.current = undefined;
+            setPrompt(event.target.value);
+          }}
           aria-label="想做什么样的视频？"
           placeholder="想做什么样的视频？比如，把海边的素材剪成 30 秒旅行短片。"
         />

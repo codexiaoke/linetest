@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DesktopRequest, WorkDocument } from '@linetest/contracts';
+import type { DesktopRequest, OpenResult, WorkDocument } from '@linetest/contracts';
 import { WorkRepository, workInterruptionReasons } from '../domains/work/index.js';
 import { assembleOpenWork, recordRecentWork } from './open-work.js';
 import { workRunning } from './work-runtime-pool.js';
@@ -66,7 +66,11 @@ async function pickDirectoryForCreate(
 interface SwitchPlan {
   target?: OpenWork | undefined;
   changeCourse?: boolean;
-  run: (park: boolean) => Promise<void>;
+  run: (park: boolean) => Promise<OpenResult | void>;
+}
+
+function openedWork({ workDirectory, workId }: OpenWork): OpenResult {
+  return { opened: true, target: { workDirectory, workId } };
 }
 
 function selectEpisode(
@@ -106,7 +110,7 @@ async function openWorkAtDirectory(
   initial: WorkDocument | undefined,
   directory: string,
   episode: { id?: string | undefined; pendingSeek: OpenWork['pendingSeek']; park: boolean },
-): Promise<void> {
+): Promise<OpenResult> {
   const resident = initial ? undefined : ctx.pool.take(directory);
   let repo: WorkRepository | undefined;
   let opened = resident;
@@ -124,6 +128,7 @@ async function openWorkAtDirectory(
       opened.analysis.reconcile(opened.editor.repo.work.assets);
       hydrateAndWarmup(ctx, opened);
     }
+    return openedWork(opened);
   } catch (error) {
     if (opened && ctx.current === opened) ctx.current = undefined;
     if (resident) ctx.pool.park(resident);
@@ -140,7 +145,7 @@ async function openCourseAtDirectory(
   req: Extract<DesktopRequest, { type: 'open_course' | 'create_course' }>,
   directory: string,
   park: boolean,
-): Promise<void> {
+): Promise<OpenResult> {
   const opened =
     req.type === 'create_course'
       ? ctx.course.createCourse(directory, req)
@@ -160,6 +165,7 @@ async function openCourseAtDirectory(
         ...ctx.preferences.recentCourses.filter((r) => r.path !== opened.courseDirectory),
       ],
     });
+    return { opened: true, target: { courseDirectory: opened.courseDirectory } };
   } finally {
     ctx.broadcast();
   }
@@ -217,7 +223,7 @@ async function prepareOpen(
   ctx: WorkbenchHostContext,
   req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
   episode?: { id: string; seekToTick?: number | undefined },
-): Promise<SwitchPlan | undefined> {
+): Promise<SwitchPlan | OpenResult | undefined> {
   const initial = req.type === 'create_work' ? await initialWork(ctx, req) : undefined;
   if (ctx.closed) return;
   const path = await resolveOpenWorkDirectory(ctx, req);
@@ -237,7 +243,8 @@ async function prepareOpen(
     if (pendingSeek) ctx.current.pendingSeek = pendingSeek;
     else delete ctx.current.pendingSeek;
     ctx.broadcast();
-    return undefined;
+    // 同一课节的定位已经生效，不需要再次确认或替换前景。
+    return openedWork(ctx.current);
   }
   return {
     target: req.type === 'open_work' ? ctx.pool.get(directory) : undefined,
@@ -254,7 +261,7 @@ async function prepareOpen(
 async function prepareWorkSwitch(
   ctx: WorkbenchHostContext,
   req: WorkSwitchRequest,
-): Promise<SwitchPlan | undefined> {
+): Promise<SwitchPlan | OpenResult | undefined> {
   switch (req.type) {
     case 'close_work':
       return { run: (park) => closeCurrentWork(ctx, park) };
@@ -328,7 +335,7 @@ function switching(ctx: WorkbenchHostContext, plan: SwitchPlan, closeCourse: boo
     }
     const shouldPark =
       park && Boolean(plan.target || ctx.pool.activeCount < ctx.pool.maxBackgroundWorks);
-    await plan.run(shouldPark);
+    return plan.run(shouldPark);
   };
   return { current, reasons, proceed, title: current?.title ?? episodes[0]?.title ?? '课程' };
 }
@@ -336,15 +343,15 @@ function switching(ctx: WorkbenchHostContext, plan: SwitchPlan, closeCourse: boo
 /** 系统确认框不能占住生命周期队列；返回后必须核对作品实例，防止误关重开的同名作品。 */
 export async function switchWork(ctx: WorkbenchHostContext, req: WorkSwitchRequest) {
   const confirm = ctx.options.confirmInterruptWork;
-  let pending: ReturnType<typeof switching> | undefined;
-  await ctx.sequence(async () => {
+  const pending = await ctx.sequence(async () => {
     const plan = await prepareWorkSwitch(ctx, req);
     if (!plan || ctx.closed) return;
+    if ('opened' in plan) return plan;
     const next = switching(ctx, plan, req.type === 'close_course');
-    if (confirm && next.reasons.length) pending = next;
-    else await next.proceed();
+    return confirm && next.reasons.length ? next : next.proceed();
   });
-  if (!pending || !confirm || ctx.closed || ctx.current !== pending.current) return;
+  if (!pending || 'opened' in pending) return pending;
+  if (!confirm || ctx.closed || ctx.current !== pending.current) return;
   const { title, reasons, proceed } = pending;
-  if ((await confirm({ title, reasons })) === 'interrupt') await ctx.sequence(proceed);
+  if ((await confirm({ title, reasons })) === 'interrupt') return ctx.sequence(proceed);
 }

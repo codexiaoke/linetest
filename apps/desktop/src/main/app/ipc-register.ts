@@ -63,11 +63,12 @@ function buildIpcHandlers(
     [
       'workbench:dispatch',
       async (raw) => {
-        await host.dispatch(raw);
-        if (raw && typeof raw === 'object' && (raw as { type?: unknown }).type === 'set_ui_theme') {
+        const result = await host.dispatch(raw);
+        if (raw && typeof raw === 'object' && 'type' in raw && raw.type === 'set_ui_theme') {
           const next = config.read().uiTheme;
           if (nativeTheme.themeSource !== next) nativeTheme.themeSource = next;
         }
+        return result;
       },
     ],
   ];

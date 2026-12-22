@@ -15,6 +15,8 @@ import {
   ExportPreflightSchema,
   IdSchema,
   DesktopRequestSchema,
+  isOpenRequest,
+  openResultSchemas,
   ProjectCoverKindSchema,
   ProjectCoverSchema,
   ProxyDecodeFailureReportSchema,
@@ -194,7 +196,8 @@ const bridge: DesktopBridgeApi = {
   },
   async dispatch(request) {
     const input = DesktopRequestSchema.parse(request);
-    await ipcRenderer.invoke('workbench:dispatch', input);
+    const result: unknown = await ipcRenderer.invoke('workbench:dispatch', input);
+    if (isOpenRequest(input)) return openResultSchemas[input.type].parse(result);
     if (
       (input.type === 'refresh_template_catalog' && input.guidesOnly) ||
       input.type === 'save_creative_guide' ||

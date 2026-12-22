@@ -173,7 +173,7 @@ export async function startWorkbenchApp(
   });
   const register = vi.fn<(key: string, run: () => void) => boolean>(() => true);
   const unregister = vi.fn();
-  const dispatch = vi.fn<(request: unknown) => Promise<void>>().mockResolvedValue(undefined);
+  const dispatch = vi.fn<WorkbenchHostController['dispatch']>().mockResolvedValue(undefined);
   const getSnapshot = vi.fn(() => initial);
   const broadcast = (snapshot: WorkbenchSnapshot) => {
     getSnapshot.mockReturnValue(snapshot);

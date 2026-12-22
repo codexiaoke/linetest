@@ -7,6 +7,8 @@ import type {
   DirectorSkillsState,
   EnvironmentPreflightState,
   LocalModelsSnapshot,
+  OpenRequest,
+  OpenResult,
   RecommendedLocalModel,
   PreferredAgent,
   PreflightPermissions,
@@ -175,19 +177,8 @@ export interface VoiceInputState {
 /** 经 DesktopRequestSchema 校验并补齐默认值后的请求。 */
 export type HostRequest = ReturnType<typeof DesktopRequestSchema.parse>;
 
-export type WorkSwitchRequest = Extract<
-  HostRequest,
-  {
-    type:
-      | 'open_work'
-      | 'create_work'
-      | 'close_work'
-      | 'open_course'
-      | 'create_course'
-      | 'close_course'
-      | 'open_course_episode';
-  }
->;
+export type WorkSwitchRequest =
+  OpenRequest | Extract<HostRequest, { type: 'close_work' | 'close_course' }>;
 
 /** 工作台各子模块与处理器共享的宿主内部上下文（单向依赖，严禁反向依赖控制器类）。 */
 export interface WorkbenchHostContext {
@@ -242,7 +233,7 @@ export interface WorkbenchHostContext {
   readonly redact: (value: string) => string;
   readonly broadcast: () => void;
   readonly writeConfig: (next: AppConfig) => void;
-  readonly sequence: (action: () => Promise<void>) => Promise<void>;
+  readonly sequence: <T>(action: () => Promise<T>) => Promise<T>;
   readonly waitLifecycle: () => Promise<void>;
-  readonly dispatch: (raw: unknown) => Promise<void>;
+  readonly dispatch: (raw: unknown) => Promise<OpenResult | void>;
 }

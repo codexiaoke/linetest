@@ -268,7 +268,9 @@ export function connectDesktopEvents(input: {
     windowManager.syncTheme(snapshot.uiTheme);
     tray?.update(snapshot);
     notifications.update(snapshot);
-    windowManager.broadcastSnapshot(snapshot, (req) => host.dispatch(req));
+    windowManager.broadcastSnapshot(snapshot, async (req) => {
+      await host.dispatch(req);
+    });
   });
   return () => {
     unsubscribe();

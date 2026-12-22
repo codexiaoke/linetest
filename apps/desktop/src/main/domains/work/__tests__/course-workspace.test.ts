@@ -121,6 +121,12 @@ function addAnchoredExample(episodeId: string, openingTick: number, provenance: 
 }
 
 describe('课程工作区', () => {
+  it('打开没有课程清单的文件夹时给出明确原因', () => {
+    const empty = join(root, 'not-a-course');
+    mkdirSync(empty);
+    expect(() => CourseRepository.open(empty)).toThrow('目录缺少课程清单');
+  });
+
   it('旧作品的录音、派生音频和对应出处不计授权，外部同名素材仍计入且不改写清单', () => {
     service.createCourse(directory, { title: '课程' });
     const episode = service.createEpisode({ title: '第一节' });

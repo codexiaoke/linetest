@@ -165,7 +165,10 @@ export class CourseRepository {
   /** 课程清单是事实源，缺失的索引目录由 CourseIndexDb 重建。 */
   static open(directory: string): CourseRepository {
     const root = courseDirectory(directory);
-    const bytes = readManifest(coursePath(root, COURSE_MANIFEST));
+    const manifest = coursePath(root, COURSE_MANIFEST);
+    // 选错文件夹是常见操作，给出明确原因，不让系统读文件错误变成笼统的失败提示。
+    if (!lstatSync(manifest, { throwIfNoEntry: false })) throw new Error('目录缺少课程清单');
+    const bytes = readManifest(manifest);
     const course = CourseDocumentSchema.parse(JSON.parse(bytes.toString('utf8')));
     return new CourseRepository(root, course, sha256(bytes));
   }

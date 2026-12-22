@@ -42,6 +42,8 @@ export default defineConfig({
   },
   renderer: {
     root: resolve('src'),
+    // 避开 Vite 默认的 5173，并低于系统临时端口段；端口变化会换掉页面源和本地存储，因此被占用时直接报错。
+    server: { port: 47613, strictPort: true },
     // 两个渲染入口共享同一份离线字体，构建后随 out/renderer 一起装入 asar。
     publicDir: resolve('resources/fonts'),
     build: {

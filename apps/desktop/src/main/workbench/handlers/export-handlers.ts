@@ -67,12 +67,18 @@ async function handleRevealExported(
 }
 
 export const exportWorkHandlers = {
-  export_subtitles: (_ctx: WorkbenchHostContext, current: OpenWork, req: ExportSubtitlesReq) => {
+  export_subtitles: async (
+    ctx: WorkbenchHostContext,
+    current: OpenWork,
+    req: ExportSubtitlesReq,
+  ) => {
     const repo = current.editor.repo;
-    exportSubtitles(repo.work, repo.directory, req.format, {
+    const file = exportSubtitles(repo.work, repo.directory, req.format, {
       ...(req.outputPath !== undefined && { outputPath: req.outputPath }),
       ...(req.bilingual !== undefined && { bilingual: req.bilingual }),
     });
+    // 字幕没有导出进度，写好后直接在文件夹中显示，用户不用猜存到了哪里。
+    if (req.outputPath === undefined) await ctx.options.revealFileInExplorer?.(file);
   },
   start_export: handleStartExport,
   reveal_exported_file: handleRevealExported,

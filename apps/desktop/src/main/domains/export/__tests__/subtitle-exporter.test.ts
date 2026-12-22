@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { TICKS_PER_SECOND, type NarrationWord } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import { paginateSubtitle, prepareWorkScenes } from '@linetest/scene-runtime';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { collectSubtitleCues, exportSubtitles } from '../subtitle-exporter.js';
 import {
   applyFixture,
@@ -231,3 +231,19 @@ it.each([
     });
   },
 );
+
+it('从菜单导出字幕后在文件夹中显示文件，指定输出路径时不打扰', async () => {
+  const revealFileInExplorer = vi.fn(async () => {});
+  await withMediaWork(
+    async (host, directory, root) => {
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voiceClip('a', '一句') });
+      await host.dispatch({ type: 'export_subtitles', format: 'srt' });
+      expect(revealFileInExplorer).toHaveBeenCalledExactlyOnceWith(
+        join(directory, '___字幕 A.srt'),
+      );
+      await host.dispatch({ type: 'export_subtitles', outputPath: join(root, 'b.srt') });
+      expect(revealFileInExplorer).toHaveBeenCalledOnce();
+    },
+    { revealFileInExplorer },
+  );
+});

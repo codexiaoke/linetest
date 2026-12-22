@@ -125,7 +125,8 @@ export class SessionMessages {
     this.insert(
       id,
       original
-        ? { ...original, turnId }
+        ? // 界面以这条消息的时间为回合计时起点，等待上一轮的时间不能算进本轮耗时。原话时间留在正文项上。
+          { ...original, turnId, createdAt: now }
         : ChatMessageSchema.parse({
             id: randomUUID(),
             role: 'user',

@@ -326,8 +326,7 @@ export class SessionLog {
     this.updateStats(id, { usage: AcpSessionSchema.shape.usage.parse(usage) });
   }
 
-  /** 仅展示目标对话等待发送的补充指令数量，正文不进入快照。 */
-  /** 计数减少说明有插话已送达，之后的回复另起一段。 */
+  /** 仅展示等待发送的补充指令数量，正文不进入快照。计数减少说明有插话已送达，之后的回复另起一段。 */
   setQueuedSteerCount(count: number, id = this.state.activeConversationId) {
     if (id && count < (this.stats.get(id)?.queuedSteerCount ?? 0))
       this.messages.markSteerDelivered(id);

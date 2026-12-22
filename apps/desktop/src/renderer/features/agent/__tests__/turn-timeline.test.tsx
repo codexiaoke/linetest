@@ -173,6 +173,19 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(expandedHtml).toContain('我会重新读取当前时间线，核对六段的时长和旁白。');
     expect(expandedHtml).toContain('查看了作品结构与片段');
     expect(expandedHtml).toContain('正在构思下一步…');
+    expect(expandedHtml).not.toContain('data-reserved');
+    // 工具运行时保留同一行的高度，避免对话在工具切换间上下跳动。
+    const activeHtml = renderToStaticMarkup(
+      <WorkLogGroup
+        turn={{
+          ...runningTurn,
+          workEntries: runningTurn.workEntries.map((entry) =>
+            entry.kind === 'tool_call' ? { ...entry, active: true } : entry,
+          ),
+        }}
+      />,
+    );
+    expect(activeHtml).toMatch(/data-reserved="true"[^>]*>.*正在构思下一步…/);
     // 无失败的连续工具组默认折叠，避免展开工作过程时连续工具刷屏。
     expect(expandedHtml).toMatch(/data-group-head="true"[^>]*aria-expanded="false"/);
     expect(expandedHtml).not.toContain('已查看「限流缓冲队列」 0:00–0:04');

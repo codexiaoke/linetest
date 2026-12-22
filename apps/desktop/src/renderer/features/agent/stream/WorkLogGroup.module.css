@@ -239,7 +239,6 @@
   opacity: 1;
   animation: workPulse 1.4s ease-in-out infinite;
 }
-
 .entryLabel {
   flex: 0 1 auto;
   min-width: 0;
@@ -247,7 +246,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .entryTrailing {
   margin-inline-start: auto;
   display: inline-flex;
@@ -294,7 +292,6 @@
   transform: rotate(90deg);
   opacity: 0.85;
 }
-
 .failureNote {
   margin: 1px 0 4px 23px;
   font-size: 12px;
@@ -303,6 +300,9 @@
   user-select: text;
 }
 
+.entryRow[data-reserved] {
+  visibility: hidden;
+}
 .failureNote pre {
   margin: 0;
   white-space: pre-wrap;

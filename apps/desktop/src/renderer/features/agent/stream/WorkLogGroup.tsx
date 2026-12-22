@@ -104,8 +104,14 @@ export const WorkLogGroup = memo(function WorkLogGroup({
               />
             );
           })}
-          {isRunning && !hasActiveTool && (
-            <div className={s.entryRow} data-active="true" role="status">
+          {/* 工具运行时只隐藏、不移除这一行。工具来回切换时高度不变，锁底的对话才不会上下跳。 */}
+          {isRunning && (
+            <div
+              className={s.entryRow}
+              data-active="true"
+              data-reserved={hasActiveTool || undefined}
+              role="status"
+            >
               <span className={s.entryIcon} aria-hidden="true">
                 <Icon icon={AiBrain01Icon} size={14} />
               </span>

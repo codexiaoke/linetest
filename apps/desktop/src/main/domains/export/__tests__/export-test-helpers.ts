@@ -76,6 +76,9 @@ if (args[0] === '-version') {
   console.log(${JSON.stringify(banner)});
 } else if (args.includes('lavfi')) {
   process.exitCode = 1;
+} else if (args.some(arg => arg.includes('ebur128=peak=true'))) {
+  fs.appendFileSync(${JSON.stringify(join(root, 'measure'))}, JSON.stringify(args)+'\\n');
+  console.error('Summary: I: -24.0 LUFS Peak: -14.0 dBFS');
 } else if (args.includes('image2pipe') && args.at(-1) === '-') {
   // 模拟离屏视频抽帧：按请求的帧数连续输出合法 PNG 字节流。
   const framesArg = args.indexOf('-frames:v');

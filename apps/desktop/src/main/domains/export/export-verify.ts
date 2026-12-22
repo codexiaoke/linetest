@@ -64,14 +64,17 @@ function parseVideoStreamMeta(stderr: string) {
   };
 }
 
-function parseLoudnessMetrics(stderr: string) {
+/** 两次混音与成片复核共用 R128 汇总格式。负无穷代表静音，缺字段才表示探测失败。 */
+export function parseLoudnessMetrics(stderr: string) {
   const summaryIdx = stderr.lastIndexOf('Summary:');
   const summary = summaryIdx >= 0 ? stderr.slice(summaryIdx) : stderr;
-  const lufsMatch = /\bI:\s*(-?\d+(?:\.\d+)?)\s*LUFS/.exec(summary);
-  const peakMatch = /\bPeak:\s*(-?\d+(?:\.\d+)?)\s*dBFS/.exec(summary);
+  const lufsMatch = /\bI:\s*(-?\d+(?:\.\d+)?|-inf)\s*LUFS/.exec(summary);
+  const peakMatch = /\bPeak:\s*(-?\d+(?:\.\d+)?|-inf)\s*dBFS/.exec(summary);
+  const value = (token: string | undefined) =>
+    token === '-inf' ? -Infinity : token === undefined ? undefined : Number(token);
   return {
-    lufs: lufsMatch ? Number(lufsMatch[1]) : undefined,
-    truePeakDb: peakMatch ? Number(peakMatch[1]) : undefined,
+    lufs: value(lufsMatch?.[1]),
+    truePeakDb: value(peakMatch?.[1]),
   };
 }
 

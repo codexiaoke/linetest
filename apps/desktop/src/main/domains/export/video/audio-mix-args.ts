@@ -26,7 +26,7 @@ import {
   type AudioMixClip,
   type OffscreenControls,
 } from '../export-bridge.js';
-import type { AudioInput, AudioInputsOptions } from './types.js';
+import type { AudioInput, AudioInputsOptions, MixAdjustment } from './types.js';
 
 export { STEREO_MIX_FILTER };
 
@@ -163,7 +163,7 @@ function buildDuckFilter(
   return `aeval='val(ch)*(1-${depth}*clip((t-(${start}))/${attack},0,1)*(1-clip((t-(${end}))/${NARRATION_DUCKING.releaseSeconds},0,1)))':c=same`;
 }
 
-function buildClipFilterChain(clip: AudioMixClip, index: number): string {
+function buildClipFilterChain(clip: AudioMixClip, index: number, firstInput: number): string {
   const source = audioSourceSamples(clip);
   const timeline = audioTimelineSamples(clip);
   const duration = timeline.end - timeline.start;
@@ -196,38 +196,44 @@ function buildClipFilterChain(clip: AudioMixClip, index: number): string {
     ),
     'adelay=' + timeline.start + 'S:all=1',
   ];
-  return `[${index + 1}:a:0]${chain.join(',')}[a${index}]`;
+  return `[${index + firstInput}:a:0]${chain.join(',')}[a${index}]`;
 }
 
-/** 为 FFmpeg 生成限长循环及逐采样混音滤镜。第 0 路输入保留给视频。 */
+/** 首遍测量只读音频，编码时第 0 路留给视频。两遍共用取段、循环、闪避和最终样本窗口。 */
+export function mixFilterArgs(inputs: AudioInput[], firstInput: 0 | 1, tail: string[]): string[] {
+  const filters = inputs.map(({ clip }, i) => buildClipFilterChain(clip, i, firstInput));
+  const labels = inputs.map((_, i) => '[a' + i + ']').join('');
+  const chain = [labels + 'amix=inputs=' + inputs.length + ':normalize=0', ...tail];
+  filters.push(chain.join(',') + '[mix]');
+  return [...inputs.flatMap(({ path }) => ['-i', path]), '-filter_complex', filters.join(';')];
+}
+
+/** 单独混音保留自然长度，成片按最终样本数补静音或截尾，重建连续的零起点时钟。 */
+export function fitMix(samples: number | undefined): string[] {
+  return samples === undefined
+    ? []
+    : ['apad=whole_len=' + samples, 'atrim=end_sample=' + samples, 'asetpts=N/SR/TB'];
+}
+
+/** 限幅时四倍采样覆盖采样间峰值，关闭自动补偿增益并消除前瞻延迟。 */
 export function audioArgs(
   inputs: AudioInput[],
-  targetLufs: number | undefined,
+  adjustment: MixAdjustment | undefined,
   outputSamples?: number,
 ): string[] {
   if (!inputs.length) return ['-map', '0:v:0', '-an'];
-  const filters = inputs.map(({ clip }, i) => buildClipFilterChain(clip, i));
-  const labels = inputs.map((_, i) => '[a' + i + ']').join('');
-  const loudness =
-    targetLufs === undefined ? '' : `,loudnorm=I=${targetLufs}:TP=-1.5:LRA=11,aresample=48000`;
-  // amix 只到最后一路音频结束。成片在响度处理后按画面样本数补静音或截尾，单独混音保留自然长度。
-  // loudnorm 的尾块时间戳可能跳变，封装前按最终样本序号重建连续时钟。
-  const fit =
-    outputSamples === undefined
-      ? ''
-      : `,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples},asetpts=N/SR/TB`;
-  filters.push(`${labels}amix=inputs=${inputs.length}:normalize=0${loudness}${fit}[mix]`);
-  return [
-    ...inputs.flatMap(({ path }) => ['-i', path]),
-    '-filter_complex',
-    filters.join(';'),
-    '-map',
-    '0:v:0',
-    '-map',
-    '[mix]',
-    '-c:a',
-    'aac',
-  ];
+  const tail = fitMix(outputSamples);
+  if (adjustment?.gainDb) tail.push('volume=' + adjustment.gainDb + 'dB');
+  if (adjustment?.limitPeak) {
+    // 给重采样与 AAC 编码后的峰值回弹留半分贝余量。
+    tail.push(
+      'aresample=192000',
+      'alimiter=limit=' + 10 ** (-2 / 20) + ':level=false:latency=true',
+      'aresample=48000',
+      ...fitMix(outputSamples),
+    );
+  }
+  return [...mixFilterArgs(inputs, 1, tail), '-map', '0:v:0', '-map', '[mix]', '-c:a', 'aac'];
 }
 
 function sliceGainEnvelopes(

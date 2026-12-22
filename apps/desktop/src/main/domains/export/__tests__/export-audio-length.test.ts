@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { testFfmpeg } from '../../../__tests__/fixtures/asset-analysis-fixtures.js';
+import { measureMix } from '../video/mix-loudness.js';
 import { verifyExportArtifact } from '../export-verify.js';
 import { buildFfmpegEncodeArgs, verifyFfmpegLicenseBanner } from '../media-exporter.js';
 import { pcmWav, testAudioFfmpeg } from './audio-mix-helpers.js';
@@ -14,7 +15,7 @@ afterEach(() => tracker.cleanup());
 
 it.skipIf(!ffmpeg).each([
   { video: 3, seconds: 2, normalizeLoudness: true },
-  // 超过 3 秒的非整段输入会使 loudnorm 输出的时间戳跳变，单验 PCM 样本数无法发现。
+  // 非整段混音同时核对时间戳与 PCM 长度，不能只验样本数。
   { video: 4, seconds: 3.575, normalizeLoudness: true },
   { video: 3, seconds: 4, normalizeLoudness: false },
 ])(
@@ -38,6 +39,16 @@ it.skipIf(!ffmpeg).each([
       voice: false,
       gains: [],
     };
+    const audio = [{ path, clip }];
+    const adjustment = await measureMix(
+      { command: ffmpeg, env: process.env, source: 'env' },
+      audio,
+      {
+        targetLufs: normalizeLoudness ? -16 : undefined,
+        outputSamples: video * 48000,
+        signal: new AbortController().signal,
+      },
+    );
     const args = buildFfmpegEncodeArgs({
       preset: {
         ...preset,
@@ -48,7 +59,8 @@ it.skipIf(!ffmpeg).each([
       },
       totalFrames,
       pipeFormat: 'raw-bgra',
-      audio: [{ path, clip }],
+      audio,
+      adjustment,
       videoEncoderArgs: ['-c:v', 'mpeg4'],
       tempPath,
     });

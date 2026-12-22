@@ -8,7 +8,7 @@ import type { OverlayExport } from '../overlay-export.js';
 import type { prepareOffscreenFrames } from '../rasterizer/frame-loader.js';
 import type { RasterizerFactory } from '../rasterizer/types.js';
 
-/** 非帧推进阶段（混音、loudnorm、封装收尾等）的心跳间隔，避免无进展看门狗误杀正常长导出。 */
+/** 非帧推进阶段（混音、测量响度、封装收尾等）的心跳间隔，避免无进展看门狗误杀正常长导出。 */
 export const EXPORT_HEARTBEAT_INTERVAL_MS = 5_000;
 
 export type ExportScenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
@@ -26,6 +26,12 @@ export interface AudioInputsOptions {
   readonly cut?: CutExport | undefined;
 }
 
+/** 全片只计算一次增益，原始帧与 PNG 回退共用同一结果。 */
+export interface MixAdjustment {
+  readonly gainDb: number;
+  readonly limitPeak: boolean;
+}
+
 /** `buildFfmpegEncodeArgs` 完整命令行构造参数。 */
 export interface BuildFfmpegEncodeArgsInput {
   readonly preset: ExportPreset;
@@ -33,6 +39,7 @@ export interface BuildFfmpegEncodeArgsInput {
   /** 实际送入视频管道的连续帧数，局部导出和精华版均按输出区间计算。 */
   readonly totalFrames: number;
   readonly audio: AudioInput[];
+  readonly adjustment?: MixAdjustment | undefined;
   readonly videoEncoderArgs: readonly string[];
   readonly tempPath: string;
   readonly pixelFormat?: string | undefined;

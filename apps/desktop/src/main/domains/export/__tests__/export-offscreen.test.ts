@@ -98,7 +98,7 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     expect(filter).toContain('clip((t-(' + 5005 / 60000 + '))/0.04,0,1)');
     expect(filter).toContain('clip((t-(' + 10010 / 60000 + '))/0.16,0,1)');
     expect(filter).toContain(
-      'amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad=whole_len=8008,atrim=end_sample=8008,asetpts=N/SR/TB[mix]',
+      'amix=inputs=2:normalize=0,apad=whole_len=8008,atrim=end_sample=8008,asetpts=N/SR/TB,volume=8dB[mix]',
     );
     expect(basename(result.args.at(-1) ?? '')).toContain('.' + basename(state.outputPath) + '.');
     expect(result.args.at(-1)).toMatch(/\.tmp\.mp4$/);
@@ -114,7 +114,7 @@ it.each([
   [true, -22, -22],
   [false, -22, undefined],
 ] as const)(
-  'FFmpeg 在整条混音末尾按响度开关 %s 和目标 %s 配置 loudnorm',
+  'FFmpeg 在整条混音末尾按响度开关 %s 和目标 %s 施加固定增益',
   async (normalizeLoudness, targetLufs, expected) => {
     const root = temporary();
     makeWork(root);
@@ -138,12 +138,18 @@ it.each([
     );
     const { args } = JSON.parse(readFileSync(result, 'utf8')) as { args: string[] };
     const filter = args[args.indexOf('-filter_complex') + 1];
-    expect(filter).toContain('apad=whole_len=8008,atrim=end_sample=8008,asetpts=N/SR/TB[mix]');
-    if (expected === undefined) expect(filter).not.toContain('loudnorm');
-    else {
-      expect(filter).toContain(
-        `amix=inputs=2:normalize=0,loudnorm=I=${expected}:TP=-1.5:LRA=11,aresample=48000,`,
-      );
+    expect(filter).toContain('apad=whole_len=8008,atrim=end_sample=8008,asetpts=N/SR/TB');
+    expect(filter).not.toMatch(/loudnorm|alimiter|ebur128/);
+    const measurement = join(root, 'measure');
+    if (expected === undefined) {
+      expect(existsSync(measurement)).toBe(false);
+      expect(filter).not.toContain('volume=');
+    } else {
+      const scan = readFileSync(measurement, 'utf8').trim().split('\n');
+      expect(scan).toHaveLength(1);
+      expect(scan[0]).toContain('[0:a:0]');
+      expect(scan[0]).toContain('asetpts=N/SR/TB,ebur128=peak=true');
+      expect(filter).toContain(`volume=${expected + 24}dB[mix]`);
     }
     expect(existsSync(join(root, 'version'))).toBe(true);
   },

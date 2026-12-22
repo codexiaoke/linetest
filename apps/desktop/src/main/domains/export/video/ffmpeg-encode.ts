@@ -9,6 +9,7 @@ import { OVERLAY_ENCODER_ARGS } from '../overlay-export.js';
 import { withRasterizer } from '../rasterizer/electron-rasterizer.js';
 import type { FrameRasterizer } from '../rasterizer/types.js';
 import { audioArgs } from './audio-mix-args.js';
+import { measureMix } from './mix-loudness.js';
 import { createBoundedPipeWriter, raceAbort, writeFrames, writeFramesRaw } from './frame-writer.js';
 import {
   normalizationTarget,
@@ -101,11 +102,16 @@ export function buildFfmpegVideoInputArgs(
   return ['-f', 'image2pipe', '-vcodec', 'png', '-r', fps, '-i', '-'];
 }
 
+function outputLength(preset: ExportPreset, totalFrames: number) {
+  const { numerator, denominator } = preset.fps;
+  return audioSamples((totalFrames * denominator) / numerator);
+}
+
 /** 构造 FFmpeg 完整命令行参数（供生产编码与单元测试共用）。 */
 export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string[] {
   const { preset, pipeFormat, audio, videoEncoderArgs, tempPath, pixelFormat = 'yuv420p' } = input;
-  const { numerator, denominator } = preset.fps;
-  const outputSamples = audioSamples((input.totalFrames * denominator) / numerator);
+  if (audio.length && normalizationTarget(preset) !== undefined && !input.adjustment)
+    throw new Error('响度统一需要先测量整片混音');
   return [
     '-hide_banner',
     '-loglevel',
@@ -114,7 +120,7 @@ export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string
     'pipe:1',
     '-y',
     ...buildFfmpegVideoInputArgs(preset, pipeFormat),
-    ...audioArgs(audio, normalizationTarget(preset), outputSamples),
+    ...audioArgs(audio, input.adjustment, outputLength(preset, input.totalFrames)),
     ...videoEncoderArgs,
     '-pix_fmt',
     pixelFormat,
@@ -232,13 +238,17 @@ async function pipeFramesToChild(
   );
 }
 
-interface SpawnEncodeInput {
+interface EncodePlan {
   readonly ffmpeg: VerifiedFfmpeg;
   readonly ctx: ExportContext;
   readonly video: readonly string[];
+  readonly adjustment: BuildFfmpegEncodeArgsInput['adjustment'];
+  readonly registerCleanup: (cleanup: () => Promise<void>) => void;
+}
+
+interface SpawnEncodeInput extends EncodePlan {
   readonly rasterizer: FrameRasterizer;
   readonly pipeFormat: FfmpegVideoPipeFormat;
-  readonly registerCleanup: (cleanup: () => Promise<void>) => void;
 }
 
 async function spawnFfmpegAndEncode(input: SpawnEncodeInput): Promise<void> {
@@ -249,6 +259,7 @@ async function spawnFfmpegAndEncode(input: SpawnEncodeInput): Promise<void> {
     pipeFormat,
     totalFrames: ctx.endFrame - ctx.startFrame,
     audio: ctx.audio,
+    adjustment: input.adjustment,
     videoEncoderArgs: video,
     tempPath: ctx.temp,
     pixelFormat: ctx.overlay ? 'yuva444p10le' : undefined,
@@ -262,7 +273,7 @@ async function spawnFfmpegAndEncode(input: SpawnEncodeInput): Promise<void> {
   try {
     await pipeFramesToChild(ctx, rasterizer, pipeFormat, proc);
     proc.child.stdin.end();
-    // 收尾阶段包含编码器排空、混音、loudnorm 与 +faststart 重排，持续心跳保活。
+    // 收尾阶段包含编码器排空、混音、限幅与 +faststart 重排，持续心跳保活。
     await withHeartbeat(ctx.heartbeat, proc.active, () =>
       ctx.timing ? ctx.timing.measure('finalizeMs', () => proc.closed) : proc.closed,
     );
@@ -281,7 +292,16 @@ async function spawnFfmpegAndEncode(input: SpawnEncodeInput): Promise<void> {
 
 /** 经随包/配置 LGPL FFmpeg 编码成片；原始 BGRA 管道失败时自动回退 PNG 管道。 */
 export async function encodeWithFfmpeg(ffmpeg: VerifiedFfmpeg, ctx: ExportContext): Promise<void> {
-  const { preset, signal, timing } = ctx;
+  const { preset, signal, timing, heartbeat } = ctx;
+  const measure = () =>
+    measureMix(ffmpeg, ctx.audio, {
+      targetLufs: normalizationTarget(preset),
+      outputSamples: outputLength(preset, ctx.endFrame - ctx.startFrame),
+      signal,
+      heartbeat,
+    });
+  const adjustment = await (timing ? timing.measure('prepareMs', measure) : measure());
+  signal.throwIfAborted();
   const video = ctx.overlay
     ? OVERLAY_ENCODER_ARGS
     : await withHeartbeat(ctx.heartbeat, signal, () =>
@@ -296,6 +316,7 @@ export async function encodeWithFfmpeg(ffmpeg: VerifiedFfmpeg, ctx: ExportContex
   const registerCleanup = (cleanup: () => Promise<void>) => {
     pendingChildCleanup = cleanup;
   };
+  const plan = { ffmpeg, ctx, video, adjustment, registerCleanup };
   const drainChild = async () => {
     const cleanup = pendingChildCleanup;
     pendingChildCleanup = undefined;
@@ -311,12 +332,9 @@ export async function encodeWithFfmpeg(ffmpeg: VerifiedFfmpeg, ctx: ExportContex
         const useRaw = !ctx.overlay && typeof rasterizer.captureRaw === 'function';
         usedRawFastPath = useRaw;
         await spawnFfmpegAndEncode({
-          ffmpeg,
-          ctx,
-          video,
+          ...plan,
           rasterizer,
           pipeFormat: useRaw ? 'raw-bgra' : 'png',
-          registerCleanup,
         });
       },
       { factory: ctx.rasterizer, timing },
@@ -327,20 +345,17 @@ export async function encodeWithFfmpeg(ffmpeg: VerifiedFfmpeg, ctx: ExportContex
     await drainChild();
     signal.throwIfAborted();
     if (!usedRawFastPath) throw error;
-    await fallbackToPngPipe({ ffmpeg, ctx, video, error, registerCleanup, drainChild });
+    await fallbackToPngPipe(plan, error, drainChild);
     pendingChildCleanup = undefined;
   }
 }
 
-async function fallbackToPngPipe(input: {
-  ffmpeg: VerifiedFfmpeg;
-  ctx: ExportContext;
-  video: readonly string[];
-  error: unknown;
-  registerCleanup: (cleanup: () => Promise<void>) => void;
-  drainChild: () => Promise<void>;
-}): Promise<void> {
-  const { ffmpeg, ctx, video, error, registerCleanup, drainChild } = input;
+async function fallbackToPngPipe(
+  plan: EncodePlan,
+  error: unknown,
+  drainChild: () => Promise<void>,
+): Promise<void> {
+  const { ctx } = plan;
   const reason = error instanceof Error ? error.message : String(error);
   ctx.timing?.setFallbackReason(reason);
   process.stderr.write(
@@ -353,15 +368,7 @@ async function fallbackToPngPipe(input: {
     await withRasterizer(
       ctx.preset,
       ctx.signal,
-      (rasterizer) =>
-        spawnFfmpegAndEncode({
-          ffmpeg,
-          ctx,
-          video,
-          rasterizer,
-          pipeFormat: 'png',
-          registerCleanup,
-        }),
+      (rasterizer) => spawnFfmpegAndEncode({ ...plan, rasterizer, pipeFormat: 'png' }),
       { factory: ctx.rasterizer, timing: ctx.timing },
     );
   } catch (fallbackError) {

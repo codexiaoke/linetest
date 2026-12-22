@@ -17,7 +17,7 @@ export interface ExportTimingReport {
   readonly reusedFrames: number;
   /** 全流程挂钟总耗时（ms）。 */
   readonly totalMs: number;
-  /** 准备阶段耗时：定位 FFmpeg、加载素材与准备场景、解析音频与探测视频编码器（ms）。 */
+  /** 准备阶段耗时：定位 FFmpeg、加载素材与准备场景、解析音频、测量整片响度与探测视频编码器（ms）。 */
   readonly prepareMs: number;
   /** 帧求值耗时：`scenes.evaluateAt`（含视频源帧解码与首轮合成）（ms）。 */
   readonly evalFrameMs: number;
@@ -33,7 +33,7 @@ export interface ExportTimingReport {
   readonly imageEncodeMs: number;
   /** 写 FFmpeg 管道（含背压等待）或投递 WebCodecs 帧耗时（ms）。 */
   readonly pipeWriteMs: number;
-  /** 编码收尾耗时：FFmpeg 混音/loudnorm/+faststart 或 WebCodecs 音频混音与封装（ms）。 */
+  /** 编码收尾耗时：FFmpeg 混音/限幅/+faststart 或 WebCodecs 音频混音与封装（ms）。 */
   readonly finalizeMs: number;
 }
 

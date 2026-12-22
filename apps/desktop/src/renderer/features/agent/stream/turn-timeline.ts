@@ -146,6 +146,21 @@ function resolveTurnStatus(active: boolean, raw?: ChatMessageView['status']) {
   return raw === 'interrupted' || raw === 'failed' ? raw : ('completed' as const);
 }
 
+/** 被引导分开的前半段没有完成时间，按段内最后一次活动结算，不能只看消息创建的那一刻。 */
+function lastActivity(group: readonly ChatMessageView[]): string | undefined {
+  const last = group.at(-1);
+  if (last?.completedAt) return last.completedAt;
+  return group
+    .flatMap(({ createdAt, items }) => [
+      createdAt,
+      ...items.map((item) => {
+        if (item.kind === 'tool_call') return item.completedAt ?? item.startedAt;
+        return item.kind === 'text' || item.kind === 'thought' ? item.createdAt : undefined;
+      }),
+    ])
+    .reduce((latest, time) => (time && (!latest || time > latest) ? time : latest), undefined);
+}
+
 function buildAgentTurnBlock(input: {
   group: readonly ChatMessageView[];
   active: boolean;
@@ -162,9 +177,9 @@ function buildAgentTurnBlock(input: {
     view,
   );
   const firstMsg = group[0];
-  const lastMsg = group[group.length - 1];
+  const lastMsg = group.at(-1);
   const startedAt = lastUserCreatedAt ?? firstMsg?.createdAt;
-  const completedAt = active ? undefined : (lastMsg?.completedAt ?? lastMsg?.createdAt);
+  const completedAt = active ? undefined : lastActivity(group);
   return {
     id: firstMsg?.turnId ?? firstMsg?.id ?? 'turn',
     kind: 'agent_turn',

@@ -385,13 +385,18 @@ it.each([
   ]);
 });
 
-it('过滤独占整行的导演指令，保留冒号、行内示例和用户原文', () => {
+it('过滤行首的导演指令，保留冒号、行内示例和用户原文', () => {
   const directive = '::browser-complete{title="x"}';
   const prose = '时间：12:30，示例 ' + directive;
   expect(stripDirectorDirectives('  ' + directive + '\r\n' + prose + '\n::名称{}')).toBe(
     prose + '\n',
   );
-  expect(stripDirectorDirectives(directive + ' 在正文里')).toBe(directive + ' 在正文里');
+  expect(stripDirectorDirectives(directive + '《晨光入杯》已剪完')).toBe('《晨光入杯》已剪完');
+  expect(stripDirectorDirectives('::a{title="带 } 的标题"}完成')).toBe('完成');
+  // 流式输出逐字到达，任何一刻都不能露出半截指令。
+  for (let end = 3; end <= directive.length; end++)
+    expect(stripDirectorDirectives('好了\n' + directive.slice(0, end))).toBe('好了\n');
+  expect(stripDirectorDirectives('::未写完{\n后面还有正文')).toBe('::未写完{\n后面还有正文');
   const [user, turn] = groupTimelineBlocks(
     [
       { id: 'u', role: 'user', items: [{ kind: 'text', text: directive }] },
@@ -409,6 +414,32 @@ it('过滤独占整行的导演指令，保留冒号、行内示例和用户原�
   );
   expect(user).toMatchObject({ text: directive });
   expect(turn).toMatchObject({ finalText: '成片完成', workEntries: [{ text: '正在检查' }] });
+});
+
+it('被引导分开的前半段按最后一次活动计时，不足一秒不显示 0 秒', () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const elapsed = (completedAt: string) => {
+    const tool: ToolCallItem = {
+      kind: 'tool_call',
+      toolCallId: 'look',
+      title: '查看作品',
+      status: 'completed',
+      startedAt: at(1),
+      completedAt,
+    };
+    const [, turn] = groupTimelineBlocks(
+      [
+        { id: 'u', role: 'user', createdAt: at(0), items: [{ kind: 'text', text: '剪一下' }] },
+        { id: 'a', role: 'agent', createdAt: at(0), items: [tool] },
+        { id: 's', role: 'user', createdAt: at(9), items: [{ kind: 'text', text: '补一句' }] },
+      ],
+      false,
+    );
+    if (turn?.kind !== 'agent_turn') throw Error();
+    return renderToStaticMarkup(<WorkLogGroup turn={turn} />);
+  };
+  expect(elapsed(at(7))).toContain('工作了 7 秒');
+  expect(elapsed(at(0))).toContain('工作了不到 1 秒');
 });
 
 it('自审按完整标题或 guardian_assessment 前缀过滤，失败和进行中也不进入工作日志、汇总和阶段进度', () => {

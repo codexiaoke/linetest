@@ -151,7 +151,17 @@ export function computeElapsedMs(startIso?: string, endIso?: string): number | u
   return Number.isFinite(s) && Number.isFinite(e) ? Math.max(0, e - s) : undefined;
 }
 
-/** 只移除导演文本里独占一行的指令，保留正文、行内冒号及用户原话。 */
+const DIRECTIVE = String.raw`^[ \t]*::[\p{L}_][\p{L}\d_-]*`;
+const CLOSED = new RegExp(
+  DIRECTIVE + String.raw`\{(?:"[^"\n]*"|[^"}\n])*\}[ \t]*(?:\r?\n|$)?`,
+  'gmu',
+);
+const UNFINISHED = new RegExp(DIRECTIVE + String.raw`(?:\{[^\n]*)?$(?![\s\S])`, 'mu');
+
+/**
+ * 移除导演写在行首的内部指令，后面紧跟正文时只去掉指令本身。流式输出到一半的指令也先隐藏，
+ * 否则会先露出半截再消失，对话跟着跳动。正文、行内冒号及用户原话不受影响。
+ */
 export function stripDirectorDirectives(text: string): string {
-  return text.replace(/^[ \t]*::[\p{L}_][\p{L}\d_-]*\{.*\}[ \t]*(?:\r?\n|$)/gmu, '');
+  return text.replace(CLOSED, '').replace(UNFINISHED, '');
 }

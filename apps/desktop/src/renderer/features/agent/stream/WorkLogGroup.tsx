@@ -20,12 +20,17 @@ function LiveElapsedText({ startedAt }: { startedAt: string | undefined }) {
 type AgentTurnBlock = Extract<TimelineBlock, { kind: 'agent_turn' }>;
 
 function resolveHeaderLabel(turn: AgentTurnBlock): string {
+  const { elapsedMs } = turn;
   const durationText =
-    turn.elapsedMs !== undefined ? formatWorkDuration(turn.elapsedMs) : undefined;
+    elapsedMs === undefined
+      ? undefined
+      : elapsedMs < 1000
+        ? '不到 1 秒'
+        : ' ' + formatWorkDuration(elapsedMs);
   if (turn.status === 'interrupted') {
-    return durationText ? `已停止 · 工作了 ${durationText}` : '已停止本轮生成';
+    return durationText ? `已停止 · 工作了${durationText}` : '已停止本轮生成';
   }
-  if (durationText) return `工作了 ${durationText}`;
+  if (durationText) return `工作了${durationText}`;
   const onlyThoughts = turn.workEntries.every((e) => e.kind === 'thought');
   return onlyThoughts ? '思考过程' : `工作过程（${turn.workEntries.length} 步）`;
 }

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ArrowDown01Icon, FolderOpenIcon, Settings02Icon } from '@hugeicons/core-free-icons';
 import type { AspectRatio } from '@linetest/contracts';
 import { isMacPlatform } from '../model/platform';
@@ -64,6 +64,7 @@ export function CreationOptions({
   projectsDirectory?: string | undefined;
   children: ReactNode;
 }) {
+  const hintId = useId();
   const [more, setMore] = useState(false);
   const { directory, pickManually } = location;
   return (
@@ -86,6 +87,7 @@ export function CreationOptions({
           保存位置
           <TextField
             name="directory"
+            aria-describedby={hintId}
             value={directory}
             placeholder={pickManually ? '创建时选择文件夹' : projectsDirectory || '默认作品库'}
             onChange={(event) => {
@@ -93,6 +95,9 @@ export function CreationOptions({
             }}
           />
         </FieldLabel>
+        <span id={hintId} className={s.locationHint}>
+          指定的文件夹为空或不存在时直接使用，已有内容时会按作品名新建子文件夹。
+        </span>
         <Button
           onClick={() => {
             setLocation({ directory: '', pickManually: !pickManually });

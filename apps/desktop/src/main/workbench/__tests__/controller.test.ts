@@ -521,3 +521,62 @@ it('输入框拖入本地图片、文稿与软链文件无需文件夹授权即�
     expect(currentWork(host).assets).toHaveLength(1);
   });
 });
+
+it('指定不存在或为空的文件夹时直接创建，已有作品禁止覆盖或嵌套', async () => {
+  await withMediaWork(async (host, directory, root) => {
+    expect(existsSync(join(directory, 'linetest.json'))).toBe(true);
+    const empty = join(root, 'empty');
+    mkdirSync(empty);
+    await host.dispatch({ type: 'create_work', title: '新片', directory: empty });
+    expect(host.getSnapshot().view).toMatchObject({ workDirectory: empty });
+    const manifest = join(empty, 'linetest.json');
+    const original = readFileSync(manifest, 'utf8');
+    await expect(
+      host.dispatch({ type: 'create_work', title: '另一部', directory: empty }),
+    ).rejects.toThrow('目录已有作品');
+    expect(readFileSync(manifest, 'utf8')).toBe(original);
+    expect(existsSync(join(empty, '另一部'))).toBe(false);
+  });
+});
+
+it('非空保存位置按片名创建子目录，清洗路径字符并跳过同名文件和目录', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const directory = join(root, 'library');
+    mkdirSync(directory);
+    writeFileSync(join(directory, '.hidden'), '保留');
+    const request = { type: 'create_work', title: '海边/日出', directory } as const;
+    await host.dispatch(request);
+    const first = join(directory, '海边-日出');
+    expect(host.getSnapshot().view).toMatchObject({ workDirectory: first });
+    const original = readFileSync(join(first, 'linetest.json'), 'utf8');
+    writeFileSync(join(directory, '海边-日出-2'), '同名文件');
+    await host.dispatch(request);
+    expect(host.getSnapshot().view).toMatchObject({
+      workDirectory: join(directory, '海边-日出-3'),
+    });
+    expect(readFileSync(join(first, 'linetest.json'), 'utf8')).toBe(original);
+    expect(readFileSync(join(directory, '海边-日出-2'), 'utf8')).toBe('同名文件');
+    expect(readFileSync(join(directory, '.hidden'), 'utf8')).toBe('保留');
+    expect(readdirSync(directory).sort()).toEqual([
+      '.hidden',
+      '海边-日出',
+      '海边-日出-2',
+      '海边-日出-3',
+    ]);
+  });
+});
+
+it('选到非空的临时目录时先确认，再按作品名创建子目录', async () => {
+  const chooseDirectory = vi.fn<() => Promise<string>>();
+  const confirmTemporaryLocation = vi.fn(async () => 'proceed' as const);
+  await withMediaWork(
+    async (host, _, root) => {
+      chooseDirectory.mockResolvedValueOnce(root);
+      await host.dispatch({ type: 'create_work', title: '第二部' });
+      expect(confirmTemporaryLocation).toHaveBeenCalledExactlyOnceWith(root);
+      expect(host.getSnapshot().view).toMatchObject({ workDirectory: join(root, '第二部') });
+      expect(existsSync(join(root, 'linetest.json'))).toBe(false);
+    },
+    { chooseDirectory, confirmTemporaryLocation },
+  );
+});

@@ -59,6 +59,7 @@ it('默认不使用模板，标题、想法与自定义保存目录均为可选'
   expect(html).toContain('作品名称');
   expect(html).toContain('创作模板，不使用');
   expect(html).toContain('默认作品库');
+  expect(html).toContain('指定的文件夹为空或不存在时直接使用，已有内容时会按作品名新建子文件夹。');
   expect(html).toContain('空白创建');
   expect(html).not.toMatch(/<textarea[^>]*required/);
   expect(html).not.toMatch(/name="title"[^>]*required/);

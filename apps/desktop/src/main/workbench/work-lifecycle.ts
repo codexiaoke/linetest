@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import type { DesktopRequest, WorkDocument } from '@linetest/contracts';
 import { WorkRepository, workInterruptionReasons } from '../domains/work/index.js';
 import { assembleOpenWork, recordRecentWork } from './open-work.js';
@@ -190,9 +191,26 @@ async function resolveOpenWorkDirectory(
   if (req.directory) return req.directory;
   if (req.type === 'open_work') return ctx.options.chooseDirectory?.('open_work');
   if (req.useDefaultLibrary) {
-    return allocateWorkDirectory(resolveProjectsDirectory(ctx.preferences), req.title);
+    return resolveProjectsDirectory(ctx.preferences);
   }
   return pickDirectoryForCreate(ctx, () => ctx.options.chooseDirectory?.('create_work'));
+}
+
+/** 确认切换后再检查保存位置。已有清单或索引仍由仓库判断，不能把已有作品当成作品库。 */
+function createDirectory(directory: string, req: Extract<DesktopRequest, { type: 'create_work' }>) {
+  if (req.directory || !req.useDefaultLibrary) {
+    if (
+      !existsSync(directory) ||
+      existsSync(join(directory, 'linetest.json')) ||
+      existsSync(join(directory, '.linetest', 'index.sqlite')) ||
+      !readdirSync(directory).length
+    )
+      return directory;
+  }
+  const child = allocateWorkDirectory(directory, req.title);
+  // 独占创建，避免选名后被同名文件或目录抢占。
+  mkdirSync(child);
+  return child;
 }
 
 async function prepareOpen(
@@ -224,9 +242,10 @@ async function prepareOpen(
   return {
     target: req.type === 'open_work' ? ctx.pool.get(directory) : undefined,
     run: async (park) => {
-      if (ctx.current?.workDirectory === directory && ctx.current.editor.repo.requiresReopen)
+      const target = req.type === 'create_work' ? createDirectory(directory, req) : directory;
+      if (ctx.current?.workDirectory === target && ctx.current.editor.repo.requiresReopen)
         await detachCurrentWork(ctx);
-      return openWorkAtDirectory(ctx, initial, directory, { id: episode?.id, pendingSeek, park });
+      return openWorkAtDirectory(ctx, initial, target, { id: episode?.id, pendingSeek, park });
     },
   };
 }

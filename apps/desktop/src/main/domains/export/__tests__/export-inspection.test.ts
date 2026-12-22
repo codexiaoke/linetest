@@ -423,18 +423,18 @@ it('OffscreenFrameInspector 对归档视频抽帧时会读取设置中的 ffmpeg
 it('readCustomScene 仅编译作品引用文件；preflightExport 检出缺失素材、未确认授权与非法自定义画面', async () => {
   const root = temporary();
   const directory = join(root, 'work');
-  mkdirSync(join(directory, 'scenes'), { recursive: true });
-  writeFileSync(
-    join(directory, 'scenes/good.ts'),
-    `export function renderFrame(ctx: { localFrame: number }): string { return '<text>' + ctx.localFrame + '</text>'; }`,
-  );
-  writeFileSync(
-    join(directory, 'scenes/bad.ts'),
-    `export function renderFrame(): string { return String(Math.random()); }`,
-  );
   const host = new WorkbenchHostController({ config: new AppConfigStore(join(root, 'cfg')) });
   try {
     await host.dispatch({ type: 'create_work', title: '预检', directory });
+    mkdirSync(join(directory, 'scenes'), { recursive: true });
+    writeFileSync(
+      join(directory, 'scenes/good.ts'),
+      `export function renderFrame(ctx: { localFrame: number }): string { return '<text>' + ctx.localFrame + '</text>'; }`,
+    );
+    writeFileSync(
+      join(directory, 'scenes/bad.ts'),
+      `export function renderFrame(): string { return String(Math.random()); }`,
+    );
     applyFixture(host, {
       type: 'register_asset',
       asset: {

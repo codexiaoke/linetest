@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TICKS_PER_SECOND, type NarrationWord } from '@linetest/contracts';
-import { paginateSubtitle } from '@linetest/scene-runtime';
+import { resolveTimeline } from '@linetest/core';
+import { paginateSubtitle, prepareWorkScenes } from '@linetest/scene-runtime';
 import { expect, it } from 'vitest';
 import { collectSubtitleCues, exportSubtitles } from '../subtitle-exporter.js';
 import {
@@ -163,3 +164,70 @@ it('长旁白的 SRT/VTT 与双语导出复用同一分屏函数，外挂字幕�
     expect(vttText.trim().split('\n\n')).toHaveLength(expectedPages.length + 1);
   });
 });
+
+it.each([
+  '慢慢喝。明天见！',
+  '早晨，咖啡，出发！',
+  'Start the morning with coffee',
+  '**First cup, last drop**.',
+])(
+  '切分后的副文与运行时按两屏切分一致，画面和外挂字幕仅有各自的一句（%s）',
+  async (secondaryText) => {
+    await withMediaWork(async (host, directory, root) => {
+      const first = '咖啡好了，';
+      const second = '出发吧。';
+      const voice = voiceClip('intro', first + second, 0);
+      const payload = voice.takes[0]?.payload;
+      if (payload?.kind !== 'narration') throw new Error('缺少旁白');
+      payload.secondaryText = secondaryText;
+      payload.words = [
+        { id: 'a', text: '咖啡好了', startTick: 0, endTick: 120000 },
+        { id: 'b', text: '出发吧', startTick: 120000, endTick: 240000 },
+      ];
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voice });
+      const before = currentWork(host);
+      const cached = await prepareWorkScenes(before, resolveTimeline(before));
+      applyFixture(host, { type: 'split_clip', clipId: 'intro', atTick: 120000, newClipId: 'end' });
+      const work = currentWork(host);
+      const prepared = await prepareWorkScenes(work, resolveTimeline(work), { cache: cached });
+      expect(prepared.cacheKey).not.toBe(cached.cacheKey);
+      // 经公开分页入口强制分成两屏，内部 splitSecondaryText 以同一组主文字数分配副文。
+      const reference = paginateSubtitle({
+        text: first + '\n' + second,
+        secondaryText,
+        aspectRatio: '16:9',
+        maxLines: 1,
+        startTick: 0,
+        endTick: 240000,
+        words: payload.words,
+      });
+      expect(reference).toHaveLength(2);
+      const parts = prepared.clips.flatMap((c) =>
+        c.payload.kind === 'narration' ? [c.payload] : [],
+      );
+      expect(parts.map((p) => p.text)).toEqual([first, second]);
+      expect(
+        parts
+          .map((p) => p.secondaryText)
+          .join('')
+          .replaceAll('**', ''),
+      ).toBe(secondaryText.replaceAll('**', ''));
+      for (const ratio of ['16:9', '9:16'] as const) {
+        expect(parts.flatMap((p) => p.pages[ratio])).toEqual(reference);
+      }
+      for (const format of ['srt', 'vtt'] as const) {
+        const file = exportSubtitles(work, directory, format, {
+          outputPath: join(root, 'split.' + format),
+          bilingual: true,
+        });
+        const blocks = readFileSync(file, 'utf8')
+          .trim()
+          .split('\n\n')
+          .slice(format === 'vtt' ? 1 : 0);
+        expect(blocks.map((block) => block.split('\n').slice(-2))).toEqual(
+          reference.map((page) => [page.text, page.secondaryText?.replaceAll('**', '')]),
+        );
+      }
+    });
+  },
+);

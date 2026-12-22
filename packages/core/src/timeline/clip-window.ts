@@ -8,7 +8,8 @@ import type {
   TickRange,
   WorkCommand,
 } from '@linetest/contracts';
-import { cueOffset, resolveClipRanges, type ProjectedWork } from './timeline-resolver.js';
+import { cropNarrationText, firstRightWord } from './narration-text.js';
+import { resolveClipRanges, type ProjectedWork } from './timeline-resolver.js';
 
 interface CropWindow {
   start: number;
@@ -142,7 +143,10 @@ function cropNarrationPayload(
       endTick: Math.max(startTick + 1, Math.min(origin + end, limit)),
     };
   }
-  payload.words = payload.words.flatMap((word) => {
+  const from = firstRightWord(payload.words, start);
+  const to = firstRightWord(payload.words, end);
+  cropNarrationText(payload, window, { start: from, end: to });
+  payload.words = payload.words.slice(from, to).flatMap((word) => {
     const range = intersect(word, start, end);
     return range ? [{ ...word, ...range }] : [];
   });
@@ -245,7 +249,7 @@ export function visibleRange(work: ProjectedWork, clip: Clip): TickRange {
   return resolveClipRanges(work).ranges.get(clip.id) ?? clip.range;
 }
 
-/** 切点后的节点改归右段；跨切点的词仍从左段开始，原词锚点继续指向其入点。 */
+/** 迁移和定稿预检共用裁词边界。与求值器一致，具名节点优先于同名词。 */
 export function splitAnchorMoves(
   work: ProjectedWork,
   cmd: Extract<WorkCommand, { type: 'split_clip' }>,
@@ -254,12 +258,30 @@ export function splitAnchorMoves(
   const source = clips.find((clip) => clip.id === cmd.clipId);
   if (!source) return [];
   const localCut = cmd.atTick - visibleRange(work, source).startTick;
+  const active = source.takes.find((take) => take.id === source.activeTakeId)?.payload;
+  const words = active?.kind === 'narration' ? active.words : [];
+  const first = firstRightWord(words, localCut);
+  const right = new Set(words.slice(first).map((word) => word.id));
+  // 标点文字随前词，但完全在右段的标点时间无法写回左段词表。只为确有引用的时刻保留节点。
+  const punctuation = new Map(
+    words
+      .slice(0, first)
+      .filter((w) => w.startTick >= localCut)
+      .map((w) => [w.id, w]),
+  );
+  for (const id of punctuation.keys()) right.add(id);
+  for (const cue of source.cues) {
+    punctuation.delete(cue.id);
+    if (cue.atTick >= localCut) right.add(cue.id);
+    else right.delete(cue.id);
+  }
   return clips.flatMap((owner) =>
     Array.from(clipAnchors(owner))
-      .filter(
-        ({ anchor }) =>
-          anchor.targetClipId === source.id && (cueOffset(source, anchor.cueId) ?? -1) >= localCut,
-      )
-      .map((reference) => ({ owner, ...reference })),
+      .filter(({ anchor }) => anchor.targetClipId === source.id && right.has(anchor.cueId))
+      .map((reference) => ({
+        owner,
+        ...reference,
+        marker: punctuation.get(reference.anchor.cueId),
+      })),
   );
 }

@@ -141,6 +141,22 @@ export function splitClip(work: ProjectedWork, input: SplitClipInput): void {
   const right = ClipSchema.parse(clip);
   right.id = id;
   cropClipWindow(work, right, range, { startTick: atTick, endTick: range.endTick });
+  for (const { marker } of moves) {
+    if (!marker || right.cues.some((cue) => cue.id === marker.id)) continue;
+    // 非旁白候选会把节点标题当字幕，同名词也会被节点遮蔽。不能为保留时刻改变其他候选的语义。
+    if (
+      right.takes.some(
+        ({ payload }) =>
+          payload.kind !== 'narration' || payload.words.some((w) => w.id === marker.id),
+      )
+    )
+      throw new Error('切分后无法保留标点锚点，请先将引用移至相邻正文词');
+    right.cues.push({
+      id: marker.id,
+      label: '标点「' + marker.text.trim() + '」',
+      atTick: marker.startTick - (atTick - range.startTick),
+    });
+  }
   cropClipWindow(work, clip, range, { startTick: range.startTick, endTick: atTick });
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
 }

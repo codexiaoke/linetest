@@ -19,9 +19,8 @@ type WorkLevelCommand = Exclude<WorkCommand, ClipEdit>;
 function applyEditTake(clip: Clip, cmd: Extract<ClipEdit, { type: 'edit_take' }>): void {
   const take = requireItem(clip.takes, cmd.takeId);
   if (take.payload.kind !== 'narration') throw new Error('改词需要旁白候选');
-  const primaryUnchanged =
-    cmd.text === take.payload.text ||
-    (cmd.secondaryText !== undefined && cmd.text === take.payload.text.trim());
+  // 契约会 trim 输入，切分时保留的句间空白不属于改词，不能因此解除已有录音。
+  const primaryUnchanged = cmd.text === take.payload.text.trim();
   // 副文是字幕层编辑，原录音、词锚和历史正文格式原样保留。
   if (cmd.secondaryText === '') delete take.payload.secondaryText;
   else if (cmd.secondaryText !== undefined) take.payload.secondaryText = cmd.secondaryText;

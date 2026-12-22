@@ -195,6 +195,20 @@ it.each(['/', '@', '/无匹配', '@无匹配'])('浮层 %s 打开时 Tab 只做�
   expect(panel.send).not.toHaveBeenCalled();
 });
 
+it.each([
+  [true, '', ['停止生成']],
+  [true, '继续', ['发送', '停止生成']],
+  [false, '继续', ['发送']],
+] as const)('生成中 %s，草稿“%s”时按视觉顺序渲染，停止始终在最右', (prompting, draft, expected) => {
+  const { html } = render({ draft, session: { prompting } });
+  const labels = Array.from(
+    html.matchAll(/<button[^>]*aria-label="(发送|停止生成)"/g),
+    (match) => match[1],
+  );
+  expect(labels).toEqual(expected);
+  expect(html.includes('data-busy="true"')).toBe(prompting);
+});
+
 it('生成中草稿为空时只有停止键，回车不提交', () => {
   const panel = render({ draft: '   ' });
   expect(panel.find('停止生成')).toHaveLength(1);

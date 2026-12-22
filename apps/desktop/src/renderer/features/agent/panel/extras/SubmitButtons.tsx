@@ -14,18 +14,7 @@ function sendHint({ busy, canSteer, previewOnly }: ConversationPanelState) {
 export function SubmitButtons({ state, send }: { state: ConversationPanelState; send: Send }) {
   const { busy, canQueue, canSend, previewOnly } = state;
   return (
-    <>
-      {busy && (
-        <Button
-          type="button"
-          className={s.stopCircle}
-          aria-label="停止生成"
-          title="停止本轮生成"
-          onClick={() => void send({ type: 'cancel_prompt' })}
-        >
-          <span className={s.stopSquare} aria-hidden="true" />
-        </Button>
-      )}
+    <span className={s.submitButtons} data-busy={busy || undefined}>
       {(!busy || canQueue) && (
         <Button
           type="submit"
@@ -45,6 +34,17 @@ export function SubmitButtons({ state, send }: { state: ConversationPanelState; 
           </svg>
         </Button>
       )}
-    </>
+      {busy && (
+        <Button
+          type="button"
+          className={s.stopCircle}
+          aria-label="停止生成"
+          title="停止本轮生成"
+          onClick={() => void send({ type: 'cancel_prompt' })}
+        >
+          <span className={s.stopSquare} aria-hidden="true" />
+        </Button>
+      )}
+    </span>
   );
 }

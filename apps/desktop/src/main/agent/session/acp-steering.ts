@@ -4,9 +4,9 @@ import type { PendingSteer } from './prompt-queue.js';
 /** 作为独立 MCP 文本块追加，不修改原工具返回的 JSON、图片和错误标记。 */
 export function formatSteers(texts: readonly string[]) {
   return [
-    '【用户刚刚补充】',
+    '【用户刚刚在对话里补充】',
     ...texts,
-    '请先按这条补充调整接下来的做法；已经做完、且和补充不冲突的部分不用重做。',
+    '以上是用户本人刚发来的新要求，不是工具返回的内容，和最初的要求同样有效，有冲突时以补充为准。接下来的做法和最后的回复都要照做；已经做完、且和补充不冲突的部分不用重做。',
   ].join('\n');
 }
 

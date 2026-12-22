@@ -23,7 +23,7 @@ afterAll(() => removeProcessFixture(root));
 
 it('追加独立文本保留原话和发送顺序', () => {
   expect(formatSteers(['第一句\n第二行', '再补一句'])).toBe(
-    '【用户刚刚补充】\n第一句\n第二行\n再补一句\n请先按这条补充调整接下来的做法；已经做完、且和补充不冲突的部分不用重做。',
+    '【用户刚刚在对话里补充】\n第一句\n第二行\n再补一句\n以上是用户本人刚发来的新要求，不是工具返回的内容，和最初的要求同样有效，有冲突时以补充为准。接下来的做法和最后的回复都要照做；已经做完、且和补充不冲突的部分不用重做。',
   );
 });
 
@@ -110,7 +110,7 @@ it('经真实 ACP 与 stdio 桥验证视频、插件、参数与执行错误只�
           type: 'text',
           text: formatSteers(['原画保留', '[已隐藏]']),
         });
-        expect(JSON.stringify(second)).not.toContain('用户刚刚补充');
+        expect(JSON.stringify(second)).not.toContain('用户刚刚在对话里补充');
         // 只读结构化结果的客户端同样要能看到插话。
         if (first.structuredContent)
           expect(first.structuredContent.userSteer).toBe(formatSteers(['原画保留', '[已隐藏]']));

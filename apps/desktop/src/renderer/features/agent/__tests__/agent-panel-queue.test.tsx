@@ -152,84 +152,85 @@ function render(
   };
 }
 
-it.each([{}, { ctrlKey: true }, { metaKey: true }])(
-  '外接导演支持回车引导 %j，普通发送回执未返回也可提交',
-  (keys) => {
-    const panel = render({ session: { queuedSteerCount: 2 }, controls: { sending: true } });
-    expect(panel.html).toContain('2 条补充正在等导演的下一步');
-    expect(panel.find('停止生成')).toHaveLength(1);
-    expect(panel.find('引导')[0]?.disabled).toBe(false);
-    expect(panel.find('排队')[0]?.disabled).toBe(false);
-    expect(panel.press('Enter', keys)).toHaveBeenCalledOnce();
-    panel.press('Tab');
-    expect(panel.send).toHaveBeenCalledExactlyOnceWith({ type: 'steer_prompt', text: '片头换色' });
-    expect(panel.draft()).toBe('');
-  },
-);
-
-it('空闲时 Tab 保持导航，回车普通发送，后台对话不占用输入框', () => {
-  const panel = render({ session: { prompting: false, runningConversationId: 'other' } });
-  expect(panel.find('引导')).toHaveLength(0);
-  expect(panel.find('排队')).toHaveLength(0);
-  expect(panel.press('Tab')).not.toHaveBeenCalled();
+it.each([
+  [{}, 'queue_prompt'],
+  [{ ctrlKey: true }, 'steer_prompt'],
+  [{ metaKey: true }, 'steer_prompt'],
+])('生成中回车排队，加修饰键 %j 立即引导，普通发送回执未返回也可提交', (keys, type) => {
+  const panel = render({ session: { queuedSteerCount: 2 }, controls: { sending: true } });
+  expect(panel.html).toContain('2 条补充正在等导演的下一步');
+  expect(panel.find('停止生成')).toHaveLength(1);
+  expect(panel.find('发送')[0]).toMatchObject({
+    type: 'submit',
+    disabled: false,
+    title: expect.stringContaining('立即引导'),
+  });
+  expect(panel.press('Enter', keys)).toHaveBeenCalledOnce();
   panel.press('Enter');
+  expect(panel.send).toHaveBeenCalledExactlyOnceWith({ type, text: '片头换色' });
+  expect(panel.draft()).toBe('');
+});
+
+it.each([{}, { ctrlKey: true }])('空闲时回车 %j 普通发送，后台对话不占用输入框', (keys) => {
+  const panel = render({ session: { prompting: false, runningConversationId: 'other' } });
+  expect(panel.find('停止生成')).toHaveLength(0);
+  expect(panel.find('发送')).toHaveLength(1);
+  panel.press('Enter', keys);
   expect(panel.send).toHaveBeenCalledExactlyOnceWith({ type: 'send_prompt', text: '片头换色' });
 });
 
-it('Tab 将纯文字排队，Shift+Tab、换行和输入法选字不提交', () => {
+it('生成中 Tab 保持焦点导航，换行和输入法选字不提交', () => {
   const panel = render();
+  expect(panel.press('Tab')).not.toHaveBeenCalled();
   expect(panel.press('Tab', { shiftKey: true })).not.toHaveBeenCalled();
   expect(panel.press('Enter', { shiftKey: true })).not.toHaveBeenCalled();
   expect(panel.press('Enter', { nativeEvent: { isComposing: true } })).not.toHaveBeenCalled();
-  expect(panel.press('Tab')).toHaveBeenCalledOnce();
-  expect(panel.send).toHaveBeenCalledExactlyOnceWith({ type: 'queue_prompt', text: '片头换色' });
+  expect(panel.send).not.toHaveBeenCalled();
 });
 
-it.each(['/', '@', '/无匹配', '@无匹配'])('浮层 %s 打开时 Tab 保持选择或导航，不排队', (draft) => {
+it.each(['/', '@', '/无匹配', '@无匹配'])('浮层 %s 打开时 Tab 只做选择或导航', (draft) => {
   const panel = render({ draft });
   expect(panel.press('Tab', { shiftKey: true })).not.toHaveBeenCalled();
   expect(panel.press('Tab')).toHaveBeenCalledTimes(draft.length === 1 ? 1 : 0);
   expect(panel.send).not.toHaveBeenCalled();
 });
 
-it('空草稿禁用两个按钮，Tab 不抢焦点', () => {
+it('生成中草稿为空时只有停止键，回车不提交', () => {
   const panel = render({ draft: '   ' });
-  expect(panel.find('引导')[0]?.disabled).toBe(true);
-  expect(panel.find('排队')[0]?.disabled).toBe(true);
-  expect(panel.press('Tab')).not.toHaveBeenCalled();
+  expect(panel.find('停止生成')).toHaveLength(1);
+  expect(panel.find('发送')).toHaveLength(0);
   panel.press('Enter');
+  panel.press('Enter', { metaKey: true });
   expect(panel.send).not.toHaveBeenCalled();
 });
 
-it.each(['Enter', 'Tab'])('%s 完整排队附件、技能、语音备注、引用与选区', async (key) => {
-  const panel = render({
-    controls: { selectedSkillIds: ['acp:demo'], voiceNote },
-    attachments: [attachment],
-    withContext: true,
-  });
-  expect(panel.html).toContain('带附件、技能或语音备注的消息会排到下一条');
-  expect(panel.find('引导')[0]).toMatchObject({
-    disabled: true,
-    title: expect.stringContaining('仅支持纯文字'),
-  });
-  expect(panel.find('排队')[0]?.disabled).toBe(false);
-  panel.press(key);
-  expect(panel.send).toHaveBeenCalledExactlyOnceWith({
-    type: 'queue_prompt',
-    text: '片头换色',
-    attachments: [doc],
-    skills: ['acp:demo'],
-    voiceNote,
-    references,
-    selection,
-  });
-  await vi.waitFor(() => expect(panel.sent).toHaveBeenCalledOnce());
-  expect(panel.clearSelection).toHaveBeenCalledOnce();
-  expect(panel.draft()).toBe('');
-  expect(panel.setAttachments).toHaveBeenCalledWith([]);
-  expect(panel.setVoiceNote).toHaveBeenCalledWith(undefined);
-  expect(panel.setSelectedSkillIds).toHaveBeenCalledWith([]);
-});
+it.each([{}, { metaKey: true }])(
+  '回车 %j 完整排队附件、技能、语音备注、引用与选区',
+  async (keys) => {
+    const panel = render({
+      controls: { selectedSkillIds: ['acp:demo'], voiceNote },
+      attachments: [attachment],
+      withContext: true,
+    });
+    expect(panel.find('发送')[0]?.title).toBe('排到下一条 (Enter)');
+    panel.press('Enter', keys);
+    expect(panel.send).toHaveBeenCalledExactlyOnceWith({
+      type: 'queue_prompt',
+      text: '片头换色',
+      attachments: [doc],
+      skills: ['acp:demo'],
+      voiceNote,
+      references,
+      selection,
+    });
+    await vi.waitFor(() => expect(panel.sent).toHaveBeenCalledOnce());
+    expect(panel.clearSelection).toHaveBeenCalledOnce();
+    expect(panel.draft()).toBe('');
+    expect(panel.setAttachments).toHaveBeenCalledWith([]);
+    expect(panel.setVoiceNote).toHaveBeenCalledWith(undefined);
+    expect(panel.setSelectedSkillIds).toHaveBeenCalledWith([]);
+  },
+);
 
 it.each([
   [{ attachments: [attachment] }, { attachments: [doc] }],
@@ -237,11 +238,10 @@ it.each([
   [{ controls: { voiceNote } }, { voiceNote }],
   [{ withContext: true }, { references, selection }],
 ] satisfies [Parameters<typeof render>[0], object][])(
-  '只带一类上下文也禁止引导，回车改排队 %j',
+  '只带一类上下文也不能引导，修饰键加回车改排队 %j',
   (options, payload) => {
     const panel = render(options);
-    expect(panel.find('引导')[0]?.disabled).toBe(true);
-    panel.press('Enter');
+    panel.press('Enter', { metaKey: true });
     expect(panel.send).toHaveBeenCalledExactlyOnceWith({
       type: 'queue_prompt',
       text: '片头换色',
@@ -250,9 +250,9 @@ it.each([
   },
 );
 
-it('只有附件也能用 Tab 排队，沿用普通发送的默认正文', () => {
+it('只有附件也能排队，沿用普通发送的默认正文', () => {
   const panel = render({ draft: '', attachments: [attachment] });
-  panel.press('Tab');
+  panel.press('Enter');
   expect(panel.send).toHaveBeenCalledExactlyOnceWith({
     type: 'queue_prompt',
     text: '请参考附带内容继续处理。',
@@ -261,11 +261,11 @@ it('只有附件也能用 Tab 排队，沿用普通发送的默认正文', () =>
 });
 
 it.each([
-  ['引导', 'steer_prompt'],
-  ['排队', 'queue_prompt'],
-])('%s 按钮被拒时恢复原始草稿', async (label, type) => {
+  [{ metaKey: true }, 'steer_prompt'],
+  [{}, 'queue_prompt'],
+])('回车 %j 被拒时恢复原始草稿', async (keys, type) => {
   const panel = render({ send: async () => false });
-  panel.click(label);
+  panel.press('Enter', keys);
   expect(panel.send).toHaveBeenCalledExactlyOnceWith({ type, text: '片头换色' });
   expect(panel.draft()).toBe('');
   await vi.waitFor(() => expect(panel.draft()).toBe('  片头换色  '));
@@ -278,7 +278,7 @@ it('排队失败时恢复附件、技能和语音，不清除引用和选区', a
     withContext: true,
     send: async () => false,
   });
-  panel.click('排队');
+  panel.press('Enter');
   await vi.waitFor(() => expect(panel.attachments()).toEqual([attachment]));
   expect(panel.setVoiceNote).toHaveBeenLastCalledWith(voiceNote);
   expect(panel.setSelectedSkillIds).toHaveBeenLastCalledWith(['acp:demo']);
@@ -297,27 +297,26 @@ it('排队被拒前已输入新文字和附件时不覆盖新草稿', async () =
   expect(panel.attachments()).toEqual([next]);
 });
 
-it('有待答澄清卡只保留编辑、删除和停止，回车和 Tab 均不发', () => {
+it('有待答澄清卡只保留编辑、删除和停止，回车均不发', () => {
   const panel = render({ session: { messages: base.session.messages, queuedPrompts: [plain] } });
   expect(panel.html).toContain('请直接回答上方的澄清卡，导演会接着做。');
-  for (const label of ['引导', '排队', '改为引导', '立即发送'])
-    expect(panel.find(label)).toHaveLength(0);
+  for (const label of ['引导', '发送']) expect(panel.find(label)).toHaveLength(0);
   for (const label of ['编辑', '删除', '停止生成']) expect(panel.find(label)).toHaveLength(1);
   panel.press('Enter');
-  expect(panel.press('Tab')).not.toHaveBeenCalled();
+  panel.press('Enter', { metaKey: true });
   expect(panel.send).not.toHaveBeenCalled();
   expect(panel.setDraft).not.toHaveBeenCalled();
 });
 
-it('生成中按队列顺序显示正文与标记，只有纯文字能改为引导和编辑', () => {
-  const panel = render({ session: { queuedPrompts: [rich, plain] } });
+it('生成中按队列顺序显示正文与标记，只有纯文字能引导和编辑', () => {
+  const panel = render({ draft: '', session: { queuedPrompts: [rich, plain] } });
   expect(panel.html).toMatch(/title="再做片头".*附件.*2 个技能.*title="片尾加一行字"/);
-  expect(panel.find('立即发送')).toHaveLength(0);
-  expect(panel.find('改为引导')).toHaveLength(1);
+  expect(panel.find('发送')).toHaveLength(0);
+  expect(panel.find('引导')).toHaveLength(1);
   expect(panel.find('编辑')).toHaveLength(1);
   expect(panel.find('删除')).toHaveLength(2);
-  for (const label of ['改为引导', '编辑', '删除']) expect(panel.find(label)[0]?.title).toBe(label);
-  panel.click('改为引导');
+  for (const label of ['编辑', '删除']) expect(panel.find(label)[0]?.title).toBe(label);
+  panel.click('引导');
   panel.click('删除');
   expect(panel.send.mock.calls).toEqual([
     [{ type: 'steer_queued_prompt', id: plain.id }],
@@ -325,15 +324,16 @@ it('生成中按队列顺序显示正文与标记，只有纯文字能改为引�
   ]);
 });
 
-it.each([true, false])('空闲时每条均能立即发送，暂停提示随快照切换（暂停 %s）', (queuePaused) => {
+it.each([true, false])('空闲时每条均能单独发送，暂停提示随快照切换（暂停 %s）', (queuePaused) => {
   const panel = render({
     session: { prompting: false, queuedPrompts: [plain, rich], queuePaused },
   });
-  expect(panel.html.includes('已暂停：点某一条的「立即发送」继续')).toBe(queuePaused);
-  expect(panel.find('改为引导')).toHaveLength(0);
-  expect(panel.find('立即发送')).toHaveLength(2);
-  expect(panel.find('立即发送')[1]?.title).toBe('立即发送');
-  panel.click('立即发送', 1);
+  expect(panel.html.includes('已暂停，点「发送」继续')).toBe(queuePaused);
+  expect(panel.find('引导')).toHaveLength(0);
+  // 前两个属于队列条目，最后一个是输入框自己的发送键。
+  expect(panel.find('发送')).toHaveLength(3);
+  expect(panel.find('发送')[1]?.title).toBe('立即发送这一条');
+  panel.click('发送', 1);
   expect(panel.send).toHaveBeenCalledExactlyOnceWith({ type: 'send_queued_prompt', id: rich.id });
 });
 

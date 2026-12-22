@@ -42,11 +42,9 @@ function ComposerInputBox({
       ? '打开或新建作品后即可提问…'
       : st.blocked
         ? '请直接回答上方的澄清卡…'
-        : st.steering
-          ? '导演正在制作：回车补充要求，Tab 排到下一条…'
-          : st.busy
-            ? '导演在工作，可以先写下一句…'
-            : '说说你想怎么改，按住空格说话，或拖入素材…';
+        : st.busy
+          ? '导演在工作，可以接着说…'
+          : '说说你想怎么改，按住空格说话，或拖入素材…';
   return (
     <InlineSkillInput
       ref={st.composerInputRef}
@@ -82,7 +80,7 @@ function ComposerInputBox({
           filteredMentions: st.derived.filteredMentions,
           isEmptyInput: Boolean(st.composerInputRef.current?.isEmpty()),
           capturing,
-          onQueue: st.canQueue ? st.queue : undefined,
+          onSteer: st.canSteer ? st.steer : undefined,
           setPaletteIndex: st.setPaletteIndex,
           closePalette: () => st.setCommandTrigger(null),
           onSelectSkill: st.handleSelectSkill,
@@ -112,8 +110,7 @@ export function ConversationComposer({
   const authorizedFolders = snapshot.authorizedFolders ?? [];
   function submitDraft() {
     if (!st.busy) void st.submitPrompt(st.draft, 'draft');
-    else if (st.canSteer) void st.steer();
-    else if (st.canQueue) void st.queue();
+    else void st.queue();
   }
   const paletteLength =
     st.commandTrigger?.mode === 'skill'
@@ -143,19 +140,12 @@ export function ConversationComposer({
         send={send}
       />
       {st.blocked && (
-        <span role="status" className={s.queue}>
+        <span role="status" className={s.status}>
           请直接回答上方的澄清卡，导演会接着做。
         </span>
       )}
-      {st.steering && !st.textOnly && (
-        <span role="status" className={s.queue}>
-          {st.hasExtras
-            ? '带附件、技能或语音备注的消息会排到下一条'
-            : '带引用或画布选区的消息会排到下一条'}
-        </span>
-      )}
       {!!snapshot.session.queuedSteerCount && (
-        <span role="status" className={s.queue}>
+        <span role="status" className={s.status}>
           {snapshot.session.queuedSteerCount} 条补充正在等导演的下一步
         </span>
       )}

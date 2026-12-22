@@ -9,4 +9,4 @@ export {
   Switch,
   TextField,
 } from '../../shared/ui';
-export { userError, type Send } from '../../shared/model';
+export { isMacPlatform, userError, type Send } from '../../shared/model';

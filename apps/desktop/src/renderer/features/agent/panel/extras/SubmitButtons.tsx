@@ -1,29 +1,50 @@
-import { Button } from '../../shared';
+import { Button, isMacPlatform, type Send } from '../../shared';
 import type { ConversationPanelState } from '../useConversationPanelState';
 import s from '../ConversationComposer.module.css';
 
-/** 回车根据内容自动分流，两个按钮始终只执行各自标明的操作。 */
-export function SteeringButtons({ state }: { state: ConversationPanelState }) {
+function sendHint({ busy, canSteer, previewOnly }: ConversationPanelState) {
+  if (busy) {
+    const steerHint = canSteer ? `，${isMacPlatform() ? '⌘' : 'Ctrl'}+Enter 立即引导` : '';
+    return '排到下一条 (Enter)' + steerHint;
+  }
+  return previewOnly ? '直接发给导演，不添加批注' : '发送 (Enter)';
+}
+
+/** 生成中写好下一句才出现发送键；停止键始终保留，有草稿时也能随时中断。 */
+export function SubmitButtons({ state, send }: { state: ConversationPanelState; send: Send }) {
+  const { busy, canQueue, canSend, previewOnly } = state;
   return (
     <>
-      <Button
-        size="xs"
-        className={s.steer}
-        disabled={!state.canSteer}
-        title={state.textOnly ? '引导导演的下一步（回车）' : '引导仅支持纯文字，请将这条消息排队'}
-        onClick={() => void state.steer()}
-      >
-        引导
-      </Button>
-      <Button
-        size="xs"
-        className={s.steer}
-        disabled={!state.canQueue}
-        title="排到下一条（Tab）"
-        onClick={() => void state.queue()}
-      >
-        排队
-      </Button>
+      {busy && (
+        <Button
+          type="button"
+          className={s.stopCircle}
+          aria-label="停止生成"
+          title="停止本轮生成"
+          onClick={() => void send({ type: 'cancel_prompt' })}
+        >
+          <span className={s.stopSquare} aria-hidden="true" />
+        </Button>
+      )}
+      {(!busy || canQueue) && (
+        <Button
+          type="submit"
+          className={s.sendCircle}
+          aria-label={!busy && previewOnly ? '直接发给导演' : '发送'}
+          title={sendHint(state)}
+          disabled={!busy && !canSend}
+        >
+          <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+            <path
+              d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </Button>
+      )}
     </>
   );
 }

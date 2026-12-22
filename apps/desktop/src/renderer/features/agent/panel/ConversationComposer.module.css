@@ -152,14 +152,6 @@
   justify-content: flex-end;
   container: modelActions / inline-size;
 }
-/* 侧栏收窄时给模型选择器留出可点击的空间，整组操作移到下一行。 */
-.composerFooter:has(.steer) {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-.footerActions:has(.steer) {
-  flex-basis: 205px;
-}
 .sendCircle,
 .stopCircle {
   flex: none;
@@ -193,16 +185,17 @@
   height: 32px;
   padding: 0;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
-  background: color-mix(in srgb, var(--ui-danger) 14%, var(--ui-panel));
-  color: var(--ui-danger);
+  border: 0;
+  background: color-mix(in srgb, var(--ui-text) 12%, transparent);
+  color: var(--ui-text);
   transition:
     transform var(--ui-transition),
     background-color var(--ui-transition);
 }
 .stopCircle:hover:enabled {
-  background: color-mix(in srgb, var(--ui-danger) 24%, var(--ui-panel));
-  transform: scale(1.05);
+  background: color-mix(in srgb, var(--ui-text) 20%, transparent);
+  color: var(--ui-text);
+  transform: scale(1.04);
 }
 .stopSquare {
   width: 9px;
@@ -210,21 +203,10 @@
   border-radius: 2px;
   background: currentColor;
 }
-.queue {
-  align-self: flex-start;
-  padding: 5px 10px;
-  border-radius: 12px;
-  background: var(--ui-tint);
-  color: var(--ui-accent);
+.status {
+  padding: 0 14px;
+  color: var(--ui-muted);
   font-size: 11.5px;
-}
-.steer[data-size] {
-  flex: none;
-  padding: 0 8px;
-  height: 27px;
-  border-radius: 999px;
-  background: var(--ui-tint);
-  color: var(--ui-accent);
 }
 .usage[data-size] {
   color: var(--ui-muted);

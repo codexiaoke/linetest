@@ -16,7 +16,8 @@ export interface ComposerKeyDownContext {
   readonly filteredMentions: readonly MentionOption[];
   readonly isEmptyInput: boolean;
   readonly capturing: boolean;
-  readonly onQueue: (() => void) | undefined;
+  /** 仅在本轮可接收纯文字引导时提供，缺省时修饰键加回车与普通回车一致。 */
+  readonly onSteer: (() => void) | undefined;
   readonly setPaletteIndex: (updater: (prev: number) => number) => void;
   readonly closePalette: () => void;
   readonly onSelectSkill: (skill: ComposerSkillItem) => void;
@@ -59,20 +60,15 @@ function handlePaletteKey(e: KeyboardEvent, ctx: ComposerKeyDownContext): boolea
   return false;
 }
 
-/** 处理输入框键盘快捷键：命令浮层上下选择、空格按住说话、Tab 排队与 Enter 提交。 */
+/** 处理输入框键盘快捷键：命令浮层上下选择、空格按住说话、Enter 提交与 ⌘/Ctrl+Enter 引导。 */
 export function handleComposerKeyDown(e: KeyboardEvent, ctx: ComposerKeyDownContext): void {
   if (e.nativeEvent.isComposing || (e.key === 'Tab' && e.shiftKey)) return;
   if (handlePaletteKey(e, ctx)) return;
-  // 没有匹配项时浮层仍然打开，Tab 应保留原本的焦点移动行为。
-  if (e.key === 'Tab' && !ctx.commandTrigger && ctx.onQueue) {
-    e.preventDefault();
-    ctx.onQueue();
-    return;
-  }
   if (ctx.isEmptyInput && !ctx.capturing) ctx.onVoiceKeyDown(e);
   if ((e.key === 'Enter' && !e.shiftKey) || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
     e.preventDefault();
-    ctx.onRequestSubmit();
+    if ((e.ctrlKey || e.metaKey) && ctx.onSteer) ctx.onSteer();
+    else ctx.onRequestSubmit();
   }
 }
 

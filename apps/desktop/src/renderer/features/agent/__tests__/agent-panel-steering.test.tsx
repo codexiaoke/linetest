@@ -71,20 +71,20 @@ function submit() {
   Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
 }
 
-it('内置导演生成时表单提交纯文字引导，保留停止和排队提示，同一拍不会重复提交', () => {
+it('内置导演生成时表单提交进入排队，保留停止键和引导计数，同一拍不会重复提交', () => {
   const setDraft = vi.fn(),
     send = vi.fn().mockResolvedValue(true);
-  expect(renderDirector(snapshot, send)).toContain('导演正在制作：回车补充要求，Tab 排到下一条…');
+  expect(renderDirector(snapshot, send)).toContain('导演在工作，可以接着说…');
   vi.mocked(jsxDEV).mockClear();
   vi.mocked(React.useState).mockReturnValueOnce(['  换成暖色  ', setDraft]);
   const html = renderDirector(snapshot, send);
 
   expect(html).toContain('2 条补充正在等导演的下一步');
-  expect(html).toContain('>引导</button>');
+  expect(html).toContain('排到下一条 (Enter)');
   expect(html).toContain('停止生成');
   submit();
   submit();
-  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'steer_prompt', text: '换成暖色' });
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'queue_prompt', text: '换成暖色' });
   expect(setDraft).toHaveBeenCalledWith('');
 });
 
@@ -97,7 +97,7 @@ it('澄清卡挂起期间不发送引导或普通请求，也不清除草稿', (
     send,
   );
   expect(html).toContain('请直接回答上方的澄清卡');
-  expect(html).not.toContain('>引导</button>');
+  expect(html).not.toContain('aria-label="发送"');
   submit();
   expect(send).not.toHaveBeenCalled();
   expect(setDraft).not.toHaveBeenCalled();

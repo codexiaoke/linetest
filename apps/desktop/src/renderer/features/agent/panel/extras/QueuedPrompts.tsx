@@ -1,4 +1,4 @@
-import { Delete02Icon, Edit02Icon, FlashIcon, SentIcon } from '@hugeicons/core-free-icons';
+import { Delete02Icon, Edit02Icon } from '@hugeicons/core-free-icons';
 import type { QueuedPromptSummary, WorkbenchSnapshot } from '@linetest/contracts';
 import { Badge, Button, Icon, type Send } from '../../shared';
 import s from './QueuedPrompts.module.css';
@@ -20,7 +20,7 @@ export function QueuedPrompts({ session, steering, idle, send, onEdit }: Props) 
     <section className={s.queue} aria-label="排队消息">
       {session.queuePaused && (
         <div role="status" className={s.paused}>
-          已暂停：点某一条的「立即发送」继续
+          已暂停，点「发送」继续
         </div>
       )}
       <ol className={s.list}>
@@ -35,31 +35,38 @@ export function QueuedPrompts({ session, steering, idle, send, onEdit }: Props) 
             </div>
             {steering && item.textOnly && (
               <Button
-                iconOnly
-                aria-label="改为引导"
-                title="改为引导"
+                size="xs"
+                className={s.action}
+                title="不等这一轮做完，现在就告诉导演"
                 onClick={() => void send({ type: 'steer_queued_prompt', id: item.id })}
               >
-                <Icon icon={FlashIcon} size={14} />
+                引导
               </Button>
             )}
             {idle && (
               <Button
-                iconOnly
-                aria-label="立即发送"
-                title="立即发送"
+                size="xs"
+                className={s.action}
+                title="立即发送这一条"
                 onClick={() => void send({ type: 'send_queued_prompt', id: item.id })}
               >
-                <Icon icon={SentIcon} size={14} />
+                发送
               </Button>
             )}
             {item.textOnly && (
-              <Button iconOnly aria-label="编辑" title="编辑" onClick={() => void onEdit(item)}>
+              <Button
+                iconOnly
+                className={s.icon}
+                aria-label="编辑"
+                title="编辑"
+                onClick={() => void onEdit(item)}
+              >
                 <Icon icon={Edit02Icon} size={14} />
               </Button>
             )}
             <Button
               iconOnly
+              className={s.icon}
               aria-label="删除"
               title="删除"
               onClick={() => void send({ type: 'remove_queued_prompt', id: item.id })}

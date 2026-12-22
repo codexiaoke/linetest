@@ -33,6 +33,7 @@
 | `send_queued_prompt` | `{ id }` | 空闲时取出指定条目，作为普通消息单独发送，可恢复暂停的队列。 |
 | `cancel_prompt` | 无 | 停止当前对话的生成，暂停待发消息。 |
 
+- 工作台生成中按回车或点发送键一律走 `queue_prompt`，草稿为空时只显示停止键。纯文字草稿可用 ⌘/Ctrl+Enter 直接走 `steer_prompt`，带附件、技能、语音备注、引用或选区时改为排队。已排队的纯文字条目可在输入框上方点「引导」，走 `steer_queued_prompt`。
 - `session.queuedPrompts` 按发送顺序给出 `{ id, text, hasAttachments, skillCount, textOnly, createdAt }`。ID 由主进程生成，正文已脱敏，时间为 ISO 8601 UTC 字符串，附件正文和截图不进快照。`textOnly` 只判断内容是否可转为引导。旧快照缺少列表或 `session.queuePaused` 时默认 `[]` 和 `false`。
 - `session.prompting` 表示当前对话正在生成。`session.queuedSteerCount` 只计本轮待送的引导。接受引导时对话流追加一条用户消息 `[插话] 原话`，送达时减计数，不再追加消息。内置导演通过 Worker 消费确认。外接导演在下一份 Linetest 视频或插件工具回执的 `content` 末尾收到独立文本块，多条按发送顺序逐行排列。成功、工具报错、参数校验失败均保留原正文和结构化结果。stdio 桥成功写出 MCP 结果后才确认，取消、写出失败或断线不消费引导。
 - 每轮结束后，未送达的引导按原序放到普通队列最前。已处理请求卡的回执优先，仍按原策略逐条送出。正常结束后才自动发下一条普通消息，每条单独成轮。停止或失败后，卡片回执不会解除暂停。手动发送普通消息或选发排队消息后恢复，发送前准备失败的条目保留供重试。

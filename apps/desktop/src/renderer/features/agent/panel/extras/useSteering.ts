@@ -58,8 +58,6 @@ export function useSteering(
   return {
     blocked,
     steering,
-    textOnly,
-    hasExtras,
     canQueue,
     canSteer,
     editQueued,

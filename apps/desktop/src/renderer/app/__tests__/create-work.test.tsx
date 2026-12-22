@@ -93,3 +93,14 @@ it.each([{ type: 'open_work' } as const, create])(
     expect(app.error()).toBe(reason);
   },
 );
+
+it('课程打开失败后，成功打开作品也清除旧提示；取消选择课程则保留', async () => {
+  const app = render();
+  app.dispatch.mockRejectedValueOnce(Error(reason));
+  expect(await app.send({ type: 'open_course', directory: '/synthetic/course' })).toBe(false);
+  expect(app.error()).toBe(reason);
+  expect(await app.send({ type: 'open_course' })).toBe(false);
+  expect(app.error()).toBe(reason);
+  expect(await app.send(open)).toBe(true);
+  expect(app.error()).toBe('');
+});

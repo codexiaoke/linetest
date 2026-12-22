@@ -51,6 +51,7 @@ export class AcpHostManager implements DirectorRuntime {
   private readonly files: AcpRouterHooks['files'] = new Map();
   private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
+  private nativeSteering = false;
   private options: SessionConfigOption[] = [];
   private availableCommands: AcpAvailableCommand[] = [];
   private starting?: Promise<void>;
@@ -67,7 +68,10 @@ export class AcpHostManager implements DirectorRuntime {
     this.interactions = new AcpInteractions(host.log);
     // 外部 ACP 一次只绑定一条对话，切换前会先关闭连接；每轮结束单独刷清缓冲。
     this.chunks = new StreamChunkCoalescer(
-      (kind, text) => host.log.chunk(kind, text, host.redactSecrets),
+      (kind, text) => {
+        if (!this.bridge?.steering?.writeNativeChunk(kind, text, host.redactSecrets))
+          host.log.chunk(kind, text, host.redactSecrets);
+      },
       () => {
         this.streamFailure = new Error('智能体回复写入失败');
         this.connection?.close(this.streamFailure);
@@ -138,6 +142,7 @@ export class AcpHostManager implements DirectorRuntime {
       sessionId: () => this.sessionId,
       replayingLoad: () => this.replayingLoad,
       acceptStreamUpdates: () => this.acceptStreamUpdates,
+      onSegment: (kind, id) => this.bridge?.steering?.observe(kind, id),
       redact: this.host.redactSecrets,
       files: this.files,
       reportDenial: (text) => this.bridge?.steering?.reportDenial(text),
@@ -184,9 +189,10 @@ export class AcpHostManager implements DirectorRuntime {
         onLoadFallback: () => {
           if (this.isCodex) this.options = [];
         },
-        onSessionNegotiated: ({ sessionId: id, images, primedGuide }) => {
+        onSessionNegotiated: ({ sessionId: id, images, primedGuide, nativeSteering }) => {
           this.sessionId = id;
           this.images = images;
+          this.nativeSteering = nativeSteering;
           this.primedGuide = primedGuide;
         },
         ensureCodexReadOnly: (opts) => this.ensureCodexReadOnly(opts),
@@ -222,7 +228,11 @@ export class AcpHostManager implements DirectorRuntime {
     await (this.starting ??= this.connect());
     if (this.codexModeRequest) await this.codexModeRequest;
     if (!this.connection || !this.sessionId) throw new Error('ACP 尚未连接');
-    return { connection: this.connection, sessionId: this.sessionId };
+    return {
+      connection: this.connection,
+      sessionId: this.sessionId,
+      nativeSteering: this.nativeSteering,
+    };
   }
 
   /** 连接就绪后再按当前作品解析引用，避免握手期间已删除的对象进入本轮消息。 */
@@ -254,16 +264,20 @@ export class AcpHostManager implements DirectorRuntime {
       setPermissionMode: (mode) => (this.lastInformedPermissionMode = mode),
       isReleased: () => this.released,
       recoveryNotice: () => this.bridge?.steering?.recoveryNotice(),
-      onStartStream: () => {
+      onStartStream: (native) => {
         this.acceptStreamUpdates = true;
-        const steering = this.turns.startStream();
+        const steering = this.turns.startStream(native, this.chunks);
         if (this.bridge) this.bridge.steering = steering;
         this.primedGuide = true;
       },
-      onEndStream: (outcome) => {
+      onEndStream: async (outcome) => {
         this.chunks.flush();
         this.acceptStreamUpdates = false;
+        // prompt 可能先于插话回包。只等已发出的那条，取消或断线会解除等待。
+        await this.bridge?.steering?.endStream();
         this.files.clear();
+        if (turnAbort.signal.aborted || this.released) outcome = 'interrupted';
+        else if (this.lifetime.signal.aborted) outcome = 'failed';
         this.host.log.finishTurn(this.streamFailure ? 'failed' : outcome);
         if (this.streamFailure) throw this.streamFailure;
         completed = outcome === 'completed';

@@ -22,17 +22,19 @@ import { agent, ndJsonStream, PROTOCOL_VERSION } from 'ACP_SDK';
 let bridge, request, cwd, count = 0;
 const sessionId = 'synthetic-session';
 const option = {
-  id: 'model',
-  name: '模型',
-  type: 'select',
-  options: [
-    { value: 'a', name: 'A' },
-    { value: 'b', name: 'B' },
-  ],
+  id: 'model', name: '模型', type: 'select',
+  options: ['a', 'b'].map(value => ({ value, name: value.toUpperCase() })),
   currentValue: 'a',
 };
 // 权限用例只握手和记录宿主回包，不启动工具桥子进程，也不实际执行命令。
 const testMode = process.argv.includes('--test-mode');
+const native = process.argv.includes('--native');
+let steerIndex = 0;
+async function gateValue(name) {
+  const path = join(cwd, name);
+  while (!existsSync(path)) await new Promise(resolve => setTimeout(resolve, 10));
+  return readFileSync(path, 'utf8');
+}
 const mode = {
   id: 'mode', name: '模式', type: 'select',
   options: ['read-only', 'agent', 'agent-full-access'].map(value => ({ value, name: value })),
@@ -47,11 +49,13 @@ const app = agent()
     if (!params.clientCapabilities?.fs?.writeTextFile) throw Error('宿主未声明文件代理');
     return {
       protocolVersion: PROTOCOL_VERSION,
+      ...(native && { _meta: { steering: { supported: true } } }),
       agentCapabilities: { promptCapabilities: { image: !process.argv.includes('--text-only') }, loadSession: testMode },
     };
   })
   .onRequest('session/new', async ({ params }) => {
     cwd = params.cwd;
+    if (process.argv.includes('--handshake')) await gateValue('connect');
     if (testMode) {
       record('new');
       return { sessionId, configOptions: process.argv.includes('--no-mode') ? [option] : [mode, option] };
@@ -155,8 +159,19 @@ const app = agent()
     await notifyOptions(client);
     return { configOptions: [mode, option] };
   })
+  .onRequest('_session/steering', value => value, async ({params,client}) => {
+    record('steer:' + JSON.stringify(params));
+    const outcome = await gateValue('steer-' + ++steerIndex);
+    if (outcome === 'error') throw Error('合成请求失败');
+    if (outcome.startsWith('{')) await client.notify('session/update', {sessionId, update:JSON.parse(outcome)});
+    return { outcome: outcome.startsWith('{') ? 'injected' : outcome };
+  })
   .onRequest('session/prompt', async ({ params, client }) => {
     const text = params.prompt[0].text;
+    const update = (sessionUpdate, text, messageId) => client.notify('session/update', {
+      sessionId, update: { sessionUpdate, messageId, content: { type: 'text', text } },
+    });
+    if (native && JSON.stringify(params.prompt).includes('【用户补充】')) throw Error('原生通道不应附带工具提示');
     if (testMode) {
       record('prompt:' + mode.currentValue);
       if (text === '切模式') {
@@ -225,7 +240,7 @@ const app = agent()
     }
     if (text.startsWith('排队验证')) {
       record(text);
-      await client.notify('session/update', {sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'回复' + text}}});
+      await update('agent_message_chunk', '回复' + text);
       return { stopReason: 'end_turn' };
     }
     if (text.startsWith('引导验证')) {
@@ -234,13 +249,18 @@ const app = agent()
         void request('tools/call', { name: 'preview_canvas', arguments: { atSec: [0] } }).catch(() => {});
       }
       const requestId = count;
-      const gate = join(cwd, marker);
-      await client.notify('session/update', {sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:marker}}});
-      while (!existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10));
+      await update('agent_message_chunk', marker, 'old');
+      const operation = await gateValue(marker);
+      if (operation.startsWith('[')) {
+        for (const update of JSON.parse(operation)) await client.notify('session/update', {sessionId, update});
+        await gateValue(marker + '-end');
+      }
       if (task === '断线') process.exit(1);
       if (task === '失败') throw Error('合成回合失败');
-      if (task === '结束') {
-        await client.notify('session/update', {sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'结尾'}}});
+      if (task === '结束' || task === '原生') {
+        await update('agent_message_chunk', '结尾', 'old');
+        if (task === '原生') await update('agent_message_chunk', '新回复', 'new');
+        if (native) record('end');
         return { stopReason: 'end_turn' };
       }
       if (task === '取消工具') bridge.stdin.write(JSON.stringify({
@@ -356,11 +376,6 @@ const proposals=[
       !params.prompt.some((b) => b.type === 'text' && b.text.includes('frameIndex'))
     )
       throw Error('缺少多模态选区');
-    const update = async (sessionUpdate, text) =>
-      client.notify('session/update', {
-        sessionId,
-        update: { sessionUpdate, content: { type: 'text', text } },
-      });
     await update('agent_thought_chunk', '考虑');
     await update('agent_message_chunk', '正在');
     await update('agent_message_chunk', '提案');

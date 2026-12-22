@@ -30,6 +30,7 @@ export interface AcpRouterHooks {
   readonly sessionId: () => string | undefined;
   readonly replayingLoad: () => boolean;
   readonly acceptStreamUpdates: () => boolean;
+  readonly onSegment: (kind: 'text' | 'thought' | 'tool', id?: string | null) => void;
   readonly redact: TextRedaction | undefined;
   readonly files: Map<string, ReturnType<typeof fileAccess>>;
   readonly reportDenial: (text: string) => void;
@@ -123,15 +124,15 @@ function handleActiveStreamUpdate(hooks: AcpRouterHooks, u: SessionNotification[
     (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') &&
     u.content.type === 'text'
   ) {
-    hooks.chunks.push(
-      u.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought',
-      u.content.text,
-    );
+    const kind = u.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought';
+    if (u.content.text) hooks.onSegment(kind, u.messageId);
+    hooks.chunks.push(kind, u.content.text);
     return;
   }
   // 所有非文本通知都是顺序屏障，工具状态、计划等不能早于上一段增量进入快照。
   hooks.chunks.flush();
   if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+    if (u.sessionUpdate === 'tool_call') hooks.onSegment('tool');
     handleToolCallUpdate(hooks, u, key);
     return;
   }

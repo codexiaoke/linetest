@@ -5,6 +5,7 @@ import {
   type NewSessionRequest,
   type SessionConfigOption,
 } from '@agentclientprotocol/sdk';
+import { z } from 'zod';
 import {
   agentCacheKey,
   type PreferredAgent,
@@ -26,6 +27,7 @@ export const HANDSHAKE_TIMEOUT_MS = 30_000;
 interface NegotiatedSession {
   readonly sessionId: string;
   readonly images: boolean;
+  readonly nativeSteering: boolean;
   readonly primedGuide: boolean;
   readonly currentOptions: SessionConfigOption[];
 }
@@ -87,6 +89,10 @@ async function negotiateAcpSession(input: {
   );
   if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP 协议版本不兼容');
   const images = init.agentCapabilities?.promptCapabilities?.image ?? false;
+  // 扩展声明在 initialize 顶层 _meta，续接历史会话也只认本次握手。
+  const nativeSteering = z
+    .object({ supported: z.literal(true) })
+    .safeParse(init._meta?.steering).success;
   const agentKey = agentCacheKey(agent.spec);
   const saved = host.log.savedSession();
 
@@ -105,6 +111,7 @@ async function negotiateAcpSession(input: {
       return {
         sessionId: loaded.sessionId,
         images,
+        nativeSteering,
         primedGuide: true,
         currentOptions: loaded.configOptions,
       };
@@ -122,6 +129,7 @@ async function negotiateAcpSession(input: {
   return {
     sessionId: session.sessionId,
     images,
+    nativeSteering,
     primedGuide: false,
     currentOptions: session.configOptions ?? [],
   };
@@ -227,11 +235,7 @@ export interface ConnectSessionDeps {
   readonly onLaunchSetup: (isCodex: boolean) => void;
   readonly onReplayChange: (flag: boolean) => void;
   readonly onLoadFallback: () => void;
-  readonly onSessionNegotiated: (info: {
-    sessionId: string;
-    images: boolean;
-    primedGuide: boolean;
-  }) => void;
+  readonly onSessionNegotiated: (info: NegotiatedSession) => void;
   readonly ensureCodexReadOnly: (
     options: SessionConfigOption[],
   ) => SessionConfigOption[] | Promise<SessionConfigOption[]>;

@@ -4,7 +4,8 @@ import {
   type AcpHostOptions,
   type AcpPromptOptions,
 } from '../acp/acp-stream-utils.js';
-import { AcpSteering } from './acp-steering.js';
+import { AcpSteering, type NativeSteering } from './acp-steering.js';
+import type { StreamChunkCoalescer } from './chunk-coalescer.js';
 import { PromptQueue, type PendingPrompt } from './prompt-queue.js';
 
 /** 一个外接连接只绑定一条对话。连接内串行调度各轮，请求卡回执不解除手动暂停。 */
@@ -63,8 +64,8 @@ export class AcpTurns {
     return this.abort;
   }
 
-  startStream() {
-    this.steering = new AcpSteering(this.host.log);
+  startStream(native?: NativeSteering, chunks?: StreamChunkCoalescer) {
+    this.steering = new AcpSteering(this.host.log, native, chunks);
     return this.steering;
   }
 
@@ -73,7 +74,7 @@ export class AcpTurns {
     if (this.lifetime.aborted || this.abort?.signal.aborted || !this.current || !safe)
       throw new Error('当前对话没有可插话的回合');
     if (blocked) throw new Error('请直接回答当前澄清卡');
-    // 握手或准备阶段还没有工具通道，直接排到队首，本轮结束后作为下一条消息发出。
+    // 握手或准备阶段尚无活动回合，直接排到队首，本轮结束后作为下一条消息发出。
     if (this.steering) this.steering.add(safe, steerMessageId);
     else this.queue.steerBeforeStream(safe, steerMessageId);
   }
@@ -85,13 +86,10 @@ export class AcpTurns {
   }
 
   finish(completed: boolean) {
-    const remaining = this.steering?.finish() ?? [];
     const cancelled = this.abort?.signal.aborted;
-    this.queue.finish(
-      completed && !cancelled && !this.lifetime.aborted,
-      remaining,
-      this.steering ? undefined : this.current,
-    );
+    const success = completed && !cancelled && !this.lifetime.aborted;
+    const remaining = this.steering?.finish(success) ?? [];
+    this.queue.finish(success, remaining, this.steering ? undefined : this.current);
     this.current = undefined;
     this.steering = undefined;
     // 停止后保留已取消信号，拒绝适配器迟到的工具请求。

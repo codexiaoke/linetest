@@ -91,7 +91,8 @@ function prepareCardAcceptance(
     ...((conditions.talkingHead || conditions.videoVoices) && {
       commands: audio.proposal.commands,
     }),
-    ...(autoAccepted && { autoAccepted: true }),
+    // 只在接受时记录实际方式；撤销、恢复和重开不补写历史卡的缺失值。
+    autoAccepted,
     status: 'accepted',
   };
   const step: HistoryStep = {

@@ -92,14 +92,14 @@ export class WorkEditor {
     this.speechProfile = opts.speechProfile;
   }
 
-  private runtime(): EditorRuntime {
+  private runtime(changed = this.changed): EditorRuntime {
     const editor = () => this;
     // 使用访问器桥接可替换字段，确保拆分模块写回 redoStack / preview 时与实例状态同步。
     return {
       repo: this.repo,
       log: this.log,
       domain: this.domain,
-      changed: this.changed,
+      changed,
       shouldAutoAccept: this.shouldAutoAccept,
       speechProfile: this.speechProfile,
       undoStack: this.undoStack,
@@ -225,7 +225,10 @@ export class WorkEditor {
   }
 
   propose(value: EditProposal, options?: ProposeCardInputOptions) {
-    return executePropose(this.runtime(), value, options);
+    return this.log.notifyAfterProposal(
+      (changed) => executePropose(this.runtime(changed), value, options),
+      this.changed,
+    );
   }
 
   withdraw(cardRef: string, reason: string): ModificationCard {
@@ -332,13 +335,8 @@ export class WorkEditor {
     }
     const host = this.runtime();
     const cards = selectPreviewCards(host, { planId });
-    if (
-      !isDeepStrictEqual(
-        cards.map((c) => c.cardId),
-        cardIds,
-      )
-    )
-      throw new Error('整片方案已变化，请重新审阅');
+    const currentIds = cards.map((c) => c.cardId);
+    if (!isDeepStrictEqual(currentIds, cardIds)) throw new Error('整片方案已变化，请重新审阅');
     if (action === 'accept') {
       if (reviewVersion !== computeReviewVersion(host, cards))
         throw new Error('整片方案或作品已变化，请重新审阅');
@@ -373,7 +371,8 @@ export class WorkEditor {
         this.preview = { target: { cardId: id }, work: restored, stagedSources: new Map() };
         this.changed();
       } else {
-        this.edit(restored, { ...card, status: 'accepted' }, card.undoOfCardId);
+        const accepted: ModificationCard = { ...card, status: 'accepted', autoAccepted: false };
+        this.edit(restored, accepted, card.undoOfCardId);
       }
       return;
     }

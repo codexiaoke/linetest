@@ -69,6 +69,11 @@ it('口播和竖屏预设升级后仍能识别旧会话的影院字幕前缀', (
   }
 });
 
+it('旧对话里的插话标记不展示，正文中间的同样文字保留', () => {
+  expect(displayDirectorPrompt('[插话] 搜索')).toBe('搜索');
+  expect(displayDirectorPrompt('解释 [插话] 是什么')).toBe('解释 [插话] 是什么');
+});
+
 const { asset: capture } = captureFixture();
 const video = {
   ...capture,

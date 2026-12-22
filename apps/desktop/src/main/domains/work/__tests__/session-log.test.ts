@@ -282,3 +282,43 @@ it('空对话标识不能匹配其他对话的工具调用或清空全库', () =
   repo.index.clearMessages('');
   expect(repo.index.messages(id)).toEqual(before);
 });
+
+it.each(['前台', '后台'])('%s对话插话送达前不切断正在写的句子，送达后的回复另起一段', (place) => {
+  const id = log.createConversation();
+  log.setConversationPrompting(id, true);
+  log.beginConversationTurn(id, '你能做什么');
+  log.appendChunk(id, 'text', '添加背景');
+  if (place === '后台') log.createConversation();
+  for (const [index, text] of ['搜索', '再快些'].entries()) {
+    log.setQueuedSteerCount(index + 1, id);
+    log.addToConversation(id, 'user', { kind: 'text', text });
+  }
+  log.appendChunk(id, 'text', '音乐');
+  log.appendChunk(id, 'text', '。');
+  const texts = () =>
+    repo.index
+      .messages(id)
+      .map((m) => m.items.map((item) => (item.kind === 'text' ? item.text : item.kind)).join());
+  expect(texts()).toEqual(['你能做什么', '添加背景音乐。', '搜索', '再快些']);
+  log.setQueuedSteerCount(0, id);
+  log.appendChunk(id, 'text', '好的，');
+  log.appendChunk(id, 'text', '这就搜。');
+  expect(texts()).toEqual(['你能做什么', '添加背景音乐。', '搜索', '再快些', '好的，这就搜。']);
+  log.finishConversationTurn(id, 'completed');
+  expect(repo.index.messages(id).at(-1)?.status).toBe('completed');
+});
+
+it('插话后先调用工具再写文字时，新文字不会越过插话接回旧段落', () => {
+  const id = log.createConversation();
+  log.beginConversationTurn(id, '开始');
+  log.appendChunk(id, 'text', '先看素材。');
+  log.addToConversation(id, 'user', { kind: 'text', text: '换暖色' });
+  log.upsertConversationToolCall(id, { toolCallId: 'read', title: '读取' });
+  log.appendChunk(id, 'text', '看完了。');
+  expect(repo.index.messages(id).map((m) => m.items.map((item) => item.kind))).toEqual([
+    ['text'],
+    ['text'],
+    ['text'],
+    ['tool_call', 'text'],
+  ]);
+});

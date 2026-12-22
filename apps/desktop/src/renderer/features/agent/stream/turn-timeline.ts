@@ -227,12 +227,17 @@ export function groupTimelineBlocks(
   const blocks: TimelineBlock[] = [];
   let pendingAgent: ChatMessageView[] = [];
   let lastUserCreatedAt: string | undefined;
+  // 插话不带回合 ID。送达前导演仍在续写插话上方的段落，那一段要保持生成中的状态。
+  const live = messages.findLast((m) => m.role !== 'user' || m.turnId);
 
   const flushAgentTurn = (isTailTurn: boolean) => {
     if (pendingAgent.length === 0) return;
     const group = pendingAgent;
     pendingAgent = [];
-    blocks.push(agentTurn(group, isTailTurn && prompting, lastUserCreatedAt, view));
+    const beforeSteer = live?.status === 'running' && group.at(-1) === live;
+    blocks.push(
+      agentTurn(group, (isTailTurn || beforeSteer) && prompting, lastUserCreatedAt, view),
+    );
   };
 
   for (const msg of messages) {

@@ -174,7 +174,7 @@ export class DirectorTurn {
   private recordSteer(safeText: string) {
     this.chunks.flush();
     // 持久化插话正文（仅 user 消息，不覆盖当前活跃 turnId），重开作品后完整可查。
-    this.log.addToConversation(this.id, 'user', { kind: 'text', text: `[插话] ${safeText}` });
+    this.log.addToConversation(this.id, 'user', { kind: 'text', text: safeText });
   }
 
   private status(text: string) {

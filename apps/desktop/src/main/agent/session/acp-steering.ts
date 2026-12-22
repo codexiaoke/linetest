@@ -38,7 +38,7 @@ export class AcpSteering {
   }
 
   add(text: string) {
-    this.log.add('user', { kind: 'text', text: '[插话] ' + text });
+    this.log.add('user', { kind: 'text', text });
     this.pending.push(text);
     this.log.setQueuedSteerCount(this.pending.length);
   }

@@ -27,6 +27,9 @@ export type PersistMessage = (message: ChatMessage, conversationId: string) => v
 
 /** 写入始终显式绑定对话。只有当前对话拥有内存消息列表，后台只读写 SQLite。 */
 export class SessionMessages {
+  /** 插话已送达、导演尚未写出新消息的对话。此后的文字是对插话的回应，不能接回插话前的段落。 */
+  private readonly steerDelivered = new Set<string>();
+
   constructor(
     private readonly db: WorkIndexDb,
     private readonly state: AcpSession,
@@ -59,6 +62,7 @@ export class SessionMessages {
       });
     }
     if (newTurn) this.activeTurns.set(id, newTurn);
+    if (newTurn || message.role === 'agent') this.steerDelivered.delete(id);
     if (id === this.state.activeConversationId) this.state.messages.push(message);
     this.state.conversations = this.db.listConversations();
     this.changed(first?.kind);
@@ -142,9 +146,28 @@ export class SessionMessages {
     );
   }
 
-  private currentAgentMessage(id: string): ChatMessage | undefined {
-    const last =
-      id === this.state.activeConversationId ? this.state.messages.at(-1) : this.db.lastMessage(id);
+  markSteerDelivered(id: string) {
+    this.steerDelivered.add(id);
+  }
+
+  /** 插话不带回合 ID。送达前导演仍在写原来那段，跳过末尾的插话才能接上，避免一句话被切成两段。 */
+  private messageBeforeSteers(id: string, kind: 'text' | 'thought') {
+    const turnId = this.activeTurns.get(id);
+    if (!turnId || this.steerDelivered.has(id)) return undefined;
+    const previous = this.messages(id).findLast((m) => m.role !== 'user' || m.turnId);
+    return previous?.turnId === turnId && previous.items.at(-1)?.kind === kind
+      ? this.runningAgentMessage(id, previous)
+      : undefined;
+  }
+
+  private currentAgentMessage(id: string) {
+    return this.runningAgentMessage(
+      id,
+      id === this.state.activeConversationId ? this.state.messages.at(-1) : this.db.lastMessage(id),
+    );
+  }
+
+  private runningAgentMessage(id: string, last: ChatMessage | undefined) {
     if (last?.role !== 'agent') return undefined;
     // 绝不向已终结的历史回合尾追加流式碎片。
     if (last.status && last.status !== 'running') return undefined;
@@ -161,15 +184,15 @@ export class SessionMessages {
 
   chunk(id: string, kind: 'text' | 'thought', text: string, redact?: (value: string) => string) {
     if (!text) return;
-    const last = this.currentAgentMessage(id);
-    const tail = last?.items.at(-1);
+    const last = this.currentAgentMessage(id) ?? this.messageBeforeSteers(id, kind);
+    const lastItem = last?.items.at(-1);
+    const tail = lastItem?.kind === kind ? lastItem : undefined;
     // 合并后再脱敏，覆盖厂商将凭据拆成多个流式片段回显的情况。
-    const joined = (tail?.kind === kind ? tail.text : '') + text;
-    const createdAt =
-      (tail?.kind === kind ? tail.createdAt : undefined) ?? new Date().toISOString();
+    const joined = (tail?.text ?? '') + text;
+    const createdAt = tail?.createdAt ?? new Date().toISOString();
     const item = { kind, text: redact ? redact(joined) : joined, createdAt };
-    if (last && (tail?.kind === kind || this.activeTurns.has(id))) {
-      const items = tail?.kind === kind ? last.items.slice(0, -1) : last.items;
+    if (last && (tail || this.activeTurns.has(id))) {
+      const items = tail ? last.items.slice(0, -1) : last.items;
       this.replace(id, { ...last, items: [...items, item] });
     } else this.add(id, 'agent', item);
   }

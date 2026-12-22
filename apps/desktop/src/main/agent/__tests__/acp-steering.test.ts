@@ -99,7 +99,7 @@ it('经真实 ACP 与 stdio 桥验证视频、插件、参数与执行错误只�
         expect(JSON.stringify(session())).not.toContain('合成密钥');
         expect(session().messages.at(-1)).toMatchObject({
           role: 'user',
-          items: [{ kind: 'text', text: '[插话] [已隐藏]' }],
+          items: [{ kind: 'text', text: '[已隐藏]' }],
         });
         await proceed();
         await done;

@@ -135,3 +135,23 @@ it('50 条历史消息、100 个大工具随整包快照复制，20 次续写不
   expect(parse).not.toHaveBeenCalled();
   expect(stringify).not.toHaveBeenCalled();
 });
+
+it('插话未送达时上方仍在续写的回合保持生成中，结束后转为完成', () => {
+  const agent: ChatMessageView = {
+    id: 'agent',
+    role: 'agent',
+    turnId: 'turn',
+    status: 'running',
+    items: [{ kind: 'text', text: '添加背景音乐' }],
+  };
+  const messages: ChatMessageView[] = [
+    { id: 'ask', role: 'user', turnId: 'turn', items: [{ kind: 'text', text: '你能做什么' }] },
+    agent,
+    { id: 'steer', role: 'user', items: [{ kind: 'text', text: '搜索' }] },
+  ];
+  expect(groupTimelineBlocks(messages, true)[1]).toMatchObject({ status: 'running' });
+  expect(groupTimelineBlocks(messages, false)[1]).toMatchObject({ status: 'completed' });
+  const next = groupTimelineBlocks([...messages, { ...agent, id: 'next' }], true);
+  expect(next[1]).toMatchObject({ status: 'completed' });
+  expect(next[3]).toMatchObject({ status: 'running' });
+});

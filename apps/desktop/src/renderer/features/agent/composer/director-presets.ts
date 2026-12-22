@@ -91,8 +91,9 @@ export function formatDirectorPrompt(text: string, style?: DirectorStylePreset):
   return request && style ? styleHeader(style) + request : request;
 }
 
-/** 会话记录保留发送原文，聊天气泡用风格名称呈现本面板添加的上下文。 */
-export function displayDirectorPrompt(text: string): string {
+/** 会话记录保留发送原文，聊天气泡用风格名称呈现本面板添加的上下文，并去掉旧版存入记录的插话标记。 */
+export function displayDirectorPrompt(raw: string): string {
+  const text = raw.replace(/^\[插话\] /, '');
   for (const style of DISPLAY_STYLES) {
     const header = styleHeader(style);
     if (text.startsWith(header)) return `风格：${style.label}\n\n${text.slice(header.length)}`;

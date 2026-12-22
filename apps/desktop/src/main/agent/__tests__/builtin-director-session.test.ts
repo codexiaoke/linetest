@@ -103,7 +103,8 @@ it('切对话不关 Worker，插话、流式回复、修改卡、请求卡和压
     expect(JSON.stringify(port.readTranscript(id))).toContain('第一句');
     await host.dispatch({ type: 'select_conversation', conversationId: id });
     const messages = JSON.stringify(host.getSnapshot().session.messages);
-    expect(messages).toContain('[插话] 补充');
+    expect(messages).toContain('"text":"补充"');
+    expect(messages).not.toContain('[插话]');
     expect(messages).toContain('原会话修改卡');
     expect(messages).toContain('原会话素材');
     expect(messages).toContain('原会话流式回复');
@@ -370,17 +371,22 @@ it('内置导演连续增量合并落库，工具、状态、插话和 done 前�
     });
     send('text', '插话前');
     await host.dispatch({ type: 'steer_prompt', text: '重试' });
-    expect(editor.log.state.messages.at(-2)?.items.at(-1)).toMatchObject({ text: '插话前' });
+    // Worker 尚未取走插话，后续文字仍续写插话上方的同一段。
+    const beforeSteer = () => editor.log.state.messages.at(-2);
+    expect(beforeSteer()?.items.at(-1)).toMatchObject({ text: '插话前' });
     send('text', '最后');
     worker.emit({ type: 'usage_update', turnId, usage });
-    expect(latest()?.items.at(-1)).toMatchObject({ text: '最后' });
+    expect(beforeSteer()?.items.at(-1)).toMatchObject({ text: '插话前最后' });
     send('text', '一句');
     worker.emit({ type: 'transcript_snapshot', turnId, transcript: [] });
-    expect(latest()?.items.at(-1)).toMatchObject({ text: '最后一句' });
+    expect(beforeSteer()?.items.at(-1)).toMatchObject({ text: '插话前最后一句' });
     send('text', '。');
     worker.finish(turn);
     await done;
-    expect(latest()).toMatchObject({ status: 'completed', items: [{ text: '最后一句。' }] });
+    expect(beforeSteer()).toMatchObject({
+      status: 'completed',
+      items: [{ text: '插话前最后一句。' }],
+    });
   }, options);
 });
 

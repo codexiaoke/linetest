@@ -45,8 +45,8 @@ export function groupPlans(cards: readonly ModificationCardData[]) {
 
 function isHiddenAutoAcceptedCard(card: ModificationCardData, hideAutoAccepted: boolean): boolean {
   if (card.status !== 'accepted') return false;
-  if (card.autoAccepted) return true;
-  return hideAutoAccepted && !card.undoOfCardId;
+  // 只有未记录接受方式的旧卡，才按当前档位和撤销例外推断。
+  return card.autoAccepted ?? (hideAutoAccepted && !card.undoOfCardId);
 }
 
 function appendPlanSection(

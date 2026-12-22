@@ -14,7 +14,11 @@ import {
   toMutableAgent,
   type AgentLike,
 } from './agent-settings-helpers';
-import { PERMISSION_OPTIONS, visiblePermissionMode } from './AgentPermissionPicker';
+import {
+  APPROVAL_STATUS,
+  PERMISSION_OPTIONS,
+  visiblePermissionMode,
+} from './AgentPermissionPicker';
 import { BuiltinDirectorSettings, WebResearchSettings } from './BuiltinDirectorSettings';
 import { ExternalAgentsSection } from './ExternalAgentsSection';
 import { ProviderGlyph } from './ProviderGlyph';
@@ -52,7 +56,11 @@ function CollaborationSection({
     <section className={a.collabCard} aria-label="协作方式">
       <div className={a.collabHead}>
         <strong>协作方式</strong>
-        <small>决定 AI 导演提议的剪辑与画面修改如何生效</small>
+        <small>
+          {mode === 'approval_required'
+            ? `当前为${APPROVAL_STATUS.title}。${APPROVAL_STATUS.description}`
+            : '决定 AI 导演提议的剪辑与画面修改如何生效'}
+        </small>
       </div>
       <div className={a.permissionGrid} role="radiogroup" aria-label="默认协作方式">
         {PERMISSION_OPTIONS.map((opt) => {

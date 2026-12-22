@@ -33,9 +33,16 @@ export const PERMISSION_OPTIONS: readonly PermissionOption[] = [
   },
 ];
 
-/** 将历史配置档位归一化到界面公开的 2 档（仅保留自动模式与完全访问）。 */
-export function visiblePermissionMode(mode: AgentPermissionMode): 'auto' | 'full_access' {
-  return mode === 'full_access' ? 'full_access' : 'auto';
+// 逐项确认只说明当前状态，不作为第三个可选项。
+export const APPROVAL_STATUS = {
+  title: '逐项确认',
+  description: '导演的每处修改都要你确认后才生效。',
+  icon: ShieldCheckIcon,
+};
+
+/** 旧版自动接受与自动模式等效，逐项确认则不能选中任一公开档位。 */
+export function visiblePermissionMode(mode: AgentPermissionMode) {
+  return mode === 'auto_accept_edits' ? 'auto' : mode;
 }
 
 /** 输入栏底部的 2 档权限分段选择器，支持悬浮预览档位说明并即时持久化到本机配置。 */
@@ -53,9 +60,7 @@ export function AgentPermissionPicker({
   const popupId = useId();
 
   const normalized = visiblePermissionMode(mode);
-  const current =
-    PERMISSION_OPTIONS.find((o) => o.mode === normalized) ??
-    (PERMISSION_OPTIONS[0] as PermissionOption);
+  const current = PERMISSION_OPTIONS.find((o) => o.mode === normalized) ?? APPROVAL_STATUS;
   const preview =
     (hovered ? PERMISSION_OPTIONS.find((o) => o.mode === hovered) : undefined) ?? current;
   const elevated = normalized === 'full_access';
@@ -64,7 +69,7 @@ export function AgentPermissionPicker({
     <>
       <Button
         ref={trigger}
-        iconOnly
+        iconOnly={normalized !== 'approval_required'}
         variant="ghost"
         className={s.trigger}
         disabled={disabled}
@@ -80,7 +85,11 @@ export function AgentPermissionPicker({
           setOpen((v) => !v);
         }}
       >
-        <Icon icon={current.icon} size={15} />
+        {normalized === 'approval_required' ? (
+          current.title
+        ) : (
+          <Icon icon={current.icon} size={15} />
+        )}
       </Button>
 
       {open && (
@@ -92,7 +101,9 @@ export function AgentPermissionPicker({
           aria-label="智能体权限模式"
           className={[popupStyles.popup, s.popover].join(' ')}
         >
-          <p className={s.heading}>权限</p>
+          <p className={s.heading}>
+            {normalized === 'approval_required' ? '当前权限 · 逐项确认' : '权限'}
+          </p>
           <div
             className={s.segmentBar}
             role="radiogroup"

@@ -9,6 +9,8 @@ import * as ui from '../../../shared/ui';
 import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../settings/agent-settings-helpers';
 import { partitionSessionConfigs } from '../settings/AgentModelPicker';
+import * as popup from '../../../shared/ui/usePopup';
+import { AgentPermissionPicker } from '../settings/AgentPermissionPicker';
 import { AgentSettingsView } from '../settings/AgentSettingsView';
 import { noopSend, renderDirector } from './agent-panel-harness';
 
@@ -190,10 +192,11 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
   expect(busyHtml).toContain('aria-label="停止生成"');
 });
 
-it('输入栏权限选择器仅暴露自动模式与完全访问两档，历史档位归口到自动模式', () => {
+it('输入栏权限选择器仅暴露自动模式与完全访问两档，旧的逐项确认档位如实显示', () => {
   const base = fixture('base');
   const defaultHtml = renderDirector({ ...base, agentPermissionMode: 'approval_required' });
-  expect(defaultHtml).toContain('aria-label="智能体权限：自动模式"');
+  expect(defaultHtml).toContain('aria-label="智能体权限：逐项确认"');
+  expect(defaultHtml).toContain('>逐项确认</button>');
   expect(defaultHtml).not.toContain('data-elevated="true"');
 
   const autoHtml = renderDirector({ ...base, agentPermissionMode: 'auto' });
@@ -355,4 +358,41 @@ it('AI 设置面板展示内置适配、待准备适配器与缺失 CLI 诊断�
   } finally {
     buttons.mockRestore();
   }
+});
+
+it.each([
+  ['approval_required', [false, false]],
+  ['auto', [true, false]],
+  ['auto_accept_edits', [true, false]],
+  ['full_access', [false, true]],
+] as const)('权限弹层与设置页按实际档位 %s 选中，两处都只提供两档', (mode, checked) => {
+  const send = vi.fn<Send>();
+  vi.spyOn(popup, 'usePopup').mockReturnValueOnce({
+    open: true,
+    setOpen: vi.fn(),
+    trigger: { current: null },
+    panel: { current: null },
+  });
+  const buttons = vi.spyOn(ui, 'Button');
+  const html = renderToStaticMarkup(<AgentPermissionPicker mode={mode} send={send} />);
+  const options = buttons.mock.calls.map(([props]) => props).filter((p) => p.role === 'radio');
+  expect(options.map((p) => p['aria-checked'])).toEqual(checked);
+  const settings = renderToStaticMarkup(
+    <AgentSettingsView snapshot={{ ...fixture('base'), agentPermissionMode: mode }} send={send} />,
+  );
+  const section = settings.split('aria-label="协作方式"')[1]?.split('</section>')[0] ?? '';
+  expect(
+    Array.from(section.matchAll(/aria-checked="(true|false)"/g), (m) => m[1] === 'true'),
+  ).toEqual(checked);
+  if (mode !== 'approval_required') return;
+  expect(html).toContain('>逐项确认</span>');
+  expect(html).toContain('导演的每处修改都要你确认后才生效。</p>');
+  expect(section).toContain('逐项确认');
+  for (const option of options) {
+    if (!option.onClick) throw Error('缺少切换操作');
+    Reflect.apply(option.onClick, undefined, []);
+  }
+  expect(send.mock.calls).toEqual(
+    ['auto', 'full_access'].map((value) => [{ type: 'set_agent_permission_mode', mode: value }]),
+  );
 });

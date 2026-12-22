@@ -346,6 +346,10 @@ it('自动接受的修改卡默认不展示，需用户确认的待审卡、定�
       tunableParams: [],
     },
   };
+  const manual = {
+    ...autoCard,
+    card: { ...autoCard.card, cardId: 'manual', autoAccepted: false },
+  };
   const pendingConfirm = {
     kind: 'modification' as const,
     card: {
@@ -369,20 +373,23 @@ it('自动接受的修改卡默认不展示，需用户确认的待审卡、定�
     },
   };
   const sections = buildTurnCardSections(
-    [autoCard, legacyAccepted, pendingConfirm, lockedCard],
+    [autoCard, legacyAccepted, manual, pendingConfirm, lockedCard],
     new Map(),
     undefined,
     true,
   );
-  expect(sections.map((s) => s.key)).toEqual(['pending-1', 'locked-1']);
+  expect(sections.map((s) => s.key)).toEqual(['settled:manual', 'pending-1', 'locked-1']);
 
   // 即使切回逐项审批模式，标记 autoAccepted 的历史卡仍不刷屏，人工接受的卡照常保留。
   const approvalSections = buildTurnCardSections(
-    [autoCard, legacyAccepted],
+    [autoCard, legacyAccepted, manual],
     new Map(),
     undefined,
     false,
   );
   expect(approvalSections).toHaveLength(1);
-  expect(approvalSections[0]?.kind).toBe('settled_group');
+  expect(approvalSections[0]).toMatchObject({
+    kind: 'settled_group',
+    cards: [legacyAccepted.card, manual.card],
+  });
 });

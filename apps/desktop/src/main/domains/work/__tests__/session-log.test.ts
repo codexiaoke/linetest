@@ -384,7 +384,7 @@ it('关联回合时索引写入失败，原消息与顺序回滚，重试仍能�
   expect(log.state.messages).toHaveLength(3);
 });
 
-it('未送达的引导转为新回合时从转入时刻计时，不含等待上一轮的时间', () => {
+it('未送达的引导转为新回合或再次引导时，从转入时刻计时，不含排队等待', () => {
   vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00Z'), toFake: ['Date'] });
   try {
     log.startTurn('第一轮');
@@ -396,6 +396,13 @@ it('未送达的引导转为新回合时从转入时刻计时，不含等待上�
       id: steerMessageId,
       createdAt: '2026-01-01T00:05:00.000Z',
       items: [{ text: '插话', createdAt: '2026-01-01T00:00:00.000Z' }],
+    });
+    const queued = log.add('user', { kind: 'text', text: '再补一句' });
+    vi.setSystemTime(new Date('2026-01-01T00:09:00Z'));
+    log.recordSteer('再补一句', queued);
+    expect(log.state.messages.at(-1)).toMatchObject({
+      id: queued,
+      createdAt: '2026-01-01T00:09:00.000Z',
     });
   } finally {
     vi.useRealTimers();

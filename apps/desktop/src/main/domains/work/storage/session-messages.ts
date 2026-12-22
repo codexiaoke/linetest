@@ -154,9 +154,10 @@ export class SessionMessages {
   /** 接收成功才把待发项移入本轮。清空聊天后找不到原消息时，照常记录新插话。 */
   steer(id: string, text: string, originalId?: string) {
     const original = this.originalSteer(id, originalId);
-    return original
-      ? this.insert(id, original, undefined, { steerMessageId: original.id })
-      : this.add(id, 'user', { kind: 'text', text });
+    if (!original) return this.add(id, 'user', { kind: 'text', text });
+    // 与转为新回合时一致，后续回复从此刻计时，不把排队等待算进耗时。
+    const message = { ...original, createdAt: new Date().toISOString() };
+    return this.insert(id, message, undefined, { steerMessageId: original.id });
   }
 
   /** 落盘成功后才登记回合，引用和附件仍只保存历史消息所需字段。 */

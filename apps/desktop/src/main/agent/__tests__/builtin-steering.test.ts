@@ -176,7 +176,7 @@ it('再次引导被拒时恢复原队列和顺序，送达时复用 ID、在旧�
     expect(history.slice(1)).toMatchObject([
       { id: a.id, turnId },
       { items: [{ text: '前半句' }] },
-      c,
+      { id: c.id, items: c.items },
       { items: [{ text: '收到' }], turnId },
       { id: b.id, turnId: worker.requests[2]?.turnId },
     ]);

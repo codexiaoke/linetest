@@ -452,7 +452,7 @@ it('外接导演将待发引导再次送到当前回合，复用原消息，重�
       expect(history.slice(2)).toMatchObject([
         { id: a.id, turnId: expect.any(String) },
         { role: 'agent', items: [{ text: marker }] },
-        b,
+        { id: b.id, items: b.items },
       ]);
       await host.dispatch({ type: 'close_work' });
       await host.dispatch({ type: 'open_work', directory });

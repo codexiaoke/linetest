@@ -1,4 +1,6 @@
-import { vi } from 'vitest';
+import { BUILTIN_DIRECTOR } from '@linetest/contracts';
+import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+import { expect, vi } from 'vitest';
 import type { DirectorWorker } from '../builtin/engine/index.js';
 import { snapshot, userText } from '../builtin/worker-context.js';
 import type {
@@ -111,4 +113,29 @@ export class TestWorker implements DirectorWorker {
   async dispose() {
     this.state('disposed');
   }
+}
+
+export const provider = {
+  id: 'one',
+  provider: 'custom',
+  name: '工作台',
+  baseUrl: 'https://example.invalid/v1',
+  apiKey: secret,
+  customModels: [{ id: 'text', supportsImages: false, reasoning: false, contextWindow: 32000 }],
+};
+
+export async function setup(host: WorkbenchHostController) {
+  await host.dispatch({ type: 'set_preferred_agent', preferredAgent: BUILTIN_DIRECTOR });
+  await host.dispatch({ type: 'save_builtin_provider', provider });
+  await host.dispatch({ type: 'accept_builtin_disclosure' });
+  const work = host['current'];
+  if (!work) throw new Error('缺少作品');
+  return work;
+}
+
+export async function pendingTurn(worker: TestWorker, index: number, expected: string) {
+  await vi.waitFor(() => expect(worker.requests[index]?.userMessage.text).toContain(expected));
+  const request = worker.requests[index];
+  if (!request) throw new Error('缺少排队回合');
+  return request;
 }

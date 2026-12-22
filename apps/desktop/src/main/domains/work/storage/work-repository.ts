@@ -26,7 +26,7 @@ import {
 } from '../../../infra/media/scene-files.js';
 import { acquireWorkLock } from '../../../infra/work-lock.js';
 import { checkPlanCard, sessionCards } from '../cards/card-plans.js';
-import { WorkIndexDb, cardAudioIds } from './work-index-db.js';
+import { WorkIndexDb, cardAudioIds, type CardConditions } from './work-index-db.js';
 import {
   audioIdentity,
   isReviewCommitted,
@@ -116,28 +116,35 @@ export class WorkRepository {
       throw error;
     }
   }
-  /** 固化副本在制卡成功前写好，卡、对应指纹及可选被取代卡更新在同一个 SQLite 事务内出现。 */
+  /** 固化文件在短事务前准备，提案、被取代卡、条件与引导顺序一起提交，失败才回收副本。 */
   saveProposal(
     card: ModificationCard,
     message: ChatMessage,
-    conversationId?: string,
-    extraMessages: readonly ChatMessage[] = [],
+    conversationId: string,
+    options: {
+      extraMessages?: readonly ChatMessage[];
+      conditions?: CardConditions;
+      reorder?: (() => void) | undefined;
+    },
   ) {
     this.lock.assertOwned();
-    if (!card.stagingScenePaths.length) {
-      this.index.saveMessage(message, conversationId);
-      for (const extra of extraMessages) this.index.saveMessage(extra, conversationId);
-      return;
-    }
-    const files = freezeScenes(this.directory, card.cardId, card.stagingScenePaths);
+    const { extraMessages = [], conditions, reorder } = options;
+    // 无关联写入的单条消息仍用 SQLite 隐式事务。
+    if (!card.stagingScenePaths.length && !conditions && !extraMessages.length && !reorder)
+      return this.index.saveMessage(message, conversationId);
+    const files = card.stagingScenePaths.length
+      ? freezeScenes(this.directory, card.cardId, card.stagingScenePaths)
+      : undefined;
     try {
       this.index.transaction(() => {
-        this.index.saveStagedSnapshots(card.cardId, files);
+        if (files) this.index.saveStagedSnapshots(card.cardId, files);
+        if (conditions) this.index.saveCardConditions(card.cardId, conditions);
         this.index.saveMessage(message, conversationId);
         for (const extra of extraMessages) this.index.saveMessage(extra, conversationId);
+        reorder?.();
       });
     } catch (error) {
-      removeSnapshots(this.directory, files);
+      if (files) removeSnapshots(this.directory, files);
       throw error;
     }
   }

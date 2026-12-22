@@ -37,8 +37,8 @@ export function executeWithdraw(
       summary: `撤销 ${formatShortCardId(card.cardId)}：${card.summary}`,
       commands: [],
     });
-    host.log.add('agent', { kind: 'modification', card: undo }, (entry, conversationId) =>
-      host.repo.saveProposal(undo, entry, conversationId),
+    host.log.add('agent', { kind: 'modification', card: undo }, (entry, conversationId, reorder) =>
+      host.repo.saveProposal(undo, entry, conversationId, { reorder }),
     );
     return undo;
   }

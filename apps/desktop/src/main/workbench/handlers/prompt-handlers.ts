@@ -52,7 +52,12 @@ function queueFor(current: OpenWork) {
   return queue;
 }
 
-async function steer(ctx: WorkbenchHostContext, current: OpenWork, text: string) {
+async function steer(
+  ctx: WorkbenchHostContext,
+  current: OpenWork,
+  text: string,
+  steerMessageId?: string,
+) {
   const { acp, editor } = current;
   if (!acp.steer) throw new Error('当前导演不支持插话');
   // 先拒绝空闲对话，避免一条无法送出的引导授权目录或导入媒体。
@@ -61,7 +66,7 @@ async function steer(ctx: WorkbenchHostContext, current: OpenWork, text: string)
   await prepareMentionedPaths(ctx, current, text);
   if (current.acp !== acp || editor.log.state.activeConversationId !== activeConversationId)
     throw new Error('导入期间对话已切换，请重新发送');
-  return acp.steer(text);
+  return steerMessageId ? acp.steer(text, steerMessageId) : acp.steer(text);
 }
 
 function reconnect(ctx: WorkbenchHostContext, current: OpenWork) {
@@ -124,7 +129,9 @@ export const promptHandlers = {
     req: Req<'steer_queued_prompt'>,
   ) => {
     try {
-      await queueFor(current).steer(req.id, (text) => steer(ctx, current, text));
+      await queueFor(current).steer(req.id, (text, steerMessageId) =>
+        steer(ctx, current, text, steerMessageId),
+      );
     } finally {
       ctx.broadcast();
     }

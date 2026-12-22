@@ -1,7 +1,6 @@
 import {
   EditProposalSchema,
   ModificationCardSchema,
-  type ChatMessage,
   type EditProposal,
   type ModificationCard,
   type WorkDocument,
@@ -164,38 +163,6 @@ function buildProposedCardAndConditions(ctx: BuildProposedCardContext) {
   return { card: finalized.card, conditions, projected: finalized.projected };
 }
 
-function saveProposalToIndex(
-  host: EditorRuntime,
-  input: {
-    card: ModificationCard;
-    conditions: CardConditions;
-    message: ChatMessage;
-    conversationId: string;
-    extraMessages: readonly ChatMessage[];
-  },
-) {
-  const { card, conditions, message, conversationId, extraMessages } = input;
-  const storeConditions = hasStoredConditions(conditions);
-  if (!card.stagingScenePaths.length) {
-    if (storeConditions || extraMessages.length > 0) {
-      host.repo.index.transaction(() => {
-        if (storeConditions) host.repo.index.saveCardConditions(card.cardId, conditions);
-        host.repo.saveProposal(card, message, conversationId, extraMessages);
-      });
-    } else {
-      host.repo.saveProposal(card, message, conversationId);
-    }
-    return;
-  }
-  if (storeConditions) host.repo.index.saveCardConditions(card.cardId, conditions);
-  try {
-    host.repo.saveProposal(card, message, conversationId, extraMessages);
-  } catch (error) {
-    if (storeConditions) host.repo.index.clearCardConditions(card.cardId);
-    throw error;
-  }
-}
-
 function collectSupersedeUpdates(
   host: EditorRuntime,
   input: {
@@ -271,8 +238,12 @@ function persistProposedCard(
 ) {
   const { card, conditions, superseded } = params;
   const extraMessages = cardMessages(host.log.state.messages, superseded.updates);
-  host.log.add('agent', { kind: 'modification', card }, (message, conversationId) => {
-    saveProposalToIndex(host, { card, conditions, message, conversationId, extraMessages });
+  host.log.add('agent', { kind: 'modification', card }, (message, conversationId, reorder) => {
+    host.repo.saveProposal(card, message, conversationId, {
+      extraMessages,
+      ...(hasStoredConditions(conditions) && { conditions }),
+      reorder,
+    });
     // 新旧两张卡已在同一事务落盘：在广播前同步旧卡内存状态，并退出对旧卡的试看。
     for (const updated of extraMessages) host.log.applyMessageInMemory(updated);
     if (superseded.supersededCard) host.endAffectedPreview(superseded.supersededCard);

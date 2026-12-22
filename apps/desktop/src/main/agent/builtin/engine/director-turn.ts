@@ -32,7 +32,7 @@ interface Session {
   queue: PromptQueue;
   redact: Redactor;
 }
-type OutstandingSteer = PendingSteer & { buffered?: boolean };
+type OutstandingSteer = PendingSteer & { state: 'buffered' | 'pending' | 'confirmed' };
 type ToolEvent = Extract<WorkerTurnEvent, { type: 'tool_call' }>;
 
 /** 每轮捕获启动时的对话与路由。事件和异步工具回执绝不能查询当前选中的对话。 */
@@ -40,9 +40,11 @@ export class DirectorTurn {
   private readonly controller = new AbortController();
   // 正常回合结束只清理在途 RPC，已交给作品队列的导出仅随显式取消停止。
   private readonly exportController = new AbortController();
-  // Worker 异常退出时可能没有 turn_ended，按已消费的数量保留尚未确认的插话。
+  // RPC 并发发出，按发送顺序记账。消费事件可能比确认先到，后面的回复必须等插话落盘。
   private outstanding: OutstandingSteer[] = [];
-  private running = false;
+  private receipts = Promise.resolve();
+  private readonly deferred: WorkerTurnEvent[] = [];
+  private phase: 'preparing' | 'running' | 'ended' = 'preparing';
 
   private onTurnStarted: (() => void) | undefined;
   private failure?: Error;
@@ -86,7 +88,7 @@ export class DirectorTurn {
     const unsubscribe = worker.subscribeTurnEvents((event) => {
       if (event.turnId !== turnId) return;
       try {
-        this.receive(event);
+        this.handleEvent(event);
       } catch {
         this.fail();
       }
@@ -94,20 +96,26 @@ export class DirectorTurn {
     try {
       const userMessage = await this.vision.userMessage(input.text, input.images);
       this.controller.signal.throwIfAborted();
-      const result = await worker.startTurn({
-        turnId,
-        conversationId: this.id,
-        config: this.route.main.config,
-        systemPrompt: context.systemPrompt,
-        tools: this.dispatcher.tools,
-        transcript,
-        userMessage,
-        maxAutoFixRounds: 2,
-      });
+      const result = await worker
+        .startTurn({
+          turnId,
+          conversationId: this.id,
+          config: this.route.main.config,
+          systemPrompt: context.systemPrompt,
+          tools: this.dispatcher.tools,
+          transcript,
+          userMessage,
+          maxAutoFixRounds: 2,
+        })
+        .finally(() => {
+          // 结束时停止接单，等在途 RPC 各自确认或退回。进程退出同样会拒绝全部请求。
+          this.phase = 'ended';
+          return this.receipts;
+        });
       this.chunks.flush();
-      if (this.failure) throw this.failure;
       if (result.turnId !== turnId) throw new Error('导演回合响应不匹配');
       this.reconcileSteers(result);
+      if (this.failure) throw this.failure;
       context.save(this.id, version, result.finalTranscript);
       this.usage(result.usage);
       if (result.stopReason === 'error') {
@@ -128,7 +136,7 @@ export class DirectorTurn {
       throw error;
     } finally {
       this.chunks.dispose();
-      this.running = false;
+      this.phase = 'ended';
       this.onTurnStarted = undefined;
       unsubscribe();
       this.controller.abort();
@@ -146,10 +154,10 @@ export class DirectorTurn {
     const hadPending = this.outstanding.length > 0;
     // Worker 顺序消费，终态列表只含剩余后缀。按数量保留原对象和 ID，避免同文插话错配。
     const remaining = result.undeliveredSteers ?? [];
-    const sent = this.outstanding.filter((item) => !item.buffered).length;
-    this.consumeSteers(sent - remaining.length);
-    for (const text of remaining.slice(sent))
-      this.outstanding.push({ text: this.session.redact.text(text) });
+    const confirmed = this.confirmedCount();
+    this.consumeSteers(confirmed - remaining.length);
+    for (const text of remaining.slice(confirmed))
+      this.outstanding.push({ text: this.session.redact.text(text), state: 'buffered' });
     if (hadPending && !this.outstanding.length) this.count();
   }
 
@@ -159,22 +167,55 @@ export class DirectorTurn {
 
   private flushPendingSteers() {
     for (const item of this.outstanding) {
-      // 视觉准备阶段已经接受了插话。若 Worker 拒收，保留原文待本轮结束时排队。
-      void this.connection.worker.steerTurn(this.turnId, item.text).then(
-        () => {
-          item.buffered = false;
-        },
-        () => {
-          /* Worker 在接收前已结束时，仍由宿主负责顺延。 */
-        },
-      );
+      if (item.state === 'buffered') void this.sendSteer(item);
     }
   }
 
-  private recordSteer(safeText: string) {
+  /** 准备期已向用户确认的插话即使被拒也要顺延；实时插话被拒只由调用方恢复原队列项。 */
+  private async sendSteer(item: OutstandingSteer, originalId?: string) {
+    const buffered = item.state === 'buffered';
+    item.state = 'pending';
+    const ack = this.connection.worker.steerTurn(this.turnId, item.text).then(
+      () => undefined,
+      (error: unknown) => this.session.redact.error(error),
+    );
+    const settled = Promise.all([this.receipts, ack])
+      .then(([, error]) => {
+        if (error && buffered) item.state = 'buffered';
+        else if (error) this.outstanding = this.outstanding.filter((entry) => entry !== item);
+        else {
+          item.state = 'confirmed';
+          if (!buffered) this.recordSteer(item, originalId);
+        }
+        for (const event of this.deferred.splice(0)) this.handleEvent(event);
+      })
+      // 已确认后写入日志失败属于本轮异常，不能再以拒收名义让调用方重发。
+      .catch(() => this.fail());
+    this.receipts = settled;
+    if (buffered) return;
+    const error = await ack;
+    if (error) throw error;
+    await settled;
+  }
+
+  private recordSteer(item: OutstandingSteer, originalId?: string) {
     this.chunks.flush();
-    // 持久化插话正文（仅 user 消息，不覆盖当前活跃 turnId），重开作品后完整可查。
-    return this.log.addToConversation(this.id, 'user', { kind: 'text', text: safeText });
+    item.steerMessageId = this.log.recordSteer(item.text, originalId, this.id);
+    this.count();
+  }
+
+  private confirmedCount() {
+    return this.outstanding.filter((item) => item.state === 'confirmed').length;
+  }
+
+  /** 消费只涉及已确认前缀时立即处理，不因后续插话还在等待确认而阻塞当前回复。 */
+  private handleEvent(event: WorkerTurnEvent) {
+    const waiting =
+      event.type === 'steer_drained' &&
+      this.confirmedCount() < event.count &&
+      this.outstanding.some((item) => item.state === 'pending');
+    if (this.deferred.length || waiting) this.deferred.push(event);
+    else this.receive(event);
   }
 
   private status(text: string) {
@@ -195,7 +236,7 @@ export class DirectorTurn {
     this.chunks.flush();
     switch (event.type) {
       case 'turn_started':
-        this.running = true;
+        this.phase = 'running';
         // Worker 已接收包含状态增量的用户输入，立即提交基准状态避免中断回合后重复注入。
         this.onTurnStarted?.();
         this.onTurnStarted = undefined;
@@ -249,29 +290,27 @@ export class DirectorTurn {
   }
   private consumeSteers(count: number) {
     // 尚未转交给 Worker 的插话不参与它的消费计数。
-    this.outstanding = this.outstanding.filter((item) => item.buffered || count-- <= 0);
+    this.outstanding = this.outstanding.filter(
+      (item) => item.state !== 'confirmed' || count-- <= 0,
+    );
   }
   private count() {
-    this.chunks.flush();
-    this.log.setQueuedSteerCount(this.outstanding.length, this.id);
+    // 准备期已落盘的消息等待确认时仍然可见，实时插话仅在确认后计入，拒收不会误触发送达。
+    const count = this.outstanding.filter((item) => item.steerMessageId).length;
+    this.log.setQueuedSteerCount(count, this.id);
   }
-  async steer(text: string) {
-    if (this.controller.signal.aborted) throw new Error('导演已停止生成');
+  async steer(text: string, steerMessageId?: string) {
+    if (this.phase === 'ended' || this.controller.signal.aborted) throw new Error('导演已停止生成');
     const safe = this.session.redact.text(text.trim());
     if (!safe) throw new Error('当前对话没有可插话的回合');
-    const item: OutstandingSteer = { text: safe, buffered: !this.running };
+    const state = this.phase === 'preparing' ? 'buffered' : 'pending';
+    const item: OutstandingSteer = { text: safe, state };
     this.outstanding.push(item);
-    this.count();
-    if (!this.running) {
-      item.steerMessageId = this.recordSteer(safe);
-      return;
-    }
+    if (state === 'pending') return this.sendSteer(item, steerMessageId);
     try {
-      await this.connection.worker.steerTurn(this.turnId, safe);
-      item.steerMessageId = this.recordSteer(safe);
+      this.recordSteer(item, steerMessageId);
     } catch (error) {
       this.outstanding = this.outstanding.filter((entry) => entry !== item);
-      if (!this.controller.signal.aborted) this.count();
       throw this.session.redact.error(error);
     }
   }

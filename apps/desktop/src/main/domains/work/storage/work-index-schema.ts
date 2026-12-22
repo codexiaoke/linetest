@@ -357,3 +357,25 @@ export function readConversationSummaries(db: DatabaseSync) {
     }),
   );
 }
+
+/** 后台摘要先筛出可能待审的消息，再由调用方按卡片类型确认，避免解析整段历史。 */
+export function readMessages(db: DatabaseSync, id?: string, pendingOnly = false) {
+  const scope = id === undefined ? '' : ' WHERE conversation_id = ?';
+  const filter =
+    pendingOnly && id !== undefined
+      ? ` AND (instr(entry, '"pending"') OR instr(entry, '"blocked_by_lock"'))`
+      : '';
+  const query = db.prepare('SELECT entry FROM messages' + scope + filter + ' ORDER BY rowid');
+  const rows = id === undefined ? query.all() : query.all(id);
+  return rows.map((row) => ChatMessageSchema.parse(decodeIndexJson(row.entry)));
+}
+
+/** 包含首个回复前失败的用户消息，忽略无回合的插话和系统通知。 */
+export function readLastSettledMessage(db: DatabaseSync, conversationId: string) {
+  const sql = `SELECT entry FROM messages WHERE conversation_id = ?
+      AND json_extract(entry, '$.turnId') IS NOT NULL
+      AND json_extract(entry, '$.status') IN ('completed','failed','interrupted')
+      ORDER BY rowid DESC LIMIT 1`;
+  const row = db.prepare(sql).get(conversationId);
+  return row && ChatMessageSchema.parse(decodeIndexJson(row.entry));
+}

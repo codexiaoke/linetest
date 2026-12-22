@@ -30,6 +30,8 @@ import {
   parseSessionMeta,
   readConversationSessionMeta,
   readConversationSummaries,
+  readLastSettledMessage,
+  readMessages,
   releasePendingCardFiles,
   type CardConditions,
   type VideoVoice,
@@ -163,13 +165,15 @@ export class WorkIndexDb {
       .map((r) => String(r.clip_id));
   }
   messages(conversationId?: string): ChatMessage[] {
-    const rows =
-      conversationId !== undefined
-        ? this.db
-            .prepare('SELECT entry FROM messages WHERE conversation_id = ? ORDER BY rowid')
-            .all(conversationId)
-        : this.db.prepare('SELECT entry FROM messages ORDER BY rowid').all();
-    return rows.map((r) => ChatMessageSchema.parse(decodeIndexJson(r.entry)));
+    return readMessages(this.db, conversationId);
+  }
+  /** 返回可能含待处理卡的消息，仍由工作台按卡片类型核对状态。 */
+  pendingMessageCandidates(conversationId: string) {
+    return readMessages(this.db, conversationId, true);
+  }
+  /** 终态可以落在首条用户消息上。按回合标识过滤，跳过插话、系统通知和仍在生成的消息。 */
+  lastSettledMessage(conversationId: string) {
+    return readLastSettledMessage(this.db, conversationId);
   }
   /** 跳过后续回合的引导，后台流式追加仍只读取目标对话的一条消息。 */
   lastMessage(conversationId: string, queued: readonly string[] = []): ChatMessage | undefined {
@@ -288,9 +292,7 @@ export class WorkIndexDb {
     });
     this.releaseCardFiles(cards);
   }
-  conversationSessionMeta(
-    conversationId: string,
-  ): { sessionId: string; agentKey: string } | undefined {
+  conversationSessionMeta(conversationId: string) {
     return readConversationSessionMeta(this.db, conversationId);
   }
   saveConversationSessionMeta(

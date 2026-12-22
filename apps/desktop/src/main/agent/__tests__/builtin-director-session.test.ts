@@ -7,16 +7,14 @@ import { WorkRepository } from '../../domains/work/index.js';
 import { PowerSaveCoordinator } from '../../infra/power-save.js';
 import { directorWorkPort } from '../../workbench/director-work-port.js';
 import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
-import { TestWorker, secret, usage } from './director-worker-fixture.js';
-
-const provider = {
-  id: 'one',
-  provider: 'custom',
-  name: '工作台',
-  baseUrl: 'https://example.invalid/v1',
-  apiKey: secret,
-  customModels: [{ id: 'text', supportsImages: false, reasoning: false, contextWindow: 32000 }],
-};
+import {
+  TestWorker,
+  secret,
+  usage,
+  provider,
+  setup,
+  pendingTurn,
+} from './director-worker-fixture.js';
 
 function fixture() {
   const workers: TestWorker[] = [];
@@ -33,15 +31,6 @@ function fixture() {
     },
   };
   return { workers, adapter, powerSave, options, confirmInterruptWork };
-}
-
-async function setup(host: WorkbenchHostController) {
-  await host.dispatch({ type: 'set_preferred_agent', preferredAgent: BUILTIN_DIRECTOR });
-  await host.dispatch({ type: 'save_builtin_provider', provider });
-  await host.dispatch({ type: 'accept_builtin_disclosure' });
-  const work = host['current'];
-  if (!work) throw new Error('缺少作品');
-  return work;
 }
 
 async function start(host: WorkbenchHostController, workers: TestWorker[], text: string) {
@@ -410,13 +399,6 @@ it('内置导演取消前先同步保存所有未刷出的增量', async () => {
     });
   }, options);
 });
-
-async function pendingTurn(worker: TestWorker, index: number, expected: string) {
-  await vi.waitFor(() => expect(worker.requests[index]?.userMessage.text).toContain(expected));
-  const request = worker.requests[index];
-  if (!request) throw new Error('缺少排队回合');
-  return request;
-}
 
 it('队列属于原对话，切走后请求卡回执优先，未送达插话在普通消息之前逐条发送', async () => {
   const { workers, options } = fixture();

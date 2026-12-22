@@ -186,6 +186,11 @@ export class SessionLog {
     return this.messages.add(conversationId, role, item, persist);
   }
 
+  /** 外接导演绑定当前对话，内置导演必须传入发起对话，避免迟到的确认写入另一对话。 */
+  recordSteer(text: string, originalId?: string, id = this.ensureConversation()) {
+    return this.messages.steer(id, text, originalId);
+  }
+
   replace(message: ChatMessage) {
     const id = this.state.activeConversationId;
     if (!id) throw new Error('消息不存在');

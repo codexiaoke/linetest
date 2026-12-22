@@ -425,3 +425,39 @@ it('并行工具回执不会取走中断恢复说明，系统说明不进入用�
     expect(steering.finish()).toEqual([]);
   });
 });
+
+it('外接导演将待发引导再次送到当前回合，复用原消息，重开后位置不变', async () => {
+  await withMediaWork(
+    async (host, directory) => {
+      const calls = await setup(host, directory);
+      const session = () => host.getSnapshot().session;
+      const first = await hold(host, '结束');
+      const marker = randomUUID();
+      await host.dispatch({ type: 'steer_prompt', text: '引导验证视频 ' + marker });
+      await host.dispatch({ type: 'steer_prompt', text: '排队验证乙' });
+      const [a, b] = session().messages.slice(-2);
+      assert(a && b);
+      first.proceed();
+      await first.done;
+      await vi.waitFor(() =>
+        expect(session().messages.at(-2)?.items).toMatchObject([{ text: marker }]),
+      );
+      const id = session().queuedPrompts?.[0]?.id;
+      await host.dispatch({ type: 'steer_queued_prompt', id });
+      writeFileSync(join(directory, marker), '');
+      await vi.waitFor(() => expect(session().prompting).toBe(false));
+      expect(calls()).toHaveLength(1);
+      expect(calls()[0]).toContain('排队验证乙');
+      const history = session().messages;
+      expect(history.slice(2)).toMatchObject([
+        { id: a.id, turnId: expect.any(String) },
+        { role: 'agent', items: [{ text: marker }] },
+        b,
+      ]);
+      await host.dispatch({ type: 'close_work' });
+      await host.dispatch({ type: 'open_work', directory });
+      expect(session().messages).toEqual(history);
+    },
+    { bridgeEntry },
+  );
+});

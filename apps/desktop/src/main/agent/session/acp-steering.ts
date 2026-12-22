@@ -38,8 +38,8 @@ export class AcpSteering {
     return this.notice;
   }
 
-  add(text: string) {
-    const steerMessageId = this.log.add('user', { kind: 'text', text });
+  add(text: string, originalId?: string) {
+    const steerMessageId = this.log.recordSteer(text, originalId);
     this.pending.push({ text, steerMessageId });
     this.log.setQueuedSteerCount(this.pending.length);
   }

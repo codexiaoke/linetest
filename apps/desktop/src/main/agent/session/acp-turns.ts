@@ -68,14 +68,14 @@ export class AcpTurns {
     return this.steering;
   }
 
-  steer(text: string, blocked: boolean) {
+  steer(text: string, blocked: boolean, steerMessageId?: string) {
     const safe = this.host.redactSecrets?.(text.trim()) ?? text.trim();
     if (this.lifetime.aborted || this.abort?.signal.aborted || !this.current || !safe)
       throw new Error('当前对话没有可插话的回合');
     if (blocked) throw new Error('请直接回答当前澄清卡');
     // 握手或准备阶段还没有工具通道，直接排到队首，本轮结束后作为下一条消息发出。
-    if (this.steering) this.steering.add(safe);
-    else this.queue.steerBeforeStream(safe);
+    if (this.steering) this.steering.add(safe, steerMessageId);
+    else this.queue.steerBeforeStream(safe, steerMessageId);
   }
 
   cancel() {

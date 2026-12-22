@@ -21,7 +21,8 @@ export interface DirectorRuntime {
   /** 仅暴露当前对话的内存队列，切换视图不能改变已启动回合的目标。 */
   readonly promptQueue: PromptQueue | undefined;
   prompt(text: string, options?: DirectorPromptOptions, queuedId?: string): Promise<void>;
-  steer?(text: string): Promise<void>;
+  /** 已在聊天记录中的排队引导保留原消息 ID，普通插话才新增消息。 */
+  steer?(text: string, steerMessageId?: string): Promise<void>;
   cancelPrompt(): Promise<void>;
   compactSession?(): Promise<void>;
   configure(id: string, value: string): Promise<void>;

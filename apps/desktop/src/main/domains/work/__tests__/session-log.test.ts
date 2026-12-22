@@ -401,3 +401,30 @@ it('未送达的引导转为新回合时从转入时刻计时，不含等待上�
     vi.useRealTimers();
   }
 });
+
+it.each(['前台', '后台'])('%s首段之前再次引导，送达后的文字与送达前的回复仍分段', (place) => {
+  const id = log.createConversation();
+  log.startTurn('原回合');
+  const first = log.add('user', { kind: 'text', text: '甲' });
+  const second = log.add('user', { kind: 'text', text: '乙' });
+  log.finishTurn('completed');
+  const turnId = log.startTurn('甲', undefined, {
+    steerMessageId: first,
+    queuedSteerIds: [second],
+  });
+  if (place === '后台') log.createConversation();
+  expect(log.recordSteer('乙', second, id)).toBe(second);
+  log.setQueuedSteerCount(1, id);
+  log.appendChunk(id, 'text', '回应甲');
+  log.setQueuedSteerCount(0, id);
+  log.appendChunk(id, 'text', '回应乙');
+  log.finishConversationTurn(id, 'completed');
+  log.selectConversation(id);
+  expect(log.state.messages).toEqual(repo.index.messages(id));
+  expect(log.state.messages.slice(1)).toMatchObject([
+    { id: first, turnId },
+    { id: second },
+    { turnId, items: [{ text: '回应甲' }] },
+    { turnId, items: [{ text: '回应乙' }], status: 'completed' },
+  ]);
+});

@@ -206,12 +206,12 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     }
   }
 
-  async steer(text: string) {
+  async steer(text: string, steerMessageId?: string) {
     const id = this.work.getActiveConversationId();
     const turn = id && this.active.get(id)?.turn;
     if (!turn || !text.trim()) throw new Error('当前对话没有可插话的回合');
     if (this.work.hasPendingBlockingClarification?.(id)) throw new Error('请直接回答当前澄清卡');
-    await turn.steer(text);
+    await turn.steer(text, steerMessageId);
   }
   async cancelPrompt() {
     const id = this.work.getActiveConversationId();

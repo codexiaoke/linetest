@@ -309,3 +309,27 @@ it('新建首句按目录和作品 ID 双重校验，只向匹配作品的导演
     expect(prompt).toHaveBeenCalledExactlyOnceWith(request.text, {});
   });
 });
+
+it.each([true, false])(
+  '后台作品跳过末尾未送达的引导，识别失败回合，当前对话=%s',
+  async (active) => {
+    await withMediaWork(async (host) => {
+      const work = host['current'];
+      if (!work) throw Error('缺少作品');
+      const { log, repo } = work.editor;
+      const id = log.createConversation();
+      log.setConversationPrompting(id, true);
+      log.beginConversationTurn(id, '开始');
+      if (active) log.appendChunk(id, 'text', '已开始回复');
+      log.addToConversation(id, 'user', { kind: 'text', text: '补充' });
+      if (!active) log.createConversation();
+      await host.dispatch({ type: 'close_work' });
+      expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('running');
+      log.finishConversationTurn(id, 'failed');
+      const reads = vi.spyOn(repo.index, 'messages');
+      log.setConversationPrompting(id, false);
+      expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('failed');
+      expect(reads).not.toHaveBeenCalled();
+    });
+  },
+);

@@ -30,8 +30,12 @@ export interface ActiveTurn {
 }
 /** 已结束的回合不再接受流式追加。 */
 export type TurnOutcome = 'completed' | 'interrupted' | 'failed';
-/** 交由外部制卡事务保存时，消息和关联记录必须归属同一对话。 */
-export type PersistMessage = (message: ChatMessage, conversationId: string) => void;
+/** 制卡方必须在保存消息的事务内执行重排，避免失败时只留下待审卡。 */
+export type PersistMessage = (
+  message: ChatMessage,
+  conversationId: string,
+  reorder: (() => void) | undefined,
+) => void;
 
 /** 写入始终显式绑定对话。只有当前对话拥有内存消息列表，后台只读写 SQLite。 */
 export class SessionMessages {
@@ -64,34 +68,64 @@ export class SessionMessages {
     return current.title;
   }
 
-  /** 制卡回调自行管理原子事务。普通回合在同一事务内关联原消息并调整顺序，提交后才同步视图。 */
-  private insert(id: string, message: ChatMessage, persist?: PersistMessage, extra?: TurnExtra) {
+  /** 制卡回调自行管理原子事务。普通消息在同一事务内保存正文、顺序与会话时间。 */
+  private save(
+    id: string,
+    message: ChatMessage,
+    tail: readonly string[],
+    persist?: PersistMessage,
+  ) {
     const title = this.conversationTitle(id, message);
-    const newTurn = message.role === 'user' ? message.turnId : undefined;
     const updatedAt = new Date().toISOString();
-    const queued = (newTurn ? extra : this.activeTurns.get(id))?.queuedSteerIds ?? [];
-    // 旧回复（包括引导后的工具、尾句）留在本轮前面；仍在队列中的引导始终排在本轮回复之后。
-    const tail = extra?.steerMessageId === message.id ? [message.id, ...queued] : queued;
+    const reorder = () => {
+      this.db.moveMessagesToEnd(id, tail);
+      this.db.updateConversation(id, { title, updatedAt });
+    };
     if (persist) {
-      persist(message, id);
-      if (tail.length) this.db.transaction(() => this.db.moveMessagesToEnd(id, tail));
-      this.db.updateConversation(id, { updatedAt });
-    } else {
-      this.db.transaction(() => {
-        this.db.saveMessage(message, id);
-        this.db.moveMessagesToEnd(id, tail);
-        this.db.updateConversation(id, { title, updatedAt });
-      });
+      persist(message, id, tail.length ? reorder : undefined);
+      if (!tail.length) this.db.updateConversation(id, { updatedAt });
+      return;
     }
+    this.db.transaction(() => {
+      this.db.saveMessage(message, id);
+      reorder();
+    });
+  }
+
+  /** 只在落盘成功后切换回合、更新待发顺序并广播。 */
+  private insert(id: string, message: ChatMessage, persist?: PersistMessage, extra?: TurnExtra) {
+    const newTurn = message.role === 'user' ? message.turnId : undefined;
+    const active = this.activeTurns.get(id);
+    const pending = (newTurn ? extra : active)?.queuedSteerIds ?? [];
+    // 再次引导沿用原消息，移到本轮回复之后、剩余待发项之前。失败时仍按旧顺序续写。
+    const reuse = extra?.steerMessageId === message.id;
+    const queued = reuse ? pending.filter((item) => item !== message.id) : pending;
+    const tail = reuse ? [message.id, ...queued] : queued;
+    this.save(id, message, tail, persist);
     if (newTurn) this.activeTurns.set(id, { turnId: newTurn, queuedSteerIds: queued });
+    else if (reuse && active) active.queuedSteerIds = queued;
     if (newTurn || message.role === 'agent') this.steerDelivered.delete(id);
-    if (id === this.state.activeConversationId) {
-      if (tail.length) this.state.messages = this.db.messages(id);
-      else this.state.messages.push(message);
-    }
+    if (id === this.state.activeConversationId) this.insertInMemory(message, tail);
     this.state.conversations = this.db.listConversations();
     this.changed(message.items[0]?.kind);
     return message.id;
+  }
+
+  /** 索引同步失败时，内存卡可能已随清单提交。只移动原对象，不能用旧索引覆盖审阅结果。 */
+  private insertInMemory(message: ChatMessage, tail: readonly string[]) {
+    if (!tail.length) {
+      this.state.messages.push(message);
+      return;
+    }
+    const ordered = new Map(this.state.messages.map((m) => [m.id, m]));
+    ordered.set(message.id, message);
+    for (const id of tail) {
+      const entry = ordered.get(id);
+      if (!entry) continue;
+      ordered.delete(id);
+      ordered.set(id, entry);
+    }
+    this.state.messages = [...ordered.values()];
   }
 
   /** 前台替换须命中当前视图，后台只替换从目标对话中读出的消息。 */
@@ -112,15 +146,24 @@ export class SessionMessages {
     this.changed();
   }
 
+  private originalSteer(id: string, messageId?: string) {
+    if (!messageId) return;
+    return this.messages(id).find((m) => m.id === messageId && m.role === 'user' && !m.turnId);
+  }
+
+  /** 接收成功才把待发项移入本轮。清空聊天后找不到原消息时，照常记录新插话。 */
+  steer(id: string, text: string, originalId?: string) {
+    const original = this.originalSteer(id, originalId);
+    return original
+      ? this.insert(id, original, undefined, { steerMessageId: original.id })
+      : this.add(id, 'user', { kind: 'text', text });
+  }
+
   /** 落盘成功后才登记回合，引用和附件仍只保存历史消息所需字段。 */
   begin(id: string, text: string, references?: ChatMessage['references'], extra?: TurnExtra) {
     const turnId = randomUUID();
     // 只认目标对话尚未关联回合的用户消息。清空后仍可把队列里的正文作为普通输入发送。
-    const original =
-      extra?.steerMessageId &&
-      this.messages(id).find(
-        (m) => m.id === extra.steerMessageId && m.role === 'user' && !m.turnId,
-      );
+    const original = this.originalSteer(id, extra?.steerMessageId);
     const now = new Date().toISOString();
     this.insert(
       id,
@@ -187,9 +230,13 @@ export class SessionMessages {
   }
 
   /** 插话不带回合 ID。送达前导演仍在写原来那段，跳过末尾的插话才能接上，避免一句话被切成两段。 */
-  private messageBeforeSteers(id: string, kind: 'text' | 'thought') {
+  private chunkTarget(id: string, kind: 'text' | 'thought') {
+    // 插话可能早于首段，此时最后一条也是导演消息，仍须在送达处断开。
+    if (this.steerDelivered.has(id)) return;
+    const current = this.currentAgentMessage(id);
+    if (current) return current;
     const turnId = this.activeTurns.get(id)?.turnId;
-    if (!turnId || this.steerDelivered.has(id)) return undefined;
+    if (!turnId) return undefined;
     const previous = this.messages(id).findLast((m) => m.role !== 'user' || m.turnId);
     return previous?.turnId === turnId && previous.items.at(-1)?.kind === kind
       ? this.runningAgentMessage(id, previous)
@@ -223,7 +270,7 @@ export class SessionMessages {
 
   chunk(id: string, kind: 'text' | 'thought', text: string, redact?: (value: string) => string) {
     if (!text) return;
-    const last = this.currentAgentMessage(id) ?? this.messageBeforeSteers(id, kind);
+    const last = this.chunkTarget(id, kind);
     const lastItem = last?.items.at(-1);
     const tail = lastItem?.kind === kind ? lastItem : undefined;
     // 合并后再脱敏，覆盖厂商将凭据拆成多个流式片段回显的情况。

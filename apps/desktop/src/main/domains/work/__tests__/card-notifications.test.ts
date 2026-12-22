@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import {
   EditProposalSchema,
@@ -5,9 +7,9 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import type { WorkbenchHostController } from '../../../workbench/workbench-controller.js';
-import { withMediaWork } from '../../../__tests__/fixtures/media-fixtures.js';
+import { callDirector, tone, withMediaWork } from '../../../__tests__/fixtures/media-fixtures.js';
 import { sessionCards } from '../index.js';
-import { add, change, independent, wholePlanHarness } from './whole-plan-helpers.js';
+import { add, change, dubNarration, independent, wholePlanHarness } from './whole-plan-helpers.js';
 
 function cards(session: WorkbenchSnapshot['session']) {
   return session.messages.flatMap(({ items }) =>
@@ -141,5 +143,118 @@ it('重开旧作品时不推断缺失的接受方式', async () => {
     await host.dispatch({ type: 'close_work' });
     await host.dispatch({ type: 'open_work', directory });
     expect(current(card)).not.toHaveProperty('autoAccepted');
+  });
+});
+
+function startWithQueuedSteer(host: WorkbenchHostController) {
+  const editor = host['current']?.editor;
+  if (!editor) throw Error('缺少作品');
+  const { log } = editor;
+  log.startTurn('原始输入');
+  const steerMessageId = log.add('user', { kind: 'text', text: '甲' });
+  const second = log.add('user', { kind: 'text', text: '乙' });
+  log.finishTurn('completed');
+  log.startTurn('甲', undefined, { steerMessageId, queuedSteerIds: [second] });
+  return editor;
+}
+
+it.each(['独立卡', '取代卡', '撤销卡'])(
+  '待发消息重排中断时%s也回滚，旧卡和内存不变',
+  async (kind) => {
+    await withMediaWork(async (host) => {
+      const { edit, review } = wholePlanHarness(host);
+      const old = await edit(independent, {});
+      if (kind === '撤销卡') await review(old);
+      const { log, repo } = startWithQueuedSteer(host);
+      const before = repo.index.messages();
+      const move = repo.index.moveMessagesToEnd.bind(repo.index);
+      vi.spyOn(repo.index, 'moveMessagesToEnd').mockImplementationOnce((id, ids) => {
+        move(id, ids);
+        throw Error('重排中断');
+      });
+      if (kind === '撤销卡') {
+        expect(() => host['current']?.editor.withdraw(old.cardId, '回退')).toThrow('重排中断');
+      } else {
+        await expect(
+          edit(add, kind === '取代卡' ? { supersedesCardId: old.cardId } : {}),
+        ).rejects.toThrow('重排中断');
+      }
+      expect(log.state.messages).toEqual(before);
+      expect(repo.index.messages()).toEqual(before);
+    });
+  },
+);
+
+it('清单已提交而索引中断，后续重排保留内存中的已接受卡，不重读消息', async () => {
+  await withMediaWork(async (host, directory) => {
+    const { log, repo } = startWithQueuedSteer(host);
+    const { index } = repo;
+    await host.dispatch({ type: 'set_agent_permission_mode', mode: 'auto_accept_edits' });
+    vi.spyOn(index, 'syncWork').mockImplementationOnce(() => {
+      throw Error('索引中断');
+    });
+    await expect(wholePlanHarness(host).edit(add)).rejects.toThrow('重新打开');
+    expect(sessionCards(index.messages())[0]?.status).toBe('pending');
+    const accepted = sessionCards(log.state.messages)[0];
+    expect(accepted?.status).toBe('accepted');
+    const reads = vi.spyOn(index, 'messages');
+    log.add('system', { kind: 'text', text: '需要重新打开' });
+    expect(sessionCards(log.state.messages)[0]).toBe(accepted);
+    expect(reads).not.toHaveBeenCalled();
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory });
+    expect(cards(host.getSnapshot().session)[0]?.status).toBe('accepted');
+  });
+});
+
+it.each(['配音', '场景'])('%s制卡重排失败，条件与固化记录回滚，暂存文件可以回收', async (kind) => {
+  await withMediaWork(
+    async (host, directory) => {
+      const { edit, review } = wholePlanHarness(host);
+      await review(await edit(add, {}));
+      const { repo, log } = startWithQueuedSteer(host);
+      const { index } = repo;
+      const before = index.messages();
+      const move = index.moveMessagesToEnd.bind(index);
+      let cardId = '';
+      vi.spyOn(index, 'moveMessagesToEnd').mockImplementationOnce((id, ids) => {
+        move(id, ids);
+        const card = index.pendingCards(id)[0];
+        if (!card) throw Error('尚未存卡');
+        cardId = card.cardId;
+        throw Error('重排中断');
+      });
+      const propose =
+        kind === '配音'
+          ? dubNarration(host)
+          : callDirector(host, 'write_scene', {
+              summary: '画面',
+              fileName: 'draft.ts',
+              runtime: 'svg',
+              code: 'export function renderFrame(){return "<svg><text>测试</text></svg>"}',
+            });
+      await expect(propose).rejects.toThrow('重排中断');
+      expect(index.messages()).toEqual(before);
+      expect(log.state.messages).toEqual(before);
+      expect(index.cardConditions(cardId)).toBeUndefined();
+      expect(index.stagedSnapshots(cardId)).toBeUndefined();
+      const drafts = kind === '配音' ? 'pending-audio' : 'staged-snapshots';
+      expect(readdirSync(join(directory, '.linetest', drafts))).toEqual([]);
+    },
+    { ttsSynthesizer: async () => tone() },
+  );
+});
+
+it('没有后续引导时保存普通提案沿用单条写入，不额外开启事务', async () => {
+  await withMediaWork(async (host) => {
+    const editor = host['current']?.editor;
+    if (!editor) throw Error('缺少作品');
+    editor.log.startTurn('开始');
+    const tx = vi.spyOn(editor.repo.index, 'transaction');
+    const move = vi.spyOn(editor.repo.index, 'moveMessagesToEnd');
+    const card = editor.propose(EditProposalSchema.parse({ summary: '旁白', commands: [add] }));
+    expect(card.status).toBe('pending');
+    expect(tx).not.toHaveBeenCalled();
+    expect(move).not.toHaveBeenCalled();
   });
 });

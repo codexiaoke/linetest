@@ -286,9 +286,9 @@ export class AcpHostManager implements DirectorRuntime {
     this.turns.finish(completed);
   }
 
-  async steer(text: string) {
+  async steer(text: string, steerMessageId?: string) {
     this.chunks.flush();
-    this.turns.steer(text, this.interactions.awaitingClarification);
+    this.turns.steer(text, this.interactions.awaitingClarification, steerMessageId);
   }
 
   /** 停止当前进行中的生成回合：向 ACP 发送标准 session/cancel 通知并解除挂起确认。 */

@@ -46,19 +46,30 @@ export class PromptQueue {
   private readonly items: ReturnType<typeof queued>[] = [];
   private readonly replies: PendingPrompt[] = [];
   private readonly preparing = new Set<string>();
+  private readonly delivering = new Set<string>();
   private isPaused = false;
   private disposed = false;
 
-  snapshot() {
-    return { queuedPrompts: this.items.map((entry) => entry.summary), queuePaused: this.isPaused };
+  /** 在途项保留原槽位，但不可再次操作或自动发送。并行拒收时不依赖已经失效的数组下标。 */
+  private get waiting() {
+    return this.delivering.size
+      ? this.items.filter((item) => !this.delivering.has(item.summary.id))
+      : this.items;
   }
 
-  /** 排队摘要只给界面展示，原消息 ID 仅在宿主启动回合时交给会话日志。 */
+  snapshot() {
+    return {
+      queuedPrompts: this.waiting.map((entry) => entry.summary),
+      queuePaused: this.isPaused,
+    };
+  }
+
+  /** 排队摘要只给界面展示，原消息 ID 只在宿主内部随回合或再次引导传递。 */
   turnHistory(input: PendingPrompt) {
     if (!input.steerMessageId) return;
     return {
       steerMessageId: input.steerMessageId,
-      queuedSteerIds: this.items.flatMap(({ steerMessageId }) =>
+      queuedSteerIds: this.waiting.flatMap(({ steerMessageId }) =>
         steerMessageId ? [steerMessageId] : [],
       ),
     };
@@ -74,7 +85,7 @@ export class PromptQueue {
   }
 
   get(id: string) {
-    const item = this.items.find((entry) => entry.summary.id === id);
+    const item = this.waiting.find((entry) => entry.summary.id === id);
     if (!item) throw new Error('这条排队消息已发送或已移除');
     return item;
   }
@@ -86,18 +97,17 @@ export class PromptQueue {
   }
 
   /** 等待 Worker 确认期间先占用该条，避免回合同时结束时又自动发送一次。 */
-  async steer(id: string, deliver: (text: string) => Promise<void>) {
+  async steer(id: string, deliver: (text: string, steerMessageId?: string) => Promise<void>) {
     const item = this.get(id);
     if (!item.summary.textOnly) {
       throw new Error('只有纯文字消息可以改为引导，请移除附件、技能、语音备注、引用或选区');
     }
-    const index = this.items.indexOf(item);
-    this.items.splice(index, 1);
+    this.delivering.add(id);
     try {
-      await deliver(item.text);
-    } catch (error) {
-      if (!this.disposed) this.items.splice(index, 0, item);
-      throw error;
+      await deliver(item.text, item.steerMessageId);
+      if (!this.disposed) this.items.splice(this.items.indexOf(item), 1);
+    } finally {
+      this.delivering.delete(id);
     }
   }
 
@@ -109,7 +119,10 @@ export class PromptQueue {
   }
 
   next(): PendingPrompt | undefined {
-    return this.replies.shift() ?? (this.isPaused ? undefined : this.items.shift());
+    const reply = this.replies.shift();
+    if (reply || this.isPaused) return reply;
+    const next = this.waiting[0];
+    if (next) return this.items.splice(this.items.indexOf(next), 1)[0];
   }
 
   /** 未进入聊天记录的消息（如引用解析失败）仍可重试；已开始的回合不重复执行。 */
@@ -130,9 +143,9 @@ export class PromptQueue {
   }
 
   /** 握手时连续插话都在普通消息前，保留原顺序，即使期间移除了队列项。 */
-  steerBeforeStream(text: string) {
+  steerBeforeStream(text: string, steerMessageId?: string) {
     if (this.disposed) return;
-    const item = queued({ text, options: {} });
+    const item = queued({ text, steerMessageId, options: {} });
     this.items.splice(this.afterPreparing(), 0, item);
     this.preparing.add(item.summary.id);
   }
@@ -151,7 +164,7 @@ export class PromptQueue {
 
   /** 同一对话重连才可接管，切换通道、对话或作品直接销毁。 */
   retryIn(target: PromptQueue) {
-    target.items.push(...this.items);
+    target.items.push(...this.waiting);
     target.isPaused = this.isPaused;
     this.dispose();
   }

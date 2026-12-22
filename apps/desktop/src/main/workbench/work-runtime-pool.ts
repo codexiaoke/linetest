@@ -75,7 +75,9 @@ function hiddenPending({ editor }: OpenWork) {
   const { activeConversationId, conversations } = editor.log.state;
   return conversations.reduce(
     (sum, { id }) =>
-      id === activeConversationId ? sum : sum + countPending(editor.repo.index.messages(id)),
+      id === activeConversationId
+        ? sum
+        : sum + countPending(editor.repo.index.pendingMessageCandidates(id)),
     0,
   );
 }
@@ -84,7 +86,12 @@ function failedMessageIds({ editor }: OpenWork): Map<string, string> {
   const { activeConversationId, conversations, messages } = editor.log.state;
   const result = new Map<string, string>();
   for (const { id } of conversations) {
-    const last = id === activeConversationId ? messages.at(-1) : editor.repo.index.lastMessage(id);
+    const last =
+      id === activeConversationId
+        ? messages.findLast(
+            (message) => message.turnId && message.status && message.status !== 'running',
+          )
+        : editor.repo.index.lastSettledMessage(id);
     if (last?.status === 'failed') result.set(id, last.id);
   }
   return result;

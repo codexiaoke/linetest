@@ -19,6 +19,19 @@
 | `dispatch(request)`              | `workbench:dispatch`       | 派发结构化 `DesktopRequest`（作品生命周期、审阅/定稿/批注、开机自检、本地模型下载/导入/迁移、模板目录刷新/换肤/插入/个人沉淀/`.ltpack` 导入导出、设置保存、对话消息、录音控制等；文件路径一律仅由主进程原生对话框产生） |
 | `subscribeLinetestDesktopAction` | `workbench:desktop-action` | 订阅原生菜单/托盘触发的 `open_settings` / `start_capture`                                                                                                                                                               |
 
+#### 打开请求的返回值
+
+`dispatch` 只对打开类请求返回结果，由本次切换流程给出，不受并发切换影响。执行失败仍通过 Promise 拒绝传递，其他请求没有返回值。
+
+| 请求 | 打开成功 |
+| --- | --- |
+| `open_work`、`create_work`、`open_course_episode` | `{ opened: true, target: { workDirectory, workId } }` |
+| `open_course`、`create_course` | `{ opened: true, target: { courseDirectory } }` |
+
+用户取消或确认期间作品已变化时返回 `{ opened: false }`。在同一课节内定位算打开成功。
+
+新建作品的首句通过 `send_prompt` 的可选字段 `expectedWork: { workDirectory, workId }` 绑定目标，主进程派发前核对，不一致就拒绝，该字段不传给导演。首句确实没有送出时，界面显示原文供复制，不会发给别的作品。
+
 #### 导演消息、引导与排队
 
 通过 `dispatch({ type, ... })` 操作当前对话。内置和外接 ACP 导演使用同一组请求。普通消息载荷为 `{ text, selection?, references?, voiceNote?, skills?, attachments? }`，限制与类型见 [requests-session.ts](../../packages/contracts/src/ipc/requests-session.ts)。

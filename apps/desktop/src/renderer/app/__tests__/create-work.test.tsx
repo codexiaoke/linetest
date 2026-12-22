@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { DesktopBridgeApi } from '@linetest/contracts';
+import { PROMPT_TARGET_CHANGED, type DesktopBridgeApi } from '@linetest/contracts';
 import { fixture } from '../../shared/testing';
 import { DesktopApp } from '../DesktopApp';
 import * as router from '../AppRouter';
@@ -41,7 +41,7 @@ function render(unsentPrompt?: string) {
   );
   const route = routes.mock.lastCall?.[0];
   if (!route) throw Error('缺少应用请求入口');
-  return { ...route, dispatch, html, recover, error: () => failure };
+  return { ...route, dispatch, getSnapshot, html, recover, error: () => failure };
 }
 
 it('创建成功才按回执中的作品目录和 ID 发送首句，不等待导演完成才关闭表单', async () => {
@@ -154,4 +154,51 @@ it('工作台显示可复制的未发原文，不自动填入当前作品的对�
   expect(html).toContain('创作要求未能发送');
   expect(html).toMatch(/<textarea[^>]*readOnly/i);
   expect(html).toContain(initialPrompt);
+});
+
+it('耗时操作失败前又打开了别的作品，失败原因仍要显示', async () => {
+  const app = render();
+  let fail: (error: Error) => void = () => {
+    throw Error('请求尚未发出');
+  };
+  app.dispatch.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const pending = app.send({ type: 'undo' });
+  expect(await app.send(open)).toBe(true);
+  fail(Error('导出失败'));
+  expect(await pending).toBe(false);
+  expect(app.error()).toBe('导出失败');
+});
+
+it.each([
+  ['作品已切换', 'empty', false, true],
+  ['握手失败，对话还是空的', 'base', false, true],
+  ['制作中途失败，原文已在对话里', 'base', true, false],
+  ['制作中途失败后切走', 'empty', true, false],
+] as const)('首句发送失败：%s', async (cause, view, recorded, recover) => {
+  const app = render();
+  const base = fixture(view);
+  const message = { id: 'm', role: 'user' as const, items: [] };
+  app.getSnapshot.mockResolvedValue({
+    ...base,
+    session: { ...base.session, messages: recorded ? [message] : [] },
+  });
+  const shown = base.view.status === 'empty' ? undefined : base.view.workDirectory;
+  const workDirectory = shown ?? '/synthetic/new';
+  const failure = cause === '作品已切换' ? PROMPT_TARGET_CHANGED : '导演连接失败';
+  app.dispatch
+    .mockResolvedValueOnce({ opened: true, target: { workDirectory, workId: 'new' } })
+    .mockRejectedValueOnce(Error(failure));
+  const formDetached = new AbortController().signal;
+  expect(await app.send(create, { initialPrompt, formDetached })).toBe(true);
+  await vi.waitFor(() =>
+    expect(app.getSnapshot.mock.calls.length + app.recover.mock.calls.length).toBeGreaterThan(0),
+  );
+  await Promise.resolve();
+  expect(app.error()).toBe(failure);
+  expect(app.recover.mock.calls).toEqual(recover ? [[initialPrompt]] : []);
 });

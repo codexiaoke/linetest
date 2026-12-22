@@ -151,12 +151,13 @@ function activePreflight(
 }
 
 /** 草稿留在窗口内，避免切换作品后把创作要求填进别的对话。 */
-function WorkbenchFeedback({ text, close }: { text: string | undefined; close: () => void }) {
+function WorkbenchFeedback(props: { text: string | undefined; reason: string; close: () => void }) {
+  const { text, reason, close } = props;
   if (!text) return <ErrorBanner />;
   return (
     <Dialog title="创作要求未能发送" close={close}>
       <FieldLabel>
-        请先复制这段话，确认打开了目标作品后再发送。
+        {reason} 这段话还没有发给导演，请复制后在对应作品的对话框里重新发送。
         <TextArea readOnly rows={5} value={text} />
       </FieldLabel>
     </Dialog>
@@ -239,6 +240,7 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
                     ) : (
                       <WorkbenchFeedback
                         text={unsentPrompt}
+                        reason={error}
                         close={() => setUnsentPrompt(undefined)}
                       />
                     )}

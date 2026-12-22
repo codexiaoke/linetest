@@ -1,7 +1,12 @@
 import { userError } from '../model/user-error.js';
 import type { CreationDraft, Send } from '../model/workbench-view.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isOpenRequest, type DesktopBridgeApi, type WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  isOpenRequest,
+  PROMPT_TARGET_CHANGED,
+  type DesktopBridgeApi,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 import { shareSnapshot } from './snapshot-sharing.js';
 import { attachVideoProxyStore } from './video-proxies.js';
 
@@ -58,13 +63,24 @@ function recoverOnDetach(draft: CreationDraft | undefined, recover: (text: strin
   else formDetached.addEventListener('abort', () => recover(initialPrompt), { once: true });
 }
 
+/** 首句请求要等整轮结束才返回，制作中途失败时原文已在对话里，只有确实没送出才需要找回。 */
+async function promptUnsent(bridge: DesktopBridgeApi, error: unknown, workDirectory: string) {
+  if (userError(error) === PROMPT_TARGET_CHANGED) return true;
+  const { view, session } = await bridge.getSnapshot();
+  return (
+    view.status !== 'empty' &&
+    view.workDirectory === workDirectory &&
+    !session.messages.some((message) => message.role === 'user')
+  );
+}
+
 /** 每次挂载只订阅一次；先订阅再读取，避免慢到的初始响应覆盖推送，卸载时注销。 */
 export function useWorkSnapshot(bridge: DesktopBridgeApi) {
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot>();
   const [error, showError] = useState('');
   const [unsentPrompt, setUnsentPrompt] = useState<string>();
   const order = useRef({ issued: 0, settled: 0, openingError: false });
-  // 所有错误和主动关闭共用顺序，不能让迟到的失败覆盖更新的提示。
+  // 打开请求按发起次序显示，迟到的失败不覆盖更新的提示。其他操作失败时才取号，耗时再久也不会被吞掉。
   const display = useCallback((id: number, message: string, openingError = false) => {
     if (id < order.current.settled) return;
     order.current.settled = id;
@@ -114,22 +130,25 @@ export function useWorkSnapshot(bridge: DesktopBridgeApi) {
         }
         const text = creation?.initialPrompt;
         if (request.type === 'create_work' && text?.trim() && 'workId' in result.target) {
+          const { workDirectory } = result.target;
           // 新建表单会随路由卸载。首句独立派发，失败时在窗口内保留原文供复制。
           void bridge
             .dispatch({ type: 'send_prompt', text, expectedWork: result.target })
-            .catch((error) => {
-              setUnsentPrompt(text);
-              display(id, userError(error));
-            });
+            .catch(async (error) => {
+              report(error);
+              if (await promptUnsent(bridge, error, workDirectory)) setUnsentPrompt(text);
+            })
+            .catch(report);
         }
         return true;
       } catch (e) {
         recoverOnDetach(creation, setUnsentPrompt);
-        display(id, userError(e), isOpenRequest(request));
+        if (isOpenRequest(request)) display(id, userError(e), true);
+        else report(e);
         return false;
       }
     },
-    [bridge, display],
+    [bridge, display, report],
   );
   return { snapshot, send, error, setError, report, unsentPrompt, setUnsentPrompt };
 }

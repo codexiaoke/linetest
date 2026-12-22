@@ -1,4 +1,9 @@
-import { DesktopRequestSchema, isOpenRequest, type OpenResult } from '@linetest/contracts';
+import {
+  DesktopRequestSchema,
+  isOpenRequest,
+  PROMPT_TARGET_CHANGED,
+  type OpenResult,
+} from '@linetest/contracts';
 import type { HostRequest, OpenWork, WorkbenchHostContext, WorkSwitchRequest } from '../types.js';
 import { cancelBackgroundWork, switchWork } from '../work-lifecycle.js';
 import { builtinProviderHandlers } from './builtin-provider-handlers.js';
@@ -100,7 +105,7 @@ function checkWorkTarget(current: OpenWork | undefined, req: HostRequest) {
     current?.workDirectory !== expectedWork.workDirectory ||
     current.workId !== expectedWork.workId
   )
-    throw new Error('作品已切换，新建作品时填写的创作要求未发送。');
+    throw new Error(PROMPT_TARGET_CHANGED);
   return prompt;
 }
 

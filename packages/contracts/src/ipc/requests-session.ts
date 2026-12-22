@@ -71,6 +71,8 @@ const providerRequest = {
 
 /** 复制作品可能沿用 ID，同一目录也可能已重建；首句必须同时命中两者。 */
 export const WorkTargetSchema = z.strictObject({ workDirectory: IdSchema, workId: IdSchema });
+/** 首句因作品已切换被拒绝的原因。异常过桥只剩文字，界面据此确认原文没有送出。 */
+export const PROMPT_TARGET_CHANGED = '作品已切换，新建作品时填写的创作要求未发送。';
 
 const promptFields = {
   text: z.string(),

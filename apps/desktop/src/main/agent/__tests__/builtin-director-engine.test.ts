@@ -601,10 +601,13 @@ it('准备视觉输入时已接受的插话若未能交给 Worker，原轮不被
   });
   const turn = await request();
   expect(cancel).not.toHaveBeenCalled();
+  const original = log.state.messages.at(-1);
   worker.finish(turn);
   await first;
   const next = await request(1);
   expect(next.userMessage.text).toContain('保留片头');
+  expect(log.state.messages).toHaveLength(2);
+  expect(log.state.messages.at(-1)).toMatchObject({ id: original?.id, turnId: next.turnId });
   worker.finish(next);
   await vi.waitFor(() => expect(log.state.prompting).toBe(false));
 });

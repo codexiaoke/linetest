@@ -158,8 +158,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   }
 
   private async run(id: string, prompt: PendingPrompt) {
-    const { text, options } = prompt;
-    if (text.trim() === '/compact' && !prompt.reply) return this.compactSession(id);
+    if (prompt.text.trim() === '/compact' && !prompt.reply) return this.compactSession(id);
     const active = this.begin(id);
     const { queue } = this.session(id);
     const { log } = this.work;
@@ -177,7 +176,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
         redact: this.redact,
       };
       const transcript = session.context.restore(id, connection.version);
-      const { turnId, input } = beginInput(session, text, options);
+      const { turnId, input } = beginInput(session, prompt);
       started = true;
       active.turn = new DirectorTurn(session, connection, turnId);
       outcome = await active.turn.run(input, transcript);

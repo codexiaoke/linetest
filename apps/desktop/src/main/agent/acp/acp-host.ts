@@ -237,6 +237,7 @@ export class AcpHostManager implements DirectorRuntime {
     let completed = false;
     await runManagedPromptTurn({
       host: this.host,
+      history: this.turns.queue.turnHistory(input),
       text: safeText,
       options,
       turnAbort,

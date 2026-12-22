@@ -225,6 +225,7 @@ const app = agent()
     }
     if (text.startsWith('排队验证')) {
       record(text);
+      await client.notify('session/update', {sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'回复' + text}}});
       return { stopReason: 'end_turn' };
     }
     if (text.startsWith('引导验证')) {
@@ -238,7 +239,10 @@ const app = agent()
       while (!existsSync(gate)) await new Promise(resolve => setTimeout(resolve, 10));
       if (task === '断线') process.exit(1);
       if (task === '失败') throw Error('合成回合失败');
-      if (task === '结束') return { stopReason: 'end_turn' };
+      if (task === '结束') {
+        await client.notify('session/update', {sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'结尾'}}});
+        return { stopReason: 'end_turn' };
+      }
       if (task === '取消工具') bridge.stdin.write(JSON.stringify({
         jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId },
       }) + '\n');

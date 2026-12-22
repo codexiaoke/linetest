@@ -153,6 +153,66 @@ it('经真实 ACP 与 stdio 桥验证视频、插件、参数与执行错误只�
   );
 });
 
+it.each([
+  { texts: ['排队验证甲'] },
+  { texts: ['排队验证甲', '排队验证乙'] },
+  { texts: ['排队验证甲', '排队验证甲'] },
+])('排队改引导未送达时复用原消息，回复逐条跟随，重开仍一致 $texts', async ({ texts }) => {
+  await withMediaWork(
+    async (host, directory) => {
+      const calls = await setup(host, directory);
+      const session = () => host.getSnapshot().session;
+      const { done, proceed } = await hold(host, '结束');
+      const previous = session().messages.at(-1);
+      const ids = [];
+      for (const text of texts) {
+        await host.dispatch({ type: 'queue_prompt', text });
+        const id = session().queuedPrompts?.[0]?.id;
+        await host.dispatch({ type: 'steer_queued_prompt', id });
+        const steer = session().messages.at(-1);
+        assert(steer && steer.role === 'user' && !steer.turnId);
+        ids.push(steer.id);
+      }
+      const orders: string[][] = [];
+      const stop = host.subscribe(({ session }) => {
+        orders.push(
+          session.messages
+            .filter((m) => m.role === 'user')
+            .slice(1)
+            .map((m) => m.id),
+        );
+      });
+      proceed();
+      await done;
+      await vi.waitFor(() => expect(session().prompting).toBe(false));
+      stop();
+      expect(calls()).toEqual(texts);
+      const history = session().messages;
+      expect(history).toHaveLength(2 + 2 * texts.length);
+      for (const order of orders) expect(order).toEqual(ids);
+      expect(history[1]?.id).toBe(previous?.id);
+      const reply = history[1]?.items.at(-1);
+      expect(reply?.kind === 'text' && reply.text.endsWith('结尾')).toBe(true);
+      for (const [index, text] of texts.entries()) {
+        const user = history[2 + index * 2];
+        expect(user).toMatchObject({ id: ids[index], role: 'user', items: [{ text }] });
+        expect(user?.turnId).toBeTruthy();
+        expect(history[3 + index * 2]).toMatchObject({
+          role: 'agent',
+          turnId: user?.turnId,
+          status: 'completed',
+          items: [{ text: '回复' + text }],
+        });
+      }
+      expect(new Set(history.map((m) => m.turnId)).size).toBe(texts.length + 1);
+      await host.dispatch({ type: 'close_work' });
+      await host.dispatch({ type: 'open_work', directory });
+      expect(session().messages).toEqual(history);
+    },
+    { bridgeEntry },
+  );
+});
+
 it('外接导演先逐条发送未送达插话，停止和失败都暂停，手动恢复后继续，销毁运行时清空', async () => {
   await withMediaWork(
     async (host, directory) => {
@@ -179,6 +239,7 @@ it('外接导演先逐条发送未送达插话，停止和失败都暂停，手�
       const second = await hold(host, '结束');
       await queue('排队验证丙');
       await steer('排队验证三');
+      const stopped = session().messages.at(-1)?.id;
       await host.dispatch({ type: 'cancel_prompt' });
       await second.done;
       expect(session()).toMatchObject({
@@ -199,6 +260,11 @@ it('外接导演先逐条发送未送达插话，停止和失败都暂停，手�
       await host.dispatch({ type: 'send_queued_prompt', id: session().queuedPrompts?.[2]?.id });
       await vi.waitFor(() => expect(session().prompting).toBe(false));
       expect(calls().slice(-3)).toEqual(['排队验证丙', '排队验证四', '排队验证三']);
+      expect(session().messages.at(-2)).toMatchObject({
+        id: stopped,
+        role: 'user',
+        turnId: expect.any(String),
+      });
       const active = await hold(host, '结束');
       await queue('待清理');
       await host.dispatch({ type: 'cancel_prompt' });
@@ -219,6 +285,7 @@ it('运行时仍属于原对话时，连接意外中断保留未送达插话和�
       const session = () => host.getSnapshot().session;
       const first = await hold(host, '断线');
       await host.dispatch({ type: 'steer_prompt', text: '排队验证未送达' });
+      const original = session().messages.at(-1)?.id;
       await host.dispatch({ type: 'queue_prompt', text: '排队验证等待' });
       await first.proceed();
       await expect(first.done).rejects.toThrow();
@@ -230,6 +297,43 @@ it('运行时仍属于原对话时，连接意外中断保留未送达插话和�
       await host.dispatch({ type: 'send_queued_prompt', id: session().queuedPrompts?.[0]?.id });
       await vi.waitFor(() => expect(session().prompting).toBe(false));
       expect(calls()).toEqual(['排队验证未送达', '排队验证等待']);
+      expect(
+        session()
+          .messages.filter((m) => m.role === 'user')
+          .slice(1),
+      ).toMatchObject([
+        { id: original, turnId: expect.any(String) },
+        { items: [{ text: '排队验证等待' }] },
+      ]);
+    },
+    { bridgeEntry },
+  );
+});
+
+it('停止后删除队列项保留聊天原文，清空历史后其余引导可继续发送', async () => {
+  await withMediaWork(
+    async (host, directory) => {
+      const calls = await setup(host, directory);
+      const log = host['current']?.editor.log;
+      assert(log);
+      const { done } = await hold(host, '结束');
+      await host.dispatch({ type: 'steer_prompt', text: '排队验证删除' });
+      await host.dispatch({ type: 'steer_prompt', text: '排队验证保留' });
+      await host.dispatch({ type: 'cancel_prompt' });
+      await done;
+      const [removed, kept] = host.getSnapshot().session.queuedPrompts ?? [];
+      assert(removed && kept);
+      const history = host.getSnapshot().session.messages;
+      await host.dispatch({ type: 'remove_queued_prompt', id: removed.id });
+      expect(host.getSnapshot().session.messages).toEqual(history);
+      log.clearMessages();
+      await host.dispatch({ type: 'send_queued_prompt', id: kept.id });
+      expect(calls()).toEqual(['排队验证保留']);
+      expect(log.state.messages).toMatchObject([
+        { role: 'user', items: [{ text: '排队验证保留' }], turnId: expect.any(String) },
+        { role: 'agent', status: 'completed' },
+      ]);
+      expect(host.getSnapshot().session.queuedPrompts).toEqual([]);
     },
     { bridgeEntry },
   );
@@ -252,7 +356,9 @@ it('在途插话仅关联一份回执，断线、取消和迟到的确认不消�
     expect(log.state.queuedSteerCount).toBe(2);
     steering.settle('三', true);
     expect(log.state.queuedSteerCount).toBe(1);
-    expect(steering.finish()).toEqual(['乙']);
+    expect(steering.finish()).toEqual([
+      { text: '乙', steerMessageId: log.state.messages.at(-1)?.id },
+    ]);
     expect(log.state.queuedSteerCount).toBe(0);
   });
 });
@@ -287,13 +393,22 @@ it('握手阶段还没有工具通道时，插话排到队首，正常结束后�
     expect(() => turns.steer('空闲插话', false)).toThrow('没有可插话的回合');
     turns.begin({ text: '首轮', options: {} });
     turns.steer('握手时补充', false);
+    turns.steer('握手时再补充', false);
     expect(log.state.queuedSteerCount ?? 0).toBe(0);
     expect(turns.queue.snapshot().queuedPrompts.map((item) => item.text)).toEqual([
       '握手时补充',
+      '握手时再补充',
       '原排队',
     ]);
+    turns.startStream();
+    turns.steer('握手后未送达', false);
     turns.finish(true);
     await vi.waitFor(() => expect(sent).toEqual(['握手时补充']));
+    expect(turns.queue.snapshot().queuedPrompts.map((item) => item.text)).toEqual([
+      '握手时再补充',
+      '握手后未送达',
+      '原排队',
+    ]);
     lifetime.abort();
   });
 });

@@ -20,6 +20,7 @@ import {
 } from './session-log-helpers.js';
 import {
   SessionMessages,
+  type ActiveTurn,
   type TurnExtra,
   type TurnOutcome,
   type PersistMessage,
@@ -31,7 +32,7 @@ type ConversationStats = Pick<AcpSession, 'usage' | 'queuedSteerCount'>;
 /** 会话管理当前作品的多条对话线程；逐消息持久化后再广播，重开作品自动恢复最近会话。 */
 export class SessionLog {
   readonly state: AcpSession;
-  private readonly activeTurns = new Map<string, string>();
+  private readonly activeTurns = new Map<string, ActiveTurn>();
   private readonly promptingConversations = new Set<string>();
   private readonly stats = new Map<string, ConversationStats>();
   private readonly messages: SessionMessages;

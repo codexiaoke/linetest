@@ -433,11 +433,13 @@ it('队列属于原对话，切走后请求卡回执优先，未送达插话在�
     work.acp.replyToUserRequest('请求回执二', []);
     await host.dispatch({ type: 'steer_prompt', text: '补充一' });
     await host.dispatch({ type: 'steer_prompt', text: '补充二' });
+    const originals = session().messages.slice(-2);
     await host.dispatch({ type: 'create_conversation' });
     expect(session()).toMatchObject({ prompting: false, queuedPrompts: [], queuePaused: false });
     await expect(host.dispatch({ type: 'remove_queued_prompt', id })).rejects.toThrow(
       '已发送或已移除',
     );
+    worker.emit({ type: 'stream_event', turnId: turn.turnId, event: 'text', delta: '首轮末句' });
     worker.finish(turn, 'stop', ['补充一', '补充二']);
     await done;
     const order = ['请求回执一', '请求回执二', '补充一', '补充二', '排队甲', '排队乙'];
@@ -450,11 +452,27 @@ it('队列属于原对话，切走后请求卡回执优先，未送达插话在�
         runningConversationIds: [turn.conversationId],
         queuedPrompts: [],
       });
+      const delta = '回复' + text;
+      worker.emit({ type: 'stream_event', turnId: request.turnId, event: 'text', delta });
       worker.finish(request);
     }
     await vi.waitFor(() => expect(session().runningConversationIds).toBeUndefined());
     await host.dispatch({ type: 'select_conversation', conversationId: turn.conversationId });
     expect(session()).toMatchObject({ queuedPrompts: [], queuePaused: false, queuedSteerCount: 0 });
+    const history = session().messages;
+    expect(history).toHaveLength(2 + order.length * 2);
+    expect(history[1]).toMatchObject({ turnId: turn.turnId, items: [{ text: '首轮末句' }] });
+    for (const [i, text] of order.entries()) {
+      const turnId = worker.requests[i + 1]?.turnId;
+      const user = history[2 * i + 2];
+      expect(user).toMatchObject({ role: 'user', turnId, items: [{ text }] });
+      if (i === 2 || i === 3) expect(user?.id).toBe(originals[i - 2]?.id);
+      expect(history[2 * i + 3]).toMatchObject({
+        role: 'agent',
+        turnId,
+        items: [{ text: '回复' + text }],
+      });
+    }
   }, options);
 });
 
@@ -469,6 +487,7 @@ it('停止和模型失败保留未确认的插话；选发、普通发送都恢�
     await host.dispatch({ type: 'steer_prompt', text: '已送达' });
     worker.emit({ type: 'steer_drained', turnId: turn.turnId, count: 1 });
     await host.dispatch({ type: 'steer_prompt', text: '被停止' });
+    const stopped = session().messages.at(-1)?.id;
     await host.dispatch({ type: 'cancel_prompt' });
     await done;
     expect(session()).toMatchObject({
@@ -482,6 +501,10 @@ it('停止和模型失败保留未确认的插话；选发、普通发送都恢�
     const second = await pendingTurn(worker, 1, '选发');
     expect(session().queuePaused).toBe(false);
     await host.dispatch({ type: 'steer_prompt', text: '未消费' });
+    // 两条同文引导只剩最后一条未消费，不能给已送达的第一条绑定回合。
+    const delivered = session().messages.at(-1);
+    await host.dispatch({ type: 'steer_prompt', text: '未消费' });
+    const failed = session().messages.at(-1)?.id;
     worker.finish(second, 'error', ['未消费']);
     await expect(send).rejects.toThrow('模型响应失败');
     expect(session()).toMatchObject({
@@ -496,6 +519,16 @@ it('停止和模型失败保留未确认的插话；选发、普通发送都恢�
       worker.finish(await pendingTurn(worker, 3 + index, text));
     await vi.waitFor(() => expect(session().prompting).toBe(false));
     expect(session().queuedPrompts).toEqual([]);
+    const users = session().messages.filter((m) => m.role === 'user');
+    expect(users.slice(-3)).toMatchObject([
+      { id: failed, turnId: worker.requests[3]?.turnId },
+      { id: stopped, turnId: worker.requests[4]?.turnId },
+      { items: [{ text: '剩下的' }] },
+    ]);
+    expect(users.filter((m) => !m.turnId)).toMatchObject([
+      { items: [{ text: '已送达' }] },
+      delivered,
+    ]);
   }, options);
 });
 

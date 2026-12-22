@@ -3,12 +3,17 @@ import type { PromptReference, QueuedPromptSummary } from '@linetest/contracts';
 import type { AcpPromptOptions } from '../acp/acp-stream-utils.js';
 
 /** 仅保留原始输入，发送前再经普通回合入口解析作品引用。请求卡回复不进入界面队列。 */
-export interface PendingPrompt {
-  text: string;
+export interface PendingPrompt extends PendingSteer {
   options: AcpPromptOptions;
   summary?: QueuedPromptSummary;
   prepare?: () => Promise<void>;
   reply?: boolean;
+}
+
+/** 握手中的引导尚未写入聊天记录。已经写入的引导只凭消息 ID 关联，允许多次发送同一句话。 */
+export interface PendingSteer {
+  text: string;
+  steerMessageId?: string | undefined;
 }
 
 function queued(input: PendingPrompt): PendingPrompt & { summary: QueuedPromptSummary } {
@@ -40,11 +45,23 @@ function queued(input: PendingPrompt): PendingPrompt & { summary: QueuedPromptSu
 export class PromptQueue {
   private readonly items: ReturnType<typeof queued>[] = [];
   private readonly replies: PendingPrompt[] = [];
+  private readonly preparing = new Set<string>();
   private isPaused = false;
   private disposed = false;
 
   snapshot() {
     return { queuedPrompts: this.items.map((entry) => entry.summary), queuePaused: this.isPaused };
+  }
+
+  /** 排队摘要只给界面展示，原消息 ID 仅在宿主启动回合时交给会话日志。 */
+  turnHistory(input: PendingPrompt) {
+    if (!input.steerMessageId) return;
+    return {
+      steerMessageId: input.steerMessageId,
+      queuedSteerIds: this.items.flatMap(({ steerMessageId }) =>
+        steerMessageId ? [steerMessageId] : [],
+      ),
+    };
   }
 
   enqueue(input: PendingPrompt) {
@@ -96,17 +113,28 @@ export class PromptQueue {
   }
 
   /** 未进入聊天记录的消息（如引用解析失败）仍可重试；已开始的回合不重复执行。 */
-  finish(completed: boolean, steers: readonly string[], unsent?: PendingPrompt) {
+  finish(completed: boolean, steers: readonly PendingSteer[], unsent?: PendingPrompt) {
     if (this.disposed) return;
     if (!completed) this.isPaused = true;
     if (unsent?.summary) this.items.unshift({ ...unsent, summary: unsent.summary });
-    this.front(steers);
+    this.items.splice(
+      this.afterPreparing(),
+      0,
+      ...steers.map((steer) => queued({ ...steer, options: {} })),
+    );
+    this.preparing.clear();
   }
 
-  /** 来不及送达的插话按原顺序排到队首，作为下一轮的普通消息。 */
-  front(steers: readonly string[]) {
+  private afterPreparing() {
+    return this.items.findLastIndex((entry) => this.preparing.has(entry.summary.id)) + 1;
+  }
+
+  /** 握手时连续插话都在普通消息前，保留原顺序，即使期间移除了队列项。 */
+  steerBeforeStream(text: string) {
     if (this.disposed) return;
-    this.items.unshift(...steers.map((text) => queued({ text, options: {} })));
+    const item = queued({ text, options: {} });
+    this.items.splice(this.afterPreparing(), 0, item);
+    this.preparing.add(item.summary.id);
   }
 
   get paused() {
@@ -130,6 +158,7 @@ export class PromptQueue {
 
   dispose() {
     this.disposed = true;
+    this.preparing.clear();
     this.items.length = 0;
     this.replies.length = 0;
     this.isPaused = false;

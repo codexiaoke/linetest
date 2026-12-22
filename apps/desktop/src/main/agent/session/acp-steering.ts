@@ -1,4 +1,5 @@
 import type { SessionLog } from '../../domains/work/index.js';
+import type { PendingSteer } from './prompt-queue.js';
 
 /** 作为独立 MCP 文本块追加，不修改原工具返回的 JSON、图片和错误标记。 */
 export function formatSteers(texts: readonly string[]) {
@@ -13,7 +14,7 @@ export function formatSteers(texts: readonly string[]) {
 export class AcpSteering {
   private notice: string | undefined;
   private offeredNotice = false;
-  private readonly pending: string[] = [];
+  private readonly pending: PendingSteer[] = [];
   private offered: { id: string; count: number } | undefined;
 
   constructor(private readonly log: SessionLog) {}
@@ -38,15 +39,15 @@ export class AcpSteering {
   }
 
   add(text: string) {
-    this.log.add('user', { kind: 'text', text });
-    this.pending.push(text);
+    const steerMessageId = this.log.add('user', { kind: 'text', text });
+    this.pending.push({ text, steerMessageId });
     this.log.setQueuedSteerCount(this.pending.length);
   }
 
   offer(id: string) {
     if (this.offered || !this.pending.length) return;
     this.offered = { id, count: this.pending.length };
-    return formatSteers(this.pending);
+    return formatSteers(this.pending.map((item) => item.text));
   }
 
   settle(id: string, delivered: boolean) {

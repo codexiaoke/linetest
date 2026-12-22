@@ -1,9 +1,6 @@
-import {
-  ToolDispatcher,
-  type DirectorWorkPort,
-  type DirectorPromptOptions,
-} from '../../runtime/index.js';
+import { ToolDispatcher, type DirectorWorkPort } from '../../runtime/index.js';
 import { StreamChunkCoalescer } from '../../session/chunk-coalescer.js';
+import type { PendingPrompt, PendingSteer, PromptQueue } from '../../session/prompt-queue.js';
 import type { BuiltinWorkerHost } from '../worker-host.js';
 import type { WorkerTurnEvent } from '../worker-protocol.js';
 import type { ContextManager } from './context-manager.js';
@@ -32,8 +29,10 @@ interface Session {
   conversationId: string;
   registry: ProviderRegistry;
   context: ContextManager;
+  queue: PromptQueue;
   redact: Redactor;
 }
+type OutstandingSteer = PendingSteer & { buffered?: boolean };
 type ToolEvent = Extract<WorkerTurnEvent, { type: 'tool_call' }>;
 
 /** 每轮捕获启动时的对话与路由。事件和异步工具回执绝不能查询当前选中的对话。 */
@@ -42,7 +41,7 @@ export class DirectorTurn {
   // 正常回合结束只清理在途 RPC，已交给作品队列的导出仅随显式取消停止。
   private readonly exportController = new AbortController();
   // Worker 异常退出时可能没有 turn_ended，按已消费的数量保留尚未确认的插话。
-  private outstanding: { text: string; buffered?: boolean }[] = [];
+  private outstanding: OutstandingSteer[] = [];
   private running = false;
 
   private onTurnStarted: (() => void) | undefined;
@@ -145,16 +144,17 @@ export class DirectorTurn {
     )
       return;
     const hadPending = this.outstanding.length > 0;
-    const buffered = this.outstanding.filter((item) => item.buffered);
-    const undelivered = (result.undeliveredSteers ?? []).map((text) => ({
-      text: this.session.redact.text(text),
-    }));
-    this.outstanding = [...buffered, ...undelivered];
+    // Worker 顺序消费，终态列表只含剩余后缀。按数量保留原对象和 ID，避免同文插话错配。
+    const remaining = result.undeliveredSteers ?? [];
+    const sent = this.outstanding.filter((item) => !item.buffered).length;
+    this.consumeSteers(sent - remaining.length);
+    for (const text of remaining.slice(sent))
+      this.outstanding.push({ text: this.session.redact.text(text) });
     if (hadPending && !this.outstanding.length) this.count();
   }
 
   get undeliveredSteers() {
-    return this.outstanding.map((item) => item.text);
+    return this.outstanding.map(({ text, steerMessageId }) => ({ text, steerMessageId }));
   }
 
   private flushPendingSteers() {
@@ -174,7 +174,7 @@ export class DirectorTurn {
   private recordSteer(safeText: string) {
     this.chunks.flush();
     // 持久化插话正文（仅 user 消息，不覆盖当前活跃 turnId），重开作品后完整可查。
-    this.log.addToConversation(this.id, 'user', { kind: 'text', text: safeText });
+    return this.log.addToConversation(this.id, 'user', { kind: 'text', text: safeText });
   }
 
   private status(text: string) {
@@ -259,16 +259,16 @@ export class DirectorTurn {
     if (this.controller.signal.aborted) throw new Error('导演已停止生成');
     const safe = this.session.redact.text(text.trim());
     if (!safe) throw new Error('当前对话没有可插话的回合');
-    const item = { text: safe, buffered: !this.running };
+    const item: OutstandingSteer = { text: safe, buffered: !this.running };
     this.outstanding.push(item);
     this.count();
     if (!this.running) {
-      this.recordSteer(safe);
+      item.steerMessageId = this.recordSteer(safe);
       return;
     }
     try {
       await this.connection.worker.steerTurn(this.turnId, safe);
-      this.recordSteer(safe);
+      item.steerMessageId = this.recordSteer(safe);
     } catch (error) {
       this.outstanding = this.outstanding.filter((entry) => entry !== item);
       if (!this.controller.signal.aborted) this.count();
@@ -294,15 +294,14 @@ export class DirectorTurn {
   }
 }
 
-export function beginInput(session: Session, text: string, options: DirectorPromptOptions) {
+export function beginInput(session: Session, prompt: PendingPrompt) {
+  const { text, options } = prompt;
   const { work, conversationId, context, redact } = session;
   const safe = redact.text(text);
   const input = context.prepare({ text: safe, options, conversationId });
-  const turnId = work.log.beginConversationTurn(
-    conversationId,
-    safe,
-    input.references,
-    input.extra,
-  );
+  const turnId = work.log.beginConversationTurn(conversationId, safe, input.references, {
+    ...input.extra,
+    ...session.queue.turnHistory(prompt),
+  });
   return { input, turnId };
 }

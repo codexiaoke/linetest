@@ -10,6 +10,7 @@ import {
 } from '@linetest/contracts';
 import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 import { resolveTurnReferences } from '../session/prompt-references.js';
+import type { PromptQueue } from '../session/prompt-queue.js';
 import { builtInDirectorSkills } from '../session/skills-loader.js';
 import type { AcpHostOptions, AcpPromptOptions } from './acp-stream-utils.js';
 
@@ -224,6 +225,7 @@ function buildTurnStartMeta(built: BuiltTurnPrompt) {
 
 export interface ManagedPromptTurnDeps {
   readonly host: AcpHostOptions;
+  readonly history: ReturnType<PromptQueue['turnHistory']>;
   readonly text: string;
   readonly options: AcpPromptOptions;
   readonly turnAbort: AbortController;
@@ -259,7 +261,10 @@ export async function runManagedPromptTurn(deps: ManagedPromptTurnDeps): Promise
       lastInformedPermissionMode: deps.lastPermissionMode(),
     });
     deps.setPermissionMode(built.permissionMode);
-    host.log.startTurn(deps.text, built.references, buildTurnStartMeta(built));
+    host.log.startTurn(deps.text, built.references, {
+      ...buildTurnStartMeta(built),
+      ...deps.history,
+    });
     startedTurn = true;
     await executeAcpPromptTurn({
       connection,

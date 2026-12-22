@@ -11,6 +11,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { workPath } from '../../../infra/acp-policy.js';
+import { sessionCards } from '../cards/card-plans.js';
 import {
   audioPackageDraftId,
   isDraftNarrationAsset,
@@ -170,22 +171,17 @@ export class WorkIndexDb {
         : this.db.prepare('SELECT entry FROM messages ORDER BY rowid').all();
     return rows.map((r) => ChatMessageSchema.parse(decodeIndexJson(r.entry)));
   }
-  /** 后台流式追加只读取目标对话的末条消息，避免每个片段重放全部历史。 */
-  lastMessage(conversationId: string): ChatMessage | undefined {
-    const row = this.db
-      .prepare('SELECT entry FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1')
-      .get(conversationId);
+  /** 跳过后续回合的引导，后台流式追加仍只读取目标对话的一条消息。 */
+  lastMessage(conversationId: string, queued: readonly string[] = []): ChatMessage | undefined {
+    const sql =
+      'SELECT entry FROM messages WHERE conversation_id = ? AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 1';
+    const row = this.db.prepare(sql).get(conversationId, JSON.stringify(queued));
     return row && ChatMessageSchema.parse(decodeIndexJson(row.entry));
   }
   /** 文件归属按整个作品查找，包含未打开会话及受定稿锁阻挡的卡。 */
   pendingCards(conversationId?: string) {
-    return this.messages(conversationId).flatMap(({ items }) =>
-      items.flatMap((item) =>
-        item.kind === 'modification' &&
-        (item.card.status === 'pending' || item.card.status === 'blocked_by_lock')
-          ? [item.card]
-          : [],
-      ),
+    return sessionCards(this.messages(conversationId)).filter(
+      (card) => card.status === 'pending' || card.status === 'blocked_by_lock',
     );
   }
   cardConditions(cardId: string) {
@@ -220,6 +216,14 @@ export class WorkIndexDb {
         'INSERT INTO messages(id, entry, conversation_id) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry, conversation_id=COALESCE(excluded.conversation_id, messages.conversation_id)',
       )
       .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)), conversationId ?? null);
+  }
+  /** 聊天按 rowid 读取。只在调用方事务内按发送顺序移动本对话的引导，不删除消息或更换 ID。 */
+  moveMessagesToEnd(conversationId: string, ids: readonly string[]) {
+    if (!ids.length) return;
+    const move = this.db.prepare(
+      'UPDATE messages SET rowid = (SELECT MAX(rowid) + 1 FROM messages) WHERE conversation_id = ? AND id = ?',
+    );
+    for (const id of ids) move.run(conversationId, id);
   }
   clearMessages(conversationId?: string) {
     const cards = this.pendingCards(conversationId);

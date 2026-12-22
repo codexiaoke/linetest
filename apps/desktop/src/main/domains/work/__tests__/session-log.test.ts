@@ -322,3 +322,64 @@ it('插话后先调用工具再写文字时，新文字不会越过插话接回�
     ['tool_call', 'text'],
   ]);
 });
+
+it.each(['前台', '后台'])(
+  '%s引导转回合后续写、同号工具与本轮新插话都留在下一条引导上方',
+  (place) => {
+    const id = log.createConversation();
+    log.beginConversationTurn(id, '最初');
+    log.upsertConversationToolCall(id, { toolCallId: 'same', title: '第一轮' });
+    const first = log.addToConversation(id, 'user', { kind: 'text', text: '甲' });
+    const second = log.addToConversation(id, 'user', { kind: 'text', text: '乙' });
+    log.appendChunk(id, 'text', '第一轮尾句');
+    log.finishConversationTurn(id, 'completed');
+    if (place === '后台') log.createConversation();
+    const turnId = log.beginConversationTurn(id, '甲', undefined, {
+      steerMessageId: first,
+      queuedSteerIds: [second],
+    });
+    log.appendChunk(id, 'thought', '先看看');
+    log.upsertConversationToolCall(id, { toolCallId: 'same', title: '第二轮' });
+    log.appendChunk(id, 'text', '第一');
+    log.setQueuedSteerCount(1, id);
+    log.addToConversation(id, 'user', { kind: 'text', text: '即时插话' });
+    log.appendChunk(id, 'text', '句');
+    log.setQueuedSteerCount(0, id);
+    log.appendChunk(id, 'text', '回应插话');
+    log.finishConversationTurn(id, 'completed');
+    log.selectConversation(id);
+    expect(log.state.messages).toEqual(repo.index.messages(id));
+    expect(log.state.messages).toMatchObject([
+      { role: 'user' },
+      { items: [{ kind: 'tool_call', title: '第一轮' }] },
+      { items: [{ text: '第一轮尾句' }] },
+      { id: first, turnId },
+      {
+        turnId,
+        items: [{ kind: 'thought' }, { kind: 'tool_call', title: '第二轮' }, { text: '第一句' }],
+      },
+      { role: 'user', items: [{ text: '即时插话' }] },
+      { turnId, items: [{ text: '回应插话' }], status: 'completed' },
+      { id: second },
+    ]);
+  },
+);
+
+it('关联回合时索引写入失败，原消息与顺序回滚，重试仍能复用同一 ID', () => {
+  const id = log.createConversation();
+  log.startTurn('第一轮');
+  const steerMessageId = log.add('user', { kind: 'text', text: '插话' });
+  log.chunk('text', '第一轮回复');
+  log.finishTurn('completed');
+  const before = repo.index.messages(id);
+  vi.spyOn(repo.index, 'updateConversation').mockImplementationOnce(() => {
+    throw Error('中断');
+  });
+  const begin = () => log.startTurn('插话', undefined, { steerMessageId });
+  expect(begin).toThrow('中断');
+  expect(repo.index.messages(id)).toEqual(before);
+  expect(log.state.messages).toEqual(before);
+  const turnId = begin();
+  expect(log.state.messages.at(-1)).toMatchObject({ id: steerMessageId, turnId });
+  expect(log.state.messages).toHaveLength(3);
+});

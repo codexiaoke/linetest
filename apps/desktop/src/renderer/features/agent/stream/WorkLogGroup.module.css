@@ -45,7 +45,6 @@
 .toggleRow[aria-expanded='true'] .toggleChevron {
   transform: rotate(90deg);
 }
-
 .liveDot {
   width: 6px;
   height: 6px;
@@ -54,7 +53,6 @@
   flex: none;
   animation: workPulse 1.3s ease-in-out infinite;
 }
-
 .liveText {
   display: inline-block;
   color: var(--ui-text);
@@ -105,7 +103,6 @@
       0 0;
   }
 }
-
 .collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -131,7 +128,6 @@
     transform: none;
   }
 }
-
 .sections {
   display: flex;
   flex-direction: column;
@@ -139,7 +135,6 @@
   min-width: 0;
   padding: 2px 0 6px;
 }
-
 .toolGroup {
   display: flex;
   flex-direction: column;
@@ -158,13 +153,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-
 .entryWrap {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-
 .commentary {
   padding: 4px 0;
   color: var(--ui-text);
@@ -218,7 +211,6 @@
 .entryBtn[data-waiting='true'] .entryLabel {
   color: var(--ui-warning);
 }
-
 .entryIcon {
   display: inline-flex;
   align-items: center;
@@ -311,6 +303,11 @@
   user-select: text;
 }
 
+.failureNote pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .details {
   margin: 2px 0 6px 23px;
   padding: 2px 0;

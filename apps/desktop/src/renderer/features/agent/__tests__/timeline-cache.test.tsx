@@ -50,18 +50,42 @@ it('折叠成功工具不美化 JSON，详情的两个属性分别在首次读�
   expect(stringify).toHaveBeenCalledTimes(3);
 });
 
-it('失败工具行仍能解包 MCP 错误', () => {
-  const failed: ToolCallView = {
-    ...tool,
-    status: 'failed',
-    outputText: JSON.stringify({ content: [{ type: 'text', text: '{"error":"片段找不到"}' }] }),
-  };
+function failureRow(outputText: string) {
+  const failed: ToolCallView = { ...tool, status: 'failed', outputText };
   const block = groupTimelineBlocks([reply('', failed)], false)[0];
   const entry = block?.kind === 'agent_turn' && block.workEntries[0];
   if (!entry || entry.kind !== 'tool_call') throw Error();
-  expect(renderToStaticMarkup(<ToolCallRow entry={entry} timeText={undefined} />)).toContain(
-    '片段找不到',
+  return renderToStaticMarkup(<ToolCallRow entry={entry} timeText={undefined} />);
+}
+
+it('失败工具行解包 MCP 错误，易懂的中文原因直接展示', () => {
+  const output = JSON.stringify({ content: [{ type: 'text', text: '{"error":"片段找不到"}' }] });
+  expect(failureRow(output)).toContain('>片段找不到<');
+  const html = failureRow('无法读取素材 beach_day.mp4，请重新导入。');
+  expect(html).toContain('无法读取素材 beach_day.mp4，请重新导入。');
+  expect(html).not.toContain('查看详情');
+});
+
+it.each([
+  [
+    '工具 edit_timeline 参数校验失败：ops[0]：place_media 不支持字段：trackId。可用字段：op、assetId、inSec',
+    '这一步提供的信息不符合要求。',
+  ],
+  ['Invalid arguments: expected string, received number', '这一步提供的信息不符合要求。'],
+  ['参数校验失败，请检查 ops.0.clipId Invalid input', '这一步提供的信息不符合要求。'],
+  [JSON.stringify({ error: '不支持的字段：startTick, endTick' }), '这一步提供的信息不符合要求。'],
+  ['TypeError: internal failure\n    at doWork (user.js:23:42)', '这一步没能完成。'],
+  ['未找到素材\n    at load (user.js:42:3)', '未找到素材'],
+])('技术内容只在折叠详情中保留原文 %s', (raw, reason) => {
+  const html = failureRow(raw);
+  const [visible, details] = html.split('hidden=""');
+  expect(visible).toContain(reason);
+  expect(visible).toContain('查看详情');
+  expect(visible).toContain('aria-expanded="false"');
+  expect(visible).not.toMatch(
+    /edit_timeline|trackId|Invalid|clipId|startTick|TypeError|user.js|重试后/,
   );
+  expect(details).toContain(raw.replaceAll('"', '&quot;'));
 });
 
 it('尾条变化复用多消息历史回合和活跃回合内的已完成工具，成员、时间、状态或投影变化时失效', () => {

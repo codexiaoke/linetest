@@ -1,5 +1,6 @@
 import type { VideoToolName } from '@linetest/contracts';
-import type { ToolIconCategory } from './timeline-types';
+import { userError } from '../../../shared/model';
+import type { ToolIconCategory, ToolWorkEntry } from './timeline-types';
 
 export type ToolArgs = Record<string, unknown> | undefined;
 
@@ -23,6 +24,33 @@ export function tryParseJson(raw: string | undefined): Record<string, unknown> |
   } catch {
     return undefined;
   }
+}
+
+/** 工具行只解释本次失败。原始返回值留在详情，不从同组其他调用推断重试结果。 */
+export function toolFailure(entry: ToolWorkEntry) {
+  if (!entry.failed) return;
+  const raw = entry.tool.outputText ?? entry.displayOutput;
+  if (!raw?.trim()) return;
+  const output = entry.displayOutput ?? raw;
+  const parsed = tryParseJson(output);
+  const message = typeof parsed?.error === 'string' ? parsed.error : parsed?.message;
+  const first = (typeof message === 'string' ? message : output).trim().split(/\r?\n/, 1)[0] ?? '';
+  const reason = failureSummary(first);
+  return { reason, details: reason === raw.trim() ? undefined : raw };
+}
+
+function failureSummary(line: string) {
+  if (
+    /参数校验失败|字段.*[a-z]|invalid (?:arguments?|input|params?)|validation error|unrecognized keys?|expected .+received/i.test(
+      line,
+    )
+  )
+    return '这一步提供的信息不符合要求。';
+  // 错误前缀带中文时，通用错误处理仍可能放过字段路径、字段枚举和内联堆栈。
+  if (/\b[a-z]+_[a-z]+\b(?!\.)|\b[a-z]\w*[,，、]\s*[a-z]|\bat \w+\s*\(|[{}[\]]/i.test(line))
+    return '这一步没能完成。';
+  const text = userError(line, '这一步没能完成。');
+  return text.length > 140 ? text.slice(0, 140) + '…' : text;
 }
 
 /** 解包 Codex ACP 对 MCP 工具参数的 `{ server, tool, arguments }` 外层信封。 */

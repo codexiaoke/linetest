@@ -33,7 +33,7 @@ function resolveHeaderLabel(turn: AgentTurnBlock): string {
 /**
  * 参考 T3 Code `WorkLog` / `WorkDisclosure`：
  * - 回合完成后默认折叠为干净的单行“工作了 X 分 X 秒 >”，无卡片底色与 hover 灰块；
- * - 连续步骤默认聚合为一行摘要，展开后用简洁对齐呈现人话进度，绝不暴露原始 JSON 与技术详情；
+ * - 连续步骤默认聚合为一行摘要，展开后显示可读进度，失败原文单独折叠；
  * - 时间戳与可展开箭头仅在悬停或展开时柔和显现，保持 C 端阅读区清爽。
  */
 export const WorkLogGroup = memo(function WorkLogGroup({

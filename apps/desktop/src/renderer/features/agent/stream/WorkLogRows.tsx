@@ -12,8 +12,8 @@ import {
   SparklesIcon,
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
-import { userError } from '../../../shared/model';
-import { Button, Icon } from '../../../shared/ui';
+import { toolFailure } from './tool-call-labels';
+import { Button, Disclosure, Icon } from '../../../shared/ui';
 import { ChatMarkdown } from './ChatMarkdown';
 import {
   formatClockTime,
@@ -33,27 +33,6 @@ const CATEGORY_ICONS = {
   propose: SparklesIcon,
   tool: Wrench01Icon,
 } as const satisfies Record<ToolIconCategory, typeof EyeIcon>;
-
-function extractFailureReason(entry: ToolWorkEntry): string | undefined {
-  if (!entry.failed) return undefined;
-  const raw = (entry.displayOutput ?? entry.tool.outputText ?? '').trim();
-  if (!raw) return undefined;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const msg =
-      typeof parsed.error === 'string'
-        ? parsed.error
-        : typeof parsed.message === 'string'
-          ? parsed.message
-          : undefined;
-    return msg?.trim() ? userError(msg.trim(), '这一步执行未成功，请重试。') : undefined;
-  } catch {
-    const firstLine = raw.split(/\r?\n/).find((line) => line.trim().length > 0);
-    if (!firstLine || firstLine.startsWith('{') || firstLine.startsWith('[')) return undefined;
-    const cleaned = userError(firstLine.trim(), '这一步执行未成功，请重试。');
-    return cleaned.length > 140 ? `${cleaned.slice(0, 140)}…` : cleaned;
-  }
-}
 
 export function AnimatedCollapse({ open, children }: { open: boolean; children: ReactNode }) {
   const [mounted, setMounted] = useState(open);
@@ -84,7 +63,7 @@ export function AnimatedCollapse({ open, children }: { open: boolean; children: 
   );
 }
 
-/** 参考 T3 Code `WorkLogRow`：单行极简静默展示，无灰色 hover 块、无「技术详情」和原始 JSON。 */
+/** 失败时先展示可读原因，只有展开详情才显示工具返回的原文。 */
 export function ToolCallRow({
   entry,
   timeText,
@@ -93,7 +72,7 @@ export function ToolCallRow({
   timeText: string | undefined;
 }) {
   const icon = entry.failed ? AlertCircleIcon : CATEGORY_ICONS[entry.icon];
-  const failureReason = extractFailureReason(entry);
+  const failure = toolFailure(entry);
 
   return (
     <div className={s.entryWrap}>
@@ -115,7 +94,16 @@ export function ToolCallRow({
           </span>
         )}
       </div>
-      {failureReason && <p className={s.failureNote}>{failureReason}</p>}
+      {failure && (
+        <div className={s.failureNote}>
+          {failure.reason}
+          {failure.details && (
+            <Disclosure title="查看详情">
+              <pre className={s.details}>{failure.details}</pre>
+            </Disclosure>
+          )}
+        </div>
+      )}
     </div>
   );
 }

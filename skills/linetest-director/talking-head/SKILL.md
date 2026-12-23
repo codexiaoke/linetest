@@ -131,6 +131,6 @@ const frontItems = items.filter((it) => it.sin >= 0); // 渲染在 Layer 4（人
 
 网页、论文、财报或新闻截图用 `write_scene` 装成微倾斜的纸卡，加软投影。先露出处，读到关键句时用黄色荧光笔逐行扫过，再用局部放大框看数字和单位。翻页配 `paper_flip`，划线配 `marker`，相邻动作只选一个。
 
-竖屏或快节奏知识口播优先用 `{ op: "set_style", visualTheme: { subtitleStyle: "kinetic_bold" } }`，按意群留短句。长访谈或纪录片用 `cinema`。长口播按章节情绪选底乐，用 `set_audio` 开 `ducking: true`。弹卡用 `pop`，切场用 `whoosh`，扫线用 `swoosh`，点击用 `click`，揭晓用 `ding`。所有微音效合计每 4–8 秒最多一次。
+竖屏或快节奏知识口播优先用 `{ op: "set_style", visualTheme: { subtitleStyle: "kinetic_bold" } }`，按意群留短句。长访谈或纪录片用 `cinema`。长口播按章节情绪选底乐，用 `set_audio` 开 `ducking: true`。弹卡用 `pop`，切场用 `whoosh`，扫线用 `swoosh`，点击用 `click`，揭晓用 `ding`。音效密度见 `voice-audio` 的 `audio.md`。
 
 用 `preview_canvas` 查切点、口型和最长字幕，再加 `video: true` 听混音小样，检查字头、尾音和底乐闪避。

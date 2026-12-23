@@ -19,22 +19,9 @@
 
 代码画面从 `ctx.theme` 读 `background`、`foreground`、`accent` 和 `surface`，字幕和模板也跟着作品主题走。新作品自带的深色主题只是占位，不代表这部片子的配色。画面方案需要更多颜色时，在 `props` 里放一组具名色值，全片复用。
 
-作品内置了几套主题，用户选了模板或明确要某种风格时可以直接套用。自己设计画面方案时，颜色从方案里来，不要从下表挑一套最接近的。
-
-| 气质     | 主题             | 底色 / 文字 / 强调          |
-| -------- | ---------------- | --------------------------- |
-| 纸白编辑 | `draft_paper`    | #f7f3ea / #1c1917 / #d97706 |
-| 暗调光效 | `cyber_dark`     | #0b101b / #f8fafc / #38bdf8 |
-| 工程蓝图 | `blueprint`      | #0d2542 / #e0f2fe / #38bdf8 |
-| 浅色评测 | `review_light`   | #f4f6f9 / #0f172a / #10b981 |
-| 暖白文档 | `editorial_warm` | #fafaf7 / #18181b / #6366f1 |
+作品内置了几套主题，用户选了模板或明确要某种风格时可以直接套用，见 `packaging` 的 `themes.md`。自己设计画面方案时，颜色从方案里来，不要挑一套最接近的。
 
 用明暗、留白和动势建立层次。连续镜头里同一对象的颜色和形态保持好认，转折处可有意改变。
-
-## 运行时 API 速查
-
-- `ctx.motion.cameraSequence(t, [{ at, x, y, zoom, ease? }])`：关键帧镜头，返回 `{ x, y, zoom }`；`springPop(t, startSec, opts?)`：0→1 弹性出场进度。
-- `ctx.motion.spotlightDim(t, startSec, endSec, { dimOpacity, fadeSec })`：其余元素的透明度；`stagger(index, t, startSec, stepSec, durationSec, ease?)`：错峰入场。
 
 ## 示例：从全景推到特写（html，约 8 秒）
 

@@ -26,7 +26,7 @@ skills/linetest-director/
 ├── motion/                    # 手艺技能：动效时长、缓动与节奏
 ├── timeline-basics/           # 能力技能：时间轴基础 + references/
 ├── packaging/                 # 能力技能：实拍包装与容器 + references/
-├── custom-scene/              # 能力技能：创意舞台 + references/styles.md
+├── custom-scene/              # 能力技能：创意舞台、排版与避让 + references/
 ├── ui-replica/                # 能力技能：界面复刻 + references/
 ├── voice-audio/               # 能力技能：配音、底乐与微音效 + references/
 ├── portrait/                  # 能力技能：9:16 竖屏重排

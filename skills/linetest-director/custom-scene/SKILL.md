@@ -7,19 +7,49 @@ description: 当需要原创动态画面、实拍混排、可视化、遮罩转�
 
 用 `write_scene` 提交 `runtime`、`code` 和可选 JSON `props`。`code` 是无外部导入的单文件 JS/TS 模块，须定义 `export function renderFrame(ctx)`。不要提交裸 `<!DOCTYPE html>` 页面或操作 `document`/`window`。把会改的文案、数据和素材 ID 放在 `props`。
 
-`track: "main"` 省略 `atSec` 时顺接，`"overlay"` 自动避碰分轨。用 `durationSec` 安排时长，需要时加 `transitionIn`。返修用 `inspect_work` 的 `clipIds` 或 `path` 核对当前内容，带原 `clipId` 提交。文件名与候选 ID 由宿主安排。
+`track: "main"` 省略 `atSec` 时顺接，`"overlay"` 自动避碰分轨。用 `durationSec` 安排时长，需要时加 `transitionIn`。返修用 `inspect_work` 的 `clipIds` 或 `path` 核对当前内容，带原 `clipId` 提交。新建画面不要传 `clipId`，也不用传 `fileName`，由宿主安排。
+
+场景没换的连续几拍写在同一段画面里，怎么分段见 `storyboard` 的「拍和画面段是两回事」。
 
 改已有画面优先传 `edits`，只换要改的几处，不要为了挪一个标签重发整段代码：
 
 ```json
 {
   "clipId": "<片段 ID>",
-  "summary": "周宁家标牌右移，让开账本",
-  "edits": [{ "find": "x: 1180, label: '周宁家'", "replace": "x: 1260, label: '周宁家'" }]
+  "summary": "服务器标牌右移，让开连线",
+  "edits": [{ "find": "x: 1180, label: '服务器'", "replace": "x: 1260, label: '服务器'" }]
 }
 ```
 
 `find` 要和当前源码逐字一致，并且只出现一次，匹配到多处就多带几个字。几处一起改时放在同一个 `edits` 里。不确定当前源码时先用 `inspect_work` 的 `path` 读一遍。整个画面推翻重来时才传 `code`。
+
+## 第一次就排对
+
+返工最多的不是创意，而是字叠在一起、标签被压住、东西伸出边框。这些写代码之前就能避开。
+
+**先划地盘。**写代码前在心里按画幅分好几个矩形：主体区、标签和读数区、字幕带。每个元素说得出自己在哪个矩形里，矩形之间留出不小于画面短边 3% 的空隙。底部字幕带不放任何文字和读数。
+
+**文字交给排版，不要手算每一行的坐标。**
+
+- 有两行以上文字的卡片、标签和账单，用 HTML 的 `flex` 或 `grid` 纵向排，行与行之间用 `gap` 隔开。不要给每行字写绝对的 `top` 或 `y`。
+- 行高：正文和标签不小于 1.35，大标题和大数字不小于 1.2。行高写 1 时，中文和大数字的上下边会伸出去，压到邻居。
+- 装字的盒子不写死高度，用 `padding` 撑开。单行标签加 `white-space: nowrap`，宽度让内容决定。
+- `svg` 和 `canvas2d` 不会自动换行。两行字的基线距离不小于字号的 1.4 倍。一段文字超过一行，就改用 HTML。`font-family` 要显式写 `ctx.theme.fontFamily`。
+
+**里面的东西不能比外面宽。**
+
+- 表格和多列用 `grid-template-columns: repeat(n, minmax(0, 1fr))`，父级写 `box-sizing: border-box` 和 `padding`。不要给每列写固定像素再相加。
+- 刻度、标尺两端的文字往里收，第一个左对齐，最后一个右对齐。
+
+**会动的东西绕着字走。**
+
+- 标签放在对象空着的那一侧，不放在连线、路径和别的对象要经过的一侧。
+- 飞行、滑动的对象先画好路线，再看它一路占多大地方，绕开沿途所有文字。实在绕不开，先让那几个字退场，它过去以后再回来。
+- 强调用的光圈、扩散环和放大，最大的那一刻也不碰到旁边的字。入场从小往大长，不要从比原尺寸大的状态缩回来。
+
+**推近前算一下能看到多大。**放大 `zoom` 倍以后，画面只剩原来的 `1 / zoom` 宽和高。要看的对象、它的标签和读数都要整个留在里面，四边再留 5%。其余元素要么完整留下，要么整个出画，不要把一行字或一列数切成两半。装不下就少推一点。
+
+提交前对着代码过一遍：最长的那行字放得下吗？每个会动的东西停下和路过时压到字了吗？镜头推到最近时边上有没有被切断的字？
 
 ## 让形式跟着内容走
 
@@ -63,7 +93,7 @@ Canvas 2D 和 Three.js 在异步 `setup` 里用 `await env.assets.loadImage(asse
 
 动效用 `ctx.motion` 计算，不要在画面代码里另写 smoothstep、线性插值或关键帧函数。入场和移动用 `spring`，起步快、带惯性落定；一个属性分几段变化用 `interpolate`；颜色用 `mixHex`。四种运行时写法相同，例如 Canvas 2D：
 
-````js
+```js
 export function renderFrame(ctx) {
   const m = ctx.motion;
   const t = ctx.timeSec;
@@ -71,7 +101,11 @@ export function renderFrame(ctx) {
   // 卡片 1.2 秒开始入场，0.5 秒内落定，轻微回弹
   const card = m.spring(t, 1.2, { preset: 'snappy', durationSec: 0.5 });
   // 小车 3 秒起从左移到中间，不回弹
-  const x = m.interpolate(m.spring(t, 3, { preset: 'gentle', durationSec: 0.7 }), [0, 1], [320, 960]);
+  const x = m.interpolate(
+    m.spring(t, 3, { preset: 'gentle', durationSec: 0.7 }),
+    [0, 1],
+    [320, 960],
+  );
   // 镜头推近再拉回，写成一条多段曲线
   const zoom = m.interpolate(t, [5, 5.6, 8, 8.6], [1, 1.3, 1.3, 1], {
     ease: ['easeInOutCubic', 'linear', 'easeInOutCubic'],
@@ -85,7 +119,8 @@ export function renderFrame(ctx) {
   // ……按当前状态绘制
   g.restore();
 }
-```宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
+```
 
-按焦点、动线与字幕安排层次。用 `preview_canvas` 看首尾、关键动作和切点，核对实际裁切、字体、遮挡与画面连续性。配色和运镜示例见 `styles.md`，Canvas 2D 与 Three.js 示例见 `recipes.md`。
-````
+宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
+
+按焦点、动线与字幕安排层次。用 `preview_canvas` 看首尾、关键动作和切点，核对实际裁切、字体、遮挡与画面连续性。配色和 HTML 运镜示例见 `styles.md`。用 Canvas 2D 时再读 `recipes.md`，用 Three.js 时再读 `three.md`，只写 HTML 或 SVG 不用读这两份。

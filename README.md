@@ -52,7 +52,7 @@ The director here was Codex. Other agents and models will cut differently and ta
 
 **The desktop interface is currently in Simplified Chinese.** The [walkthrough](#make-your-own) pairs the on-screen labels with English instructions.
 
-| Platform                  | Linetest 0.9.2 beta                             |
+| Platform                  | Linetest 0.9.3 beta                             |
 | ------------------------- | ----------------------------------------------- |
 | macOS 13+ · Apple silicon | [Download DMG][mac]                             |
 | Windows 10/11 · x64       | [Download installer][win] · [Portable ZIP][zip] |
@@ -120,6 +120,6 @@ Linetest’s original code, director skills, templates and documentation are [MI
 [Third-party components](docs/architecture/OVERVIEW.md#第三方依赖与开源协议边界), [bundled models](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt) and media retain their own terms. Check the rights to footage, music and voices before publishing. The license grants no trademark rights to the Linetest name or logo.
 
 [latest]: https://github.com/codexiaoke/linetest/releases/latest
-[mac]: https://github.com/codexiaoke/linetest/releases/download/v0.9.2/Linetest-0.9.2-arm64.dmg
-[win]: https://github.com/codexiaoke/linetest/releases/download/v0.9.2/Linetest-0.9.2-win-x64.exe
-[zip]: https://github.com/codexiaoke/linetest/releases/download/v0.9.2/Linetest-0.9.2-win-x64.zip
+[mac]: https://github.com/codexiaoke/linetest/releases/download/v0.9.3/Linetest-0.9.3-arm64.dmg
+[win]: https://github.com/codexiaoke/linetest/releases/download/v0.9.3/Linetest-0.9.3-win-x64.exe
+[zip]: https://github.com/codexiaoke/linetest/releases/download/v0.9.3/Linetest-0.9.3-win-x64.zip

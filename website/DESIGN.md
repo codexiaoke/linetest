@@ -16,7 +16,7 @@
 - [js/templates-en.js](./js/templates-en.js) — Handwritten English category labels and template copy keyed by guide ID.
 - [js/templates.js](./js/templates.js) — Category filtering, language updates, lazy covers, shared inline player, and modal playback.
 - [js/stage-canvas.js](./js/stage-canvas.js) — 60fps Canvas 2D engine rendering Hero spotlight grid, 6 parallax tiles, and all 4 scenes of the _Why Pour-Over Coffee Blooms_ demo (steaming-cup intro, CO₂ bubbles rising from the coffee bed, pour-now vs. 30 s bloom split screen with bloom timer, closing frame).
-- [js/workbench.js](./js/workbench.js) — OS-aware download routing (macOS / Windows, `?os=` override) with live GitHub Releases (`codexiaoke/linetest`) & star-count hydration (safe static `v0.9.2` fallback), timeline playhead sync, clip seeking, 16:9 ↔ 9:16 reflow, Codex directing replay (`Worked 25m 29s >` + prose + `✓ Applied 11 edits · 57 changes >`), spotlight tracking, and project tree reveal.
+- [js/workbench.js](./js/workbench.js) — OS-aware download routing (macOS / Windows, `?os=` override) with live GitHub Releases (`codexiaoke/linetest`) & star-count hydration (safe static `v0.9.3` fallback), timeline playhead sync, clip seeking, 16:9 ↔ 9:16 reflow, Codex directing replay (`Worked 25m 29s >` + prose + `✓ Applied 11 edits · 57 changes >`), spotlight tracking, and project tree reveal.
 
 ## 真实作品
 

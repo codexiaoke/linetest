@@ -92,6 +92,23 @@ function formatTimelineEdit({ args, view }: DynamicContext): ToolLabel {
   return { icon, action: '调整时间轴' };
 }
 
+/** 自动接受的修改卡不在对话里展示，改名须在活动行写明新标题，用户才知道发生过。 */
+function formatStyleEdit({ args }: DynamicContext): ToolLabel {
+  const ops: Record<string, unknown>[] = Array.isArray(args.ops) ? args.ops : [];
+  const icon = 'propose';
+  const titled = ops.findLast((op) => typeof op.title === 'string' && op.title.trim());
+  if (typeof titled?.title !== 'string') return { icon, action: '调整成片风格与调色' };
+  const targetName = titled.title.trim();
+  const titleOnly = ops.every((op) =>
+    Object.keys(op).every((key) => ['op', 'title', 'titleByUser'].includes(key)),
+  );
+  return {
+    icon,
+    action: `把标题改为「${targetName}」` + (titleOnly ? '' : '并调整成片风格'),
+    targetName,
+  };
+}
+
 function formatScene({ name, args, view }: DynamicContext): ToolLabel {
   const id = typeof args.clipId === 'string' ? args.clipId : undefined;
   const title = typeof args.title === 'string' ? displayName(args.title, id) : '';
@@ -143,6 +160,7 @@ const DYNAMIC_FORMATTERS: Record<string, (ctx: DynamicContext) => ToolLabel> = {
   write_scene: formatScene,
   'write_scene.template': formatScene,
   edit_timeline: formatTimelineEdit,
+  'edit_timeline.style': formatStyleEdit,
   'edit_timeline.withdraw': formatWithdrawCard,
   speak_narration: formatSynthesize,
   'preview_canvas.frames': formatPreview,

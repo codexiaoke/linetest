@@ -118,7 +118,6 @@ const STATIC_LABEL_ROWS: readonly StaticLabelSpec[] = [
   ['inspect_media.search', 'search', '搜索素材台词与场记'],
   ['inspect_media.doc', 'read', '读取参考文稿'],
   ['edit_timeline.audio', 'propose', '配置背景音乐与音效', '配好背景音乐与音效'],
-  ['edit_timeline.style', 'propose', '调整成片风格与调色'],
   ['speak_narration.align', 'propose', '对齐口播与字幕'],
   ['speak_narration.text', 'propose', '整理旁白文案'],
   ['ask_user.pick_files', 'tool', '请你选素材'],

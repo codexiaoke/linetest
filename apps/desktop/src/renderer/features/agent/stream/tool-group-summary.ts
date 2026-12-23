@@ -56,7 +56,10 @@ function pushCreationClauses(m: ToolMetrics, clauses: SummaryClause[]): void {
   } else if (narrations) add(2, narrations.first, '配好了旁白声音');
   else if (align) add(2, align.first, '对齐了口播与字幕');
   if (audio) add(3, audio.first, '配好了音乐与音效');
-  if (style) add(4, style.first, '调整了成片风格与调色');
+  if (style) {
+    const text = m.workTitle ? `标题改成了「${m.workTitle}」` : '调整了成片风格与调色';
+    add(4, style.first, text);
+  }
   if (timeline) add(5, timeline.first, '调整了时间轴');
   if (text) add(6, text.first, '整理了旁白文案');
   if (withdraw) add(7, withdraw.first, '处理了修改卡撤回请求');

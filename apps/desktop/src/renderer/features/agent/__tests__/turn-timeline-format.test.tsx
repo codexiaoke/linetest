@@ -94,6 +94,16 @@ const labelCases: [string, Record<string, unknown>, string, string?][] = [
   ],
   ['edit_timeline.audio', { ops: [audio, audio] }, '配置背景音乐与音效', '配好背景音乐与音效'],
   ['edit_timeline.style', { ops: [style, style] }, '调整成片风格与调色'],
+  [
+    'edit_timeline.style',
+    { ops: [{ op: 'set_style', title: '海边日落', titleByUser: true }] },
+    '把标题改为「海边日落」',
+  ],
+  [
+    'edit_timeline.style',
+    { ops: [{ op: 'set_style', title: '海边日落', visualTheme: {} }] },
+    '把标题改为「海边日落」并调整成片风格',
+  ],
   ['edit_timeline', { ops: [audio, style] }, '编排时间轴（2 项操作）'],
   ['edit_timeline', { ops: [{ op: 'place_media', assetId }] }, '放入素材'],
   [
@@ -143,6 +153,20 @@ it.each(labelCases)('%s 按入参区分操作和运行、完成、失败状态',
     expect(display).toMatchObject({ toolKey, label });
     if (toolKey === 'inspect_media.search') expect(display.icon).toBe('search');
   }
+});
+
+it('自动接受的改名不出现在修改卡里，折叠的汇总行要写出最后定下的标题', () => {
+  const rename = (title: string, status: ToolCallItem['status'] = 'completed') =>
+    videoTool('edit_timeline', status, { ops: [{ op: 'set_style', title, visualTheme: {} }] });
+  const items = [
+    videoTool('inspect_work', 'completed'),
+    rename('海边'),
+    rename('海边日落'),
+    rename('没改成', 'failed'),
+  ];
+  const [turn] = groupTimelineBlocks([{ id: 'title', role: 'agent', items }], false);
+  if (turn?.kind !== 'agent_turn') throw Error();
+  expect(turn.summaryText).toBe('标题改成了「海边日落」（1 项未成功）');
 });
 
 it('撤销申请待审时日志不误报已经撤回', () => {

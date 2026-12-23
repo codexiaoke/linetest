@@ -66,6 +66,7 @@ export function collectToolMetrics(tools: readonly ToolWorkEntry[]) {
   const totals: Totals = {};
   const sceneTitles = new Set<string>();
   const exports = new Set<string>();
+  let workTitle: string | undefined;
   let previewVideo = false;
   let previewCheck = false;
   tools.forEach((entry, index) => {
@@ -74,6 +75,7 @@ export function collectToolMetrics(tools: readonly ToolWorkEntry[]) {
     const group = (totals[key] ??= { first: index, count: 0 });
     group.count += entry.clipCount ?? 1;
     if (key === 'scenes' && entry.targetName) sceneTitles.add(entry.targetName);
+    if (key === 'style' && entry.targetName) workTitle = entry.targetName;
     if (key === 'exports') {
       const product = EXPORTS.get(entry.toolKey);
       if (product) exports.add(product);
@@ -87,6 +89,7 @@ export function collectToolMetrics(tools: readonly ToolWorkEntry[]) {
     totals,
     sceneTitles: [...sceneTitles],
     exports: [...exports],
+    workTitle,
     previewVideo,
     previewCheck,
   };

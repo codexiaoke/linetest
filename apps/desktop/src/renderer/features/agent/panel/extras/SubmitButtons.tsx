@@ -14,7 +14,7 @@ function sendHint({ busy, canSteer, previewOnly }: ConversationPanelState) {
 export function SubmitButtons({ state, send }: { state: ConversationPanelState; send: Send }) {
   const { busy, canQueue, canSend, previewOnly } = state;
   return (
-    <span className={s.submitButtons} data-busy={busy || undefined}>
+    <span className={s.submitButtons}>
       {(!busy || canQueue) && (
         <Button
           type="submit"

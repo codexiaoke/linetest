@@ -152,15 +152,12 @@
   justify-content: flex-end;
   container: modelActions / inline-size;
 }
+/* 靠右排列，排队键在停止键左侧按需出现，停止键位置不变，也不预留空位。 */
 .submitButtons {
   flex: none;
   display: flex;
   gap: 4px;
   justify-content: flex-end;
-}
-/* 只在生成中预留排队键，停止键与左侧工具都不随草稿变化挪动。 */
-.submitButtons[data-busy] {
-  width: 68px;
 }
 .sendCircle,
 .stopCircle {

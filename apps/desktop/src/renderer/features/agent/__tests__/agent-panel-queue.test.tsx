@@ -206,7 +206,6 @@ it.each([
     (match) => match[1],
   );
   expect(labels).toEqual(expected);
-  expect(html.includes('data-busy="true"')).toBe(prompting);
 });
 
 it('生成中草稿为空时只有停止键，回车不提交', () => {

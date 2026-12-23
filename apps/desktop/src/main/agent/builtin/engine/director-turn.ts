@@ -105,7 +105,6 @@ export class DirectorTurn {
           tools: this.dispatcher.tools,
           transcript,
           userMessage,
-          maxAutoFixRounds: 2,
         })
         .finally(() => {
           // 结束时停止接单，等在途 RPC 各自确认或退回。进程退出同样会拒绝全部请求。

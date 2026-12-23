@@ -24,6 +24,7 @@ const STAGES = [
       'ask_user.transcribe_consent',
       'ask_user.record_voice',
       'ask_user.form',
+      'ask_user.confirm',
       'search_media_library',
       'search_stock_media',
       'web_search',

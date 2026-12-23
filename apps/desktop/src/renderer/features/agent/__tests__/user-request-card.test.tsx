@@ -84,6 +84,36 @@ it.each([
   }
 });
 
+it.each([
+  ['start', '可以开始制作了吗？', '开始制作', '先不做', '已开始制作'],
+  ['polish', '还要继续改吗？', '继续改', '就这样', '继续修改'],
+] as const)(
+  '%s 展示确认理由和对应按钮，结案只显示结果',
+  (purpose, title, approve, decline, done) => {
+    const request = { type: 'confirm', purpose } as const;
+    const { html, click, send } = render(request);
+    expect(html).toContain(title);
+    expect(html).toContain('用于开场');
+    expect(html.includes('想改稿子或画面，直接在下面输入。')).toBe(purpose === 'start');
+    click(approve);
+    click(decline);
+    expect(send.mock.calls).toEqual([
+      [{ type: 'user_request_response', requestId: 'r', action: 'approve' }],
+      [{ type: 'user_request_response', requestId: 'r', action: 'decline' }],
+    ]);
+    for (const [status, result] of [
+      ['done', done],
+      ['declined', decline],
+      ['replied', '已用文字回复'],
+      ['superseded', '已被取代'],
+    ] as const) {
+      const settled = render(request, status).html;
+      expect(settled).toContain(result);
+      expect(settled).not.toContain('<button');
+    }
+  },
+);
+
 it('选择与同意都只发送操作和卡号，逐个展示文件名与云端范围', () => {
   const first = render(pick);
   first.click('选择文件…');

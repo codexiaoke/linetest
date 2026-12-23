@@ -4,12 +4,17 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, expect, it, vi } from 'vitest';
-import { VideoToolSchemas, type UserRequestCard } from '@linetest/contracts';
+import { UserRequestCardSchema, VideoToolSchemas, type UserRequestCard } from '@linetest/contracts';
 import { AssetAnalysisService } from '../../domains/media/analysis/asset-analysis-service.js';
 import { SpeechRecognitionService } from '../../domains/speech/recognition/speech-recognition.js';
 import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
 import { analysisGate, testFfmpeg } from '../../__tests__/fixtures/asset-analysis-fixtures.js';
-import { currentWork, tone, withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
+import {
+  callDirector,
+  currentWork,
+  tone,
+  withMediaWork,
+} from '../../__tests__/fixtures/media-fixtures.js';
 
 afterEach(() => vi.restoreAllMocks());
 const wait = { timeout: 10_000 };
@@ -85,13 +90,18 @@ async function director(host: WorkbenchHostController, root: string, hold = fals
     ready: true,
     extraTools: [expect.objectContaining({ name: 'search_wikimedia_media' })],
   });
+  async function call(name: string, input: unknown): Promise<unknown> {
+    socket.write(JSON.stringify({ id: 'r', name, input }) + '\n');
+    const reply = JSON.parse(String((await lines.next()).value));
+    if (reply.error) throw new Error(String(reply.error));
+    return reply.output;
+  }
   return {
     turn,
+    call,
     async ask(input: unknown) {
-      socket.write(JSON.stringify({ id: 'r', name: 'ask_user', input }) + '\n');
-      const reply = JSON.parse(String((await lines.next()).value));
-      if (reply.error) throw new Error(String(reply.error));
-      const { requestId, status } = VideoToolSchemas.ask_user.output.options[0].parse(reply.output);
+      const output = await call('ask_user', input);
+      const { requestId, status } = VideoToolSchemas.ask_user.output.options[0].parse(output);
       expect(status).toBe('pending');
       expect(cards(host).at(-1)).toMatchObject({ requestId, status });
       return requestId;
@@ -109,6 +119,90 @@ async function director(host: WorkbenchHostController, root: string, hold = fals
     },
   };
 }
+
+const start = { kind: 'confirm', purpose: 'start', reason: '旁白解释派单，画面标出路线' };
+const scene = { code: 'export function renderFrame() { return { html: "<div>路线</div>" } }' };
+
+it('ACP 工具桥拦截新片制作，谢绝只结案，重开后仍需确认', async () => {
+  await withMediaWork(async (host, directory, root) => {
+    const f = await director(host, root);
+    const acp = host['current']?.acp;
+    assert(acp);
+    const reply = vi.spyOn(acp, 'replyToUserRequest');
+    await expect(f.call('write_scene', scene)).rejects.toThrow('新片要先让用户看过稿子');
+    await expect(
+      f.call('speak_narration', {
+        items: [{ text: '系统先筛选可用骑手' }],
+        synthesize: true,
+      }),
+    ).rejects.toThrow('新片要先让用户看过稿子');
+    const id = await f.ask(start);
+    await expect(host.dispatch(response(id, 'consent'))).rejects.toThrow('不匹配');
+    await host.dispatch(response(id, 'decline'));
+    await host.dispatch(response(id, 'approve'));
+    expect(reply).not.toHaveBeenCalled();
+    expect(cards(host)[0]?.status).toBe('declined');
+    expect(await f.replies(0)).toEqual([]);
+    await expect(f.call('write_scene', scene)).rejects.toThrow('新片要先让用户看过稿子');
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory });
+    await expect(callDirector(host, 'write_scene', scene)).rejects.toThrow(
+      '新片要先让用户看过稿子',
+    );
+    await host.dispatch({ type: 'send_prompt', text: '按这个做吧' });
+    await expect(callDirector(host, 'write_scene', scene)).resolves.toHaveProperty('clipId');
+  });
+});
+
+it('同用途的新卡取代旧卡，发文字只结案待处理的确认卡，重开仍能按回复制作', async () => {
+  await withMediaWork(async (host, directory, root) => {
+    const f = await director(host, root);
+    const first = await f.ask(start);
+    const other = await f.ask({ ...start, purpose: 'polish' });
+    const next = await f.ask({ ...start, reason: '新版方案' });
+    const files = await f.ask(pick);
+    await expect(host.dispatch(response(files, 'approve'))).rejects.toThrow('不匹配');
+    await host.dispatch(response(first, 'approve'));
+    expect(cards(host).map((c) => c.status)).toEqual([
+      'superseded',
+      'pending',
+      'pending',
+      'pending',
+    ]);
+    await expect(f.call('write_scene', scene)).rejects.toThrow('新片要先让用户看过稿子');
+    await host.dispatch({ type: 'send_prompt', text: '第二段讲派单吧' });
+    await host.dispatch(response(next, 'approve'));
+    await host.dispatch(response(other, 'decline'));
+    expect(cards(host).map((c) => c.status)).toEqual([
+      'superseded',
+      'replied',
+      'replied',
+      'pending',
+    ]);
+    expect(await f.replies(1)).toMatchObject([[{ text: '第二段讲派单吧' }]]);
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory });
+    expect(cards(host).map((c) => c.status)).toEqual([
+      'superseded',
+      'replied',
+      'replied',
+      'pending',
+    ]);
+    await expect(callDirector(host, 'write_scene', scene)).resolves.toHaveProperty('clipId');
+  });
+});
+
+it('旧选择卡不要求用途或新增字段', () => {
+  const legacy = {
+    kind: 'user_request',
+    requestId: 'old',
+    reason: '素材',
+    request: { type: 'pick_files', accept: ['image'], multiple: false },
+    status: 'done',
+    resultAssetIds: ['a'],
+  };
+  expect(UserRequestCardSchema.parse(legacy)).toEqual(legacy);
+});
 
 it('选择取消后可重试，多选只登记，按指纹去重，重复操作幂等，卡与引用可重开', async () => {
   const choose = vi.fn<() => Promise<string[]>>().mockResolvedValueOnce([]);

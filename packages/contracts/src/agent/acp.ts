@@ -97,6 +97,7 @@ export const UserRequestCardSchema = z.strictObject({
     }),
     z.strictObject({ type: z.literal('transcribe_consent'), assetIds: UserRequestFields.assetIds }),
     z.strictObject({ type: z.literal('record_voice'), script: UserRequestFields.script }),
+    z.strictObject({ type: z.literal('confirm'), purpose: UserRequestFields.purpose }),
     z.strictObject({
       type: z.literal('form'),
       fields: UserRequestFields.fields,
@@ -104,7 +105,8 @@ export const UserRequestCardSchema = z.strictObject({
       multiple: z.boolean().optional(),
     }),
   ]),
-  status: z.enum(['pending', 'done', 'declined']),
+  // 文字回复和新版确认卡都能让旧按钮失效，只有明确批准才记为 done。
+  status: z.enum(['pending', 'done', 'declined', 'replied', 'superseded']),
   resultAssetIds: z.array(IdSchema).optional(),
   resultAnswers: z.record(z.string(), z.array(z.string())).optional(),
 });

@@ -36,7 +36,7 @@ export interface RespondToUserRequestInput {
 }
 
 interface SettledResponseOutcome {
-  text: string;
+  text: string | undefined;
   resultAssetIds: string[];
   resultAnswers?: Record<string, string[]>;
 }
@@ -85,6 +85,9 @@ export function requestFromUser(
   const key = options.redact;
   let request: UserRequestCard['request'];
   switch (input.kind) {
+    case 'confirm':
+      request = { type: input.kind, purpose: input.purpose };
+      break;
     case 'pick_files':
       request = {
         type: input.kind,
@@ -129,7 +132,11 @@ export function requestFromUser(
   return receipt;
 }
 
+const approvalText = { start: '开始制作吧。', polish: '可以，继续改。' };
+
 const declineText = {
+  // 谢绝开工或继续修改只结案，不为停止指令再启动模型回合。
+  confirm: undefined,
   pick_files: '这次先不选素材。',
   transcribe_consent: '先不上传云端识别。',
   record_voice: '这次先不录。',
@@ -210,6 +217,9 @@ async function resolveRequestOutcome(
   input: RespondToUserRequestInput,
 ): Promise<SettledResponseOutcome | undefined> {
   const { host, config, response } = input;
+  if (response.action === 'approve' && request.type === 'confirm') {
+    return { text: approvalText[request.purpose], resultAssetIds: [] };
+  }
   if (response.action === 'decline') {
     return { text: declineText[request.type], resultAssetIds: [] };
   }
@@ -253,19 +263,21 @@ export async function respondToUserRequest(input: RespondToUserRequestInput) {
 
   // 选文件期间同一消息可能收到新文本或其他卡的回答，不能用旧快照覆盖它们。
   const { message, card: latest } = editor.log.userRequest(requestId);
+  if (latest.status !== 'pending') return;
   const settled: UserRequestCard =
     action === 'decline'
       ? { ...latest, status: 'declined' }
       : {
           ...latest,
           status: 'done',
-          resultAssetIds: outcome.resultAssetIds,
+          ...(action !== 'approve' && { resultAssetIds: outcome.resultAssetIds }),
           ...(outcome.resultAnswers ? { resultAnswers: outcome.resultAnswers } : {}),
         };
   editor.log.replace({
     ...message,
     items: message.items.map((item) => (item === latest ? settled : item)),
   });
+  if (!outcome.text) return;
   acp.replyToUserRequest(
     outcome.text,
     outcome.resultAssetIds

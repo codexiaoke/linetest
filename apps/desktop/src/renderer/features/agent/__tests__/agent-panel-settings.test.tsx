@@ -205,6 +205,7 @@ it('输入栏权限选择器仅暴露自动模式与完全访问两档，旧的�
 
   const fullHtml = renderDirector({ ...base, agentPermissionMode: 'full_access' });
   expect(fullHtml).toContain('aria-label="智能体权限：完全访问"');
+  expect(fullHtml).toContain('新片开工前仍会先请你确认。');
   expect(fullHtml).toContain('data-elevated="true"');
 });
 

@@ -16,6 +16,7 @@ export {
 export { isSafeLocalRelativePath } from '../../infra/local-path-policy.js';
 export { authorizeUserMessagePaths } from './cards/user-message-paths.js';
 export { sessionCards, type ProposalBase } from './cards/card-plans.js';
+export { AUTO_ACCEPT_FAILURE_REASON } from './editor/card-propose.js';
 export {
   insertBgmPreset,
   insertSceneTemplate,

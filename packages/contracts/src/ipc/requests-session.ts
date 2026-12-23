@@ -208,7 +208,7 @@ const SESSION_AND_SETTINGS_REQUESTS = [
     z.strictObject({
       type: z.literal('user_request_response'),
       requestId: IdSchema,
-      action: z.enum(['pick', 'consent', 'decline']),
+      action: z.enum(['pick', 'consent', 'approve', 'decline']),
     }),
     z.strictObject({
       type: z.literal('user_request_response'),

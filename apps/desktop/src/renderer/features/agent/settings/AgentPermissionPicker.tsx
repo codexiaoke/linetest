@@ -28,7 +28,7 @@ export const PERMISSION_OPTIONS: readonly PermissionOption[] = [
     mode: 'full_access',
     shortLabel: '完全访问',
     title: '完全访问',
-    description: '和自动模式一样，另外内置导演遇到一般问题会自己拿主意，不停下来问你。',
+    description: '和自动模式一样，另外内置导演遇到一般问题会自己拿主意。新片开工前仍会先请你确认。',
     icon: ShieldOffIcon,
   },
 ];

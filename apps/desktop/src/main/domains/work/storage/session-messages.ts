@@ -53,6 +53,31 @@ export class SessionMessages {
     return id === this.state.activeConversationId ? this.state.messages : this.db.messages(id);
   }
 
+  /** 只处理实际写入该对话的用户消息或同用途的新确认，排队和普通工具回包都不算答复。 */
+  private settleConfirmations(id: string, message: ChatMessage) {
+    const updates = new Map<string, ChatMessage>();
+    const first = message.items[0];
+    const purpose =
+      first?.kind === 'user_request' && first.request.type === 'confirm'
+        ? first.request.purpose
+        : undefined;
+    if (message.role !== 'user' && !purpose) return updates;
+    const status = purpose ? 'superseded' : 'replied';
+    const matches = (item: ChatItem): item is UserRequestCard =>
+      item.kind === 'user_request' &&
+      item.status === 'pending' &&
+      item.request.type === 'confirm' &&
+      (!purpose || item.request.purpose === purpose);
+    for (const previous of this.messages(id)) {
+      if (!previous.items.some(matches)) continue;
+      const items = previous.items.map((item): ChatItem =>
+        matches(item) ? { ...item, status } : item,
+      );
+      updates.set(previous.id, { ...previous, items });
+    }
+    return updates;
+  }
+
   /** 删掉的对话不能被迟到的回包重新写出孤立消息。仅首轮正文可以替换默认标题。 */
   private conversationTitle(id: string, message: ChatMessage) {
     const current = this.state.conversations.find((c) => c.id === id);
@@ -86,10 +111,15 @@ export class SessionMessages {
       if (!tail.length) this.db.updateConversation(id, { updatedAt });
       return;
     }
+    // 新消息与旧卡结案必须同时落盘，写入失败时仍可操作原卡。
+    const updates = this.settleConfirmations(id, message);
     this.db.transaction(() => {
+      for (const updated of updates.values()) this.db.saveMessage(updated, id);
       this.db.saveMessage(message, id);
       reorder();
     });
+    if (updates.size && id === this.state.activeConversationId)
+      this.state.messages = this.state.messages.map((m) => updates.get(m.id) ?? m);
   }
 
   /** 只在落盘成功后切换回合、更新待发顺序并广播。 */
@@ -264,6 +294,11 @@ export class SessionMessages {
   }
 
   appendUserRequest(id: string, card: UserRequestCard) {
+    // 确认单独成条，沿用新增消息事务取代旧卡，保留原方案所在的位置。
+    if (card.request.type === 'confirm') {
+      this.add(id, 'agent', card);
+      return;
+    }
     const last = this.currentAgentMessage(id);
     if (last) this.replace(id, { ...last, items: [...last.items, card] });
     else this.add(id, 'agent', card);

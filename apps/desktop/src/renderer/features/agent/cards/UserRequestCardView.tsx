@@ -12,20 +12,53 @@ import s from './UserRequestCardView.module.css';
 type RequestCard = Extract<ChatItemViewModel, { kind: 'user_request' }>;
 type Assets = WorkView['work']['assets'];
 
+const confirmCopy = {
+  start: {
+    title: '可以开始制作了吗？',
+    approve: '开始制作',
+    decline: '先不做',
+    done: '已开始制作',
+  },
+  polish: { title: '还要继续改吗？', approve: '继续改', decline: '就这样', done: '继续修改' },
+};
+
+function requestTitle(request: RequestCard['request']) {
+  switch (request.type) {
+    case 'confirm':
+      return confirmCopy[request.purpose].title;
+    case 'pick_files':
+      return '导演请你从电脑里选素材';
+    case 'transcribe_consent':
+      return `导演想把 ${request.assetIds.length} 个素材的音轨发到云端识别`;
+    case 'record_voice':
+      return '导演请你录一段口播';
+    case 'form':
+      return '开工前快速确认几项偏好';
+  }
+}
+
+function formResult(item: RequestCard) {
+  const picks = Object.values(item.resultAnswers ?? {})
+    .flat()
+    .filter(Boolean);
+  const assetCount = item.resultAssetIds?.length ?? 0;
+  const parts: string[] = [];
+  if (picks.length) parts.push(picks.join(' · '));
+  if (assetCount > 0) parts.push(`${assetCount} 个素材`);
+  return parts.length ? `已确认：${parts.join('，')}` : '已确认';
+}
+
 function resultLabel(item: RequestCard, assets: Assets) {
+  if (item.request.type === 'confirm') {
+    if (item.status === 'replied') return '已用文字回复';
+    if (item.status === 'superseded') return '已被取代';
+    const copy = confirmCopy[item.request.purpose];
+    return item.status === 'done' ? copy.done : copy.decline;
+  }
   if (item.status === 'declined') return '已跳过';
   if (item.request.type === 'pick_files') return `已选 ${item.resultAssetIds?.length ?? 0} 个素材`;
   if (item.request.type === 'transcribe_consent') return '已同意发送';
-  if (item.request.type === 'form') {
-    const picks = Object.values(item.resultAnswers ?? {})
-      .flat()
-      .filter(Boolean);
-    const assetCount = item.resultAssetIds?.length ?? 0;
-    const parts: string[] = [];
-    if (picks.length) parts.push(picks.join(' · '));
-    if (assetCount > 0) parts.push(`${assetCount} 个素材`);
-    return parts.length ? `已确认：${parts.join('，')}` : '已确认';
-  }
+  if (item.request.type === 'form') return formResult(item);
   const ticks = assets.find((a) => a.id === item.resultAssetIds?.[0])?.durationTicks;
   return ticks ? `已录好 ${(ticks / TICKS_PER_SECOND).toFixed(1)} 秒` : '已录好';
 }
@@ -121,7 +154,7 @@ export function UserRequestCardView({
   const { request, requestId } = item;
   if (item.status !== 'pending') return <p className={s.result}>{resultLabel(item, assets)}</p>;
 
-  async function submit(action: 'consent' | 'pick' | 'decline' | Recording) {
+  async function submit(action: 'consent' | 'pick' | 'approve' | 'decline' | Recording) {
     setSubmitting(true);
     try {
       if (typeof action === 'string') {
@@ -154,18 +187,10 @@ export function UserRequestCardView({
     }
   }
 
-  const titles = {
-    pick_files: '导演请你从电脑里选素材',
-    transcribe_consent:
-      request.type === 'transcribe_consent' &&
-      `导演想把 ${request.assetIds.length} 个素材的音轨发到云端识别`,
-    record_voice: '导演请你录一段口播',
-    form: '开工前快速确认几项偏好',
-  };
-
+  const confirm = request.type === 'confirm' ? confirmCopy[request.purpose] : undefined;
   return (
     <article className={s.card}>
-      <h4>{titles[request.type]}</h4>
+      <h4>{requestTitle(request)}</h4>
       <p>{item.reason}</p>
       {request.type === 'transcribe_consent' && (
         <>
@@ -196,7 +221,11 @@ export function UserRequestCardView({
           />
         ) : (
           <div className={primitives.row}>
-            {request.type === 'pick_files' ? (
+            {confirm ? (
+              <Button variant="primary" onClick={() => void submit('approve')}>
+                {confirm.approve}
+              </Button>
+            ) : request.type === 'pick_files' ? (
               <Button variant="primary" onClick={() => void submit('pick')}>
                 选择文件…
               </Button>
@@ -205,8 +234,11 @@ export function UserRequestCardView({
                 同意发送
               </Button>
             )}
-            <Button onClick={() => void submit('decline')}>先不了</Button>
+            <Button onClick={() => void submit('decline')}>{confirm?.decline ?? '先不了'}</Button>
           </div>
+        )}
+        {request.type === 'confirm' && request.purpose === 'start' && (
+          <p className={s.result}>想改稿子或画面，直接在下面输入。</p>
         )}
       </fieldset>
     </article>

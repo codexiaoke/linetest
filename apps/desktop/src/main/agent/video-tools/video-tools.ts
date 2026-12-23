@@ -15,6 +15,7 @@ import { inspectMediaTool } from './read/analysis-tools.js';
 import { speakNarrationTool } from './propose/narration-tools.js';
 import { inspectWorkTool } from './read/inspect-work.js';
 import { proposeCustomSceneTool } from './propose/scene-proposals.js';
+import { guardSceneWrite } from './production-gate.js';
 import { editTimelineTool } from './propose/timeline-proposals.js';
 import {
   createToolContext,
@@ -49,7 +50,9 @@ const TOOL_HANDLERS: ToolHandlers = {
   },
   inspect_work: inspectWorkTool,
   inspect_media: inspectMediaTool,
-  write_scene: proposeCustomSceneTool,
+  write_scene(ctx, input) {
+    return proposeCustomSceneTool(guardSceneWrite(ctx, input.clipId), input);
+  },
   speak_narration: speakNarrationTool,
   edit_timeline: editTimelineTool,
   preview_canvas: previewCanvas,

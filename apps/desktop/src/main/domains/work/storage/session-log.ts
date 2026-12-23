@@ -58,6 +58,14 @@ export class SessionLog {
     );
   }
 
+  /** 末尾提前展示的下轮引导尚未重发，不能当作本轮工具之后的新答复。 */
+  get sentMessages(): readonly ChatMessage[] {
+    const { activeConversationId, messages } = this.state;
+    if (!activeConversationId) return [];
+    const queued = this.activeTurns.get(activeConversationId)?.queuedSteerIds;
+    return queued?.length ? messages.filter((m) => !queued.includes(m.id)) : messages;
+  }
+
   /** 制卡与自动接受同步执行，分别落盘。仅合并这次插卡和编辑器的通知，异常时也要展示最终状态。 */
   notifyAfterProposal(
     propose: (changed: () => void) => ModificationCard,

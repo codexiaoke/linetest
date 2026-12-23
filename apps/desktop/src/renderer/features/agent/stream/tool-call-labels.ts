@@ -124,6 +124,7 @@ const STATIC_LABEL_ROWS: readonly StaticLabelSpec[] = [
   ['ask_user.transcribe_consent', 'tool', '请你确认云端识别'],
   ['ask_user.record_voice', 'tool', '请你录口播'],
   ['ask_user.form', 'tool', '请你确认几项偏好'],
+  ['ask_user.confirm', 'tool', '请你确认'],
   ['export_work.status', 'read', '查询导出进度'],
   ['export_work.preflight', 'read', '执行导出预检', '完成导出预检'],
   ['export_work.publish_text', 'tool', '导出发布文案'],

@@ -31,7 +31,7 @@ import { customSceneSourcePath, originalAudio, sec } from './shared.js';
 /** 只有宿主能判定完整权限下是否跳过请求。 */
 export const askUserTool = {
   description:
-    '右侧出请求卡：pick_files 选素材入库；transcribe_consent 同意云识别；record_voice 录口播；form 一次收齐多选偏好（可附选素材）。发出后结束本轮，用户完成后自动回执。',
+    '右侧出请求卡：pick_files 选素材入库；transcribe_consent 同意云识别；record_voice 录口播；form 一次收齐多选偏好（可附选素材）；confirm 请用户点头，purpose=start 用于新片开工，polish 用于返工到上限后。发出后结束本轮，用户完成后自动回执。',
   input: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('pick_files'),
@@ -60,6 +60,11 @@ export const askUserTool = {
         .pipe(UserRequestFields.fields),
       accept: UserRequestFields.accept.optional(),
       multiple: z.boolean().optional(),
+    }),
+    z.object({
+      kind: z.literal('confirm'),
+      purpose: UserRequestFields.purpose,
+      reason: UserRequestFields.reason,
     }),
   ]),
   output: z.union([

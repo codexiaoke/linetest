@@ -27,6 +27,9 @@ it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套�
     },
   });
   expect(serialized).not.toMatch(/"commands"|startTick|durationTicks|\$ref/);
+  const ask = mcpInputSchemaFor('ask_user');
+  expect(ask.properties?.kind).toMatchObject({ enum: expect.arrayContaining(['confirm']) });
+  expect(ask.properties?.purpose).toMatchObject({ enum: ['start', 'polish'] });
   expect(mcpInputSchemaFor('inspect_media').properties?.framesAtSec).toMatchObject({
     description: VideoToolSchemas.inspect_media.input.shape.framesAtSec.description,
   });

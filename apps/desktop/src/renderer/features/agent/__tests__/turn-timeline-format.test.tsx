@@ -126,6 +126,7 @@ const labelCases: [string, Record<string, unknown>, string, string?][] = [
   ['ask_user.record_voice', { kind: 'record_voice' }, '请你录口播'],
   ['ask_user.transcribe_consent', { kind: 'transcribe_consent' }, '请你确认云端识别'],
   ['ask_user.form', { kind: 'form' }, '请你确认几项偏好'],
+  ['ask_user.confirm', { kind: 'confirm', purpose: 'start' }, '请你确认'],
   ['export_work.preflight', { kind: 'preflight' }, '执行导出预检', '完成导出预检'],
   ['export_work.video', {}, '提交 MP4 导出任务', '提交 MP4 导出任务'],
   ['export_work.video', { kind: 'video', layer: 'overlay' }, '提交透明包装 MOV 导出任务'],

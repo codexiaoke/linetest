@@ -59,7 +59,6 @@ const start = z.strictObject({
   tools: z.array(tool),
   transcript,
   userMessage: z.strictObject({ text: z.string(), images: z.array(image).optional() }),
-  maxAutoFixRounds: z.int().min(0).max(2).optional(),
 });
 const compact = z.strictObject({
   type: z.literal('compact_turn'),

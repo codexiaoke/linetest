@@ -29,6 +29,9 @@ import { removeAudioFiles, writePendingAudioDrafts } from './pending-audio-io.js
 import { assertNoStagingConflict, resolveOpenCardEntry } from './review-guard.js';
 import type { EditorRuntime, PreparedAudio, ProposeCardInputOptions } from './work-editor-types.js';
 
+/** 自动接受回滚留下的审计卡不代表工具成功提交，不能算作一次返工。 */
+export const AUTO_ACCEPT_FAILURE_REASON = '自动接受失败，请重新制卡';
+
 function hasStoredConditions(conditions: CardConditions): boolean {
   return (
     conditions.narration !== undefined ||
@@ -216,7 +219,7 @@ function tryAutoAcceptCard(
       const failed = {
         ...card,
         status: 'withdrawn' as const,
-        withdrawnReason: '自动接受失败，请重新制卡',
+        withdrawnReason: AUTO_ACCEPT_FAILURE_REASON,
       };
       context.previousCards.set(card.cardId, failed);
       saveCardRevisions(host, context.previousCards);

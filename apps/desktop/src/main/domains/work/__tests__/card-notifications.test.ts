@@ -213,6 +213,12 @@ it.each(['配音', '场景'])('%s制卡重排失败，条件与固化记录回�
       const { edit, review } = wholePlanHarness(host);
       await review(await edit(add, {}));
       const { repo, log } = startWithQueuedSteer(host);
+      await callDirector(host, 'ask_user', {
+        kind: 'confirm',
+        purpose: 'start',
+        reason: '按刚才的文稿制作片头',
+      });
+      log.recordSteer('按这个方案制作');
       const { index } = repo;
       const before = index.messages();
       const move = index.moveMessagesToEnd.bind(index);

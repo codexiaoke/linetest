@@ -15,6 +15,7 @@ import { sessionCards, type ProposalBase } from '../../../domains/work/index.js'
 import type { WorkEditorProposalPort } from '../../../infra/editor-ports.js';
 import { BATCH_NARRATION_SENTENCE_TIMEOUT_MS } from '../../../infra/job-queue.js';
 import { awaitToolJob, takeCommands, type ToolContext } from '../tool-context.js';
+import { assertProductionAllowed } from '../production-gate.js';
 import { EditDraft } from './edit-draft.js';
 
 type Input = VideoToolInput<'speak_narration'>;
@@ -294,6 +295,7 @@ export async function speakNarrationTool(ctx: ToolContext, input: Input) {
   if (input.alignOnly) return align(ctx, input);
   const configured = Boolean(ctx.services.speechEngine?.()?.configured);
   const enabled = input.synthesize ?? configured;
+  if (enabled) assertProductionAllowed(ctx.editor);
   const script = prepare(ctx, input, enabled);
   if (!enabled) {
     if (!script.draft.commands.length) throw new Error('请传入旁白文稿 items 或配置配音引擎');

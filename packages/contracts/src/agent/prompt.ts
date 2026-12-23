@@ -154,6 +154,7 @@ export type UserRequestFormField = z.infer<typeof UserRequestFormFieldSchema>;
 /** 导演工具和持久化请求卡共用的字段。云端同意逐项回传引用，不能超过单轮引用上限。 */
 export const UserRequestFields = {
   reason: z.string().trim().min(1).max(200),
+  purpose: z.enum(['start', 'polish']),
   accept: z.array(z.enum(['video', 'audio', 'image'])).min(1),
   assetIds: z
     .array(referenceId)

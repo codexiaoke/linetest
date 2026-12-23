@@ -334,6 +334,10 @@ it('按真实调用 ID 统计制作次数，文案、对齐、预检和封面选
     videoTool('edit_timeline', 'completed', { ops: [{ op: 'set_style' }] }),
     scene,
     scene,
+    videoTool('write_scene', 'completed', {
+      clipId: 'intro',
+      edits: [{ find: '甲', replace: '乙' }],
+    }),
     videoTool('write_scene', 'completed', { templateId: 'html_kinetic_headline' }),
     videoTool('speak_narration', 'completed', { alignOnly: true }),
     videoTool('speak_narration', 'completed', { items: [{ text: '一' }, { text: '二' }] }),
@@ -352,7 +356,7 @@ it('按真实调用 ID 统计制作次数，文案、对齐、预检和封面选
   const [turn] = groupTimelineBlocks([{ id: 'stats', role: 'agent', items }], false);
   if (turn?.kind !== 'agent_turn') throw Error();
   expect(deriveDirectorStages(turn).map((s) => s.status)).toEqual(Array(6).fill('completed'));
-  const stats = ['画面 2', '配音 1', '审片 3', '导出 4'];
+  const stats = ['画面 3', '配音 1', '审片 3', '导出 4'];
   expect(deriveTurnResourceStats(turn)).toEqual(stats);
   expect(renderToStaticMarkup(<WorkLogGroup turn={turn} showDirectorStages />)).toContain(
     stats.join(' · '),

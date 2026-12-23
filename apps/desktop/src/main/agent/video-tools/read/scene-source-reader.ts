@@ -8,6 +8,20 @@ import {
   realpathSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
+import type { ToolContext } from '../tool-context.js';
+
+/** inspect_work 按片段只读正式作品的采用候选。局部修改必须读同一版，不能取末尾候选、试看卡或方案前卡的投影。 */
+export function inspectedClip(ctx: ToolContext, clipId: string) {
+  const rawClip = ctx.base.accepted.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+  if (!rawClip)
+    throw new Error(
+      '片段不存在：' +
+        clipId +
+        '。请从 inspect_work 或修改卡 affectedClipIds 取实际片段 ID，勿传占位符。',
+    );
+  const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
+  return { rawClip, activeTakeObj };
+}
 
 /** 逐级固定目录与文件身份。Linux 由父目录描述符寻址，macOS 由内核拒绝路径中任何一级软链接。 */
 export function readSceneSource(directory: string, path: string) {

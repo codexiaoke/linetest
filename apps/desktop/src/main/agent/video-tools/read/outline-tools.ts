@@ -22,7 +22,7 @@ import { captureEventsForPath } from '../../../domains/capture/index.js';
 import { referenceFolder, sessionCards } from '../../../domains/work/index.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 import { outlineMusic } from './music-beats.js';
-import { readSceneSource } from './scene-source-reader.js';
+import { inspectedClip, readSceneSource } from './scene-source-reader.js';
 import { buildSpeechEngineHint } from './speech-hints.js';
 
 /** 生成片段当前采用候选的极简内容摘要（不超过 48 字），供大纲一次看全片。 */
@@ -288,14 +288,7 @@ export async function inspectSingleClip(
   options: VideoToolInput<'inspect_work'>,
 ) {
   const { work } = ctx;
-  const rawClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-  if (!rawClip)
-    throw new Error(
-      '片段不存在：' +
-        clipId +
-        '。请从 inspect_work 或修改卡 affectedClipIds 取实际片段 ID，勿传占位符。',
-    );
-  const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
+  const { rawClip, activeTakeObj } = inspectedClip(ctx, clipId);
   const active = activeTakeObj?.payload;
   const asset =
     active?.kind === 'media' ? work.assets.find((a) => a.id === active.assetId) : undefined;

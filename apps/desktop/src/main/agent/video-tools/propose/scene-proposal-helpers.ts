@@ -6,6 +6,7 @@ import {
   overlayPlacements,
   resolveTemplateProps,
   type CustomScene,
+  type CustomSceneRuntime,
   type ProposedCommand,
   type TemplateId,
   type VideoToolInput,
@@ -14,9 +15,11 @@ import { evaluateCustomScene } from '@linetest/scene-runtime';
 import { placeOverlays } from '../../../domains/media/index.js';
 import { buildWorkTemplate } from '../../../domains/templates/index.js';
 import type { ToolContext } from '../tool-context.js';
+import { expandSceneEdits } from './scene-code-edits.js';
 
 type Input = VideoToolInput<'write_scene'>;
 type CustomSceneInput = Input & {
+  runtime: CustomSceneRuntime;
   props: CustomScene['props'];
   fileName: string;
   code: string;
@@ -117,19 +120,21 @@ function defaults(ctx: ToolContext, input: Input) {
   };
 }
 /** 试跑解析变量，候选保留变量引用。模板和手写源码经过相同的沙箱和暂存流程。 */
-export function prepareSceneRequest(ctx: ToolContext, input: Input) {
+export function prepareSceneRequest(ctx: ToolContext, request: Input) {
+  const input = expandSceneEdits(ctx, request);
   const fields = defaults(ctx, input);
   const { templateId, title } = fields;
   const built = templateId ? materializeTemplate(ctx, input, templateId, title) : undefined;
   const code = built?.code ?? input.code;
-  if (!code) throw new Error('缺少画面源码');
+  const runtime = built?.runtime ?? input.runtime;
+  if (!code || !runtime) throw new Error('缺少画面源码');
   const storedProps = built?.storedProps ?? input.props ?? {};
   const props = templateId
     ? resolveTemplateProps(templateId, storedProps, ctx.work.variables)
     : storedProps;
   const parsed: CustomSceneInput = {
     ...fields,
-    runtime: built?.runtime ?? input.runtime,
+    runtime,
     props,
     code,
   };

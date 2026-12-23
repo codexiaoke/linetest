@@ -113,9 +113,12 @@ function formatScene({ name, args, view }: DynamicContext): ToolLabel {
   const id = typeof args.clipId === 'string' ? args.clipId : undefined;
   const title = typeof args.title === 'string' ? displayName(args.title, id) : '';
   const clip = id ? clipTarget(id, view).clip : undefined;
-  const target = title || displayName(clip?.title, id);
+  const clipTitle = displayName(clip?.title, id);
+  const editing = Array.isArray(args.edits);
+  const target = editing ? clipTitle || title : title || clipTitle;
   const targetName = target && !/\w+_\w+/.test(target) ? target : undefined;
-  const action = name === 'write_scene.template' ? '套用画面模板' : '编写画面';
+  const action =
+    name === 'write_scene.template' ? '套用画面模板' : editing ? '修改画面' : '编写画面';
   return {
     icon: 'propose',
     action: targetName ? `${action}「${targetName}」` : action,

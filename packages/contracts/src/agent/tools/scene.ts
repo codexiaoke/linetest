@@ -20,9 +20,15 @@ import {
 
 const sceneInput = z.object({
   summary: nonblank.optional(),
-  runtime: CustomSceneRuntimeSchema.default('html'),
+  runtime: CustomSceneRuntimeSchema.optional(),
   code: z.string().min(1).optional(),
   templateId: TemplateIdSchema.optional(),
+  edits: z
+    .array(z.strictObject({ find: z.string().min(1), replace: z.string() }))
+    .min(1)
+    .max(20)
+    .optional()
+    .describe('改已有画面时只传要换的几处，find 须与当前源码逐字一致且只出现一次。'),
   props: z.record(z.string(), z.json()).optional().describe('只有模板支持作品变量对象 {$var:"id"}'),
   clipId: IdSchema.optional(),
   track: nonblank.optional(),
@@ -77,13 +83,16 @@ function validateSceneProps(
 /** 片段可在写入新候选时同时调整时间。缺省位置与时长由宿主按新建或更新分别解释。 */
 export const writeSceneTool = {
   description:
-    '传 code（导出 renderFrame(ctx) 的 JS/TS 模块：html 返回 {html,css}，svg 返回 SVG 串，canvas2d 用 ctx.ctx2d 绘帧，three 配 setup(env)）或传 templateId 套画件。clipId 更新片段，新建默认顺接 main 轨 4 秒。',
+    '传 code（导出 renderFrame(ctx) 的 JS/TS 模块：html 返回 {html,css}，svg 返回 SVG 串，canvas2d 用 ctx.ctx2d 绘帧，three 配 setup(env)）或传 templateId 套画件。改已有画面传 clipId 加 edits，只换几处，不必重发整段。新建默认顺接 main 轨 4 秒。',
   input: sceneInput
     .refine(
-      (v) => (v.code === undefined) !== (v.templateId === undefined),
-      'code 与 templateId 必须二选一',
+      (v) => [v.code, v.templateId, v.edits].filter((value) => value !== undefined).length === 1,
+      'code、templateId 与 edits 必须三选一',
     )
-    .superRefine(validateSceneProps),
+    .refine((v) => !v.edits || v.clipId !== undefined, 'edits 只能修改已有画面，请同时传 clipId')
+    .superRefine(validateSceneProps)
+    // 桥与宿主会重复解析，局部修改必须保留“省略”和“显式传 html”的区别。
+    .overwrite((v) => (v.edits || v.runtime ? v : { ...v, runtime: 'html' })),
   output: proposedCard.extend({
     clipId: IdSchema,
     trackId: IdSchema,

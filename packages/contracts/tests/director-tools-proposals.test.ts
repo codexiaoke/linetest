@@ -170,6 +170,34 @@ it('写画面区分模板与代码，允许原位改时长与转场，花括号�
   expect(output.safeParse({ ...receipt, stagingPath: 'scenes/intro.ts' }).success).toBe(false);
 });
 
+it('局部修改与源码和模板三选一，保留字面空白和省略的运行时', () => {
+  const { input } = VideoToolSchemas.write_scene;
+  const clipId = 'intro';
+  const edits = [{ find: '  ', replace: '' }];
+  const code = 'render';
+  const templateId = 'canvas_chapter_title';
+  for (const args of [
+    {},
+    { code, templateId },
+    { code, edits },
+    { templateId, edits },
+    { code, templateId, edits },
+  ])
+    expect(() => input.parse({ clipId, ...args })).toThrow('code、templateId 与 edits 必须三选一');
+  expect(() => input.parse({ edits })).toThrow('edits 只能修改已有画面，请同时传 clipId');
+  for (const invalid of [
+    [],
+    [{ find: '', replace: 'x' }],
+    [{ find: 'x' }],
+    Array(21).fill(edits[0]),
+  ])
+    expect(input.safeParse({ clipId, edits: invalid }).success).toBe(false);
+  expect(input.parse({ clipId, edits: Array(20).fill(edits[0]) }).edits).toHaveLength(20);
+  const parsed = input.parse({ clipId, edits });
+  expect(input.parse(parsed)).toStrictEqual({ clipId, edits, clickSound: true });
+  expect(input.parse({ clipId, edits, runtime: 'html' }).runtime).toBe('html');
+});
+
 it('时间轴按顺序执行秒级切片、修饰、切分、删除与风格操作，更新允许清空修饰', () => {
   const { input, output } = VideoToolSchemas.edit_timeline;
   const media = {

@@ -14,6 +14,18 @@ it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套�
   const serialized = JSON.stringify(tools);
   console.info('tools/list 字符数', serialized.length);
   expect(serialized.length).toBeLessThanOrEqual(28_000);
+  const scene = mcpInputSchemaFor('write_scene');
+  expect(scene).toEqual(richDirectorParameters(VideoToolSchemas.write_scene.input));
+  expect(scene.properties?.edits).toMatchObject({
+    type: 'array',
+    description: '改已有画面时只传要换的几处，find 须与当前源码逐字一致且只出现一次。',
+    minItems: 1,
+    maxItems: 20,
+    items: {
+      properties: { find: { type: 'string', minLength: 1 }, replace: { type: 'string' } },
+      required: ['find', 'replace'],
+    },
+  });
   expect(serialized).not.toMatch(/"commands"|startTick|durationTicks|\$ref/);
   expect(mcpInputSchemaFor('inspect_media').properties?.framesAtSec).toMatchObject({
     description: VideoToolSchemas.inspect_media.input.shape.framesAtSec.description,

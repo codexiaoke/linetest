@@ -208,6 +208,16 @@ it('日志用解析后的位置、片名、素材文件名和配音段数说明�
   expect(display('write_scene', { clipId: 'intro', code: 'test', title: '新标题' })).toBe(
     '正在编写画面「新标题」',
   );
+  expect(display('write_scene', { clipId: 'intro', edits: [{ find: '甲', replace: '乙' }] })).toBe(
+    '正在修改画面「说明卡」',
+  );
+  expect(
+    display('write_scene', {
+      clipId: 'intro',
+      title: '新版',
+      edits: [{ find: '甲', replace: '乙' }],
+    }),
+  ).toBe('正在修改画面「说明卡」');
   expect(display('preview_canvas', { clipId: 'intro' })).toBe(
     '正在预览「说明卡」 0:00–0:04 的分镜',
   );
@@ -310,6 +320,12 @@ it('分组按片段数汇总，区分素材入库、配音对齐、封面选帧�
     if (turn?.kind !== 'agent_turn') throw Error();
     return turn.summaryText;
   };
+  expect(
+    summarize(
+      videoTool('write_scene', 'completed', { title: '片头', code: '初稿' }),
+      videoTool('write_scene', 'completed', { clipId, edits: [{ find: '甲', replace: '乙' }] }),
+    ),
+  ).toBe('制作并打磨了「片头」');
   expect(
     summarize(
       videoTool('inspect_work', 'completed', { clipIds: ['a', 'b', 'c'] }),

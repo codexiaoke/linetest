@@ -157,7 +157,7 @@
 
 `inspect_work` 的 `outline.fonts[]` 返回 `id/name/usage/weight/fallback`。用 `edit_timeline` 的 `{ "op": "set_style", "visualTheme": { "fontFamily": "smiley-sans" } }` 选择。可用 ID 见[字体目录](../../packages/contracts/src/work/film-fonts.ts)。ID 就是 CSS 族名。HTML、SVG、Canvas 2D、Three.js 的 `ctx.theme.fontFamily` 与 `ctx.fonts["smiley-sans"]` 提供含回退的 CSS 字体栈，例如 `ctx.ctx2d.font = "400 48px " + ctx.fonts.inter`。直接写 CSS 时请带上回退族。
 
-**`write_scene`** 用 `{ runtime, code, props?, track?, atSec?, durationSec?, clipId?, transitionIn? }` 提交原创画面。也可传 `templateId` 和 `props` 复用画件。返修指定 `clipId`，文件名与候选 ID 由宿主分配。`main` 省略 `atSec` 顺接末尾，`overlay` 避碰分轨。
+**`write_scene`** 用 `{ runtime, code, props?, track?, atSec?, durationSec?, clipId?, transitionIn? }` 提交原创画面。也可传 `templateId` 和 `props` 复用画件。返修指定 `clipId`，可传 `edits: [{ find, replace }]` 代替整段 `code`，每项须在当前源码中逐字匹配且只出现一次，任一项不符则整次不生效。`runtime` 等未传字段沿用当前片段。文件名与候选 ID 由宿主分配。同一对话中，同一片段在用户两次发言之间最多返工 3 次，超出后被拦截，须经 `ask_user` 的 `confirm` 请用户决定。`main` 省略 `atSec` 顺接末尾，`overlay` 避碰分轨。
 
 - `html`、`svg`、`canvas2d`、`three` 支持现代 HTML5/CSS3、SVG、Canvas 2D 与 Three.js。没有视觉标签与样式白名单。宿主隔离画布，规范化标记、隔离样式并禁用 CSS 自动动画和过渡。`evalFrame` 由帧和固化数据决定，禁止挂钟、真随机、异步定时器、网络、外部模块和宿主环境依赖。
 - `lt-asset://<assetId>` 是作品素材引用。HTML 的 `<img>`、`<video>`、SVG 的 `<image>` 和 CSS `url()` 可直接嵌入图片与同步视频帧。`ctx.asset(assetId, { inSec, outSec, speed, loop })` 生成使用 `in`、`out`、`speed`、`loop` 的地址。`{ atSec }` 生成 `?at=…` 定格，优先于区间播放。这里的 `atSec` 指源片时间。
@@ -196,7 +196,7 @@
   - 单帧截图对照可传 `{ "atSec": [2.5], "compareWith": { "assetId": "screenshot", "region": [0.25, 0.1, 0.5, 0.8], "ignoreCamera": true } }`。只接受一个作品时刻，可配合 `cardId` 或 `planId`，与分镜、体检、视频小样分开调用。素材须为当前作品投影内可核验的图片。
   - `frames[0].image` 返回一张长边不超过 960 像素的对照图，左上为作品帧，右上为截图，下排各以 50% 叠加。`region` 可选，按画布比例填 `[x, y, 宽, 高]`，左上角为原点，宽高须为正且整个窗口在画布内。指定时把截图缩放至窗口大小，下排只裁这个窗口。省略时按整帧对照，截图等比居中留边。
   - `compareWith.ignoreCamera` 默认关闭。设为 `true` 时仅本次抽帧和排版检查忽略 HTML 场景返回的 `camera`，保留页面滚动和时间轴合成，不修改作品或导出设置。
-- **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice` 或关键方向选择 `form`。请求卡完成后回执给导演。
+- **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice`、关键方向选择 `form`，以及请用户点头 `confirm`。`confirm` 的 `purpose` 为 `start`（新片开工）或 `polish`（返工到上限后是否继续），任何权限档位都不跳过，用户谢绝时不触发新回合。新片在获准前，`write_scene` 与会合成配音的 `speak_narration` 会被宿主拦截。用户在请求卡之后用文字回复，或说过「直接做」「不用确认」，也算获准。请求卡完成后回执给导演。
 - **`export_work`** 用 `kind: "preflight"` 预检。`video` 输出成片 MP4 或 `layer: "overlay"` 的透明 ProRes 4444 MOV，`subtitles` 输出 SRT/VTT，`cover` 按 `atSec` 生成 PNG 封面，`publish_text` 输出文案与按 `atSec` 标记的章节。只按用户要求生成文件。
   - 标准 MP4 的预检和导出共用字幕校验。`includeSubtitles: false` 仅在导出画幅和源帧范围内没有可见旁白字幕时作为无操作接受。按编码帧率、当前候选的主副文、画幅透明度和 `cutId` 对应的实际取帧窗口判断。透明包装层仍可单独选择是否包含字幕。
   - 视频（默认）提交后立即返回 `jobId`、`status` 和时间轴预计片长 `durationSec`。预检、编码和验片在作品队列内串行执行，其他 kind 保持同步。

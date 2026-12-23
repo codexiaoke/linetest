@@ -9,6 +9,18 @@ description: 当需要原创动态画面、实拍混排、可视化、遮罩转�
 
 `track: "main"` 省略 `atSec` 时顺接，`"overlay"` 自动避碰分轨。用 `durationSec` 安排时长，需要时加 `transitionIn`。返修用 `inspect_work` 的 `clipIds` 或 `path` 核对当前内容，带原 `clipId` 提交。文件名与候选 ID 由宿主安排。
 
+改已有画面优先传 `edits`，只换要改的几处，不要为了挪一个标签重发整段代码：
+
+```json
+{
+  "clipId": "<片段 ID>",
+  "summary": "周宁家标牌右移，让开账本",
+  "edits": [{ "find": "x: 1180, label: '周宁家'", "replace": "x: 1260, label: '周宁家'" }]
+}
+```
+
+`find` 要和当前源码逐字一致，并且只出现一次，匹配到多处就多带几个字。几处一起改时放在同一个 `edits` 里。不确定当前源码时先用 `inspect_work` 的 `path` 读一遍。整个画面推翻重来时才传 `code`。
+
 ## 让形式跟着内容走
 
 - `html` 可做镜头中的浏览器、报纸拼贴、动态字卡和多机位分屏。`renderFrame(ctx)` 返回 `{ html, css }`。现代 HTML5、CSS3 和内联 SVG 可自由组合，包括透视、滤镜、遮罩、混合模式和嵌套规则。透明包装显式返回 `opaqueBackdrop: false`，可用 `elements` 报告前景框。光标与界面反馈见 `ui-replica`。

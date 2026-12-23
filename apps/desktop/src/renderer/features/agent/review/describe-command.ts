@@ -85,6 +85,7 @@ const COMMAND_HANDLERS: CommandHandlerMap = {
   remove_cut: describeCutCommand,
   add_track: describeTrackCommand,
   remove_track: describeTrackCommand,
+  set_work_title: (cmd) => ({ group: '标题', text: `标题改为「${cmd.title}」` }),
   set_aspect_ratio: describeWorkMetaCommand,
   set_visual_theme: describeWorkMetaCommand,
   apply_style_kit: describeWorkMetaCommand,

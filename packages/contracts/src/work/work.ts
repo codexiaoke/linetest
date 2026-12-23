@@ -3,7 +3,12 @@ import { CreativeGuideSchema } from '../templates/creative-guide.js';
 import { PronunciationRuleSchema } from '../media/speech.js';
 import { NARRATION_DUCKING } from '../shared/audio-mix-defaults.js';
 import { TemplateIdSchema } from '../templates/scene-template-meta.js';
-import { haveUniqueIds, IdSchema, NormalizedRectSchema } from '../shared/fields.js';
+import {
+  haveUniqueIds,
+  IdSchema,
+  NormalizedRectSchema,
+  WorkTitleSourceSchema,
+} from '../shared/fields.js';
 import {
   AspectRatioSchema,
   RationalFpsSchema,
@@ -224,6 +229,8 @@ export const ProjectedWorkSchema = z
     metadata: z.strictObject({
       id: IdSchema,
       title: IdSchema,
+      /** 旧作品缺省时一律视为用户命名，禁止自动覆盖，也不在解析或保存时补写。 */
+      titleSource: WorkTitleSourceSchema.optional(),
       description: z.string().optional(),
       createdAt: z.iso.datetime().optional(),
       updatedAt: z.iso.datetime().optional(),

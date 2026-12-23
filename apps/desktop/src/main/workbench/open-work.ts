@@ -69,10 +69,28 @@ export function recordRecentWork(ctx: WorkbenchHostContext, repo: WorkRepository
   });
 }
 
+/** 改名不算重新访问。只更新正式作品对应的现有条目，保留访问时间和位置。 */
+function syncRecentTitle(ctx: WorkbenchHostContext, work: OpenWork) {
+  const { recentWorks } = ctx.preferences;
+  const index = recentWorks.findIndex((item) => item.path === work.workDirectory);
+  const entry = recentWorks[index];
+  if (!entry || entry.title === work.title) return;
+  try {
+    ctx.writeConfig({
+      ...ctx.preferences,
+      recentWorks: recentWorks.with(index, { ...entry, title: work.title }),
+    });
+  } catch {
+    // 作品和撤销记录已提交，偏好写入失败不能让调用方误以为改名失败而重复提交。
+    console.warn('最近作品标题更新失败');
+  }
+}
+
 export function assembleOpenWork(ctx: WorkbenchHostContext, repo: WorkRepository): OpenWork {
   let work: OpenWork | undefined = undefined;
   const onEditorChanged = () => {
     if (!work || work.disposed || ctx.closed) return;
+    syncRecentTitle(ctx, work);
     work.mediaSession.reconcileVideoProxies(false);
     work.analysis.reconcile(repo.work.assets);
     notifyWork(ctx, work);

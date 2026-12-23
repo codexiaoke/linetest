@@ -37,6 +37,8 @@ it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套�
   // 通过检索发现音效，避免在每个转场和混音项里重复携带整库。落点仍列出所有可选值。
   expect(mcpInputSchemaFor('inspect_work').properties?.sfxQuery).toMatchObject({ type: 'string' });
   const edit = JSON.stringify(timeline);
+  expect(edit).toContain('作品标题，显示在顶栏和最近作品，也是默认导出文件名。');
+  expect(edit).toContain('仅当用户明确要求改名时传 true，其余情况省略。');
   expect(edit).toContain('inspect_work.sfxQuery');
   expect(edit).toContain('"enum":["start","peak"]');
   expect(edit).not.toContain('"paper_flip"');

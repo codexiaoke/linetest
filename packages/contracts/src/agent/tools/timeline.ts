@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BgmPresetIdSchema, PronunciationRuleSchema } from '../../media/speech.js';
-import { IdSchema, NormalizedRectSchema } from '../../shared/fields.js';
+import { IdSchema, NormalizedRectSchema, WorkTitleEditSchema } from '../../shared/fields.js';
 import { AspectRatioSchema } from '../../shared/time.js';
 import { WorkVariableSchema } from '../../shared/variables-schema.js';
 import { TemplateIdSchema } from '../../templates/scene-template-meta.js';
@@ -138,6 +138,10 @@ const setAudio = strictFields('set_audio', {
 
 const setStyle = strictFields('set_style', {
   op: z.literal('set_style'),
+  title: WorkTitleEditSchema.optional().describe(
+    '作品标题，显示在顶栏和最近作品，也是默认导出文件名。',
+  ),
+  titleByUser: z.boolean().optional().describe('仅当用户明确要求改名时传 true，其余情况省略。'),
   aspectRatio: AspectRatioSchema.optional(),
   styleKitId: TemplateIdSchema.optional(),
   visualTheme: WorkVisualThemeSchema.partial().strip().optional(),
@@ -147,7 +151,10 @@ const setStyle = strictFields('set_style', {
   transitionDurationSec: durationSec.max(5).optional(),
   pronunciationDict: z.array(PronunciationRuleSchema.strip()).optional(),
   variables: z.array(WorkVariableSchema.strip()).optional(),
-});
+}).refine(
+  (op) => op.titleByUser === undefined || op.title !== undefined,
+  'titleByUser 要和 title 一起传。',
+);
 
 /** inSec/outSec 属于素材，atSec 属于作品。更新时省略保留原值，null 明确移除修饰。 */
 export const TimelineOpSchema = z.discriminatedUnion('op', [

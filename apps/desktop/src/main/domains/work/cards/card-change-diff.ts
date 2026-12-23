@@ -4,6 +4,8 @@ import { resolveTimeline, timelineDuration } from '@linetest/core';
 
 // 单独撤销换肤卡时，风格来源也须恢复，不能让目录标识与作品主题脱节。
 const settings = [
+  // 标题和来源共同决定后续命名权限，按卡撤销时必须一起还原，包括旧作品的缺省来源。
+  'metadata',
   'aspectRatio',
   'visualTheme',
   'templateContext',

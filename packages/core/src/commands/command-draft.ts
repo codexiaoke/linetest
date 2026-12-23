@@ -261,6 +261,10 @@ const WORK_COMMAND_HANDLERS: WorkCommandHandlers = {
   set_aspect_ratio: (work, cmd) => {
     work.aspectRatio = cmd.aspectRatio;
   },
+  set_work_title: (work, cmd) => {
+    work.metadata.title = cmd.title;
+    work.metadata.titleSource = cmd.titleSource;
+  },
   set_cut: (work, cmd) => {
     assertCutBounds(cmd.cut, resolveTimeline(work), work.fps);
     const cuts = (work.cuts ??= []);

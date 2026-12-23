@@ -15,7 +15,13 @@ afterEach(() => vi.restoreAllMocks());
 
 const title = '青岛三日游 Vlog';
 const formDetached = expect.any(AbortSignal);
-const create = { type: 'create_work', title, aspectRatio: '16:9', useDefaultLibrary: true };
+const create = {
+  type: 'create_work',
+  title,
+  titleSource: 'user',
+  aspectRatio: '16:9',
+  useDefaultLibrary: true,
+};
 const text = '  海边的镜头放开头。\n配轻快的音乐。  ';
 
 function selectGuide(guide: LibraryGuide, aspect?: '16:9' | '9:16') {
@@ -73,6 +79,7 @@ it('不填标题时从创作要求自动推导作品名，并写入默认作品�
   expect(send.mock.calls[0]?.[0]).toEqual({
     type: 'create_work',
     title: '云南三日游海边 Vlog',
+    titleSource: 'prompt',
     aspectRatio: '16:9',
     useDefaultLibrary: true,
   });
@@ -133,20 +140,28 @@ it('用模板给活动做海报时，以活动名称取名，首句完整交给�
   await submit(text, send, vi.fn(), { guide, customTitle: '' });
   expect(send.mock.calls).toEqual([
     [
-      { ...create, guideId: guide.id, title: '周末的陶艺市集' },
+      { ...create, guideId: guide.id, title: '周末的陶艺市集', titleSource: 'prompt' },
       { initialPrompt: text, formDetached },
     ],
   ]);
 });
 
-it('自动取名优先保留显式片名和手写名字', () => {
-  expect(deriveWorkTitle('', '帮我做一个《海边的周末》，配轻快的音乐')).toBe('海边的周末');
-  expect(deriveWorkTitle('', '创作一个以「协和逐日」为主题的电影级短片')).toBe('协和逐日');
-  expect(deriveWorkTitle('自定义的长标题', '写一条《短片》')).toBe('自定义的长标题');
-  expect(deriveWorkTitle('', '做一个云南旅行短片，节奏放慢')).toBe('云南旅行短片');
-  expect(deriveWorkTitle('', '请帮我们做张毕业海报')).toBe('毕业海报');
-  expect(deriveWorkTitle('', '  ')).toBe('未命名作品');
-});
+it.each([
+  ['  自定义的长标题  ', '写一条《短片》', '自定义的长标题', 'user'],
+  ['', '帮我做一个《海边的周末》，配轻快的音乐', '海边的周末', 'user'],
+  ['', '创作一个以「协和逐日」为主题的电影级短片', '协和逐日', 'prompt'],
+  ['', '主题「日出」，片名《晨光》', '日出', 'prompt'],
+  ['', '做一个云南旅行短片，节奏放慢', '云南旅行短片', 'prompt'],
+  ['', '请帮我们做张毕业海报', '毕业海报', 'prompt'],
+  ['', '做个视频，讲天文', '视频', 'prompt'],
+  ['', '《  》', '未命名作品', 'prompt'],
+  ['', '  ', '未命名作品', 'prompt'],
+])(
+  '从手填名称 %j 和首句 %j 取名，只有手填和实际采用的书名号片名归用户',
+  (name, prompt, title, titleSource) => {
+    expect(deriveWorkTitle(name, prompt)).toEqual({ title, titleSource });
+  },
+);
 
 it('新建在同一层弹窗内选模板，选中和移除只影响当前草稿', () => {
   const guide = {

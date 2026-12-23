@@ -61,7 +61,7 @@ export function CreateWorkForm({
     try {
       const request: DesktopRequest = {
         type: 'create_work',
-        title: deriveWorkTitle(String(fields.get('title') ?? ''), text),
+        ...deriveWorkTitle(String(fields.get('title') ?? ''), text),
         ...(trimmedDir
           ? { directory: trimmedDir }
           : pickManually

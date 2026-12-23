@@ -131,6 +131,7 @@ export async function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput
   return {
     workId: work.metadata.id,
     title: work.metadata.title,
+    titleSource: work.metadata.titleSource ?? 'user',
     aspectRatio: work.aspectRatio,
     fps: work.fps,
     totalDurationTicks,

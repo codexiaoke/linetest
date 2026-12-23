@@ -25,6 +25,9 @@ it.each(['base', 'preview'] as const)(
       />,
     );
     expect(html).not.toMatch(/成片画幅|成片风格|字幕样式|经典底条|圆角胶囊|工程蓝图/);
+    expect(html).toContain(
+      `title="${view.work.metadata.title}">${view.work.metadata.title}</strong>`,
+    );
     expect(html).toContain('title="撤回上一次接受的修改"');
     expect(html).toContain('title="重做"');
     const items = menus.mock.calls.find(([p]) => p.label === '更多')?.[0].items;

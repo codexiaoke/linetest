@@ -109,6 +109,7 @@ const examples: [ProposedCommand, string][] = [
     '在 0:15 把「海边日落」切成两段',
   ],
   [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }, '改为 9:16 竖屏'],
+  [{ type: 'set_work_title', title: '海边日落', titleSource: 'director' }, '标题改为「海边日落」'],
   [
     { type: 'set_cut', cut: { id: 'private-cut', title: '海边', segments: [range] } },
     '保存精华版「海边」',
@@ -232,6 +233,7 @@ it.each(examples)('转译为 %s 对应的人话', (command, text) => {
   const cmd = ProposedCommandSchema.parse(command);
   const row = describeCommand(cmd, view);
   expect(row.text).toBe(text);
+  if (cmd.type === 'set_work_title') expect(row.group).toBe('标题');
   for (const description of [row, describeCommand(cmd)]) {
     expect(JSON.stringify(description)).not.toMatch(/private-|take|候选|\.staging|\w+_\w+/i);
   }

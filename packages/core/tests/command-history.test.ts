@@ -3,6 +3,23 @@ import { type EffectSpec, type WorkCommand, type TransitionSpec } from '@linetes
 import { executeWorkCommand, resolveTimeline, WorkHistoryEngine } from '../src/index.js';
 import { asset, clip, getClip, narration, primitive, track, transform, work } from './fixtures.js';
 
+it('定稿片段不阻挡改名，执行、撤销和重做始终一起变更标题和来源', () => {
+  const doc = work(track('m', 'main', clip('a', 0, primitive)));
+  doc.metadata.titleSource = 'prompt';
+  const locked = new WorkHistoryEngine(doc).execute({ type: 'lock_clip', clipId: 'a' });
+  const renamed = locked.execute(
+    { type: 'set_work_title', title: '  晨雾  ', titleSource: 'director' },
+    { source: 'agent' },
+  );
+  expect(renamed.baseWork).toEqual({
+    ...locked.baseWork,
+    metadata: { ...doc.metadata, title: '晨雾', titleSource: 'director' },
+  });
+  const undone = renamed.undo();
+  expect(undone.baseWork).toEqual(locked.baseWork);
+  expect(undone.redo().baseWork).toEqual(renamed.baseWork);
+});
+
 it('完整领域命令通过同一公开入口执行，目标和输入保持独立', () => {
   const initial = work(track('m', 'main'), track('o', 'overlay'));
   let doc = initial;

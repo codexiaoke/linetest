@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ExportPresetSchema } from '../agent/config.js';
 import { BgmPresetIdSchema } from '../media/speech.js';
-import { IdSchema, SafeRelativeDirSchema } from '../shared/fields.js';
+import { IdSchema, SafeRelativeDirSchema, WorkTitleSourceSchema } from '../shared/fields.js';
 import { AspectRatioSchema, FrameIndexSchema, TickSchema } from '../shared/time.js';
 import { SceneTemplateIdSchema, SfxPresetIdSchema } from '../templates/director-packs.js';
 import { TemplateIdSchema } from '../templates/scene-template-meta.js';
@@ -39,6 +39,7 @@ export const WORK_AND_MEDIA_REQUESTS = [
     directory: IdSchema.optional(),
     useDefaultLibrary: z.boolean().optional(),
     title: IdSchema,
+    titleSource: WorkTitleSourceSchema.exclude(['director']).optional(),
     aspectRatio: AspectRatioSchema.optional(),
   }),
   z.strictObject({ type: z.literal('open_work'), directory: IdSchema.optional() }),

@@ -60,12 +60,31 @@ function normalizeTimelineCommand(
   if (previous?.durationTicks) command.annotation.durationTicks ??= previous.durationTicks;
 }
 
+function setWorkTitle(
+  ctx: ToolContext,
+  draft: EditDraft,
+  { title, titleByUser }: Extract<TimelineOp, { op: 'set_style' }>,
+) {
+  if (title === undefined) return;
+  if (ctx.services.isCourseEpisode) throw new Error('课节标题由系列课程统一管理，这里不能改。');
+  const current = draft.work.metadata;
+  const source = current.titleSource ?? 'user';
+  if (source === 'user' && !titleByUser)
+    throw new Error(
+      '作品标题是用户自己起的，保留不改。用户明确要求改名时，带上 titleByUser: true 重试。',
+    );
+  const titleSource = titleByUser ? 'user' : 'director';
+  if (title === current.title && titleSource === source) return;
+  draft.add({ type: 'set_work_title', title, titleSource });
+}
+
 function setStyle(
   ctx: ToolContext,
   draft: EditDraft,
   op: Extract<TimelineOp, { op: 'set_style' }>,
 ) {
   const { styleKitId, visualTheme, aspectRatio, pronunciationDict, variables } = op;
+  setWorkTitle(ctx, draft, op);
   if (aspectRatio) draft.add({ type: 'set_aspect_ratio', aspectRatio });
   if (styleKitId) {
     const kit =
@@ -138,6 +157,8 @@ function emptyEditReason(draft: EditDraft, ops: TimelineOp[] = []) {
     }
     if (op.op === 'set_audio' && op.bgm === null) return '作品里没有可清空的底乐';
   }
+  if (ops.some((op) => op.op === 'set_style' && op.title !== undefined))
+    return '标题与当前相同，无需修改。';
   return '没有可应用的时间轴修改，请检查所选目标和定稿锁';
 }
 

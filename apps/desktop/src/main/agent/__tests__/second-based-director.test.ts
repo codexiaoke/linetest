@@ -509,10 +509,14 @@ it('仅能读授权目录内文稿或图片，按文件名入库且不自动排�
 });
 
 it.skipIf(!testFfmpeg).each([true, false])(
-  '无字幕时 includeSubtitles=%s 可通过预检并导出标准 MP4',
+  '无字幕时 includeSubtitles=%s 可通过预检并用改名后的标题导出标准 MP4',
   async (includeSubtitles) => {
     const f = await openAudioPreview();
     await f.command(add('main', clip('intro', primitive, 0, 30000)));
+    const title = '山里的一天';
+    const { card } = await f.edit({ ops: [{ op: 'set_style', title, titleByUser: true }] });
+    await f.review(card.cardId, 'accept');
+    expect(await f.outline()).toMatchObject({ title, titleSource: 'user' });
     const result = await waitForVideo((input) => f.call('export_work', input), {
       kind: 'video',
       resolution: '1080p',
@@ -522,7 +526,7 @@ it.skipIf(!testFfmpeg).each([true, false])(
     });
     assert('outputPath' in result);
     expect(result).toMatchObject({ preflight: { ok: true } });
-    expect(result.outputPath).toMatch(/\.mp4$/);
+    expect(result.outputPath).toBe('exports/山里的一天.mp4');
     expect(existsSync(join(f.directory, result.outputPath))).toBe(true);
   },
 );

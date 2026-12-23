@@ -3,6 +3,18 @@ import { z } from 'zod';
 /** 空白标识不可用于跨轨道、命令或元素寻址。 */
 export const IdSchema = z.string().min(1).regex(/\S/);
 
+/** 新建时只能标明首句推导或用户命名，导演命名必须经过修改卡。 */
+export const WorkTitleSourceSchema = z.enum(['prompt', 'director', 'user']);
+
+/** 改名与首句取名一样按 Unicode 码点计数。先拒绝换行，再去除两端空白。 */
+export const WorkTitleEditSchema = z
+  .string()
+  .regex(/^[^\r\n\u2028\u2029]*$/u)
+  .trim()
+  .min(1)
+  .refine((title) => Array.from(title).length <= 60)
+  .meta({ maxLength: 60 });
+
 /** 所有边均采用相对画面宽高的比例，选区和裁切框不得超出画面。 */
 export const NormalizedRectSchema = z
   .strictObject({

@@ -77,6 +77,8 @@ export interface DirectorTemplateServices {
 
 /** 视频工具按调用读取宿主当前的指南、配音、素材插件和导出服务。 */
 export interface VideoToolServices {
+  /** 课节片名归课程清单管理，宿主按本次调用所属作品判定。 */
+  isCourseEpisode?: boolean;
   templates?: DirectorTemplateServices;
   /** 导演只能提交请求，具体动作由创作者经工作台确认。 */
   requestFromUser?: (input: VideoToolInput<'ask_user'>) => VideoToolOutput<'ask_user'>;

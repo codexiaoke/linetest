@@ -51,6 +51,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
   const outline = {
     workId: work.metadata.id,
     title: work.metadata.title,
+    titleSource: 'user',
     tracks: [
       {
         id: 'voiceover',
@@ -84,6 +85,8 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
   };
   expect(output.parse(configured)).toEqual(configured);
   for (const invalid of [
+    { titleSource: undefined },
+    { titleSource: 'unknown' },
     { aspectRatio: '1:1' },
     { fps: { numerator: 24, denominator: 0 } },
     { totalDurationSec: -1 },

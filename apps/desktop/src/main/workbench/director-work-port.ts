@@ -64,6 +64,7 @@ function buildVideoToolServices(
   const exportWork = scheduledExport(ctx, current);
   const ffmpegPath = ctx.preferences.ffmpegPath ?? null;
   return {
+    isCourseEpisode: current.episodeId !== undefined,
     templates: {
       search: (input) => ctx.templates.search(input),
       inspect: ({ kind, id }) => ctx.templates.inspect(kind, id),

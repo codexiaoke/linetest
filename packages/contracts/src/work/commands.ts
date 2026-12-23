@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { PronunciationRuleSchema } from '../media/speech.js';
-import { haveUniqueIds, IdSchema, StagingScenePathSchema } from '../shared/fields.js';
+import {
+  haveUniqueIds,
+  IdSchema,
+  StagingScenePathSchema,
+  WorkTitleEditSchema,
+  WorkTitleSourceSchema,
+} from '../shared/fields.js';
 import { AspectRatioSchema, TickRangeSchema, TickSchema } from '../shared/time.js';
 import { hasVariableReference, WorkVariableSchema } from '../shared/variables-schema.js';
 import { ApplyStyleKitCommandSchema } from '../templates/style-kit-command.js';
@@ -119,6 +125,12 @@ const otherEdits = [
 
 const editCommands = [
   ...otherEdits,
+  // 仅由宿主从 set_style 转换，不能让原始 commands 绕过用户命名保护和课节检查。
+  z.strictObject({
+    type: z.literal('set_work_title'),
+    title: WorkTitleEditSchema,
+    titleSource: WorkTitleSourceSchema.exclude(['prompt']),
+  }),
   z.strictObject({ type: z.literal('add_clip'), trackId: IdSchema, clip: ClipSchema }),
   z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: TakeSchema }),
 ] as const;

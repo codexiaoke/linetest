@@ -2,7 +2,7 @@ import { FilmFontSchema } from '../../work/film-fonts.js';
 import { z } from 'zod';
 import { UserRequestFields } from '../acp.js';
 import { BgmPresetIdSchema, PronunciationRuleSchema } from '../../media/speech.js';
-import { IdSchema } from '../../shared/fields.js';
+import { IdSchema, WorkTitleSourceSchema } from '../../shared/fields.js';
 import {
   AspectRatioSchema,
   RationalFpsSchema,
@@ -120,6 +120,7 @@ const outline = z
       })
       .optional(),
     title: IdSchema,
+    titleSource: WorkTitleSourceSchema,
     aspectRatio: AspectRatioSchema,
     fps: RationalFpsSchema,
     totalDurationTicks: TickSchema.nonnegative(),

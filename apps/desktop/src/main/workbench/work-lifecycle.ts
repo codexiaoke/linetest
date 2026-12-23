@@ -93,6 +93,7 @@ async function initialWork(
   const domain = ctx.options.domain ?? coreDomain;
   const guide = req.guideId ? ctx.creativeGuides.resolve(req.guideId) : undefined;
   const work = domain.create(req.title, req.aspectRatio ?? guide?.design?.aspectRatio ?? '16:9');
+  if (req.titleSource) work.metadata.titleSource = req.titleSource;
   if (guide) work.templateContext = { guide };
   const styleKitId = req.styleKitId ?? guide?.design?.styleKitId;
   if (styleKitId) {

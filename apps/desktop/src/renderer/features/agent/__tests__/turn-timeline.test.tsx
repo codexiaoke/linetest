@@ -420,6 +420,38 @@ it('过滤行首的导演指令，保留冒号、行内示例和用户原文', (
   expect(turn).toMatchObject({ finalText: '成片完成', workEntries: [{ text: '正在检查' }] });
 });
 
+it.each([
+  ['start', false, '完整稿\n\n画面方案\n\n请确认上面的稿子'],
+  ['polish', false, '画面方案\n\n请确认上面的稿子'],
+  ['start', true, '请确认上面的稿子'],
+] as const)('%s 确认卡所指的内容留在折叠日志外，生成中 %s', (purpose, prompting, finalText) => {
+  const confirm = {
+    kind: 'user_request',
+    requestId: 'r',
+    status: 'done',
+    reason: '约 60 秒',
+    request: { type: 'confirm', purpose },
+  } as const;
+  const items = [
+    { kind: 'text', text: '完整稿' },
+    videoTool('edit_timeline', 'completed', { ops: [{ op: 'set_style' }] }),
+    { kind: 'text', text: '画面方案' },
+    videoTool('ask_user', 'completed', { kind: 'confirm', purpose }),
+    confirm,
+    { kind: 'text', text: '请确认上面的稿子' },
+  ] as const;
+  const [turn] = groupTimelineBlocks([{ id: purpose, role: 'agent', items }], prompting);
+  if (turn?.kind !== 'agent_turn') throw Error();
+  expect(turn.finalText).toBe(finalText);
+  const hidden = turn.workEntries.flatMap((e) => (e.kind === 'commentary' ? [e.text] : []));
+  expect([...hidden, ...finalText.split('\n\n')]).toEqual([
+    '完整稿',
+    '画面方案',
+    '请确认上面的稿子',
+  ]);
+  expect(turn.cards).toEqual([confirm]);
+});
+
 it('被引导分开的前半段按最后一次活动计时，不足一秒不显示 0 秒', () => {
   const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
   const elapsed = (completedAt: string) => {

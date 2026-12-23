@@ -4,13 +4,13 @@ import {
   isInternalNoiseTool,
   singleLinePreview,
   stripDirectorDirectives,
-  type ChatItemViewData,
   type ChatMessageView,
   type InteractiveCardView,
   type TimelineBlock,
   type WorkLogEntry,
 } from './timeline-types';
 import { messageBlock, toToolWorkEntry } from './turn/entries';
+import { visibleTextIndexes, type FlatItem } from './turn/visible-texts';
 import { buildWorkSections, summarizeWorkEntries } from './tool-group-summary';
 
 export * from './timeline-types';
@@ -27,13 +27,6 @@ export {
   supersededChains,
   type TurnCardSection,
 } from './turn-card-sections';
-
-interface FlatItem {
-  readonly msgId: string;
-  readonly index: number;
-  readonly item: ChatItemViewData;
-  readonly msgTime?: string;
-}
 
 function flattenAgentMessages(group: readonly ChatMessageView[]) {
   const flatItems: FlatItem[] = [];
@@ -65,23 +58,15 @@ function flattenAgentMessages(group: readonly ChatMessageView[]) {
   return { flatItems, pendingCalls };
 }
 
-function resolveTerminalTextIndex(flatItems: readonly FlatItem[], active: boolean): number {
-  const lastTool = flatItems.findLastIndex(
-    ({ item }) => item.kind === 'tool_call' || item.kind === 'plan',
-  );
-  const lastText = flatItems.findLastIndex(({ item }) => item.kind === 'text');
-  return active && lastTool > lastText ? -1 : lastText;
-}
-
 function collectTurnContent(
   flatItems: readonly FlatItem[],
   pendingCalls: ReadonlySet<string>,
-  terminalTextIndex: number,
+  visibleTexts: ReadonlySet<number>,
   view: ReviewView,
 ) {
   const workEntries: WorkLogEntry[] = [];
   const cards: InteractiveCardView[] = [];
-  let finalText = '';
+  const finalTexts: string[] = [];
   const pushNote = (
     kind: 'thought' | 'commentary',
     id: string,
@@ -113,13 +98,13 @@ function collectTurnContent(
       return;
     }
     if (item.kind === 'text') {
-      if (i === terminalTextIndex) finalText = item.text;
+      if (visibleTexts.has(i)) finalTexts.push(item.text);
       else pushNote('commentary', id, item.text, item.createdAt ?? msgTime);
       return;
     }
     cards.push(item);
   });
-  return { workEntries, cards, finalText };
+  return { workEntries, cards, finalText: finalTexts.join('\n\n') };
 }
 
 function filterRedundantPermissions(
@@ -169,11 +154,10 @@ function buildAgentTurnBlock(input: {
 }): Extract<TimelineBlock, { kind: 'agent_turn' }> {
   const { group, active, lastUserCreatedAt, view } = input;
   const { flatItems, pendingCalls } = flattenAgentMessages(group);
-  const terminalTextIndex = resolveTerminalTextIndex(flatItems, active);
   const { workEntries, cards, finalText } = collectTurnContent(
     flatItems,
     pendingCalls,
-    terminalTextIndex,
+    visibleTextIndexes(flatItems, active),
     view,
   );
   const firstMsg = group[0];

@@ -73,3 +73,104 @@ export function runFfmpegPngPipe(
     });
   });
 }
+
+/** 离屏视频帧缓存配置，兼顾多路内嵌素材并发导出命中率与峰值内存上限。 */
+export interface VideoFrameCacheOptions {
+  readonly minEntries?: number;
+  readonly maxEntries?: number;
+  readonly entriesPerVideo?: number;
+  readonly maxBytes?: number;
+  readonly recentWindow?: number;
+  readonly maxSequentialStep?: number;
+}
+
+/**
+ * 离屏视频帧有界 LRU 缓存：
+ * - 按当前活跃视频素材数动态扩容条目上限，避免多路 `lt-asset://` 同屏导出时批量解码互相顶出造成缓存抖动；
+ * - 跟踪单素材最近访问的源帧号集合，仅在连续前进（含倍速与快门邻帧）时触发批量抽帧，静止定格走单帧常驻；
+ * - 以估算字节预算兜底，防止超高分辨率素材无界占用内存。
+ */
+export class VideoFrameCache {
+  private readonly entries = new Map<string, { dataUrl: string; bytes: number }>();
+  private readonly recentFrames = new Map<string, number[]>();
+  private readonly minEntries: number;
+  private readonly maxEntries: number;
+  private readonly entriesPerVideo: number;
+  private readonly maxBytes: number;
+  private readonly recentWindow: number;
+  private readonly maxSequentialStep: number;
+  private totalBytes = 0;
+
+  constructor(options: VideoFrameCacheOptions = {}) {
+    this.minEntries = options.minEntries ?? 64;
+    this.maxEntries = options.maxEntries ?? 384;
+    this.entriesPerVideo = options.entriesPerVideo ?? 28;
+    this.maxBytes = options.maxBytes ?? 384 * 1024 * 1024;
+    this.recentWindow = options.recentWindow ?? 6;
+    this.maxSequentialStep = options.maxSequentialStep ?? 4;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  /** 读取命中帧并刷新 LRU 热度，同时记录源帧号使批次末尾无缝衔接下一批连续抽帧。 */
+  get(key: string, assetId: string, sourceFrame: number): string | undefined {
+    const hit = this.entries.get(key);
+    if (!hit) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, hit);
+    this.recordAccess(assetId, sourceFrame);
+    return hit.dataUrl;
+  }
+
+  /** 判断本次未命中是否属于同一素材的顺序推进（静止定格 `?at=` 与随机跳转返回 false，只走单帧抽帧）。 */
+  shouldBatchOnMiss(assetId: string, sourceFrame: number): boolean {
+    const recent = this.recentFrames.get(assetId);
+    const sequential = Boolean(
+      recent?.some((prev) => sourceFrame > prev && sourceFrame - prev <= this.maxSequentialStep),
+    );
+    this.recordAccess(assetId, sourceFrame);
+    return sequential;
+  }
+
+  /** 写入缓存并按活跃视频数量和字节预算淘汰最冷条目，但保留当前帧工作集下限。 */
+  remember(key: string, dataUrl: string, activeVideos: number): void {
+    const existing = this.entries.get(key);
+    if (existing) {
+      this.totalBytes -= existing.bytes;
+      this.entries.delete(key);
+    }
+    const bytes = dataUrl.length;
+    this.entries.set(key, { dataUrl, bytes });
+    this.totalBytes += bytes;
+    this.evict(activeVideos);
+  }
+
+  private recordAccess(assetId: string, sourceFrame: number): void {
+    const list = this.recentFrames.get(assetId) ?? [];
+    const existingIndex = list.indexOf(sourceFrame);
+    if (existingIndex >= 0) list.splice(existingIndex, 1);
+    list.push(sourceFrame);
+    if (list.length > this.recentWindow) list.shift();
+    this.recentFrames.set(assetId, list);
+  }
+
+  private evict(activeVideos: number): void {
+    const videos = Math.max(1, activeVideos);
+    const entryLimit = Math.max(
+      this.minEntries,
+      Math.min(this.maxEntries, videos * this.entriesPerVideo),
+    );
+    const floorEntries = Math.max(16, Math.min(entryLimit, videos * 2));
+    while (
+      this.entries.size > entryLimit ||
+      (this.totalBytes > this.maxBytes && this.entries.size > floorEntries)
+    ) {
+      const oldest = this.entries.entries().next();
+      if (oldest.done) break;
+      this.entries.delete(oldest.value[0]);
+      this.totalBytes -= oldest.value[1].bytes;
+    }
+  }
+}

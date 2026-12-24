@@ -47,7 +47,33 @@ export function isSkillToken(node: Node): node is HTMLElement {
   return node.nodeType === Node.ELEMENT_NODE && Boolean((node as HTMLElement).dataset?.skillId);
 }
 
-/** 遍历编辑区 DOM，提取纯文本与内联技能 ID 列表（顺序去重）。 */
+/** 句中或句尾嵌入的技能在序列化为纯文本时保留可读名称，避免气泡正文出现空白缺口。 */
+function formatInlineSkillMention(el: HTMLElement): string {
+  const id = el.dataset.skillId ?? '';
+  const label = (el.dataset.skillLabel ?? '').trim();
+  if (!label) return '';
+  if (id.startsWith('acp:$') && !/^acp:\$app-[0-9a-f]{16,}:/i.test(id)) return `$${label}`;
+  return label;
+}
+
+function collectSkillToken(
+  el: HTMLElement,
+  seen: Set<string>,
+  skillIds: string[],
+  parts: string[],
+): void {
+  const id = el.dataset.skillId;
+  if (!id) return;
+  if (!seen.has(id)) {
+    seen.add(id);
+    skillIds.push(id);
+  }
+  if (!parts.some((chunk) => chunk.trim().length > 0)) return;
+  const mention = formatInlineSkillMention(el);
+  if (mention) parts.push(mention);
+}
+
+/** 遍历编辑区 DOM，提取纯文本与内联技能 ID 列表（顺序去重）。句首技能仅作顶部标签，句中/句尾技能保留名称防止留空。 */
 export function extractEditorState(root: HTMLElement): { text: string; skillIds: string[] } {
   const skillIds: string[] = [];
   const seen = new Set<string>();
@@ -61,10 +87,7 @@ export function extractEditorState(root: HTMLElement): { text: string; skillIds:
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as HTMLElement;
     if (el.dataset.skillId) {
-      if (!seen.has(el.dataset.skillId)) {
-        seen.add(el.dataset.skillId);
-        skillIds.push(el.dataset.skillId);
-      }
+      collectSkillToken(el, seen, skillIds, parts);
       return;
     }
     if (el.tagName === 'BR') {

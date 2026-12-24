@@ -15,8 +15,13 @@ import type { NativeSteering } from '../session/acp-steering.js';
 import { builtInDirectorSkills } from '../session/skills-loader.js';
 import type { AcpHostOptions, AcpPromptOptions } from './acp-stream-utils.js';
 
+type PromptHost = Pick<
+  AcpHostOptions,
+  'permissionMode' | 'skills' | 'creativeGuide' | 'referenceSource'
+>;
+
 function appendGuideAndModeHints(
-  host: AcpHostOptions,
+  host: PromptHost,
   prompt: ContentBlock[],
   state: { primedGuide: boolean; lastInformedPermissionMode?: AgentPermissionMode | undefined },
 ): AgentPermissionMode {
@@ -96,28 +101,33 @@ function collectSelectedSkills(
   return { skillTags, acpInvocations, blocks };
 }
 
+/** 判断正文是否已按词边界包含指定 ACP 调用令牌，避免句中技能被重复前置。 */
+function hasInlineAcpToken(text: string, token: string): boolean {
+  for (let from = 0; (from = text.indexOf(token, from)) >= 0; from += token.length) {
+    const next = text[from + token.length];
+    if (!next || !/[A-Za-z0-9_-]/.test(next)) return true;
+  }
+  return false;
+}
+
 function appendSkillBlocks(
-  host: AcpHostOptions,
+  host: PromptHost,
   prompt: ContentBlock[],
   skills: readonly string[] | undefined,
   redact: TextRedaction | undefined,
 ): ChatSkillTag[] {
   if (!skills?.length) return [];
-  const hostSkills = host.skills;
   const loader =
-    hostSkills?.readSkill && hostSkills?.getState ? hostSkills : builtInDirectorSkills();
+    host.skills?.readSkill && host.skills?.getState ? host.skills : builtInDirectorSkills();
   const { skillTags, acpInvocations, blocks } = collectSelectedSkills(skills, loader);
   if (acpInvocations.length > 0 && prompt[0]?.type === 'text') {
-    prompt[0] = { type: 'text', text: `${acpInvocations.join(' ')} ${prompt[0].text}` };
+    const text = prompt[0].text;
+    const missing = acpInvocations.filter((token) => !hasInlineAcpToken(text, token));
+    if (missing.length > 0) prompt[0] = { type: 'text', text: `${missing.join(' ')} ${text}` };
   }
   if (blocks.length > 0) {
-    prompt.push({
-      type: 'text',
-      text: redactBuiltinText(
-        '【用户指定技能】本轮请优先遵循以下技能规范：\n\n' + blocks.join('\n\n'),
-        redact,
-      ),
-    });
+    const body = '【用户指定技能】本轮请优先遵循以下技能规范：\n\n' + blocks.join('\n\n');
+    prompt.push({ type: 'text', text: redactBuiltinText(body, redact) });
   }
   return skillTags;
 }
@@ -160,7 +170,7 @@ function appendAttachmentBlocks(
 }
 
 export interface BuildTurnPromptInput {
-  readonly host: AcpHostOptions;
+  readonly host: PromptHost;
   readonly text: string;
   readonly options: AcpPromptOptions;
   readonly canReceiveImages: boolean;

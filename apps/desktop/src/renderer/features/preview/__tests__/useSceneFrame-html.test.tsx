@@ -2,8 +2,13 @@ import * as fonts from '../../../shared/media/film-fonts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { PreparedWorkScenes, ProjectedWork } from '@linetest/scene-runtime';
+import {
+  TRANSPARENT_MEDIA_PLACEHOLDER,
+  type PreparedWorkScenes,
+  type ProjectedWork,
+} from '@linetest/scene-runtime';
 import { SceneBridge, SceneBridgeContext } from '../../../shared/state';
+import { composeRenderedFrame, evaluateInitialFrame } from '../hooks/scene-frame-eval';
 import { SceneViewport } from '../SceneViewport';
 import { useSceneFrame } from '../useSceneFrame';
 import {
@@ -271,4 +276,45 @@ it('首次切入内置字体保留上一帧，拖动时共享加载，仅交付�
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it('主轨仅有 HTML 场景且通过 lt-asset:// 内嵌视频时，预览必须注入已解码视频帧而非空占位', async () => {
+  const path = 'scenes/whiteboard.ts';
+  const { scene } = await createPreviewWork('inline', path);
+  const customScenes = {
+    [path]: `export function renderFrame(ctx) {
+      const src = ctx.asset('vid-inline', { inSec: 0, outSec: 6 });
+      return { html: '<div class="card"><video src="' + src + '"></video></div>' };
+    }`,
+  };
+  const viewport = { aspectRatio: '16:9' as const, widthPx: 1920, heightPx: 1080 };
+  const initial = evaluateInitialFrame({
+    prepared: scene,
+    customScenesPending: false,
+    frame: 3,
+    viewport,
+    clicks: {},
+    customScenes,
+  });
+  expect(
+    initial && 'evaluated' in initial && initial.evaluated.layers[0]?.inlineMedia,
+  ).toHaveLength(1);
+  const decodedFrame = 'data:image/png;base64,REVTQ1JFQVRFRF9GUkFNRQ==';
+  const rendered = composeRenderedFrame({
+    canvas: undefined,
+    prepared: scene,
+    initial,
+    frame: 3,
+    viewport,
+    clicks: {},
+    customScenes,
+    layouts: undefined,
+    mediaSizes: { 'vid-inline': { widthPx: 1920, heightPx: 1080 } },
+    mediaFrames: { 'vid-inline': { 3: decodedFrame } },
+    surfaceFrames: {},
+  });
+  expect(rendered && 'svg' in rendered ? rendered.svg : '').toContain(decodedFrame);
+  expect(rendered && 'svg' in rendered ? rendered.svg : '').not.toContain(
+    TRANSPARENT_MEDIA_PLACEHOLDER,
+  );
 });

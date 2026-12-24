@@ -145,6 +145,7 @@ export function installReactDomShim(options?: {
 
   class MockNode {
     static ELEMENT_NODE = 1;
+    static TEXT_NODE = 3;
   }
   const win = {
     document: doc,

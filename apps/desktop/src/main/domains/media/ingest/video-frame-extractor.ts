@@ -14,7 +14,12 @@ import {
   type FileIdentity,
 } from './asset-ingest.js';
 import { readReadyVideoProxy, verifyVideoProxyFileHash, type ProxyIndex } from './proxy-manager.js';
-import { readPngSize, runFfmpegPngPipe, splitPngStream } from './video-frame-png.js';
+import {
+  readPngSize,
+  runFfmpegPngPipe,
+  splitPngStream,
+  VideoFrameCache,
+} from './video-frame-png.js';
 
 export { readPngSize, splitPngStream };
 
@@ -65,18 +70,31 @@ export interface DecodeVideoFrameRequest {
   readonly callPage?: CallPage | undefined;
 }
 
+/** `OffscreenVideoDecoder` 可选配置，供测试注入解码管道或缓存参数。 */
+export interface OffscreenVideoDecoderOptions {
+  readonly cache?: VideoFrameCache;
+  readonly batchSize?: number;
+  readonly runFfmpeg?: typeof runFfmpegPngPipe;
+}
+
 /**
  * 离屏视频/录屏源帧解码器：
- * - 优先走经 LGPL 校验的 FFmpeg，顺序导出时按批次连续抽帧，单帧质检时精确 seek，并维护有界 LRU 缓存；
+ * - 优先走经 LGPL 校验的 FFmpeg，导出顺序播放时自适应按批次连续抽帧，静止定格与单帧质检精确单帧 seek，并维护按活跃素材扩容的 LRU 缓存；
  * - 无外部 FFmpeg 时回退到离屏 Chromium 内的 WebCodecs/<video> 取帧；
  * - 严格遵守安全边界：外部路径仅在用户主动导出（allowExternal=true）且内容指纹匹配后允许读取。
  */
 export class OffscreenVideoDecoder {
   private readonly videos = new Map<string, VerifiedVideoAsset>();
-  private readonly cache = new Map<string, string>();
+  private readonly cache: VideoFrameCache;
   private readonly uploadedToPage = new Set<string>();
-  private readonly maxCacheEntries = 64;
-  private readonly batchSize = 24;
+  private readonly batchSize: number;
+  private readonly runFfmpeg: typeof runFfmpegPngPipe;
+
+  constructor(options: OffscreenVideoDecoderOptions = {}) {
+    this.cache = options.cache ?? new VideoFrameCache();
+    this.batchSize = options.batchSize ?? 16;
+    this.runFfmpeg = options.runFfmpeg ?? runFfmpegPngPipe;
+  }
 
   private async registerExternalProxy(
     asset: AssetRecord,
@@ -167,12 +185,7 @@ export class OffscreenVideoDecoder {
   }
 
   private remember(key: string, dataUrl: string) {
-    this.cache.delete(key);
-    this.cache.set(key, dataUrl);
-    if (this.cache.size > this.maxCacheEntries) {
-      const oldest = this.cache.keys().next();
-      if (!oldest.done) this.cache.delete(oldest.value);
-    }
+    this.cache.remember(key, dataUrl, this.videos.size);
   }
 
   private async decodeFfmpegBatch(
@@ -182,7 +195,7 @@ export class OffscreenVideoDecoder {
   ): Promise<string | undefined> {
     const { assetId, sourceFrame, fps, signal, ffmpeg } = request;
     // 顺序导出时一次性抽取一小段连续帧，大幅减少 FFmpeg 进程启动次数。
-    const raw = await runFfmpegPngPipe(
+    const raw = await this.runFfmpeg(
       ffmpeg,
       [
         '-hide_banner',
@@ -209,13 +222,13 @@ export class OffscreenVideoDecoder {
     if (!first) return undefined;
     const firstSize = readPngSize(first);
     if (firstSize) entry.size = firstSize;
+    let firstDataUrl: string | undefined;
     for (const [i, buf] of frames.entries()) {
-      this.remember(
-        assetId + ':' + (sourceFrame + i),
-        'data:image/png;base64,' + buf.toString('base64'),
-      );
+      const dataUrl = 'data:image/png;base64,' + buf.toString('base64');
+      if (i === 0) firstDataUrl = dataUrl;
+      this.remember(assetId + ':' + (sourceFrame + i), dataUrl);
     }
-    return this.cache.get(assetId + ':' + sourceFrame);
+    return firstDataUrl;
   }
 
   private async decodeFfmpegSingle(
@@ -225,7 +238,7 @@ export class OffscreenVideoDecoder {
     options: { ffmpeg: VerifiedFfmpeg; signal: AbortSignal },
   ): Promise<string | undefined> {
     if (!proxyUnchanged(entry)) return undefined;
-    const single = await runFfmpegPngPipe(
+    const single = await this.runFfmpeg(
       options.ffmpeg,
       [
         '-hide_banner',
@@ -262,11 +275,14 @@ export class OffscreenVideoDecoder {
     request: DecodeVideoFrameRequest & { ffmpeg: VerifiedFfmpeg },
   ): Promise<string | undefined> {
     try {
-      if (request.purpose === 'export') {
+      const sequential =
+        request.purpose === 'export' &&
+        this.cache.shouldBatchOnMiss(request.assetId, request.sourceFrame);
+      if (sequential) {
         const hit = await this.decodeFfmpegBatch(entry, seconds, request);
         if (hit) return hit;
       }
-      // 单帧抽检或批次在片尾不足时，按精确时刻单帧兜底（若超片尾则回退末帧）。
+      // 单帧抽检、静止定格或批次在片尾不足时，按精确时刻单帧提取（若超片尾则回退末帧）。
       return await this.decodeFfmpegSingle(entry, seconds, key, {
         ffmpeg: request.ffmpeg,
         signal: request.signal,
@@ -322,10 +338,9 @@ export class OffscreenVideoDecoder {
         )
       : (sourceFrame * fps.denominator) / fps.numerator;
     const key = assetId + ':' + (entry.proxy ? seconds : sourceFrame);
-    const cached = this.cache.get(key);
+    const cached = this.cache.get(key, assetId, sourceFrame);
     if (cached) {
       if (!proxyUnchanged(entry)) return undefined;
-      this.remember(key, cached);
       return cached;
     }
     if (ffmpeg) {

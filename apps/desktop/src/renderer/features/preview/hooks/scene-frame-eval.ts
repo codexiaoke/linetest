@@ -126,9 +126,12 @@ export function composeRenderedFrame({
     const evaluated = initial.evaluated;
     if (canvas) return { evaluated, canvas, svg: '', issues: inspectFrameLayout(evaluated) };
     const hasHtml = evaluated.layers.some((layer) => layer.htmlProbe);
-    // 无需补充几何或素材尺寸时直接复用纯帧，避免再执行一遍作者代码和 HTML 净化。
+    // 无需补充几何、内嵌 lt-asset:// 媒体或素材尺寸时直接复用纯帧，避免再执行一遍作者代码和 HTML 净化。
     // 与导出一样只归零 SVG 命名空间的时间，静止讲解段不再逐帧导航，引用仍用真实帧号。
-    if (hasHtml && !layouts && !evaluated.layers.some((layer) => layer.media || layer.surface)) {
+    const needsMedia = evaluated.layers.some(
+      (layer) => layer.media || layer.surface || Boolean(layer.inlineMedia?.length),
+    );
+    if (hasHtml && !layouts && !needsMedia) {
       return {
         evaluated,
         svg: renderFrameToHtml({ ...evaluated, frameIndex: 0, tick: 0 }),

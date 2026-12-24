@@ -94,12 +94,28 @@ export function formatFileBytes(bytes: number | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** 从输入框当前文本与光标位置检测是否处于 `/` / `$`（技能）或 `@`（引用）触发态。 */
+/**
+ * 从输入框当前文本与光标位置检测是否处于 `/` / `$`（含中文输入法 `¥` / `￥`）或 `@`（引用）触发态。
+ * 金额写法（如 `$50`、`¥100`、`￥99`）以数字开头时不触发技能面板，URL 与邮箱不触发 `/` / `@`。
+ */
 export function detectCommandTrigger(text: string, caret: number): ComposerCommandTrigger | null {
   const before = text.slice(0, caret);
-  const match = /(^|[\s\n])([/@$])([^\s/@$\n]*)$/.exec(before);
+  const dollarMatch =
+    /(^|[\s\n\u4e00-\u9fff，。！？；：、“”‘’（(【[])([$¥￥])([^\s/@$¥￥\n]*)$/.exec(before);
+  if (dollarMatch) {
+    const query = dollarMatch[3] ?? '';
+    if (/^\d/.test(query)) return null;
+    return {
+      mode: 'skill',
+      symbol: '$',
+      query,
+      start: caret - query.length - 1,
+      end: caret,
+    };
+  }
+  const match = /(^|[\s\n])([/@])([^\s/@$\n]*)$/.exec(before);
   if (!match) return null;
-  const symbol = match[2] as '/' | '$' | '@';
+  const symbol = match[2] as '/' | '@';
   const query = match[3] ?? '';
   return {
     mode: symbol === '@' ? 'mention' : 'skill',

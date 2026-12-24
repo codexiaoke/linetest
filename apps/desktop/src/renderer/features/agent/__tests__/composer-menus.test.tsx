@@ -1,16 +1,20 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildMentionOptions,
   detectCommandTrigger,
   filterSkills,
   mergeComposerSkills,
 } from '../composer/composer-skills';
+import { extractEditorState } from '../composer/inline-skill-dom';
 import { ComposerAttachmentStrip, UserMessageTags } from '../composer/ComposerAttachmentStrip';
 import { ComposerCommandPalette } from '../composer/ComposerCommandPalette';
 import { ComposerPlusMenu } from '../composer/ComposerPlusMenu';
 import { SkillGalleryPopover } from '../composer/SkillGalleryPopover';
 import { fixture } from '../../../shared/testing';
+import { installReactDomShim, restoreReactDomShim } from '../../../shared/testing/mini-dom';
+
+afterEach(() => restoreReactDomShim());
 
 describe('ComposerMenus', () => {
   it('准确识别输入框中的 / 技能与 @ 引用触发位置', () => {
@@ -42,7 +46,72 @@ describe('ComposerMenus', () => {
       start: 5,
       end: 9,
     });
+    expect(detectCommandTrigger('¥ego', 4)).toEqual({
+      mode: 'skill',
+      symbol: '$',
+      query: 'ego',
+      start: 0,
+      end: 4,
+    });
+    expect(detectCommandTrigger('先用￥ego-browser', 14)).toEqual({
+      mode: 'skill',
+      symbol: '$',
+      query: 'ego-browser',
+      start: 2,
+      end: 14,
+    });
+    expect(detectCommandTrigger('先用$ego', 6)).toEqual({
+      mode: 'skill',
+      symbol: '$',
+      query: 'ego',
+      start: 2,
+      end: 6,
+    });
+    expect(detectCommandTrigger('预算 ¥100', 7)).toBeNull();
+    expect(detectCommandTrigger('价格￥99', 5)).toBeNull();
+    expect(detectCommandTrigger('售价 $50', 6)).toBeNull();
+    expect(detectCommandTrigger('foo$bar', 7)).toBeNull();
     expect(detectCommandTrigger('https://example.com/a', 21)).toBeNull();
+  });
+
+  it('extractEditorState 保留句中与句尾内联技能可读文本，句首技能不重复混入正文', () => {
+    installReactDomShim();
+    const skillNode = (skillId: string, skillLabel: string) => {
+      const span = document.createElement('span');
+      Object.assign(span, { dataset: { skillId, skillLabel } });
+      return span;
+    };
+    const rootWith = (nodes: Node[]) => {
+      const root = document.createElement('div');
+      Object.assign(root, { dataset: {} });
+      for (const node of nodes) root.appendChild(node);
+      return root;
+    };
+
+    const leading = extractEditorState(
+      rootWith([
+        skillNode('acp:$ego-browser', 'ego-browser'),
+        document.createTextNode(' 看看这个视频'),
+      ]),
+    );
+    expect(leading).toEqual({ text: ' 看看这个视频', skillIds: ['acp:$ego-browser'] });
+
+    const inline = extractEditorState(
+      rootWith([
+        document.createTextNode('先用 '),
+        skillNode('acp:$ego-browser', 'ego-browser'),
+        document.createTextNode(' 去看一下风格'),
+      ]),
+    );
+    expect(inline).toEqual({
+      text: '先用 $ego-browser 去看一下风格',
+      skillIds: ['acp:$ego-browser'],
+    });
+
+    const trailing = extractEditorState(
+      rootWith([document.createTextNode('帮我调用 '), skillNode('vlog', '旅行 Vlog')]),
+    );
+    expect(trailing).toEqual({ text: '帮我调用 旅行 Vlog', skillIds: ['vlog'] });
   });
 
   it('支持技能模糊筛选、分组渲染及附件与气泡标签渲染', () => {

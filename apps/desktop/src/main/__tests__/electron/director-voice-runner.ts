@@ -228,20 +228,26 @@ for await (const line of createInterface({input:process.stdin})){
         await wait('!' + byLabel('停止生成'));
         assert(currentWork(host).annotations[1]?.region);
         // 时间尺拖选优先于播放头。清空草稿或仅取消批注均不写待办。
-        const ruler = await point('时间标尺');
-        for (const type of ['mouseDown', 'mouseMove', 'mouseUp'] as const) {
-          const x = ruler.x - (type === 'mouseDown' ? 315 : 245);
-          win.webContents.sendInputEvent({
-            type,
-            button: 'left',
-            clickCount: 1,
-            modifiers: type === 'mouseMove' ? ['leftbuttondown'] : [],
-            x,
-            y: ruler.y,
-          });
-          await delay(50);
-        }
-        await wait(`document.querySelector('[aria-label="待发送引用"] [data-selected]')`);
+        const selectRange = async (start: number, end: number) => {
+          const box = await dom(
+            '(()=>{const r=' +
+              byLabel('时间标尺') +
+              '.getBoundingClientRect();return {left:r.left,width:r.width,y:Math.round(r.y+r.height/2)}})()',
+          );
+          for (const type of ['mouseDown', 'mouseMove', 'mouseUp'] as const) {
+            win.webContents.sendInputEvent({
+              type,
+              button: 'left',
+              clickCount: 1,
+              x: Math.round(box.left + box.width * (type === 'mouseDown' ? start : end)),
+              y: box.y,
+              modifiers: type === 'mouseMove' ? ['leftbuttondown'] : [],
+            });
+            await delay(50);
+          }
+          await wait(`document.querySelector('[aria-label="待发送引用"] [data-selected]')`);
+        };
+        await selectRange(0.1, 0.2);
         (await hold())();
         await wait(byLabel('取消添加批注'));
         await edit('');
@@ -259,6 +265,9 @@ for await (const line of createInterface({input:process.stdin})){
         await wait(`document.querySelectorAll('[aria-label="用户引用"]').length===3`);
         await wait('!' + byLabel('停止生成'));
         assert.equal(currentWork(host).annotations.length, 2);
+        // 发出的时间段不再自动带入下一句语音，重新拖选后才应生成新的区间批注。
+        await wait('!' + byLabel('待发送引用'));
+        await selectRange(0.2, 0.3);
         (await hold())();
         await wait(byLabel('取消添加批注'));
         await click('发送');
@@ -324,23 +333,7 @@ for await (const line of createInterface({input:process.stdin})){
           await dom(
             'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))',
           );
-          const box = await dom(
-            '(()=>{const r=' +
-              byLabel('时间标尺') +
-              '.getBoundingClientRect();return {left:r.left,width:r.width,y:Math.round(r.y+r.height/2)}})()',
-          );
-          for (const type of ['mouseDown', 'mouseMove', 'mouseUp'] as const) {
-            win.webContents.sendInputEvent({
-              type,
-              button: 'left',
-              clickCount: 1,
-              x: Math.round(box.left + box.width * (type === 'mouseDown' ? 0.5 : 0.7)),
-              y: box.y,
-              modifiers: type === 'mouseMove' ? ['leftbuttondown'] : [],
-            });
-            await delay(50);
-          }
-          await wait(`document.querySelector('[aria-label="待发送引用"] [data-selected]')`);
+          await selectRange(0.5, 0.7);
           (await hold())();
           await wait(input + '?.textContent==="这里慢一点"');
           await wait('document.body.innerText.includes("这段还在待审修改里")');
@@ -352,6 +345,8 @@ for await (const line of createInterface({input:process.stdin})){
           assert.doesNotMatch(prompt, /annotationId/);
           assert.equal(host['current']?.editor.repo.work.annotations.length, 3);
           await host.dispatch({ ...review, action: 'end_preview' });
+          // 等时间轴回到正式片长并清掉越界选区，再测试下一次相同区间的拖选。
+          await wait(`!document.querySelector('[data-clip-id="extra"]')`);
           await host.dispatch({ type: 'review_card', cardId, action: 'reject' });
         };
         for (const plan of [undefined, '延长方案']) await checkPreviewRangeVoice(plan);

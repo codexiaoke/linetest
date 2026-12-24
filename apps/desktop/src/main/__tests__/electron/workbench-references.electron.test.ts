@@ -12,7 +12,7 @@ const appFile = (name: string) =>
   fileURLToPath(new URL('../../../../out/' + name, import.meta.url));
 
 it.skipIf(!electron)(
-  '工作台在真实 DOM 中同步多选、增删引用，画布选区保留到发送成功',
+  '工作台同步多选、增删引用，发送后清空待发标签，下一条不重复引用时间轴选区',
   async () => {
     if (!electron) return;
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'lt-ref-'));
@@ -71,6 +71,14 @@ it.skipIf(!electron)(
         await delay(30);
       }
       const count=n=>wait(n=>document.querySelectorAll('[aria-label^="移除引用 "]').length===n,n);
+      async function send(text){
+        await run(text=>{
+          const input=document.querySelector('[role="textbox"][aria-label="智能体指令"]');
+          input.textContent=text;
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+        },text);
+        await click('[aria-label="发送"]');
+      }
       await click('[aria-label="框选提问"]');
       await wait(()=>!!document.querySelector('[aria-label="拖动画面框选提问"]'));
       const point=await run(()=>{
@@ -104,22 +112,34 @@ it.skipIf(!electron)(
       await click('[aria-label="移除引用 批注：留白"]');
       await count(1);
       await click('[aria-label="交给导演 批注 留白"]');
-      await run(()=>{
-        const input=document.querySelector('[role="textbox"][aria-label="智能体指令"]');
-        input.textContent='按批注修改';
-        input.dispatchEvent(new Event('input',{bubbles:true}));
-      });
       await count(2);
       ok(await run(()=>!!document.querySelector('[aria-label="移除画布上下文"]')));
-      await click('[aria-label="发送"]');
-      await count(1);
+      await send('按批注修改');
+      await count(0);
       equal(sent.length,1);
       equal(sent[0].text,'按批注修改');
       ok(sent[0].selection.region);
       deepStrictEqual(sent[0].references,[{kind:'annotation',label:'批注：留白',annotationId:'note'},{kind:'clip',label:'说明卡',clipId:'intro'}]);
-      await wait(()=>!document.querySelector('[aria-label="移除画布上下文"]')&&!!document.querySelector('[aria-label="移除引用 说明卡"]'));
+      await wait(()=>!document.querySelector('[aria-label="移除画布上下文"]'));
+      ok(await run(()=>!!document.querySelector('[data-clip-id="intro"][aria-pressed="true"]')));
       await click('[data-clip-id="intro"]',true);
+      const ruler=await run(()=>{
+        const box=document.querySelector('[data-timeline-ruler]').getBoundingClientRect();
+        return {x:Math.round(box.x+box.width*0.2),y:Math.round(box.y+box.height/2),dx:Math.round(box.width*0.3)};
+      });
+      for(const [type,offset] of [['mouseDown',0],['mouseMove',ruler.dx],['mouseUp',ruler.dx]]){
+        win.webContents.sendInputEvent({type,button:'left',modifiers:type==='mouseUp'?[]:['leftButtonDown'],clickCount:1,x:ruler.x+offset,y:ruler.y});
+      }
+      await count(1);
+      await send('修改一下这里');
+      equal(sent[1].references[0].kind,'range');
+      equal(sent[1].references[0].label,'2.0–5.0 秒');
       await count(0);
+      await send('继续');
+      deepStrictEqual(sent[2],{type:'send_prompt',text:'继续'});
+      await click('[data-clip-id="intro"]');
+      await count(1);
+      ok(await run(()=>!!document.querySelector('[aria-label="移除引用 说明卡"]')));
       app.exit(0);
     }).catch(e=>{console.error(e);app.exit(1)});
   `,

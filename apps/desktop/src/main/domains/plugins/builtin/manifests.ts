@@ -8,7 +8,7 @@ import {
   WIKIMEDIA_MEDIA_PLUGIN_ID,
 } from '../plugin-ids.js';
 
-const BUILTIN_VERSION = '0.9.3';
+const BUILTIN_VERSION = '0.9.4';
 const BUILTIN_API = '^' + SDK_API_VERSION.split('.').slice(0, 2).join('.');
 
 const RAW_BUILTIN_MANIFESTS: readonly PluginManifest[] = [

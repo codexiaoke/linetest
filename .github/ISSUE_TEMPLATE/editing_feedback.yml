@@ -13,7 +13,7 @@ body:
     id: director
     attributes:
       label: Linetest version, agent and model / 版本、导演通道和模型
-      placeholder: 0.9.3, Codex, unknown / 不确定的部分可写未知
+      placeholder: 0.9.4, Codex, unknown / 不确定的部分可写未知
     validations:
       required: true
   - type: textarea

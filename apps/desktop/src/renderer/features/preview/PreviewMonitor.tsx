@@ -34,6 +34,7 @@ export interface PreviewMonitorHandle {
 interface Props {
   view: WorkView;
   audition?: Audition;
+  selection?: CanvasSelectionContext | undefined;
   clip: ClipView | undefined;
   scrubbing?: boolean;
   frame: number;
@@ -79,6 +80,7 @@ function formatClock(ticks: number): string {
 export const PreviewMonitor = memo(function PreviewMonitor({
   view,
   audition,
+  selection,
   clip,
   frame,
   scrubbing = false,
@@ -175,6 +177,7 @@ export const PreviewMonitor = memo(function PreviewMonitor({
           clip={clip}
           onIssueCount={setNormalIssues}
           interactive
+          selection={selection}
           inspect={inspect}
           boxing={mode === 'box'}
           report={report}

@@ -138,7 +138,7 @@
     outline-color 0.12s ease,
     background-color 0.12s ease;
 }
-.hit:hover {
+.stage:not(:has(.pendingRegion)) .hit:hover {
   outline: 1.5px dashed color-mix(in srgb, var(--ui-accent) 85%, transparent);
   background: color-mix(in srgb, var(--ui-accent) 10%, transparent);
 }
@@ -147,8 +147,16 @@
   touch-action: none;
   cursor: crosshair;
 }
-.selector i {
+.selector i,
+.pendingRegion {
   border: 1px solid var(--ui-accent);
+  pointer-events: none;
+}
+.pendingRegion {
+  position: absolute;
+  z-index: 2;
+}
+.selector i {
   background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
 }
 .issue {

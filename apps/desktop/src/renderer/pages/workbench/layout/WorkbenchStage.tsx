@@ -24,6 +24,7 @@ export function WorkbenchStage({
   frameCount,
   tick,
   audition,
+  selection,
   isEmptyStudio,
   timelineExpanded,
   fusedHeader,
@@ -54,6 +55,7 @@ export function WorkbenchStage({
   frameCount: number;
   tick: number;
   audition: Audition;
+  selection: CanvasSelectionContext | undefined;
   isEmptyStudio: boolean;
   timelineExpanded: boolean;
   fusedHeader: boolean;
@@ -97,6 +99,7 @@ export function WorkbenchStage({
         <PreviewMonitor
           scrubbing={scrubbing}
           audition={audition}
+          selection={selection}
           view={view}
           clip={clip}
           ref={monitor}

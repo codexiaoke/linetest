@@ -12,7 +12,7 @@ const appFile = (name: string) =>
   fileURLToPath(new URL('../../../../out/' + name, import.meta.url));
 
 it.skipIf(!electron)(
-  '工作台同步多选、增删引用，发送后清空待发标签，下一条不重复引用时间轴选区',
+  '工作台只附加框选区域，发送后移除选框和待发标签，下一条不重复引用时间轴选区',
   async () => {
     if (!electron) return;
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'lt-ref-'));
@@ -83,13 +83,28 @@ it.skipIf(!electron)(
       await wait(()=>!!document.querySelector('[aria-label="拖动画面框选提问"]'));
       const point=await run(()=>{
         const box=document.querySelector('[aria-label="拖动画面框选提问"]').getBoundingClientRect();
-        return {x:Math.round(box.x)+25,y:Math.round(box.y)+25};
+        return {x:Math.round(box.x)+25,y:Math.round(box.y)+25,width:box.width,height:box.height};
       });
       for(const [type,offset] of [['mouseDown',0],['mouseMove',65],['mouseUp',65]]){
         win.webContents.sendInputEvent({type,button:'left',clickCount:1,x:point.x+offset,y:point.y+offset});
         await delay(50);
       }
       await wait(()=>!!document.querySelector('[aria-label="移除画布上下文"]'));
+      await wait(()=>document.querySelector('img[alt="画布选区截图"]')?.naturalWidth>0);
+      const thumb=await run(()=>{
+        const img=document.querySelector('img[alt="画布选区截图"]');
+        return {width:img.naturalWidth,height:img.naturalHeight,src:img.src};
+      });
+      ok(Math.abs(thumb.width-65*1920/point.width)<2,'选区截图宽度不符：'+thumb.width);
+      ok(Math.abs(thumb.height-65*1080/point.height)<2,'选区截图高度不符：'+thumb.height);
+      const outline=await run(()=>document.querySelector('[aria-label="待发送画布选区"]')?.getBoundingClientRect().toJSON());
+      ok(outline && Math.abs(outline.x-point.x)<1 && Math.abs(outline.y-point.y)<1);
+      ok(Math.abs(outline.width-65)<1 && Math.abs(outline.height-65)<1);
+      ok(await run(()=>document.body.innerText.includes('画布局部 · F0')));
+      await click('[aria-label="下一帧"]');
+      await wait(()=>!document.querySelector('[aria-label="待发送画布选区"]'));
+      await click('[aria-label="上一帧"]');
+      await wait(()=>!!document.querySelector('[aria-label="待发送画布选区"]'));
       ok(await run(()=>!document.querySelector('[aria-label^="风格："]')));
       await click('[data-clip-id="intro"]');
       await count(1);
@@ -118,9 +133,12 @@ it.skipIf(!electron)(
       await count(0);
       equal(sent.length,1);
       equal(sent[0].text,'按批注修改');
-      ok(sent[0].selection.region);
+      const {region,image}=sent[0].selection;
+      ok(Math.abs(region.width*point.width-65)<1 && Math.abs(region.height*point.height-65)<1);
+      ok('data:image/png;base64,'+image.data===thumb.src);
       deepStrictEqual(sent[0].references,[{kind:'annotation',label:'批注：留白',annotationId:'note'},{kind:'clip',label:'说明卡',clipId:'intro'}]);
       await wait(()=>!document.querySelector('[aria-label="移除画布上下文"]'));
+      ok(await run(()=>!document.querySelector('[aria-label="待发送画布选区"]')));
       ok(await run(()=>!!document.querySelector('[data-clip-id="intro"][aria-pressed="true"]')));
       await click('[data-clip-id="intro"]',true);
       const ruler=await run(()=>{

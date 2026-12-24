@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { CanvasSelectionContext } from '@linetest/contracts';
 import { frameImage } from '../../../features/preview';
-import { viewport, type Audition } from '../../../shared/model';
+import type { Audition } from '../../../shared/model';
 
 /** 管理画布临时框选截图与音轨试听静音/独奏状态。 */
 export function useWorkbenchCanvasState() {
@@ -20,7 +20,7 @@ export function useWorkbenchCanvasState() {
     const version = ++captureSeq.current;
     setSelection(ctx);
     setCapturing(true);
-    const image = await frameImage(svg, viewport(ctx.aspectRatio));
+    const image = await frameImage(svg, ctx);
     if (version === captureSeq.current) {
       setCapturing(false);
       if (image) setSelection({ ...ctx, image });

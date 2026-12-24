@@ -12,7 +12,7 @@ import { viewport, type ClipView } from '../../shared/model';
 import { Icon } from '../../shared/ui';
 import type { usePreparedScenes } from './hooks/usePreparedScenes';
 import { boxStyle } from './ui/canvas-layout';
-import { RegionBoxSelector } from './ui/RegionBoxSelector';
+import { PendingRegion, RegionBoxSelector } from './ui/RegionBoxSelector';
 import { SceneBuffers } from './ui/SceneBuffers';
 import { SceneHitLayers } from './ui/SceneHitLayers';
 import { useSceneFrame } from './useSceneFrame';
@@ -28,6 +28,7 @@ interface Props {
   scrubbing?: boolean;
   clip: ClipView | undefined;
   interactive: boolean;
+  selection?: CanvasSelectionContext | undefined;
   inspect: boolean;
   onIssueCount: (count: number) => void;
   boxing: boolean;
@@ -171,6 +172,7 @@ export function SceneViewport({
   scrubbing,
   clip,
   interactive,
+  selection,
   inspect,
   onIssueCount,
   boxing,
@@ -238,6 +240,9 @@ export function SceneViewport({
                 attach={attachDisplayed}
                 pause={pause}
               />
+              {!boxing && !realtime && (
+                <PendingRegion selection={selection} frame={selectionBase} />
+              )}
             </SceneBuffers>
           )}
         </div>

@@ -180,6 +180,7 @@ export function WorkbenchPage({
           frameCount={frameCount}
           tick={tick}
           audition={canvas.audition}
+          selection={canvas.selection}
           isEmptyStudio={layout.isEmptyStudio}
           timelineExpanded={layout.timelineExpanded}
           fusedHeader={layout.fusedHeader}

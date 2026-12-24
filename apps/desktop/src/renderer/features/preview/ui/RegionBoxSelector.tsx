@@ -1,8 +1,32 @@
 import { useRef, useState, type PointerEvent } from 'react';
-import type { NormalizedRect } from '@linetest/contracts';
+import type { CanvasSelectionContext, NormalizedRect } from '@linetest/contracts';
 import { normalizedPoint, regionBetween } from '../scene-document';
 import { boxStyle } from './canvas-layout';
 import s from '../PreviewMonitor.module.css';
+
+/** 待发送选框只标在截图对应的帧上，始终留在工作台叠层。 */
+export function PendingRegion({
+  selection,
+  frame,
+}: {
+  selection: CanvasSelectionContext | undefined;
+  frame: Pick<CanvasSelectionContext, 'frameIndex' | 'aspectRatio'>;
+}) {
+  if (
+    !selection?.region ||
+    selection.frameIndex !== frame.frameIndex ||
+    selection.aspectRatio !== frame.aspectRatio
+  )
+    return null;
+  return (
+    <div
+      role="img"
+      aria-label="待发送画布选区"
+      className={s.pendingRegion}
+      style={boxStyle(selection.region)}
+    />
+  );
+}
 
 export function RegionBoxSelector({
   finish,

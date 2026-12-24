@@ -52,7 +52,9 @@ function SelectionContextChip({
   const frameIndex = selection.frameIndex ?? frame;
   const label = selection.elementLabel
     ? `元素「${selection.elementLabel}」 · F${frameIndex}`
-    : `画布选区 · F${frameIndex} · ${selection.aspectRatio}`;
+    : selection.region
+      ? `画布局部 · F${frameIndex}`
+      : `画布选区 · F${frameIndex} · ${selection.aspectRatio}`;
   return (
     <div className={s.contextChip} data-selected="true">
       {selection.image && (

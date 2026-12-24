@@ -22,6 +22,7 @@ vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => {
   vi.mocked(jsxDEV).mockClear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it('竖屏监看只保留复核提醒和定位，不派发自动重排', () => {
@@ -162,6 +163,46 @@ it('反向框选夹紧边界并忽略空选区', () => {
   const point = normalizedPoint(80, 200, { left: 10, top: 20, width: 100, height: 100 });
   expect(regionBetween(point, { x: 0.2, y: 0 })).toMatchObject({ x: 0.2, y: 0, height: 1 });
   expect(regionBetween(point, point)).toBeUndefined();
+});
+it.each(['16:9', '9:16'] as const)('框选只截取 %s 的局部，点选仍附整帧', async (ratio) => {
+  const view = viewport(ratio);
+  const film = ratio === '9:16';
+  const svg = film ? '<svg style="font-family:noto-sans-sc"/>' : '<svg/>';
+  const png = 'data:image/png;base64,YQ==';
+  const renderFilmPreview = vi.fn().mockResolvedValue(png);
+  const drawImage = vi.fn();
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ({ drawImage }),
+    toDataURL: () => 'data:image/png;base64,Yg==',
+  };
+  vi.stubGlobal('document', { createElement: () => canvas });
+  vi.stubGlobal('window', { linetest: { renderFilmPreview } });
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = view.widthPx;
+      naturalHeight = view.heightPx;
+      async decode() {}
+    },
+  );
+  const region = { x: 0.25, y: 0.5, width: 0.5, height: 0.5 };
+  expect(await frameImage(svg, { aspectRatio: ratio, region })).toEqual({
+    mimeType: 'image/png',
+    data: 'Yg==',
+  });
+  expect(canvas.width).toBe(view.widthPx / 2);
+  expect(canvas.height).toBe(view.heightPx / 2);
+  expect(drawImage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ src: film ? png : expect.stringContaining('data:image/svg+xml') }),
+    -view.widthPx / 4,
+    -view.heightPx / 2,
+  );
+  expect(renderFilmPreview).toHaveBeenCalledTimes(film ? 1 : 0);
+  const whole = await frameImage(svg, view);
+  if (film) expect(whole?.data).toBe('YQ==');
+  else expect(canvas).toMatchObject({ width: view.widthPx, height: view.heightPx });
 });
 it('工作台切换主题时，成片文档逐字节一致', async () => {
   const docs: string[] = [];

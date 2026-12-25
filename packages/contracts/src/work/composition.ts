@@ -178,6 +178,13 @@ export const EffectSpecSchema = z.discriminatedUnion('kind', [
     gainDb: z.number(),
     fadeInTicks: TickSchema.nonnegative().optional(),
     fadeOutTicks: TickSchema.nonnegative().optional(),
+    /** 可选立体声声像位置（-1 全左、0 居中、1 全右），或起止过渡 `[fromPan, toPan]`。 */
+    pan: z
+      .union([
+        z.number().min(-1).max(1),
+        z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1)]).readonly(),
+      ])
+      .optional(),
   }),
 ]);
 /** 相邻镜头以稳定 ID 关联，独立的声音偏移刻度用于声画交错（J-cut / L-cut）。 */
@@ -201,6 +208,9 @@ export const TransitionSpecSchema = z
       'blur_dissolve',
       'film_flash',
       'zoom_through',
+      'coarse_cut',
+      'split_seam',
+      'moving_bands',
     ]),
     durationTicks: TickSchema.nonnegative(),
     /** 定向转场方向（推进、滑入和甩镜缺省向左，擦除缺省自左向右）。 */

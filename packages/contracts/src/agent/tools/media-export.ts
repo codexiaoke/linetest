@@ -33,6 +33,12 @@ const videoResult = z.strictObject({
       durationDriftMs: z.number().nonnegative().optional(),
       lufs: z.number().optional(),
       truePeakDb: z.number().optional(),
+      /** 视频流色彩标记是否符合有限范围 Rec.709（仅 H.264 探测成功时上报）。 */
+      colorTagsOk: z.boolean().optional(),
+      /** 立体声折叠为单声道时的最大功率衰减（dB，越大越易在手机外放丢声）。 */
+      monoFoldDropDb: z.number().nonnegative().optional(),
+      /** 片尾最后 50 ms 的最大采样电平（dBFS），用于识别未淡出硬切。 */
+      tailPeakDb: z.number().optional(),
       blackSegments: z.int().nonnegative(),
       sizeBytes: z.int().positive(),
       warnings: z.array(z.string()),

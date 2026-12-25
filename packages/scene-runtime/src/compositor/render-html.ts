@@ -87,6 +87,18 @@ function renderLayer(input: RenderLayerInput): string {
   if (motion && (motion.x > 0.05 || motion.y > 0.05)) {
     content = blur(id + 'tb', content, `${motion.x} ${motion.y}`);
   }
+  if (layer.transitionPixelate && layer.transitionPixelate > 1) {
+    const cell = Math.max(2, Math.round(layer.transitionPixelate));
+    const radius = Math.max(1, Math.ceil(cell / 2));
+    content = `<defs><filter id="${id}px" x="0" y="0" width="100%" height="100%"><feFlood x="0" y="0" width="1" height="1"/><feComposite width="${cell}" height="${cell}"/><feTile result="tiles"/><feComposite in="SourceGraphic" in2="tiles" operator="in"/><feMorphology operator="dilate" radius="${radius}"/></filter></defs><g filter="url(#${id}px)">${content}</g>`;
+  }
+  if (layer.transitionClipPath) {
+    content = `<defs><clipPath id="${id}cp"><path d="${escape(layer.transitionClipPath)}"/></clipPath></defs><g clip-path="url(#${id}cp)">${content}</g>`;
+  }
+  if (layer.transitionClipRects) {
+    const rects = layer.transitionClipRects.map((box) => rect(box, '')).join('');
+    content = `<defs><clipPath id="${id}cb">${rects}</clipPath></defs><g clip-path="url(#${id}cb)">${content}</g>`;
+  }
   if (layer.wipeRect) content = clipTo(id + 'wipe', layer.wipeRect, content);
   return `<g data-clip-id="${escape(layer.clipId)}" opacity="${layer.opacity}" style="mix-blend-mode:${layer.blendMode}">${content}</g>`;
 }

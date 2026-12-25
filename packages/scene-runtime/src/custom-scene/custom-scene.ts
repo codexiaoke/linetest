@@ -2,7 +2,11 @@ import { FILM_FONT_STACKS, filmTheme } from '@linetest/contracts';
 import type { CustomSceneRuntime } from '@linetest/contracts';
 import { buildInlineAssetUrl } from '../core/inline-media.js';
 import { renderVectorIconSvg, VECTOR_ICON_NAMES } from '../core/vector-icons.js';
-import { createDeterministicRng, MOTION_TOOLKIT } from '../motion/motion-toolkit.js';
+import {
+  createAudioReactive,
+  createDeterministicRng,
+  MOTION_TOOLKIT,
+} from '../motion/motion-toolkit.js';
 import type {
   CompiledCustomSceneModule,
   CustomSceneContext,
@@ -179,6 +183,7 @@ export function freezeCustomSceneContext(ctx: CustomSceneContext) {
     mediaSources: Object.freeze({ ...(ctx.mediaSources ?? {}) }),
     asset: ctx.asset ?? buildInlineAssetUrl,
     motion: ctx.motion ?? MOTION_TOOLKIT,
+    audio: ctx.audio ?? createAudioReactive(undefined, 0, timeSec),
     rand: ctx.rand ?? createDeterministicRng('linetest-scene'),
     icon: ctx.icon ?? renderVectorIconSvg,
     icons: ctx.icons ?? VECTOR_ICON_NAMES,

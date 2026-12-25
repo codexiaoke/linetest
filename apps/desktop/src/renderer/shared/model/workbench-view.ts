@@ -97,6 +97,9 @@ export const TRANSITIONS = {
   blur_dissolve: '虚化溶解',
   film_flash: '快门闪光',
   zoom_through: '穿屏推进',
+  coarse_cut: '像素粗切',
+  split_seam: '中缝劈开',
+  moving_bands: '百叶错峰',
 } as const;
 export function setTransform(clipId: string, aspectRatio: AspectRatio, transform: Transform) {
   return command({ type: 'set_transform', clipId, aspectRatio, transform });

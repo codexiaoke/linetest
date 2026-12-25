@@ -132,6 +132,28 @@ const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, ReactNode> = {
       <path d="M23 25l12-11m18 0 12 11" />
     </>
   ),
+  coarse_cut: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".4" />
+      <rect x="32" y="11" width="8" height="8" fill="currentColor" fillOpacity=".35" />
+      <rect x="40" y="19" width="8" height="8" fill="currentColor" fillOpacity=".5" />
+      <rect x="48" y="11" width="8" height="8" fill="currentColor" fillOpacity=".25" />
+    </>
+  ),
+  split_seam: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".4" />
+      <path d="M36 8Q31 19 36 30L52 30Q57 19 52 8Z" fill="currentColor" fillOpacity=".24" />
+      <path d="M29 19h-7m3-3-3 3 3 3m34-3h7m-3-3 3 3-3 3" />
+    </>
+  ),
+  moving_bands: (
+    <>
+      <rect x="18" y="9" width="44" height="5" rx="1.5" fill="currentColor" fillOpacity=".18" />
+      <rect x="26" y="16.5" width="44" height="5" rx="1.5" fill="currentColor" fillOpacity=".32" />
+      <rect x="20" y="24" width="44" height="5" rx="1.5" fill="currentColor" fillOpacity=".22" />
+    </>
+  ),
 };
 
 /** 转场卡片的矢量示意图，表达前后两段画面的衔接方式。 */

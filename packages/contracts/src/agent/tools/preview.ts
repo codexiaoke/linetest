@@ -17,6 +17,19 @@ export const IMAGE_INPUT_NOTICE =
 
 const previewPath = z.string().regex(/^\.linetest\/agent-preview\/[^\\/]+$/);
 const motionEvent = z.strictObject({ atSec: sec, changedPct: z.number().min(0).max(100) });
+const localFlashEvent = z.strictObject({
+  atSec: sec,
+  clipId: IdSchema,
+  localSec: sec,
+  region: z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]),
+});
+const pacingWindow = z
+  .strictObject({
+    fromSec: sec,
+    toSec: durationSec,
+    meanChangedPct: z.number().min(0).max(100),
+  })
+  .refine(({ fromSec, toSec }) => fromSec < toSec);
 // 体检独占低分辨率窗口，不能把检测用的小图当作高清分镜返回。
 const motionResult = z.strictObject({
   motion: z
@@ -27,6 +40,25 @@ const motionResult = z.strictObject({
       elapsedMs: z.number().nonnegative(),
       jumps: z.array(motionEvent.extend({ clipId: IdSchema, localSec: sec })),
       cuts: z.array(motionEvent.extend({ fromClipId: IdSchema, toClipId: IdSchema })),
+      localFlashes: z
+        .array(localFlashEvent)
+        .max(12)
+        .optional()
+        .describe(
+          '局部小区域单帧闪断（如按钮、角标或单行字闪跳 1 帧），region 为归一化中心坐标 [x, y]。',
+        ),
+      pacing: z
+        .strictObject({
+          medianChangedPct: z.number().min(0).max(100),
+          quietFractionPct: z.number().min(0).max(100),
+          lulls: z.array(pacingWindow).max(5),
+          weakestWindows: z.array(pacingWindow).max(2),
+          strongestWindow: pacingWindow.optional(),
+        })
+        .optional()
+        .describe(
+          '按约 200 ms 间隔统计的节奏冷场参考。lulls 为持续 1.2 秒以上的极低变化段，仅作复看提示，不惩罚有意的读字停顿。',
+        ),
       truncated: z.boolean().optional(),
       layoutIssues: z
         .array(
@@ -42,7 +74,7 @@ const motionResult = z.strictObject({
       layoutTruncated: z.literal(true).optional(),
     })
     .describe(
-      '逐帧体检结果。jumps 是片段内或转场中一帧之内的大面积突变，按 clipId 和 localSec 回到画面代码修正；cuts 是没有转场的片段接口，changedPct 越大说明前后画面越接不上；除非两帧本来就是同一个镜头，否则给后一段加 transitionIn。',
+      '逐帧体检结果。jumps 是片段内或转场中一帧之内的大面积突变，按 clipId 和 localSec 回到画面代码修正；cuts 是没有转场的片段接口，changedPct 越大说明前后画面越接不上；localFlashes 是小区域单帧闪断；pacing 提示持续冷场与最弱节奏段。',
     ),
 });
 

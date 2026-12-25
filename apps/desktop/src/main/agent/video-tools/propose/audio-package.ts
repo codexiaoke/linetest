@@ -24,6 +24,7 @@ import type { EditDraft, TimelineOp } from './edit-draft.js';
 
 type AudioOp = Extract<TimelineOp, { op: 'set_audio' }>;
 type Bgm = NonNullable<AudioOp['bgm']>;
+type AudioClipStyle = Bgm & { readonly pan?: number | [number, number] | undefined };
 
 /** 同卡按 WAV 指纹复用。草稿登记只供本地推演，待审文件由编辑器统一写入、回收与转正。 */
 function draftAudio(
@@ -59,7 +60,7 @@ function draftAudio(
 type Gain = Extract<EffectSpec, { kind: 'gain' }>;
 
 // 新旧底乐共用相同的时长上限。更新保留效果 ID 和未指定的参数，零秒表示取消淡化。
-function gainEffect(range: TickRange, style: Bgm, previous?: Gain): Gain {
+function gainEffect(range: TickRange, style: AudioClipStyle, previous?: Gain): Gain {
   const duration = range.endTick - range.startTick;
   return {
     id: previous?.id ?? randomUUID(),
@@ -73,6 +74,7 @@ function gainEffect(range: TickRange, style: Bgm, previous?: Gain): Gain {
     ...(style.fadeOutSec !== undefined && {
       fadeOutTicks: Math.min(duration, secToTicks(style.fadeOutSec)),
     }),
+    ...(style.pan !== undefined && { pan: style.pan }),
   };
 }
 
@@ -86,7 +88,7 @@ function appendAudio(
     sourceRange?: TickRange;
     loop: boolean;
   },
-  style: Bgm,
+  style: AudioClipStyle,
 ) {
   const { id, label, assetId, range, loop } = input;
   if (style.trackId && !draft.work.tracks.some((t) => t.id === style.trackId && t.kind === 'audio'))
@@ -111,7 +113,10 @@ function appendAudio(
       },
     ],
     effects:
-      style.gainDb !== undefined || style.fadeInSec !== undefined || style.fadeOutSec !== undefined
+      style.gainDb !== undefined ||
+      style.fadeInSec !== undefined ||
+      style.fadeOutSec !== undefined ||
+      style.pan !== undefined
         ? [gainEffect(range, style)]
         : [],
   });
@@ -126,6 +131,7 @@ export function addSound(
     align?: 'start' | 'peak' | undefined;
     startTick: number;
     gainDb?: number | undefined;
+    pan?: number | [number, number] | undefined;
     trackId?: string | undefined;
   },
   workEnd: number,

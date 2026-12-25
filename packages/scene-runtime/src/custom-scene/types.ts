@@ -4,7 +4,11 @@ import type { Box } from '../core/geometry-types.js';
 import type { InlineAssetUrlOptions } from '../core/inline-media.js';
 import type { VectorIconName, VectorIconSvgOptions } from '../core/vector-icons.js';
 import type { HtmlScenePointerContext } from '../html-replica/types.js';
-import type { DeterministicRng, MotionToolkit } from '../motion/motion-toolkit.js';
+import type {
+  DeterministicRng,
+  MotionToolkit,
+  SceneAudioReactive,
+} from '../motion/motion-toolkit.js';
 
 export type { HtmlScenePointerContext } from '../html-replica/types.js';
 
@@ -29,6 +33,8 @@ export interface CustomSceneContext {
   readonly asset?: (assetId: string, options?: InlineAssetUrlOptions) => string;
   /** 未传入时由宿主统一注入冻结的动效库，含坐标运镜、弹入、压暗和错峰。 */
   readonly motion?: MotionToolkit;
+  /** 只读音频响应代理，基于准备阶段固化的能量包络纯帧求值，无音轨时安全返回 0。 */
+  readonly audio?: SceneAudioReactive;
   readonly rand?: DeterministicRng;
   /** 渲染内置 48 枚 24×24 线性矢量图标为 `<g>` SVG 片段。 */
   readonly icon?: (name: VectorIconName | (string & {}), options?: VectorIconSvgOptions) => string;

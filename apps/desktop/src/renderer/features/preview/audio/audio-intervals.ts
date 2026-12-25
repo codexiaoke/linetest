@@ -189,6 +189,7 @@ function buildClipGains(
       gainDb: effect.gainDb,
       ...(fadeIn > 0 ? { fadeInSeconds: fadeIn / TICKS_PER_SECOND } : {}),
       ...(fadeOut > 0 ? { fadeOutSeconds: fadeOut / TICKS_PER_SECOND } : {}),
+      ...(effect.pan !== undefined ? { pan: effect.pan } : {}),
     });
   }
   return gains;

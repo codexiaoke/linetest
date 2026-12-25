@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "description": "Linetest 端到端成片评测基准题集：覆盖口播、原理科普、软件 UI 复刻、卡点混剪、新闻解读、竖屏产品片与定稿锁返修 7 类典型场景。",
+  "briefs": [
+    {
+      "id": "talking-head-explainer",
+      "category": "talking-head",
+      "title": "口播知识讲解（人像抠图 + 图解叠层）",
+      "aspectRatio": "16:9",
+      "targetDurationSec": [25, 45],
+      "prompt": "用这段 35 秒口播原片剪成一支 16:9 横屏知识短片：前 3 秒做人像抠图穿字开场，中段在讲到核心对比时切入干净的双栏结构图解，全程压好字幕带与轻柔底乐避让。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-20, -12],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 3.5
+      }
+    },
+    {
+      "id": "concept-visual-mechanism",
+      "category": "concept-visual",
+      "title": "抽象原理可视化（单对象贯通因果）",
+      "aspectRatio": "16:9",
+      "targetDurationSec": [20, 40],
+      "prompt": "做一支 30 秒 16:9 原理科普片，解释「为什么哈希冲突会导致查询变慢，以及开放寻址如何解决」。用同一个数据包对象从头演到尾，先演出冲突越界再演补救，配中文旁白与自然音效。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-20, -12],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 2.8
+      }
+    },
+    {
+      "id": "ui-replica-launch",
+      "category": "ui-replica",
+      "title": "软件产品发布短片（HTML 真实界面复刻 + 光标交互）",
+      "aspectRatio": "16:9",
+      "targetDurationSec": [18, 35],
+      "prompt": "制作一支 25 秒 16:9 软件新功能发布片：用 HTML 复刻简洁桌面编辑器的工作区，真实光标点击导出按钮触发进度条与成功反馈，配合中缝劈开转场切换前后视图与立体声扫频转场音效。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-20, -12],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 2.4
+      }
+    },
+    {
+      "id": "beat-synced-vlog",
+      "category": "beat-sync",
+      "title": "节拍卡点混剪（音频律动 + 像素粗切转场）",
+      "aspectRatio": "16:9",
+      "targetDurationSec": [12, 25],
+      "prompt": "基于节拍明快的内置底乐做一支 18 秒 16:9 卡点展示片，画面几何元素通过 ctx.audio.flex 随低频节拍呼吸，段落切换对齐重拍并混合使用像素粗切与百叶错峰转场。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-18, -11],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 1.8
+      }
+    },
+    {
+      "id": "news-data-brief",
+      "category": "news-analysis",
+      "title": "财经数据快报（同尺度曲线 + 关键读数落位）",
+      "aspectRatio": "16:9",
+      "targetDurationSec": [20, 35],
+      "prompt": "用给定期刊数据做一支 28 秒 16:9 财经数据解读片：开场用大数字落位点题，中段绘制可比双曲线与阈值警戒线，结尾总结卡片收束，画面克制、文字高对比度且无重叠裁切。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-20, -12],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 3.0
+      }
+    },
+    {
+      "id": "vertical-product-showcase",
+      "category": "product-vertical",
+      "title": "9:16 竖屏硬件/App 卖点短片",
+      "aspectRatio": "9:16",
+      "targetDurationSec": [12, 25],
+      "prompt": "制作一支 15 秒 9:16 竖屏手机端卖点短片：首帧 0.5 秒内直出主视觉与核心数字，三大卖点依次展开且安全避让底部平台遮挡区，音频经手机外放监听后仍清晰不发糊。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-18, -11],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 1.8
+      }
+    },
+    {
+      "id": "locked-multiturn-revision",
+      "category": "revision-lock",
+      "title": "多轮定稿锁返修（局部精修不破坏已定稿片段）",
+      "aspectRatio": "16:9",
+      "targetDurationSec": [15, 35],
+      "prompt": "在已锁定片头与片尾的作品上完成第二轮返修：只微调中段第三镜的图表布局、把转场音效改为从左向右平移（pan: [-0.7, 0.7]）并收尾淡出，确保不触发定稿锁冲突且重新导出无画质音质退化。",
+      "expect": {
+        "requireRec709": true,
+        "requireAudio": true,
+        "lufsRange": [-20, -12],
+        "maxTruePeakDb": -1,
+        "maxMonoFoldDropDb": 6,
+        "maxLocalFlashes": 0,
+        "maxStaticLullSec": 3.0
+      }
+    }
+  ]
+}

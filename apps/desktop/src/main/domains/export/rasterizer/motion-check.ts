@@ -3,6 +3,13 @@ import { tickRangeToFrameBounds } from '@linetest/core';
 import type { FrameViewport, PreparedWorkScenes } from '@linetest/scene-runtime';
 import type { MotionInspectionInput } from '../../../infra/ports.js';
 import type { prepareOffscreenFrames } from './frame-loader.js';
+import {
+  analyzeMotionPacing,
+  detectLocalFlash,
+  pacingStepFrames,
+  type LocalFlashCandidate,
+  type PacingSample,
+} from './motion-pacing.js';
 import type { FrameRasterizer } from './types.js';
 
 // 只检测整幅画面的大面积变化，长边 192 像素可把 1080p 逐帧回读量降到百分之一。
@@ -145,6 +152,30 @@ export function classifyMotion(
   return { jumps, cuts };
 }
 
+function formatLocalFlashes(
+  work: PreparedWorkScenes,
+  preferredClipId: string | undefined,
+  candidates: readonly LocalFlashCandidate[],
+  flaggedFrames: ReadonlySet<number>,
+): NonNullable<MotionInspection['localFlashes']> {
+  const seconds = (frame: number) => (frame * work.fps.denominator) / work.fps.numerator;
+  const visual = work.clips.filter((c) => c.trackKind !== 'audio');
+  const results: NonNullable<MotionInspection['localFlashes']> = [];
+  for (const item of candidates) {
+    if (flaggedFrames.has(item.frame)) continue;
+    const clip = ownerAt(visual, item.frame, preferredClipId);
+    if (!clip) continue;
+    results.push({
+      atSec: seconds(item.frame),
+      clipId: clip.id,
+      localSec: seconds(item.frame - clip.timing.startFrame),
+      region: item.region,
+    });
+    if (results.length >= 12) break;
+  }
+  return results;
+}
+
 /** 全程用抽检权限读取素材，直接抓取合成后的位图，避免逐帧编解码 PNG。 */
 export async function checkMotion(
   scenes: Awaited<ReturnType<typeof prepareOffscreenFrames>>,
@@ -155,7 +186,14 @@ export async function checkMotion(
   if (!rasterizer.captureRaw) throw new Error('离屏窗口不支持体检位图');
   const { widthPx, heightPx } = motionViewport(input.aspectRatio);
   const previous = new Uint8Array(widthPx * heightPx);
+  let beforePrev: Uint8Array | undefined;
+  let prevCopy: Uint8Array | undefined;
   const ratios: number[] = [];
+  const flashCandidates: LocalFlashCandidate[] = [];
+  const pacingSamples: PacingSample[] = [];
+  const step = pacingStepFrames(scenes.prepared.fps);
+  const frameSec = (f: number) =>
+    (f * scenes.prepared.fps.denominator) / scenes.prepared.fps.numerator;
   for (let frame = input.startFrame; frame < input.endFrame; frame++) {
     signal.throwIfAborted();
     const evaluated = await scenes.evaluateAt(frame, 'inspect', rasterizer.callPage);
@@ -169,6 +207,34 @@ export async function checkMotion(
     signal.throwIfAborted();
     const ratio = updateLuma(previous, Buffer.isBuffer(raw) ? raw : raw.bytes);
     if (frame > input.startFrame) ratios.push(ratio);
+    const currentCopy = previous.slice();
+    if (beforePrev && prevCopy) {
+      const region = detectLocalFlash(beforePrev, prevCopy, currentCopy, {
+        width: widthPx,
+        height: heightPx,
+      });
+      if (region) flashCandidates.push({ frame: frame - 1, region });
+    }
+    beforePrev = prevCopy;
+    prevCopy = currentCopy;
+    if ((frame - input.startFrame) % step === 0) {
+      pacingSamples.push({ frame, timeSec: frameSec(frame), luma: currentCopy });
+    }
   }
-  return classifyMotion(scenes.prepared, input, ratios);
+  const base = classifyMotion(scenes.prepared, input, ratios);
+  const flagged = new Set<number>([
+    ...base.jumps.map((j) =>
+      Math.round((j.atSec * scenes.prepared.fps.numerator) / scenes.prepared.fps.denominator),
+    ),
+    ...base.cuts.map((c) =>
+      Math.round((c.atSec * scenes.prepared.fps.numerator) / scenes.prepared.fps.denominator),
+    ),
+  ]);
+  const localFlashes = formatLocalFlashes(scenes.prepared, input.clipId, flashCandidates, flagged);
+  const pacing = analyzeMotionPacing(pacingSamples, { width: widthPx, height: heightPx });
+  return {
+    ...base,
+    ...(localFlashes.length ? { localFlashes } : {}),
+    ...(pacing ? { pacing } : {}),
+  };
 }

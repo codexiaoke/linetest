@@ -1,3 +1,5 @@
+import { createAudioReactive, dampedOscillator } from './audio-reactive.js';
+import { applyPose, exchangeSlot, fitPose, rowOffsets, textLineSlots } from './craft-primitives.js';
 import { measureSpring, spring } from './spring.js';
 import { easeCubicInOut } from 'd3-ease';
 import { morphPath, pathLength, pathPoint, pathPoints } from './path-geometry.js';
@@ -25,7 +27,14 @@ import {
 import type { MotionEaseName, MotionToolkit, RemapArgs } from './types.js';
 
 export type {
+  DampedOscillatorOptions,
+  ExchangeSlotOptions,
+  ExchangeSlotState,
   InterpolateOptions,
+  Pose2D,
+  PreparedAudioEnvelope,
+  RowOffsetsOptions,
+  SceneAudioReactive,
   SpringConfig,
   SpringOptions,
   SpringPreset,
@@ -43,7 +52,18 @@ export type {
   SpotlightDimOptions,
   SpringPopOptions,
   SquashStretchState,
+  TextLineSlot,
+  TextLineSlotInput,
 } from './types.js';
+export {
+  applyPose,
+  createAudioReactive,
+  dampedOscillator,
+  exchangeSlot,
+  fitPose,
+  rowOffsets,
+  textLineSlots,
+};
 export {
   createDeterministicRng,
   fbm2D,
@@ -171,4 +191,10 @@ export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
   withAlpha,
   mixHex,
   project3D,
+  rowOffsets,
+  fitPose,
+  applyPose,
+  exchangeSlot,
+  textLineSlots,
+  dampedOscillator,
 });

@@ -5,6 +5,7 @@ import {
   PauseIcon,
   PlayIcon,
   PreviousIcon,
+  SmartPhone01Icon,
   VolumeHighIcon,
   VolumeMute01Icon,
 } from '@hugeicons/core-free-icons';
@@ -16,10 +17,14 @@ export function TransportButtons({
   transport,
   muted,
   toggleMute,
+  smallSpeaker = false,
+  toggleSmallSpeaker,
 }: {
   transport: ReturnType<typeof usePlaybackTransport>;
   muted: boolean;
   toggleMute: () => void;
+  smallSpeaker?: boolean;
+  toggleSmallSpeaker?: () => void;
 }) {
   const muteLabel = muted ? '取消静音' : '静音';
   return (
@@ -78,6 +83,17 @@ export function TransportButtons({
       >
         <Icon icon={muted ? VolumeMute01Icon : VolumeHighIcon} />
       </Button>
+      {toggleSmallSpeaker && (
+        <Button
+          iconOnly
+          aria-label="手机外放监听"
+          title="手机小喇叭单声道监听（280Hz–6.4kHz），检查配音清晰度与相位抵消"
+          aria-pressed={smallSpeaker}
+          onClick={toggleSmallSpeaker}
+        >
+          <Icon icon={SmartPhone01Icon} />
+        </Button>
+      )}
     </div>
   );
 }

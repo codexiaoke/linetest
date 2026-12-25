@@ -1,6 +1,7 @@
 import { TICKS_PER_SECOND, type RationalFps, type Transform } from '@linetest/contracts';
 import type {
   Box,
+  FrameLayer,
   FrameMedia,
   FrameViewport,
   MediaSource,
@@ -190,5 +191,25 @@ export function evaluateMedia(input: EvaluateMediaInput): FrameMedia | undefined
     imageBox,
     backgroundBox,
     visibleBox: intersection(relativeBox(imageBox, crop), box) ?? { ...box, width: 0, height: 0 },
+  };
+}
+
+/** 构造处于默认单位变换状态的空合成图层骨架，供各类片段求值填充元素与特效。 */
+export function createEmptyLayer(clip: PreparedClip, box: Box, transform: Transform): FrameLayer {
+  return {
+    clipId: clip.id,
+    trackId: clip.trackId,
+    trackKind: clip.trackKind,
+    kind: clip.payload.kind,
+    box,
+    rotationDegrees: transform.rotationDegrees,
+    opacity: transform.opacity,
+    blendMode: transform.blendMode,
+    offsetX: 0,
+    offsetY: 0,
+    transitionScale: 1,
+    wipe: 1,
+    elements: [],
+    effects: [],
   };
 }

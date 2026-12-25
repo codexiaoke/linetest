@@ -23,6 +23,8 @@ export interface AudioPlaybackSessionParams {
   tracks: readonly AudioTrackControls[];
   audioMix: WorkAudioMixConfig | undefined;
   origin: { frame: number; at: number };
+  /** 开启后以单声道 + 280 Hz–6.4 kHz 带通模拟手机小喇叭监听，仅影响本地试听。 */
+  smallSpeaker?: boolean;
   report: (e: unknown) => void;
 }
 
@@ -36,11 +38,31 @@ interface DecodedAudioEntry {
 
 interface ClipNodeParams {
   audio: AudioContext;
+  destination: AudioNode;
   buffer: AudioBuffer;
   timing: AudioClipTiming;
   plan: ScheduledPlan;
   head: number;
   active: Set<AudioBufferSourceNode>;
+}
+
+/** 构造手机小喇叭监听链：单声道折叠 + 280 Hz 高通 + 6.4 kHz 低通，暴露相位抵消与中频挤占。 */
+function createMonitorOutput(audio: AudioContext, smallSpeaker: boolean): AudioNode {
+  if (!smallSpeaker) return audio.destination;
+  const mono = audio.createGain();
+  mono.channelCount = 1;
+  mono.channelCountMode = 'explicit';
+  mono.channelInterpretation = 'speakers';
+  const highpass = audio.createBiquadFilter();
+  highpass.type = 'highpass';
+  highpass.frequency.value = 280;
+  const lowpass = audio.createBiquadFilter();
+  lowpass.type = 'lowpass';
+  lowpass.frequency.value = 6400;
+  mono.connect(highpass);
+  highpass.connect(lowpass);
+  lowpass.connect(audio.destination);
+  return mono;
 }
 
 function findEarliestDuckVoice(intervals: readonly AudioIntervalEntry[], start: number): number {
@@ -87,7 +109,15 @@ function buildGainLevels({
   return levels;
 }
 
-function connectAndStartClip({ audio, buffer, timing, plan, head, active }: ClipNodeParams) {
+function connectAndStartClip({
+  audio,
+  destination,
+  buffer,
+  timing,
+  plan,
+  head,
+  active,
+}: ClipNodeParams) {
   const now = audio.currentTime;
   const source = audio.createBufferSource();
   source.buffer = buffer;
@@ -97,17 +127,28 @@ function connectAndStartClip({ audio, buffer, timing, plan, head, active }: Clip
     source.loopEnd = plan.loop.end;
   }
   const levels = buildGainLevels({ audio, timing, plan, now, head });
+  const extraNodes: AudioNode[] = [...levels];
   // 轨道增益、每段淡变与闪避串联；线性振幅相乘才能保留彼此的包络形状。
   let output: AudioNode = source;
   for (const level of levels) {
     output.connect(level);
     output = level;
   }
-  output.connect(audio.destination);
+  if (plan.pan && typeof audio.createStereoPanner === 'function') {
+    const panner = audio.createStereoPanner();
+    panner.pan.setValueAtTime(plan.pan.from, now + (plan.pan.start - head));
+    if (plan.pan.to !== plan.pan.from) {
+      panner.pan.linearRampToValueAtTime(plan.pan.to, now + (plan.pan.end - head));
+    }
+    output.connect(panner);
+    output = panner;
+    extraNodes.push(panner);
+  }
+  output.connect(destination);
   source.onended = () => {
     active.delete(source);
     source.disconnect();
-    for (const level of levels) level.disconnect();
+    for (const node of extraNodes) node.disconnect();
   };
   active.add(source);
   source.start(now + (plan.start - head), plan.offset, plan.duration);
@@ -129,7 +170,7 @@ function resolveDuckedTimings(
 
 /** 启动一次 Web Audio 实时混音播放会话，返回同步断开输出并关闭 AudioContext 的清理函数。 */
 export function startAudioPlaybackSession(params: AudioPlaybackSessionParams): () => void {
-  const { cache, scene, assets, tracks, audioMix, origin, report } = params;
+  const { cache, scene, assets, tracks, audioMix, origin, smallSpeaker = false, report } = params;
   const originSeconds = (origin.frame * scene.fps.denominator) / scene.fps.numerator;
   const position = () => originSeconds + (performance.now() - origin.at) / 1000;
   const active = new Set<AudioBufferSourceNode>();
@@ -152,6 +193,7 @@ export function startAudioPlaybackSession(params: AudioPlaybackSessionParams): (
     if (!clips.length) return;
     const audio = new AudioContext({ sampleRate: AUDIO_MIX_SAMPLE_RATE });
     context = audio;
+    const destination = createMonitorOutput(audio, smallSpeaker);
     const decoded: DecodedAudioEntry[] = clips.map(({ timing, asset }) => ({
       timing,
       buffer: cache.get(asset).audio().catch(failed),
@@ -170,7 +212,7 @@ export function startAudioPlaybackSession(params: AudioPlaybackSessionParams): (
           const head = position();
           const plan = scheduleClip(timing, head, buffer.duration);
           if (!plan) return;
-          connectAndStartClip({ audio, buffer, timing, plan, head, active });
+          connectAndStartClip({ audio, destination, buffer, timing, plan, head, active });
         })().catch(failed),
       ),
     );

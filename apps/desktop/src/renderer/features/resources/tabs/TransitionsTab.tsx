@@ -20,15 +20,29 @@ const DESCRIPTIONS = {
   blur_dissolve: '失焦后逐渐清晰',
   film_flash: '闪光瞬间换镜',
   zoom_through: '镜头同向穿屏衔接',
+  coarse_cut: '逐级像素粗化后无重影硬切',
+  split_seam: '沿中缝弧形拉开露出原生后镜',
+  moving_bands: '按行列条带错峰滑入换画',
   semantic_morph: '让相同元素平滑变形',
 };
 
 const TRANSITION_GROUPS: readonly { title: string; kinds: readonly TransitionKind[] }[] = [
   { title: '基础过渡', kinds: ['fade', 'cut'] },
-  { title: '动势切换', kinds: ['push', 'slide', 'wipe', 'whip_pan', 'zoom_through'] },
+  {
+    title: '动势切换',
+    kinds: ['push', 'slide', 'wipe', 'whip_pan', 'zoom_through', 'split_seam', 'moving_bands'],
+  },
   {
     title: '电影感转场',
-    kinds: ['zoom_dissolve', 'dip_black', 'dip_white', 'light_leak', 'blur_dissolve', 'film_flash'],
+    kinds: [
+      'zoom_dissolve',
+      'dip_black',
+      'dip_white',
+      'light_leak',
+      'blur_dissolve',
+      'film_flash',
+      'coarse_cut',
+    ],
   },
   { title: '语义衔接', kinds: ['semantic_morph'] },
 ];

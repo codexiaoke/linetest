@@ -32,7 +32,11 @@ export {
   type WorkEditorOptions,
 } from './editor/work-editor.js';
 export { courseEpisodeDirectory } from './storage/course-repository.js';
-export { CourseService } from './storage/course-service.js';
+export {
+  CourseService,
+  listSiblingCourseEpisodeWorks,
+  type SiblingCourseEpisodeWork,
+} from './storage/course-service.js';
 export { COVER_IMAGE_EXTENSIONS, ProjectCoverService } from './storage/project-cover.js';
 export {
   AgentTranscriptRecordSchema,

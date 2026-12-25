@@ -12,6 +12,8 @@ import { audioArgs } from './audio-mix-args.js';
 import { measureMix } from './mix-loudness.js';
 import { createBoundedPipeWriter, raceAbort, writeFrames, writeFramesRaw } from './frame-writer.js';
 import {
+  hardwareVideoEncoderArgs,
+  MP4_BT709_COLOR_ARGS,
   normalizationTarget,
   withHeartbeat,
   type BuildFfmpegEncodeArgsInput,
@@ -20,27 +22,6 @@ import {
 } from './types.js';
 
 const run = promisify(execFile);
-
-/** 按像素总数兼容横竖屏。高帧率给运动细节多留码率，不改变作品时间基。 */
-function hardwareArgs(preset: ExportPreset, platform: NodeJS.Platform): string[] | undefined {
-  const pixels = preset.widthPx * preset.heightPx;
-  const uhd = pixels >= 3840 * 2160;
-  const hd = pixels >= 1920 * 1080;
-  const rate =
-    (uhd ? 8 : hd ? 3 : 2) * (preset.fps.numerator > 30 * preset.fps.denominator ? 1.5 : 1);
-  if (platform === 'darwin') {
-    // 质量模式保留简单画面的低码率，另限复杂场景的峰值，避免固定码率反而增大静帧文件。
-    const quality = preset.compact
-      ? ['-q:v', '50', '-maxrate', `${rate}M`, '-bufsize', `${rate * 2}M`]
-      : ['-q:v', '65'];
-    return ['-c:v', 'h264_videotoolbox', ...quality];
-  }
-  if (platform === 'win32') {
-    const target = preset.compact ? rate : uhd ? 24 : hd ? 10 : 6;
-    return ['-c:v', 'h264_mf', '-b:v', `${target}M`];
-  }
-  return undefined;
-}
 
 /**
  * 用本次导出的完整硬件参数试编码，回退到 MPEG-4 时也保留体积偏好。
@@ -51,7 +32,7 @@ export async function resolveVideoEncoderArgs(
   signal: AbortSignal,
   platform: NodeJS.Platform = process.platform,
 ): Promise<string[]> {
-  const hardware = hardwareArgs(preset, platform);
+  const hardware = hardwareVideoEncoderArgs(preset, platform);
   if (hardware) {
     // 实际试编码一帧可同时发现未编入系统硬件编码器和当前硬件无法创建编码会话的情况。
     try {
@@ -87,26 +68,24 @@ export function buildFfmpegVideoInputArgs(
   format: FfmpegVideoPipeFormat,
 ): string[] {
   const fps = `${preset.fps.numerator}/${preset.fps.denominator}`;
-  if (format === 'raw-bgra') {
-    return [
-      '-f',
-      'rawvideo',
-      '-pix_fmt',
-      'bgra',
-      '-s',
-      `${preset.widthPx}x${preset.heightPx}`,
-      '-r',
-      fps,
-      '-i',
-      '-',
-    ];
-  }
-  return ['-f', 'image2pipe', '-vcodec', 'png', '-r', fps, '-i', '-'];
+  return format === 'raw-bgra'
+    ? [
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'bgra',
+        '-s',
+        `${preset.widthPx}x${preset.heightPx}`,
+        '-r',
+        fps,
+        '-i',
+        '-',
+      ]
+    : ['-f', 'image2pipe', '-vcodec', 'png', '-r', fps, '-i', '-'];
 }
 
 function outputLength(preset: ExportPreset, totalFrames: number) {
-  const { numerator, denominator } = preset.fps;
-  return audioSamples((totalFrames * denominator) / numerator);
+  return audioSamples((totalFrames * preset.fps.denominator) / preset.fps.numerator);
 }
 
 /** 构造 FFmpeg 完整命令行参数（供生产编码与单元测试共用）。 */
@@ -114,6 +93,9 @@ export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string
   const { preset, pipeFormat, audio, videoEncoderArgs, tempPath, pixelFormat = 'yuv420p' } = input;
   if (audio.length && normalizationTarget(preset) !== undefined && !input.adjustment)
     throw new Error('响度统一需要先测量整片混音');
+  // 透明包装层自带 ProRes 色彩滤镜链；标准 MP4 统一补齐 Rec.709 矩阵转换与容器/流头标记。
+  const colorArgs =
+    pixelFormat === 'yuv420p' && !videoEncoderArgs.includes('-vf') ? MP4_BT709_COLOR_ARGS : [];
   return [
     '-hide_banner',
     '-loglevel',
@@ -123,6 +105,7 @@ export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string
     '-y',
     ...buildFfmpegVideoInputArgs(preset, pipeFormat),
     ...audioArgs(audio, input.adjustment, outputLength(preset, input.totalFrames)),
+    ...colorArgs,
     ...videoEncoderArgs,
     '-pix_fmt',
     pixelFormat,

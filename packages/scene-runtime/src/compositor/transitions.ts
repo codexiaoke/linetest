@@ -16,14 +16,14 @@ import { cameraBox, fromStageBox, stageBox } from '../core/placement.js';
 import { frameTick, sourceFrameAt } from './media.js';
 import { measureSpring, spring } from '../motion/spring.js';
 import { mix, sampleEase } from '../motion/math-sampling.js';
+import {
+  applyCoarseCutTransition,
+  applyMovingBandsTransition,
+  applySplitSeamTransition,
+  type TransitionFrame,
+} from './craft-transitions.js';
 
-export interface TransitionFrame {
-  spec: Readonly<TransitionSpec>;
-  from: PreparedClip;
-  to: PreparedClip;
-  progress: number;
-  exposureTravel: number;
-}
+export type { TransitionFrame };
 
 const RAW_ENVELOPE_KINDS: ReadonlySet<TransitionSpec['kind']> = new Set([
   'whip_pan',
@@ -31,6 +31,9 @@ const RAW_ENVELOPE_KINDS: ReadonlySet<TransitionSpec['kind']> = new Set([
   'light_leak',
   'film_flash',
   'zoom_through',
+  'coarse_cut',
+  'split_seam',
+  'moving_bands',
 ]);
 
 // 通用弹簧到指定时长会截断约 0.5% 的余程。整屏推移需按自然曲线的实际行程归一。
@@ -292,6 +295,18 @@ const TRANSITION_HANDLERS: Readonly<
   dip_white: (t, from, to) => applyFlashOrDipTransition(t, from, to),
   semantic_morph: (t, from, to) => {
     applySemanticMorph(t.progress, from, to);
+    return undefined;
+  },
+  coarse_cut: (t, from, to, view) => {
+    applyCoarseCutTransition(t, from, to, view);
+    return undefined;
+  },
+  split_seam: (t, from, to, view) => {
+    applySplitSeamTransition(t, from, to, view);
+    return undefined;
+  },
+  moving_bands: (t, from, to, view) => {
+    applyMovingBandsTransition(t, from, to, view);
     return undefined;
   },
 };

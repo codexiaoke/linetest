@@ -210,6 +210,7 @@ async function verifyExportedFile(
     expectedHeightPx: preset.heightPx,
     expectedFps,
     expectAudio: !overlay,
+    checkTailDecay: !overlay,
     ...(preset.normalizeLoudness ? { targetLufs: preset.targetLufs ?? -16 } : {}),
     signal,
   }).catch(() => undefined);

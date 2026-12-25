@@ -18,6 +18,7 @@ import { cutFrameSources } from '../cut-export.js';
 import type { ExportTimingRecorder } from '../export-timing.js';
 import { cachedHtmlLayout } from '../html-layout-cache.js';
 import type { OverlayExport } from '../overlay-export.js';
+import { prepareWorkAudioEnvelope } from './audio-envelope-prep.js';
 import {
   loadFrameAssets,
   loadInlineMatte,
@@ -32,7 +33,12 @@ import {
   renderFallbackSurfaceImages,
   type SurfaceUploader,
 } from './surface-plans.js';
-import type { CallPage, InspectionIssues, PrepareOffscreenFramesOptions } from './types.js';
+import {
+  htmlScaleAdvice,
+  type CallPage,
+  type InspectionIssues,
+  type PrepareOffscreenFramesOptions,
+} from './types.js';
 
 interface FrameEvaluatorState extends Awaited<ReturnType<typeof loadFrameAssets>> {
   readonly work: WorkDocument;
@@ -76,22 +82,6 @@ async function measureRequiredHtmlLayouts(
     entries.push([layer.clipId, layout] as const);
   }
   return entries;
-}
-
-// 同一帧多个元素或多个片段触发时只给一条建议，不进入导出流程。
-function htmlScaleAdvice(
-  entries: Awaited<ReturnType<typeof measureRequiredHtmlLayouts>>,
-): InspectionIssues {
-  const elementIds = entries.flatMap(([id, layout]) => (layout?.blurry3dScale ? [id] : []));
-  if (!elementIds.length) return [];
-  return [
-    {
-      kind: 'blurry_3d_scale',
-      elementIds,
-      message:
-        '这一帧有元素在同一个 transform 里同时用了 3D 旋转和放大（scale 大于 1）。浏览器会先按原尺寸出图再拉大，字和图标会发糊。推近改用返回值 camera 的 zoom，要倾斜时加 camera.tilt；自己写变换时，放大写成外层的 CSS zoom，transform 里只留 perspective 和旋转。',
-    },
-  ];
 }
 
 function assertExportCustomScene(state: FrameEvaluatorState, clipId: string): void {
@@ -322,7 +312,16 @@ export async function prepareOffscreenFrames(
   });
   // 解码只补充像素尺寸，源时钟必须在首次求值前固定，否则倒放和循环会因跳帧顺序改变请求。
   const mediaSources = await loaded.videoDecoder.prepareSources(viewport, signal, ffmpeg);
-  const prepared = await prepareWorkScenes(work, timeline, { mediaSources });
+  const audioEnvelope = await prepareWorkAudioEnvelope(work, {
+    directory,
+    customScenes: loaded.customScenes,
+    ffmpeg,
+    signal,
+  });
+  const prepared = await prepareWorkScenes(work, timeline, {
+    mediaSources,
+    ...(audioEnvelope && { audioEnvelope }),
+  });
   const state: FrameEvaluatorState = {
     work,
     directory,

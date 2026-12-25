@@ -97,6 +97,7 @@ export const PreviewMonitor = memo(function PreviewMonitor({
 }: Props) {
   const transport = usePlaybackTransport(view, frame, frameCount, setFrame);
   const [muted, setMuted] = useState(false);
+  const [smallSpeaker, setSmallSpeaker] = useState(false);
   const preparation = usePreparedScenes(view.work, view.timeline, report);
   const tracks = useMemo(
     () => auditionTracks(view.work.tracks, audition),
@@ -109,6 +110,7 @@ export const PreviewMonitor = memo(function PreviewMonitor({
     audioMix: view.work.audioMix,
     origin: transport.origin,
     muted,
+    smallSpeaker,
     report,
   });
   const { pause, playing } = transport;
@@ -202,7 +204,13 @@ export const PreviewMonitor = memo(function PreviewMonitor({
           <strong>{formatClock(tick)}</strong>
           <small>/ {formatClock(totalTick)}</small>
         </div>
-        <TransportButtons transport={transport} muted={muted} toggleMute={() => setMuted(!muted)} />
+        <TransportButtons
+          transport={transport}
+          muted={muted}
+          toggleMute={() => setMuted(!muted)}
+          smallSpeaker={smallSpeaker}
+          toggleSmallSpeaker={() => setSmallSpeaker(!smallSpeaker)}
+        />
         <PreviewToolsBar
           boxing={mode === 'box'}
           inspect={inspect}

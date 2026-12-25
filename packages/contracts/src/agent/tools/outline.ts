@@ -147,6 +147,17 @@ const outline = z
     audioMix: WorkAudioMixConfigSchema.optional(),
     bgmBeats: z.array(musicBeats).max(MAX_BGM_CLIPS).optional(),
     bgmBeatsTruncated: z.literal(true).optional(),
+    /** 同课程其他课节已经使用过的底乐清单，供导演在系列作品中主动避重。 */
+    courseUsedBgm: z
+      .array(
+        z.strictObject({
+          episodeTitle: z.string().min(1),
+          presetId: BgmPresetIdSchema.optional(),
+          title: z.string().min(1),
+        }),
+      )
+      .max(30)
+      .optional(),
     pronunciationDict: z.array(PronunciationRuleSchema).default([]),
     variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),
     pendingCardCount: z.int().nonnegative().default(0),

@@ -1,3 +1,5 @@
+import { lstatSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   CourseSnapshotSchema,
   type CourseEpisodeRef,
@@ -11,10 +13,68 @@ import {
 } from './course-index-db.js';
 import {
   CourseRepository,
+  courseEpisodeDirectory,
+  coursePath,
+  readCourseEpisodeWork,
   type CreateCourseEpisodeInput,
   type CreateCourseInput,
 } from './course-repository.js';
 import type { WorkRepository } from './work-repository.js';
+
+/** 供同课程跨集只读提示（例如底乐避重）使用的相邻课节快照。 */
+export interface SiblingCourseEpisodeWork {
+  episodeTitle: string;
+  work: WorkDocument;
+}
+
+/**
+ * 若当前作品属于某个课程，按课节顺序只读扫描其余课节清单。
+ * 单集或课程结构异常时返回空数组，绝不阻塞当前作品的大纲读取。
+ */
+export function listSiblingCourseEpisodeWorks(
+  workDirectory: string,
+  maxEpisodes = 30,
+): SiblingCourseEpisodeWork[] {
+  let currentDir: string;
+  try {
+    currentDir = realpathSync.native(workDirectory);
+  } catch {
+    return [];
+  }
+  const parentDir = dirname(currentDir);
+  if (parentDir === currentDir) return [];
+  if (!lstatSync(join(parentDir, 'linetest-course.json'), { throwIfNoEntry: false })?.isFile()) {
+    return [];
+  }
+  let course;
+  try {
+    course = CourseRepository.open(parentDir).course;
+  } catch {
+    return [];
+  }
+  const sorted = [...course.episodes].sort((a, b) => a.order - b.order);
+  const siblings: SiblingCourseEpisodeWork[] = [];
+  for (const episode of sorted) {
+    if (siblings.length >= maxEpisodes) break;
+    const work = readSiblingWorkIfOther(parentDir, episode.relativeDir, currentDir);
+    if (work) siblings.push({ episodeTitle: episode.title, work });
+  }
+  return siblings;
+}
+
+function readSiblingWorkIfOther(
+  courseDir: string,
+  relativeDir: string,
+  currentDir: string,
+): WorkDocument | undefined {
+  try {
+    const dir = courseEpisodeDirectory(courseDir, relativeDir);
+    if (realpathSync.native(dir) === currentDir) return undefined;
+    return readCourseEpisodeWork(coursePath(dir, 'linetest.json'));
+  } catch {
+    return undefined;
+  }
+}
 
 interface OpenCourse {
   repository: CourseRepository;

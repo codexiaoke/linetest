@@ -8,7 +8,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { FrameSurface } from '../core/frame-types.js';
 import type { DeterministicRng } from '../motion/motion-toolkit.js';
-import { MOTION_TOOLKIT } from '../motion/motion-toolkit.js';
+import { createAudioReactive, MOTION_TOOLKIT } from '../motion/motion-toolkit.js';
 import type {
   ComposerOptions,
   MountedSurface,
@@ -45,6 +45,7 @@ export function buildCommonFrameFields(
     theme: meta.theme,
     props: meta.props,
     motion: MOTION_TOOLKIT,
+    audio: createAudioReactive(surface.audioEnvelope, surface.clipStartSec ?? 0, surface.timeSec),
     rand: meta.frameRand,
     assets,
   };

@@ -16,6 +16,8 @@ export interface GainWindow extends VoiceWindow {
   gainDb: number;
   fadeInSeconds?: number;
   fadeOutSeconds?: number;
+  /** 可选立体声声像（-1..1）或起止线性过渡 `[from, to]`。 */
+  pan?: number | readonly [number, number];
 }
 
 /** 预览与导出共享的取段参数。闪避区间使用作品绝对时间，源区间使用素材时间。 */
@@ -121,6 +123,22 @@ function duckEnvelope(
   return points.length ? envelopeFrom(points, start) : [];
 }
 
+function resolvePanRamp(gains: readonly GainWindow[], origin: number, start: number, end: number) {
+  const active = gains.find(
+    (g) => g.pan !== undefined && origin + g.endSeconds > start && origin + g.startSeconds < end,
+  );
+  if (!active || active.pan === undefined) return undefined;
+  const [rawFrom, rawTo] = typeof active.pan === 'number' ? [active.pan, active.pan] : active.pan;
+  const panStart = origin + active.startSeconds;
+  const panEnd = origin + active.endSeconds;
+  const span = Math.max(1e-6, panEnd - panStart);
+  const clampedStart = Math.max(start, panStart);
+  const clampedEnd = Math.min(end, panEnd);
+  const from = rawFrom + ((rawTo - rawFrom) * (clampedStart - panStart)) / span;
+  const to = rawFrom + ((rawTo - rawFrom) * (clampedEnd - panStart)) / span;
+  return { start: clampedStart, end: clampedEnd, from, to };
+}
+
 /** Web Audio 实时与离线共用的播放计划。循环读指针相对于源区间取模，淡变始终沿作品时钟前进。 */
 export function scheduleClip(
   clip: AudioClipTiming,
@@ -141,6 +159,7 @@ export function scheduleClip(
   // 裁剪相位与播放头经过的样本数相加，在真正可解码的源区间内取模。
   const offset = clip.loop ? elapsed % source.length : elapsed;
   const duckDb = clip.duckGainDb ?? 0;
+  const pan = resolvePanRamp(clip.gains, origin, start, end);
   return {
     start,
     offset: (source.start + offset) / AUDIO_MIX_SAMPLE_RATE,
@@ -157,6 +176,7 @@ export function scheduleClip(
       .filter((gain) => origin + gain.endSeconds > start && origin + gain.startSeconds < end)
       .map((gain) => gainEnvelope(gain, origin, start)),
     duck: duckDb === 0 ? [] : duckEnvelope(clip.duckWindows ?? [], duckDb, start, end),
+    ...(pan ? { pan } : {}),
   };
 }
 

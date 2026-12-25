@@ -485,6 +485,7 @@ it('体检只建一个低分辨率窗口，逐帧检查作品区间，文本通�
       elapsedMs: expect.any(Number),
       jumps: [{ atSec: 3.2, clipId: 'scene-2', localSec: 0.2, changedPct: 100 }],
       cuts,
+      pacing: { lulls: [], medianChangedPct: 100, quietFractionPct: 0, weakestWindows: [] },
     },
   });
   expect(stripToolOutputImages('preview_canvas', result)).toEqual(result);

@@ -20,9 +20,11 @@ import type {
 } from '@linetest/contracts';
 import type { SubtitlePage } from '../subtitles/types.js';
 import type { HtmlLayoutProbe } from '../html-replica/types.js';
+import type { PreparedAudioEnvelope } from '../motion/audio-reactive.js';
 import type { Box, FrameViewport, Point } from './geometry-types.js';
 import type { InlineMediaRequest } from './inline-media.js';
 export type { Box, FrameViewport, Point } from './geometry-types.js';
+export type { PreparedAudioEnvelope } from '../motion/audio-reactive.js';
 
 /** 使用工作台已经校验的作品投影；只读视图同时接受主进程的可变输入。 */
 export type ProjectedWork = Extract<WorkbenchSnapshot['view'], { status: 'preview' }>['work'];
@@ -135,11 +137,14 @@ export interface PreparedWorkScenes {
   readonly clips: readonly PreparedClip[];
   readonly transitions: readonly Readonly<TransitionSpec>[];
   readonly mediaSources: Readonly<Record<string, MediaSource>>;
+  /** 可选：准备阶段从作品音轨一次性固化的 60 Hz 能量包络，供自定义画面纯帧查询。 */
+  readonly audioEnvelope?: PreparedAudioEnvelope;
 }
 /** 缓存必须来自此运行时先前产生的可信快照；输入内容或媒体探测值变化即失效。 */
 export interface PrepareOptions {
   readonly cache?: PreparedWorkScenes;
   readonly mediaSources?: Readonly<Record<string, MediaSource>>;
+  readonly audioEnvelope?: PreparedAudioEnvelope;
 }
 /** 点击坐标位于源窗口的归一化空间，tick 从素材起点计数。非媒体场景使用片段相对刻度。 */
 export type MediaClicks = Readonly<Record<string, readonly (Point & { readonly tick: number })[]>>;
@@ -258,6 +263,9 @@ export interface FrameSurface {
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
+  /** 片段在作品时间轴上的起点秒数，用于将固化音频包络映射到片段局部时间。 */
+  readonly clipStartSec?: number;
+  readonly audioEnvelope?: PreparedAudioEnvelope;
 }
 export interface FrameLayer {
   /** 旧代码在转场延续阶段越界时重算末帧，供抽帧审片提示导演。 */
@@ -280,6 +288,12 @@ export interface FrameLayer {
   wipe: number;
   /** 擦除时在最终画布上的可见矩形。 */
   wipeRect?: Box;
+  /** 像素粗切转场时的块尺寸（像素，大于 1 时生效）。 */
+  transitionPixelate?: number;
+  /** 中缝劈开转场时的 SVG 路径裁剪轮廓。 */
+  transitionClipPath?: string;
+  /** 百叶错峰转场时的多条带裁剪矩形集合。 */
+  transitionClipRects?: readonly Box[];
   /** 围绕镜头中心的转场缩放，独立于镜头内的推近特效。 */
   transitionScale: number;
   /** 最终画布水平、垂直两轴的高斯模糊半径，单位为像素。 */

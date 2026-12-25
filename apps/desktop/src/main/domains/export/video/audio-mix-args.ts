@@ -141,6 +141,21 @@ export async function audioInputs(
   return resolveAudioMix(decoded, gain).map(({ timing, path }) => ({ clip: timing, path }));
 }
 
+function buildPanFilter(gain: AudioMixClip['gains'][number]): string[] {
+  if (gain.pan === undefined) return [];
+  const [from, to] = typeof gain.pan === 'number' ? [gain.pan, gain.pan] : gain.pan;
+  if (from === 0 && to === 0) return [];
+  const start = gain.startSeconds;
+  const dur = Math.max(1e-6, gain.endSeconds - start);
+  const origin = start < 0 ? `(${start})` : `${start}`;
+  const pExpr =
+    from === to ? `${from}` : `clip(${from}+(${to - from})*clip((t-${origin})/${dur},0,1),-1,1)`;
+  // 与 W3C Web Audio StereoPannerNode 立体声恒功率规则一致：p=0 保持单位增益，-1 全左、+1 全右。
+  const left = `val(0)*if(gt(${pExpr},0),cos(${pExpr}*PI/2),1)+val(1)*if(lt(${pExpr},0),cos((${pExpr}+1)*PI/2),0)`;
+  const right = `val(1)*if(lt(${pExpr},0),sin((${pExpr}+1)*PI/2),1)+val(0)*if(gt(${pExpr},0),sin(${pExpr}*PI/2),0)`;
+  return [`aeval='${left}|${right}':c=stereo`];
+}
+
 function buildGainFilter(gain: AudioMixClip['gains'][number]): string {
   const { startSeconds: start, endSeconds: end, fadeInSeconds, fadeOutSeconds } = gain;
   const origin = start < 0 ? `(${start})` : start;
@@ -190,7 +205,7 @@ function buildClipFilterChain(clip: AudioMixClip, index: number, firstInput: num
         ]
       : []),
     ...(trackGainDb === 0 ? [] : ['volume=' + trackGainDb + 'dB']),
-    ...clip.gains.map(buildGainFilter),
+    ...clip.gains.flatMap((g) => [buildGainFilter(g), ...buildPanFilter(g)]),
     ...(duckGainDb === 0 ? [] : (clip.duckWindows ?? [])).map((w) =>
       buildDuckFilter(w, originSec, duckGainDb),
     ),

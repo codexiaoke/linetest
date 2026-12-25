@@ -94,6 +94,15 @@ function connectScheduledClip(
   }
   // 淡变和人声闪避沿用预览的线性振幅包络，串联增益以保留重叠效果。
   node = applyGainEnvelopes(context, node, [...plan.gains, plan.duck]);
+  if (plan.pan && typeof context.createStereoPanner === 'function') {
+    const panner = context.createStereoPanner();
+    panner.pan.setValueAtTime(plan.pan.from, plan.pan.start);
+    if (plan.pan.to !== plan.pan.from) {
+      panner.pan.linearRampToValueAtTime(plan.pan.to, plan.pan.end);
+    }
+    node.connect(panner);
+    node = panner;
+  }
   node.connect(context.destination);
   source.start(plan.start, plan.offset, plan.duration);
 }

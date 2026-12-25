@@ -80,10 +80,10 @@ it('特效抽屉按分组展示视觉特效和全部调色预设', () => {
     expect(html).toContain(name);
 });
 
-it('转场抽屉展示十四种转场', () => {
+it('转场抽屉展示十七种转场', () => {
   const { html } = renderActions(<TransitionsTab />);
-  checkGallery(html, 14);
-  expect(Object.keys(TRANSITIONS)).toHaveLength(14);
+  checkGallery(html, 17);
+  expect(Object.keys(TRANSITIONS)).toHaveLength(17);
   for (const [kind, name] of Object.entries(TRANSITIONS)) {
     expect(html).toContain('data-kind="' + kind + '"');
     expect(html).toContain(name);

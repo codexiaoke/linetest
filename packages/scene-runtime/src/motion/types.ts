@@ -1,4 +1,26 @@
+import type { DampedOscillatorOptions } from './audio-reactive.js';
+import type {
+  ExchangeSlotOptions,
+  ExchangeSlotState,
+  Pose2D,
+  RowOffsetsOptions,
+  TextLineSlot,
+  TextLineSlotInput,
+} from './craft-primitives.js';
 import type { SpringConfig, SpringOptions, SpringPopOptions } from './spring.js';
+export type {
+  DampedOscillatorOptions,
+  PreparedAudioEnvelope,
+  SceneAudioReactive,
+} from './audio-reactive.js';
+export type {
+  ExchangeSlotOptions,
+  ExchangeSlotState,
+  Pose2D,
+  RowOffsetsOptions,
+  TextLineSlot,
+  TextLineSlotInput,
+} from './craft-primitives.js';
 export type { SpringConfig, SpringOptions, SpringPopOptions, SpringPreset } from './spring.js';
 /** 确定性缓动曲线名称，均在闭区间 [0, 1] 上按纯函数采样。 */
 export type MotionEaseName =
@@ -240,4 +262,38 @@ export interface MotionToolkit {
     z: number,
     options?: Project3DOptions,
   ) => { readonly x: number; readonly y: number; readonly scale: number; readonly depth: number };
+  /** 移动轮廓防碰撞排列：求解保持顺序与最小间距的最小平方偏移量。 */
+  readonly rowOffsets: (
+    edges: readonly (readonly [number, number])[],
+    minGap: number,
+    options?: RowOffsetsOptions,
+  ) => number[];
+  /** 2D 最小二乘相似变换拟合，用于跨镜锚点精确对齐。 */
+  readonly fitPose: (
+    localPoints: readonly (readonly [number, number])[],
+    screenPoints: readonly (readonly [number, number])[],
+  ) => Pose2D;
+  /** 将局部点通过 `fitPose` 得到的 2D 相似变换映射到目标画布坐标。 */
+  readonly applyPose: (pose: Pose2D, point: readonly [number, number]) => [number, number];
+  /** 行内文字/图形让位交换：切点前撑开预留槽位，切点处利落切换并回落到新宽度。 */
+  readonly exchangeSlot: (
+    progress: number,
+    oldWidth: number,
+    newWidth: number,
+    options?: ExchangeSlotOptions,
+  ) => ExchangeSlotState;
+  /** 计算一行文字与内嵌图形混合排列时的光学居中槽位。 */
+  readonly textLineSlots: (
+    items: readonly TextLineSlotInput[],
+    centerX: number,
+    gap: number,
+    safe?: readonly [number, number],
+  ) => TextLineSlot[];
+  /** 精确解析求解分段线性外力驱动的二阶阻尼谐振子，适合声音或节拍驱动物理微动。 */
+  readonly dampedOscillator: (
+    samples: readonly number[],
+    sampleRateHz: number,
+    timeSec: number,
+    options?: DampedOscillatorOptions,
+  ) => number;
 }

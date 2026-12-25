@@ -7,7 +7,11 @@ import type { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js
 import type { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { RationalFps, WorkVisualTheme } from '@linetest/contracts';
 import type { VectorIconCanvasOptions, VectorIconName } from '../core/vector-icons.js';
-import type { DeterministicRng, MotionToolkit } from '../motion/motion-toolkit.js';
+import type {
+  DeterministicRng,
+  MotionToolkit,
+  SceneAudioReactive,
+} from '../motion/motion-toolkit.js';
 import type { CompiledCustomSceneModule } from './types.js';
 
 /** 宿主提供的安全本地素材字节读取接口，严禁绕过作品清单访问外部网络。 */
@@ -92,6 +96,7 @@ export interface Canvas2DFrameContext {
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion: MotionToolkit;
+  readonly audio: SceneAudioReactive;
   readonly rand: DeterministicRng;
   readonly assets: SurfaceSceneAssets;
 }
@@ -143,6 +148,7 @@ export interface ThreeFrameContext {
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion: MotionToolkit;
+  readonly audio: SceneAudioReactive;
   readonly rand: DeterministicRng;
   readonly assets: SurfaceSceneAssets;
 }

@@ -105,12 +105,12 @@ export interface FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
   ): Promise<FrameInspectionResult>;
-  /** 只返回逐帧检测的事件，帧窗与耗时由调用方统一记录。 */
+  /** 只返回逐帧检测的事件、局部闪断与节奏参考，帧窗与耗时由调用方统一记录。 */
   inspectMotion?(
     work: WorkDocument,
     input: MotionInspectionInput,
     signal: AbortSignal,
-  ): Promise<Pick<MotionInspection, 'jumps' | 'cuts'>>;
+  ): Promise<Pick<MotionInspection, 'jumps' | 'cuts' | 'localFlashes' | 'pacing'>>;
   /** 仅测量宿主净化过的界面，试跑和预览复用同一份离屏布局。 */
   measureHtml?(
     source: string,

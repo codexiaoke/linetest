@@ -123,6 +123,13 @@ const setAudio = strictFields('set_audio', {
         atSec: sec,
         align: z.enum(['start', 'peak']).optional(),
         gainDb,
+        pan: z
+          .union([
+            z.number().min(-1).max(1),
+            z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1)]),
+          ])
+          .optional()
+          .describe('立体声声像位置（-1 全左、0 居中、1 全右），或 [起始, 结束] 跟随画面横向移动'),
         trackId: IdSchema.optional(),
       }),
     )

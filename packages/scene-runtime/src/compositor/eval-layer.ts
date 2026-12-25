@@ -16,13 +16,14 @@ import {
   type CustomSceneSources,
 } from '../custom-scene/custom-scene.js';
 import { evaluateHtmlCustomScene } from '../html-replica/html-scene.js';
+import { createAudioReactive } from '../motion/audio-reactive.js';
 import { clamp } from '../motion/math-sampling.js';
 import type { ScenePackRegistry } from '../packs/scene-packs.js';
 import { evaluatePrimitives } from '../primitives/index.js';
 import { textPart } from '../primitives/parts.js';
 import { evaluateSubtitle } from '../subtitles/subtitles.js';
 import { evaluateEffects } from './effects.js';
-import { clipLayout, evaluateMedia, frameTick } from './media.js';
+import { clipLayout, createEmptyLayer, evaluateMedia, frameTick } from './media.js';
 
 /** 图层采样时刻可停在前镜末帧，输出帧号仍用于实际合成画面的测量和字幕审计。 */
 export interface EvaluateLayerInput {
@@ -111,6 +112,8 @@ function populateSurfaceCustomScene(
 ): void {
   const { input, box, timing } = ctx;
   const { work, clip, frameIndex, customScenes } = input;
+  const clipStartSec = clip.timing.range.startTick / TICKS_PER_SECOND;
+  const audio = createAudioReactive(work.audioEnvelope, clipStartSec, timing.timeSec);
   layer.surface = {
     clipId: clip.id,
     path: payload.path,
@@ -122,6 +125,8 @@ function populateSurfaceCustomScene(
     fps: work.fps,
     theme: work.theme,
     props: payload.props,
+    clipStartSec,
+    ...(work.audioEnvelope ? { audioEnvelope: work.audioEnvelope } : {}),
   };
   const compiled = Object.hasOwn(customScenes, payload.path)
     ? customScenes[payload.path]
@@ -138,6 +143,7 @@ function populateSurfaceCustomScene(
             fps: work.fps,
             theme: work.theme,
             props: payload.props,
+            audio,
           },
           runtime,
         )
@@ -245,6 +251,11 @@ function populateMarkupCustomScene(
     theme: work.theme,
     props: payload.props,
     mediaSources: work.mediaSources,
+    audio: createAudioReactive(
+      work.audioEnvelope,
+      clip.timing.range.startTick / TICKS_PER_SECOND,
+      timing.timeSec,
+    ),
   };
   const clipLayoutSnapshot = resolveClipHtmlLayout(work, input.outputFrameIndex, clip.id);
   const html =
@@ -269,29 +280,6 @@ function populateMarkupCustomScene(
   const evaluated = html ?? evaluateCustomScene(compiled, context);
   attachLayerInlineMedia(layer, evaluated.svg, html?.probe, { input });
   layer.elements = customSceneElements(layer, evaluated.elements, evaluated.svg);
-}
-
-function createEmptyLayer(
-  clip: PreparedClip,
-  box: Box,
-  transform: ReturnType<typeof clipLayout>['transform'],
-): FrameLayer {
-  return {
-    clipId: clip.id,
-    trackId: clip.trackId,
-    trackKind: clip.trackKind,
-    kind: clip.payload.kind,
-    box,
-    rotationDegrees: transform.rotationDegrees,
-    opacity: transform.opacity,
-    blendMode: transform.blendMode,
-    offsetX: 0,
-    offsetY: 0,
-    transitionScale: 1,
-    wipe: 1,
-    elements: [],
-    effects: [],
-  };
 }
 
 /** 图层时钟可延续，特效和内嵌素材仍按片段内的采样刻度求值。 */

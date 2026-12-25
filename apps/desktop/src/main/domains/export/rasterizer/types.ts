@@ -1,3 +1,4 @@
+import type { HtmlLayout } from '@linetest/contracts';
 import type { FrameViewport } from '@linetest/scene-runtime';
 import type { FrameInspectionIssue } from '../../../infra/ports.js';
 import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
@@ -56,4 +57,20 @@ export interface PrepareOffscreenFramesOptions {
   readonly timing?: ExportTimingRecorder | undefined;
   readonly overlay?: OverlayExport | undefined;
   readonly cut?: CutExport | undefined;
+}
+
+/** 同一帧多个元素或多个片段触发时只给一条建议，不进入导出流程。 */
+export function htmlScaleAdvice(
+  entries: readonly (readonly [string, HtmlLayout | null | undefined])[],
+): InspectionIssues {
+  const elementIds = entries.flatMap(([id, layout]) => (layout?.blurry3dScale ? [id] : []));
+  if (!elementIds.length) return [];
+  return [
+    {
+      kind: 'blurry_3d_scale',
+      elementIds,
+      message:
+        '这一帧有元素在同一个 transform 里同时用了 3D 旋转和放大（scale 大于 1）。浏览器会先按原尺寸出图再拉大，字和图标会发糊。推近改用返回值 camera 的 zoom，要倾斜时加 camera.tilt；自己写变换时，放大写成外层的 CSS zoom，transform 里只留 perspective 和旋转。',
+    },
+  ];
 }

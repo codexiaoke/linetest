@@ -13,6 +13,7 @@ export interface UseAudioPlaybackOptions {
   audioMix: WorkAudioMixConfig | undefined;
   origin: { frame: number; at: number } | null;
   muted: boolean;
+  smallSpeaker?: boolean;
   report: (e: unknown) => void;
 }
 
@@ -24,6 +25,7 @@ export function useAudioPlayback({
   audioMix,
   origin,
   muted,
+  smallSpeaker = false,
   report,
 }: UseAudioPlaybackOptions) {
   const cache = useContext(AssetReaderContext);
@@ -36,7 +38,8 @@ export function useAudioPlayback({
       tracks,
       audioMix,
       origin,
+      smallSpeaker,
       report,
     });
-  }, [cache, scene, assets, tracks, audioMix, origin, muted, report]);
+  }, [cache, scene, assets, tracks, audioMix, origin, muted, smallSpeaker, report]);
 }

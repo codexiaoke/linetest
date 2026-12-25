@@ -21,6 +21,7 @@ import { cutDuration, ticksToSec } from '@linetest/core';
 import { captureEventsForPath } from '../../../domains/capture/index.js';
 import { referenceFolder, sessionCards } from '../../../domains/work/index.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
+import { collectCourseUsedBgm } from './course-bgm.js';
 import { outlineMusic } from './music-beats.js';
 import { inspectedClip, readSceneSource } from './scene-source-reader.js';
 import { buildSpeechEngineHint } from './speech-hints.js';
@@ -128,6 +129,7 @@ export async function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput
   ).length;
   const planCards = summarizePlanCards(cards);
   const totalDurationTicks = clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
+  const courseUsedBgm = collectCourseUsedBgm(editor.repo.directory);
   return {
     workId: work.metadata.id,
     title: work.metadata.title,
@@ -148,6 +150,7 @@ export async function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput
     ...(work.templateContext && { templateContext: work.templateContext }),
     ...(work.audioMix && { audioMix: work.audioMix }),
     ...(await outlineMusic(ctx, resolved, input)),
+    ...(courseUsedBgm.length > 0 && { courseUsedBgm }),
     pronunciationDict: work.pronunciationDict,
     variables: work.variables?.map((v) => ({ ...v, clipIds: [...(references.get(v.id) ?? [])] })),
     pendingCardCount,

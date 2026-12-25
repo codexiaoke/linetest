@@ -121,6 +121,12 @@ export function renderFrame(ctx) {
 }
 ```
 
+多行排版、元素互换、刚体对齐与音频律动也有现成的纯帧确定性原语，直接从 `ctx.motion` 与 `ctx.audio` 取值，不要手写全局累积变量或自己解码音频：
+
+- **防碰撞排布与行内换位**：`ctx.motion.rowOffsets(edges, minGap, { center, limits })` 为一组移动中的 `[left, right]` 轮廓解算最小偏移，保证不互相压盖；`ctx.motion.exchangeSlot(p, oldWidth, newWidth, { cutAt, clearance })` 在切点前撑开槽位、切点后利落落位；`ctx.motion.textLineSlots(items, centerX, gap, safe)` 算出图文混排的光学居中槽位与 `dx`。
+- **刚体点集对齐**：`const pose = ctx.motion.fitPose(localPts, screenPts)` 求最小二乘旋转+平移+等比缩放，`ctx.motion.applyPose(pose, pt)` 把附属锚点同步搬过去，做前后两张图解的骨架衔接时不会飘移。
+- **确定性音频律动**：`ctx.audio.energy('full' | 'bass', localSec?)` 读当前帧预固化后的归一化能量（`0..1`）；`ctx.audio.flex('full' | 'bass', { hz: 6.5, damping: 0.62 })` 返回经二阶阻尼谐振子解析求解的弹性位移，跳到任意帧结果都完全一致。
+
 宿主禁用 CSS 自动动画与过渡，避免上一帧累积、挂钟、真随机、定时器、网络、外部模块和窗口环境。
 
 按焦点、动线与字幕安排层次。用 `preview_canvas` 看首尾、关键动作和切点，核对实际裁切、字体、遮挡与画面连续性。配色和 HTML 运镜示例见 `styles.md`。用 Canvas 2D 时再读 `recipes.md`，用 Three.js 时再读 `three.md`，只写 HTML 或 SVG 不用读这两份。

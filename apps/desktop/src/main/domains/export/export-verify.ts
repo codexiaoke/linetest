@@ -1,11 +1,15 @@
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { promisify } from 'node:util';
+import { findVerifiedFfmpeg } from '../../infra/media/ffmpeg-bin.js';
 import {
-  findVerifiedFfmpeg,
-  findVerifiedFfprobe,
-  type VerifiedFfmpeg,
-} from '../../infra/media/ffmpeg-bin.js';
+  auditExportedAudio,
+  probeStreamMetadata,
+  type ExportAudioAuditResult,
+  type ProbedStreamMeta,
+} from './export-audio-audit.js';
+
+export type { ProbedStreamMeta };
 
 const run = promisify(execFile);
 
@@ -15,6 +19,8 @@ export interface ExportVerificationOptions {
   readonly expectedFps?: number | undefined;
   readonly expectAudio?: boolean | undefined;
   readonly targetLufs?: number | undefined;
+  /** 为 true 时在片尾 50 ms 未衰减直接硬切时输出告警（默认关闭以兼容合成测试短音）。 */
+  readonly checkTailDecay?: boolean | undefined;
   readonly ffmpegPath?: string | undefined;
   readonly signal?: AbortSignal | undefined;
 }
@@ -32,6 +38,9 @@ export interface ExportVerificationResult {
   readonly durationDriftMs?: number | undefined;
   readonly lufs?: number | undefined;
   readonly truePeakDb?: number | undefined;
+  readonly colorTagsOk?: boolean | undefined;
+  readonly monoFoldDropDb?: number | undefined;
+  readonly tailPeakDb?: number | undefined;
   readonly blackSegments: number;
   readonly sizeBytes: number;
   readonly warnings: string[];
@@ -186,22 +195,36 @@ function collectTimingWarnings(metrics: ParsedVerifyMetrics): string[] {
   return warnings;
 }
 
-/** 流时长来自 ffprobe 的 codec_type,duration 两列，画幅、响度与黑场来自 FFmpeg 解码日志。 */
-export function parseFfmpegVerifyOutput(
-  stderr: string,
-  sizeBytes: number,
-  options: ExportVerificationOptions = {},
-  streams = '',
-): ExportVerificationResult {
-  const metrics = parseVerifyMetrics(stderr, streams);
-  const warnings = [
-    ...collectVideoWarnings(metrics, options),
-    ...collectAudioWarnings(metrics, options),
-    ...collectTimingWarnings(metrics),
-  ];
-  const { lufs, truePeakDb } = metrics;
+function collectExtraWarnings(
+  probe: ProbedStreamMeta | undefined,
+  audioAudit: ExportAudioAuditResult | undefined,
+  options: ExportVerificationOptions,
+): string[] {
+  const warnings: string[] = [];
+  if (probe?.colorTagsOk === false) {
+    warnings.push(
+      `视频流色彩标记不符合有限范围 Rec.709（${probe.colorDetail ?? '未知'}），跨播放器可能出现色偏或发灰`,
+    );
+  }
+  if (audioAudit?.monoFoldDropDb !== undefined && audioAudit.monoFoldDropDb >= 6) {
+    warnings.push(
+      `立体声在单声道外放时存在明显相位抵消（第 ${audioAudit.monoFoldDropAtSec ?? 0} 秒衰减 ${audioAudit.monoFoldDropDb.toFixed(1)} dB），建议检查配乐或混音`,
+    );
+  }
+  if (options.checkTailDecay && audioAudit?.tailAbrupt) {
+    warnings.push(
+      `成片片尾音频疑似硬切截断（末 50 ms 峰值 ${audioAudit.tailPeakDb?.toFixed(1) ?? '0.0'} dBFS），建议为结尾底乐或音轨加短淡出`,
+    );
+  }
+  return warnings;
+}
+
+/** 探测附加输入：兼容既有 CSV 字符串或包含色彩与音频体检的结构体。 */
+export type VerifyProbeInput =
+  string | (ProbedStreamMeta & { readonly audioAudit?: ExportAudioAuditResult | undefined });
+
+function optionalVideoTimingFields(metrics: ParsedVerifyMetrics) {
   return {
-    ok: warnings.length === 0,
     ...(metrics.widthPx !== undefined ? { widthPx: metrics.widthPx } : {}),
     ...(metrics.heightPx !== undefined ? { heightPx: metrics.heightPx } : {}),
     ...(metrics.fps !== undefined ? { fps: metrics.fps } : {}),
@@ -210,8 +233,49 @@ export function parseFfmpegVerifyOutput(
       ? { audioDurationSec: metrics.audioDurationSec }
       : {}),
     ...(metrics.durationDriftMs !== undefined ? { durationDriftMs: metrics.durationDriftMs } : {}),
+  };
+}
+
+function optionalQualityFields(
+  metrics: ParsedVerifyMetrics,
+  probe: ProbedStreamMeta | undefined,
+  audioAudit: ExportAudioAuditResult | undefined,
+) {
+  const { lufs, truePeakDb } = metrics;
+  return {
     ...(lufs !== undefined && Number.isFinite(lufs) ? { lufs } : {}),
     ...(truePeakDb !== undefined && Number.isFinite(truePeakDb) ? { truePeakDb } : {}),
+    ...(probe?.colorTagsOk !== undefined ? { colorTagsOk: probe.colorTagsOk } : {}),
+    ...(audioAudit?.monoFoldDropDb !== undefined
+      ? { monoFoldDropDb: audioAudit.monoFoldDropDb }
+      : {}),
+    ...(audioAudit?.tailPeakDb !== undefined ? { tailPeakDb: audioAudit.tailPeakDb } : {}),
+  };
+}
+
+/** 流时长来自 ffprobe，画幅、响度与黑场来自 FFmpeg 解码日志，可选附带色彩与相位/尾音体检。 */
+export function parseFfmpegVerifyOutput(
+  stderr: string,
+  sizeBytes: number,
+  options: ExportVerificationOptions = {},
+  streams: VerifyProbeInput = '',
+): ExportVerificationResult {
+  const probe = typeof streams === 'string' ? undefined : streams;
+  const audioAudit = probe?.audioAudit;
+  const metrics = parseVerifyMetrics(
+    stderr,
+    typeof streams === 'string' ? streams : streams.streamsCsv,
+  );
+  const warnings = [
+    ...collectVideoWarnings(metrics, options),
+    ...collectAudioWarnings(metrics, options),
+    ...collectTimingWarnings(metrics),
+    ...collectExtraWarnings(probe, audioAudit, options),
+  ];
+  return {
+    ok: warnings.length === 0,
+    ...optionalVideoTimingFields(metrics),
+    ...optionalQualityFields(metrics, probe, audioAudit),
     blackSegments: metrics.blackSegments,
     sizeBytes,
     warnings,
@@ -232,28 +296,7 @@ function extractStderrFromError(err: unknown): string {
     : '';
 }
 
-async function probeStreamDurations(
-  filePath: string,
-  ffmpeg: VerifiedFfmpeg,
-  signal?: AbortSignal,
-) {
-  try {
-    const probe = await findVerifiedFfprobe(ffmpeg, signal);
-    if (!probe) return '';
-    const { stdout } = await run(
-      probe.command,
-      ['-v', 'error', '-show_entries', 'stream=codec_type,duration', '-of', 'csv=p=0', filePath],
-      { env: probe.env, signal, windowsHide: true, timeout: 10_000, killSignal: 'SIGKILL' },
-    );
-    return stdout;
-  } catch {
-    signal?.throwIfAborted();
-    // 缺少探测器或流信息时仍可校验画面和响度，回执明确标出时长未验证。
-    return '';
-  }
-}
-
-/** 导出写盘后立即用随包 LGPL FFmpeg 对真实成片做一次快速核验（画幅、帧率、响度与黑场）。 */
+/** 导出写盘后立即用随包 LGPL FFmpeg 对真实成片做一次快速核验（画幅、帧率、色彩、响度、相位与黑场）。 */
 export async function verifyExportArtifact(
   filePath: string,
   options: ExportVerificationOptions = {},
@@ -268,8 +311,14 @@ export async function verifyExportArtifact(
   );
   options.signal?.throwIfAborted();
   if (!ffmpeg) return undefined;
-  const streams = await probeStreamDurations(filePath, ffmpeg, options.signal);
+  const probed = await probeStreamMetadata(filePath, ffmpeg, options.signal);
   options.signal?.throwIfAborted();
+  const audioAudit =
+    options.expectAudio === false
+      ? undefined
+      : await auditExportedAudio(filePath, ffmpeg, options.signal);
+  options.signal?.throwIfAborted();
+  const probeInput: VerifyProbeInput = { ...probed, audioAudit };
 
   const args = [
     '-nostdin',
@@ -296,13 +345,13 @@ export async function verifyExportArtifact(
   options.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const { stderr } = await query;
-    return parseFfmpegVerifyOutput(stderr, sizeBytes, options, streams);
+    return parseFfmpegVerifyOutput(stderr, sizeBytes, options, probeInput);
   } catch (err) {
     options.signal?.throwIfAborted();
     // 解码失败时保留日志中已取得的指标。
     const rawStderr = extractStderrFromError(err);
     return rawStderr.includes('Video:')
-      ? parseFfmpegVerifyOutput(rawStderr, sizeBytes, options, streams)
+      ? parseFfmpegVerifyOutput(rawStderr, sizeBytes, options, probeInput)
       : undefined;
   } finally {
     options.signal?.removeEventListener('abort', onAbort);

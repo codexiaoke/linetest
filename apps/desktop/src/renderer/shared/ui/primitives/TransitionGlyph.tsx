@@ -141,4 +141,26 @@ const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
       <path d="M3 10l5-5m6 0 5 5" />
     </>
   ),
+  coarse_cut: (
+    <>
+      <rect x="3" y="3" width="4" height="4" fill="currentColor" fillOpacity=".4" />
+      <rect x="9" y="7" width="4" height="4" fill="currentColor" fillOpacity=".6" />
+      <rect x="15" y="3" width="4" height="4" fill="currentColor" fillOpacity=".3" />
+    </>
+  ),
+  split_seam: (
+    <>
+      <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".45" />
+      <path
+        d="M8.5 2.5Q7 7 8.5 11.5L13.5 11.5Q15 7 13.5 2.5Z"
+        fill="currentColor"
+        fillOpacity=".3"
+      />
+    </>
+  ),
+  moving_bands: (
+    <>
+      <path d="M2 4h12M6 7h14M3 10h13" strokeWidth="1.7" />
+    </>
+  ),
 };

@@ -11,6 +11,20 @@ import type { RasterizerFactory } from '../rasterizer/types.js';
 /** 非帧推进阶段（混音、测量响度、封装收尾等）的心跳间隔，避免无进展看门狗误杀正常长导出。 */
 export const EXPORT_HEARTBEAT_INTERVAL_MS = 5_000;
 
+/** 离屏位图是全范围 sRGB；显式转为有限范围 Rec.709 并同时写全帧级与容器标记，避免跨播放器色偏发灰。 */
+export const MP4_BT709_COLOR_ARGS = [
+  '-vf',
+  'scale=in_range=full:out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+  '-color_primaries',
+  'bt709',
+  '-color_trc',
+  'bt709',
+  '-colorspace',
+  'bt709',
+  '-color_range',
+  'tv',
+] as const;
+
 export type ExportScenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
 export type AudioInput = { clip: AudioMixClip; path: string };
 
@@ -109,4 +123,28 @@ export async function withHeartbeat<T>(
 
 export function normalizationTarget(preset: ExportPreset): number | undefined {
   return preset.normalizeLoudness === true ? (preset.targetLufs ?? -16) : undefined;
+}
+
+/** 按像素总数兼容横竖屏。高帧率给运动细节多留码率，不改变作品时间基。 */
+export function hardwareVideoEncoderArgs(
+  preset: ExportPreset,
+  platform: NodeJS.Platform,
+): string[] | undefined {
+  const pixels = preset.widthPx * preset.heightPx;
+  const uhd = pixels >= 3840 * 2160;
+  const hd = pixels >= 1920 * 1080;
+  const rate =
+    (uhd ? 8 : hd ? 3 : 2) * (preset.fps.numerator > 30 * preset.fps.denominator ? 1.5 : 1);
+  if (platform === 'darwin') {
+    // 质量模式保留简单画面的低码率，另限复杂场景的峰值，避免固定码率反而增大静帧文件。
+    const quality = preset.compact
+      ? ['-q:v', '50', '-maxrate', `${rate}M`, '-bufsize', `${rate * 2}M`]
+      : ['-q:v', '65'];
+    return ['-c:v', 'h264_videotoolbox', ...quality];
+  }
+  if (platform === 'win32') {
+    const target = preset.compact ? rate : uhd ? 24 : hd ? 10 : 6;
+    return ['-c:v', 'h264_mf', '-b:v', `${target}M`];
+  }
+  return undefined;
 }

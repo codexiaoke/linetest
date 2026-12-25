@@ -1,0 +1,161 @@
+/* 右侧子智能体总览与详情侧栏及追问输入区（对齐 T3 Code SideChatPane） */
+
+.thread {
+  flex: 0 0 clamp(320px, 46%, 540px);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+.header {
+  flex: none;
+  min-height: 44px;
+  padding: 6px 8px 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.headerCopy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.headerTitle,
+.panelTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panelTitle {
+  margin-inline-end: 4px;
+}
+.panelCount {
+  font-size: 11px;
+  color: var(--ui-muted);
+  background: var(--ui-raised);
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin-inline-end: auto;
+  font-variant-numeric: tabular-nums;
+}
+.headerSub {
+  font-size: 11px;
+  color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.header .back {
+  display: none;
+  color: var(--ui-muted);
+}
+.header .back[data-always='true'] {
+  display: inline-flex;
+}
+@container conversations (max-width: 679px) {
+  .thread {
+    flex-basis: 100%;
+    border: 0;
+  }
+  .header {
+    padding-inline-start: 4px;
+  }
+  .header .back {
+    display: inline-flex;
+  }
+  .header .close {
+    display: none;
+  }
+}
+
+.originTag {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ui-muted);
+  background: var(--ui-raised);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.actions button {
+  color: var(--ui-muted);
+}
+.returnedHint {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.activity,
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.notice {
+  margin: 6px 12px;
+}
+
+/* 追问输入卡 */
+.dock {
+  display: grid;
+  gap: 6px;
+  margin: 6px 12px 12px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--ui-raised) 65%, var(--ui-panel));
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-panel-shadow);
+  border-radius: 16px;
+}
+.dock:focus-within {
+  border-color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-border));
+}
+textarea.input,
+textarea.input:focus-visible {
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 2px;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: none;
+  box-shadow: none;
+  field-sizing: content;
+  max-height: 160px;
+}
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.model {
+  margin-inline-end: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.footer .send[data-icon-only] {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}

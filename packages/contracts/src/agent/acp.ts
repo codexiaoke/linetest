@@ -166,6 +166,13 @@ export const ChatItemSchema = z.discriminatedUnion('kind', [
   UserRequestCardSchema,
   SessionConfigItemSchema,
 ]);
+/** 异步委派任务完成时自动唤醒主导演的标记，界面不作为普通用户气泡渲染。 */
+export const SubagentWakeMetaSchema = z.strictObject({
+  taskIds: z.array(IdSchema).min(1),
+  summary: z.string().optional(),
+});
+export type SubagentWakeMeta = z.infer<typeof SubagentWakeMetaSchema>;
+
 /** 会话中的一条有序消息，允许尚在流式填充的内容；可选时间戳与回合标记向后兼容旧库。 */
 export const ChatMessageSchema = z.strictObject({
   id: IdSchema,
@@ -182,6 +189,7 @@ export const ChatMessageSchema = z.strictObject({
     .optional(),
   skills: z.array(ChatSkillTagSchema).max(MAX_PROMPT_SKILLS).optional(),
   attachments: z.array(ChatAttachmentTagSchema).max(MAX_PROMPT_ATTACHMENTS).optional(),
+  subagentWake: SubagentWakeMetaSchema.optional(),
   createdAt: z.string().optional(),
   completedAt: z.string().optional(),
   turnId: IdSchema.optional(),
@@ -232,19 +240,37 @@ export const QueuedPromptSummarySchema = z.strictObject({
 });
 export type QueuedPromptSummary = z.infer<typeof QueuedPromptSummarySchema>;
 
-/** 协作智能体仅收到用户指定的文字。anchor 指向发起时的最后一条消息，协作结果不会切断导演回合。 */
+/** 子智能体工作日志条目：保留思考过程与只读工具调用轨迹，供侧栏展开审阅。 */
+export const SubagentActivityItemSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('thought'),
+    text: z.string(),
+    createdAt: z.string().optional(),
+  }),
+  ToolCallItemSchema,
+]);
+export type SubagentActivityItem = z.infer<typeof SubagentActivityItemSchema>;
+
+/** 主导演委派的子智能体回合记录。anchor 指向发起时的消息，子智能体拥有独立工具与流式进度。 */
 export const AssistantTaskSchema = z.strictObject({
   id: IdSchema,
   label: IdSchema,
+  title: z.string().optional(),
+  role: z.string().optional(),
+  origin: z.enum(['delegated', 'user']).optional(),
+  parentTurnId: IdSchema.optional(),
   // 旧版单次任务缺少目标凭据以外的模型标识，只可回看，不能凭显示名猜测接收方。
   threadId: IdSchema.optional(),
   target: IdSchema.optional(),
+  agentId: IdSchema.optional(),
   startedAt: z.number().int().nonnegative().optional(),
   finishedAt: z.number().int().nonnegative().optional(),
   task: IdSchema,
   anchor: IdSchema.nullable(),
   status: z.enum(['running', 'completed', 'interrupted', 'failed']),
+  progress: z.string().optional(),
   result: z.string(),
+  items: z.array(SubagentActivityItemSchema).optional(),
 });
 export type AssistantTask = z.infer<typeof AssistantTaskSchema>;
 

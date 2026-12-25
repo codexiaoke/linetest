@@ -181,6 +181,15 @@ const DYNAMIC_FORMATTERS: Record<string, (ctx: DynamicContext) => ToolLabel> = {
     typeof args.atSec === 'number'
       ? { icon: 'tool', action: '导出封面' }
       : { icon: 'read', action: '挑选封面画面', coverCandidates: true },
+  delegate_task: ({ args }) => {
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+    const target = typeof args.target === 'string' ? args.target.split('/').at(-1)?.trim() : '';
+    const detail = title || target;
+    return {
+      icon: 'tool',
+      action: detail ? `委派「${detail}」` : '委派子智能体',
+    };
+  },
 };
 
 function statusLabel(status: ToolCallView['status'], label: ToolLabel): string {

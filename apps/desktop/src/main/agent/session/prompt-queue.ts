@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type { PromptReference, QueuedPromptSummary } from '@linetest/contracts';
+import type { PromptReference, QueuedPromptSummary, SubagentWakeMeta } from '@linetest/contracts';
 import type { AcpPromptOptions } from '../acp/acp-stream-utils.js';
 
-/** 仅保留原始输入，发送前再经普通回合入口解析作品引用。请求卡回复不进入界面队列。 */
+/** 仅保留原始输入，发送前再经普通回合入口解析作品引用。请求卡与子智能体唤醒回复不进入界面队列。 */
 export interface PendingPrompt extends PendingSteer {
   options: AcpPromptOptions;
   summary?: QueuedPromptSummary;
   prepare?: () => Promise<void>;
   reply?: boolean;
+  subagentWake?: SubagentWakeMeta | undefined;
 }
 
 /** 握手中的引导尚未写入聊天记录。已经写入的引导只凭消息 ID 关联，允许多次发送同一句话。 */
@@ -64,14 +65,19 @@ export class PromptQueue {
     };
   }
 
-  /** 排队摘要只给界面展示，原消息 ID 只在宿主内部随回合或再次引导传递。 */
+  /** 排队摘要只给界面展示，原消息 ID 与子智能体唤醒标记只在宿主内部随回合传递。 */
   turnHistory(input: PendingPrompt) {
-    if (!input.steerMessageId) return;
+    if (!input.steerMessageId && !input.subagentWake) return;
     return {
-      steerMessageId: input.steerMessageId,
-      queuedSteerIds: this.waiting.flatMap(({ steerMessageId }) =>
-        steerMessageId ? [steerMessageId] : [],
-      ),
+      ...(input.steerMessageId
+        ? {
+            steerMessageId: input.steerMessageId,
+            queuedSteerIds: this.waiting.flatMap(({ steerMessageId }) =>
+              steerMessageId ? [steerMessageId] : [],
+            ),
+          }
+        : {}),
+      ...(input.subagentWake ? { subagentWake: input.subagentWake } : {}),
     };
   }
 
@@ -82,6 +88,13 @@ export class PromptQueue {
 
   reply(text: string, references: PromptReference[]) {
     this.replies.push({ text, options: { references }, reply: true });
+  }
+
+  /** 异步委派子智能体完成后入队自动唤醒主导演，与请求卡回执共用高优通道且不打断用户排队。 */
+  wake(text: string, subagentWake: SubagentWakeMeta) {
+    if (this.disposed) return false;
+    this.replies.push({ text, options: {}, reply: true, subagentWake });
+    return true;
   }
 
   get(id: string) {

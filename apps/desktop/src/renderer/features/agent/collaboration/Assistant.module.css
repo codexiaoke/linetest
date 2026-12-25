@@ -1,171 +1,284 @@
-.hint {
-  display: grid;
-  gap: 2px;
-  padding: 0 4px;
-  color: var(--ui-muted);
-  font-size: 11.5px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.hint span,
-.summary,
-.name,
-.model {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.row,
-.header,
-.activity,
-.footer,
-.actions {
+/* 对齐 T3 Code SubagentTimelineLink / SubagentTooltipContent / SubagentNotificationLink */
+
+.row {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 6px;
+  gap: 4px;
+  margin: -4px -6px;
 }
-.row {
-  margin: -3px -4px;
-}
-.entry[data-size] {
-  height: 30px;
-  padding-inline: 4px;
+
+.rowTriggerWrap {
+  position: relative;
+  display: flex;
   flex: 1;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--ui-muted);
-  border-radius: 8px;
+  min-width: 0;
 }
-.entry[aria-expanded='true'] {
-  background: var(--ui-hover);
-}
-.glyph,
-.spin,
-.ok {
-  display: inline-flex;
-  flex: none;
+
+.entry {
+  display: flex;
   align-items: center;
-}
-.glyph {
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--ui-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  text-align: left;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+.entry:hover:enabled {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.row[data-open='true'] .entry {
+  background: color-mix(in srgb, var(--ui-accent) 11%, var(--ui-hover));
+}
+
+.entryBody {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
 }
 .summary {
-  flex: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ui-text);
   font-weight: 500;
-  text-align: left;
-  line-height: 1.55;
+  line-height: 1.45;
 }
-.name {
-  max-width: 31%;
-  font-size: 11.5px;
+.preview {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ui-muted);
 }
-.elapsed,
-.status,
-.outcome {
-  font-size: 11px;
+.preview[data-failed='true'] {
+  color: var(--ui-danger);
+}
+
+.trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
   flex: none;
   color: var(--ui-muted);
+}
+.avatar[data-framed='true'] {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-raised);
+  color: var(--ui-text);
+}
+.statusDot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ui-muted);
+  box-shadow: 0 0 0 2px var(--ui-panel);
+}
+.statusDot[data-status='running'] {
+  background: var(--ui-accent);
+  animation: subPulse 1.4s ease-in-out infinite;
+}
+.statusDot[data-status='completed'] {
+  background: var(--ui-success);
+}
+.statusDot[data-status='failed'] {
+  background: var(--ui-danger);
+}
+
+.elapsed {
+  font-size: 11.5px;
+  color: var(--ui-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.spin,
+.ok,
+.err,
+.mutedIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
 }
 .ok {
   color: var(--ui-success);
 }
-.row[data-status='failed'] .outcome {
+.err {
   color: var(--ui-danger);
+}
+.mutedIcon {
+  color: var(--ui-muted);
 }
 .spin {
   color: var(--ui-accent);
-  animation: spin 1.2s linear infinite;
+  animation: subSpin 1.2s linear infinite;
 }
-@keyframes spin {
+
+.stopBtn {
+  flex: none;
+  color: var(--ui-muted);
+}
+.stopBtn:hover:enabled {
+  color: var(--ui-danger);
+}
+
+/* 悬停详情卡（对齐 T3 Code SubagentTooltipContent） */
+.hoverCard {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 25;
+  width: min(300px, 90vw);
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow);
+  display: grid;
+  gap: 5px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+.rowTriggerWrap:hover .hoverCard,
+.rowTriggerWrap:focus-within .hoverCard {
+  opacity: 1;
+  transform: translateY(0);
+}
+.hoverTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hoverRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.hoverMeta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hoverStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+.hoverStatus[data-status='running'] {
+  color: var(--ui-accent);
+}
+.hoverStatus[data-status='completed'] {
+  color: var(--ui-success);
+}
+.hoverStatus[data-status='failed'] {
+  color: var(--ui-danger);
+}
+.hoverElapsed {
+  font-variant-numeric: tabular-nums;
+}
+.hoverPreview {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ui-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 异步回执唤醒行（对齐 T3 Code SubagentNotificationLink） */
+.wakeRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: -6px 0;
+}
+.wakeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-weight: 450;
+}
+.wakeBtn:hover:enabled {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.wakeTime {
+  font-size: 11px;
+  color: var(--ui-muted);
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes subSpin {
   to {
     transform: rotate(360deg);
   }
 }
-.thread {
-  flex: 0 0 clamp(325px, 46%, 550px);
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  border-inline-start: 1px solid var(--ui-line);
-}
-.header {
-  flex: none;
-  height: 40px;
-  padding: 0 10px 0 14px;
-  font-size: 12.5px;
-  border-bottom: 1px solid var(--ui-line);
-}
-.header .back {
-  display: none;
-}
-@container conversations (max-width:679px) {
-  .thread {
-    flex-basis: 100%;
-    border: 0;
+@keyframes subPulse {
+  0%,
+  100% {
+    opacity: 1;
   }
-  .header {
-    padding: 0 14px 0 4px;
+  50% {
+    opacity: 0.35;
   }
-  .header .back {
-    display: inline-flex;
-    color: var(--ui-muted);
-  }
-  .header .close {
-    display: none;
-  }
-}
-.activity,
-.notice {
-  color: var(--ui-muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
-.notice {
-  margin: 6px 12px;
-}
-.actions button {
-  color: var(--ui-muted);
-}
-.dock {
-  display: grid;
-  gap: 6px;
-  margin: 6px 12px 12px;
-  padding: 10px 12px;
-  background: color-mix(in srgb, var(--ui-raised) 65%, var(--ui-panel));
-  border: 1px solid var(--ui-border);
-  box-shadow: var(--ui-panel-shadow);
-  border-radius: 16px;
-}
-.dock:focus-within {
-  border-color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-border));
-}
-textarea.input,
-textarea.input:focus-visible {
-  background: transparent;
-  border: none;
-  outline: none;
-  padding: 2px;
-  font-size: 13px;
-  line-height: 1.55;
-  resize: none;
-  box-shadow: none;
-  field-sizing: content;
-  max-height: 160px;
-}
-.footer {
-  font-size: 11.5px;
-  color: var(--ui-muted);
-}
-.model {
-  margin-inline-end: auto;
-}
-.footer .send[data-icon-only] {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
 }

@@ -2,7 +2,7 @@ import { useCallback, useMemo, type ReactNode } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { ClipView, Send } from '../../../shared/model';
 import { AssistantThread } from '../collaboration/AssistantThread';
-import { namedTask } from '../collaboration/names';
+import { SubagentsPanel } from '../collaboration/SubagentsPanel';
 import { useAssistantThreads } from '../collaboration/threads';
 import { ComposerDropOverlay } from '../composer/ComposerAttachmentStrip';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
@@ -61,7 +61,7 @@ export function ConversationPanel({
   });
 
   const assistants = useAssistantThreads(snapshot, send);
-  const { opened, close } = assistants;
+  const { panelOpen, close } = assistants;
   const { connection } = snapshot.session;
   const view = snapshot.view;
   const openExternalLink = useCallback(
@@ -82,7 +82,7 @@ export function ConversationPanel({
     },
     [hasVoiceDraftRef, setDraft, setVoiceNote, composerInputRef],
   );
-  const quote = useQuote(st, !!opened, close);
+  const quote = useQuote(st, panelOpen, close);
   const notify = st.files.setComposerNotice;
   const targets = useMemo(
     () => messageTargets(view, snapshot.jobs, send, { seek, select }),
@@ -113,12 +113,16 @@ export function ConversationPanel({
         canReconnect={st.canReconnect}
         hasWork={view.status !== 'empty'}
         session={snapshot.session}
+        subagentCount={assistants.threads.size}
+        runningSubagentCount={assistants.runningCount}
+        subagentsOpen={panelOpen}
+        onToggleSubagents={assistants.toggleOverview}
         headerActions={headerActions}
         onReconnect={reconnectAgent}
         send={send}
       />
       <MessageContext value={context}>
-        <div className={s.conversations} data-split={!!opened || undefined}>
+        <div className={s.conversations} data-split={panelOpen || undefined}>
           <div className={s.primaryConversation}>
             <ConversationMessages
               assistants={assistants}
@@ -165,46 +169,63 @@ export function ConversationPanel({
               onReconnect={reconnectAgent}
             />
           </div>
-          {opened && (
-            <AssistantThread
-              key={opened.id}
-              thread={opened}
-              snapshot={snapshot}
-              send={send}
-              close={close}
-              stop={assistants.stop}
-              onOpenLink={openExternalLink}
-            />
-          )}
+          <SubagentSidePane
+            assistants={assistants}
+            snapshot={snapshot}
+            send={send}
+            onOpenLink={openExternalLink}
+          />
         </div>
       </MessageContext>
     </aside>
   );
 }
 
+function SubagentSidePane({
+  assistants,
+  snapshot,
+  send,
+  onOpenLink,
+}: {
+  assistants: ReturnType<typeof useAssistantThreads>;
+  snapshot: WorkbenchSnapshot;
+  send: Send;
+  onOpenLink: (url: string) => void;
+}) {
+  if (assistants.opened) {
+    return (
+      <AssistantThread
+        key={assistants.opened.id}
+        thread={assistants.opened}
+        totalThreads={assistants.threads.size}
+        snapshot={snapshot}
+        send={send}
+        backToOverview={assistants.backToOverview}
+        close={assistants.close}
+        stop={assistants.stop}
+        onOpenLink={onOpenLink}
+      />
+    );
+  }
+  return assistants.overviewOpen ? <SubagentsPanel assistants={assistants} /> : null;
+}
+
 function useQuote(
-  { composerInputRef, draft, model, derived, files }: ReturnType<typeof useConversationPanelState>,
+  { composerInputRef, draft }: ReturnType<typeof useConversationPanelState>,
   opened: boolean,
   close: () => void,
 ) {
-  const { targets } = derived;
-  const { setComposerNotice } = files;
   const quoteGap = draft && !draft.endsWith('\n') ? '\n\n' : '';
   const quote = useCallback(
     (text: string) => {
       const input = composerInputRef.current;
       if (!input || !text.trim()) return;
       if (opened) close();
-      // 导演草稿里已经点名时，不能把引用悄悄交给另一位协作者。
-      if (namedTask(draft, targets, model)) {
-        setComposerNotice('草稿里已点名其他模型。请先发送或移除点名，再引用给导演。');
-        return;
-      }
       input.focus();
       input.replaceBeforeCaret(0, quoteGap + text.trim().replace(/^/gm, '> ') + '\n\n');
       if (opened) requestAnimationFrame(() => composerInputRef.current?.focus());
     },
-    [composerInputRef, quoteGap, opened, close, draft, model, targets, setComposerNotice],
+    [composerInputRef, quoteGap, opened, close],
   );
   return quote;
 }

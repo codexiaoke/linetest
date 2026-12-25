@@ -1,6 +1,7 @@
 import { timelineDuration } from '@linetest/core';
 import {
   BuiltinDirectorToolSchemas,
+  type SubagentReadOnlyVideoToolName,
   type WorkAnnotation,
   type VideoToolName,
 } from '@linetest/contracts';
@@ -16,6 +17,7 @@ import {
 } from '../domains/work/index.js';
 import { awaitWithAbort } from '../infra/abort.js';
 import { unavailableFrames } from '../infra/ports.js';
+import { createOrchestratorServices } from './collaboration/assistant-tasks.js';
 import { ensureTemplatesLoaded } from './handlers/template-handlers.js';
 import { resolveGlobalLibraryDir } from './snapshot.js';
 import type { OpenWork, WorkbenchHostContext } from './types.js';
@@ -55,14 +57,55 @@ function resolveGenerativePluginId(
   return resolvedId;
 }
 
-function buildVideoToolServices(
+function buildMediaAndSpeechServices(
   ctx: WorkbenchHostContext,
   current: OpenWork,
   editor: WorkEditor,
-  conversationId?: string,
+) {
+  const dir = editor.repo.directory;
+  const libDir = () => resolveGlobalLibraryDir(ctx.preferences);
+  const abortWith = (sig: AbortSignal) => AbortSignal.any([sig, current.media.signal]);
+  return {
+    analysis: current.analysis,
+    alignLocalVoice: createVoiceAligner(ctx, editor.repo.work, 'director'),
+    mediaSession: current.mediaSession,
+    skills: ctx.skills,
+    speechProfiles: () => ctx.speech.acpProfiles(),
+    mediaPlugins: () => summarizeMediaPlugins(ctx),
+    authorizedFolders: () => listAuthorizedFolders(dir, libDir()).map(scanAuthorizedFolder),
+    resolveAuthorizedFile: (folderId: string, relativePath: string) =>
+      resolveAuthorizedFile(dir, folderId, relativePath, libDir()),
+    fetchPluginMedia: (pluginId: string, itemId: string, sig: AbortSignal) =>
+      ctx.pluginHost.fetchMedia(pluginId, itemId, abortWith(sig)),
+    generatePluginImage: (pluginId: string | undefined, prompt: string, sig: AbortSignal) =>
+      ctx.pluginHost.generateMedia(
+        resolveGenerativePluginId(ctx, pluginId),
+        prompt,
+        abortWith(sig),
+      ),
+    onMediaIngested: () => current.mediaSession.reconcileVideoProxies(true, true),
+    speechEngine: () => ctx.speech.engineSummary(),
+    narrationOptions: (
+      narrationInput: Parameters<WorkbenchHostContext['speech']['narrationOptions']>[0],
+      sig: AbortSignal,
+    ) => ctx.speech.narrationOptions(narrationInput, abortWith(sig)),
+    defaultExportPreset: () => ctx.preferences.defaultExportPreset,
+    saveExportSnapshot: (label: string) => {
+      current.snapshots.unshift(editor.repo.saveSnapshot(label));
+      ctx.broadcast();
+    },
+  };
+}
+
+function buildVideoToolServices(
+  ctx: WorkbenchHostContext,
+  current: OpenWork,
+  opts: { editor: WorkEditor; conversationId?: string | undefined; allowOrchestrator?: boolean },
 ): VideoToolServices {
+  const { editor, conversationId, allowOrchestrator = true } = opts;
   const exportWork = scheduledExport(ctx, current);
   const ffmpegPath = ctx.preferences.ffmpegPath ?? null;
+  const activeConversationId = conversationId ?? editor.log.state.activeConversationId;
   return {
     isCourseEpisode: current.episodeId !== undefined,
     templates: {
@@ -72,61 +115,32 @@ function buildVideoToolServices(
       resolveStyleKit: (id) => ctx.templates.resolveStyleKit(id),
       materializeComponent: (input) => ctx.templates.materializeComponent(input),
     },
-    analysis: current.analysis,
+    ...(allowOrchestrator && activeConversationId
+      ? {
+          orchestrator: createOrchestratorServices(
+            ctx,
+            current,
+            activeConversationId,
+            (name, input, signal) =>
+              executeReadOnlySubagentTool(ctx, current, {
+                name,
+                input,
+                signal,
+                conversationId: activeConversationId,
+              }),
+          ),
+        }
+      : {}),
     requestFromUser: (reqInput) =>
       requestFromUser(current, ctx.speechRecognition.summary(), reqInput, {
         redact: ctx.redact,
         conversationId,
       }),
-    alignLocalVoice: createVoiceAligner(ctx, editor.repo.work, 'director'),
-    mediaSession: current.mediaSession,
     ffmpegPath: ffmpegPath ?? undefined,
-    skills: ctx.skills,
-    speechProfiles: () => ctx.speech.acpProfiles(),
-    mediaPlugins: () => summarizeMediaPlugins(ctx),
-    authorizedFolders: () =>
-      listAuthorizedFolders(editor.repo.directory, resolveGlobalLibraryDir(ctx.preferences)).map(
-        (folder) => scanAuthorizedFolder(folder),
-      ),
-    resolveAuthorizedFile: (folderId, relativePath) =>
-      resolveAuthorizedFile(
-        editor.repo.directory,
-        folderId,
-        relativePath,
-        resolveGlobalLibraryDir(ctx.preferences),
-      ),
-    fetchPluginMedia: (pluginId, itemId, jobSignal) =>
-      ctx.pluginHost.fetchMedia(
-        pluginId,
-        itemId,
-        AbortSignal.any([jobSignal, current.media.signal]),
-      ),
-    generatePluginImage: (pluginId, prompt, jobSignal) =>
-      ctx.pluginHost.generateMedia(
-        resolveGenerativePluginId(ctx, pluginId),
-        prompt,
-        AbortSignal.any([jobSignal, current.media.signal]),
-      ),
-    onMediaIngested: () => {
-      current.mediaSession.reconcileVideoProxies(true, true);
-    },
-    speechEngine: () => ctx.speech.engineSummary(),
-    narrationOptions: (narrationInput, jobSignal) =>
-      ctx.speech.narrationOptions(
-        narrationInput,
-        AbortSignal.any([jobSignal, current.media.signal]),
-      ),
-    defaultExportPreset: () => ctx.preferences.defaultExportPreset,
-    saveExportSnapshot: (label) => {
-      current.snapshots.unshift(editor.repo.saveSnapshot(label));
-      ctx.broadcast();
-    },
+    ...buildMediaAndSpeechServices(ctx, current, editor),
     ...(exportWork && {
       exportWork: (targetWork, workDirectory, preset, extraOptions) =>
-        exportWork(targetWork, workDirectory, preset, {
-          ffmpegPath,
-          ...extraOptions,
-        }),
+        exportWork(targetWork, workDirectory, preset, { ffmpegPath, ...extraOptions }),
     }),
   };
 }
@@ -190,14 +204,19 @@ function conversationEditor(editor: WorkEditor, id: string) {
   });
 }
 
-/** 首轮提案和检索等待同一次目录加载，等待期间不能丢失作品或请求的取消信号。 */
-export async function executeVideoTool(
+async function runScheduledVideoTool(
   ctx: WorkbenchHostContext,
   work: OpenWork,
-  call: { name: VideoToolName; input: unknown; signal: AbortSignal; conversationId?: string },
+  opts: {
+    name: VideoToolName;
+    input: unknown;
+    signal: AbortSignal;
+    conversationId?: string | undefined;
+    allowOrchestrator: boolean;
+  },
 ) {
   assertLive(ctx, work);
-  const { name, input, signal, conversationId } = call;
+  const { name, input, signal, conversationId, allowOrchestrator } = opts;
   const request = AbortSignal.any([signal, work.media.signal]);
   if (['inspect_work', 'write_scene', 'edit_timeline'].includes(name)) {
     await awaitWithAbort(ensureTemplatesLoaded(ctx), request);
@@ -205,16 +224,17 @@ export async function executeVideoTool(
   }
   const editor = conversationId ? conversationEditor(work.editor, conversationId) : work.editor;
   const activeConversationId = conversationId ?? work.editor.log.state.activeConversationId;
-  const normalizedInput = activeConversationId
-    ? normalizeDirectorToolInput(name, input, {
-        permissionMode: ctx.creativeGuides.permission(
-          editor.repo.work.templateContext?.guide,
-          ctx.preferences.agentPermissionMode,
-        ),
-        log: work.editor.log,
-        conversationId: activeConversationId,
-      }).input
-    : input;
+  const normalizedInput =
+    allowOrchestrator && activeConversationId
+      ? normalizeDirectorToolInput(name, input, {
+          permissionMode: ctx.creativeGuides.permission(
+            editor.repo.work.templateContext?.guide,
+            ctx.preferences.agentPermissionMode,
+          ),
+          log: work.editor.log,
+          conversationId: activeConversationId,
+        }).input
+      : input;
   const run = () =>
     videoTool({
       editor,
@@ -223,7 +243,7 @@ export async function executeVideoTool(
       name,
       input: normalizedInput,
       request,
-      services: buildVideoToolServices(ctx, work, editor, conversationId),
+      services: buildVideoToolServices(ctx, work, { editor, conversationId, allowOrchestrator }),
     });
   if (name !== 'preview_canvas' && name !== 'inspect_media') return run();
   return ctx.scheduler.run(
@@ -232,6 +252,29 @@ export async function executeVideoTool(
     request,
     run,
   );
+}
+
+/** 子智能体只读作品检查入口：不开放编排或任何写入工具，复用与主导演一致的模板与分析服务。 */
+export function executeReadOnlySubagentTool(
+  ctx: WorkbenchHostContext,
+  work: OpenWork,
+  call: {
+    name: SubagentReadOnlyVideoToolName;
+    input: unknown;
+    signal: AbortSignal;
+    conversationId?: string;
+  },
+) {
+  return runScheduledVideoTool(ctx, work, { ...call, allowOrchestrator: false });
+}
+
+/** 首轮提案和检索等待同一次目录加载，等待期间不能丢失作品或请求的取消信号。 */
+export function executeVideoTool(
+  ctx: WorkbenchHostContext,
+  work: OpenWork,
+  call: { name: VideoToolName; input: unknown; signal: AbortSignal; conversationId?: string },
+) {
+  return runScheduledVideoTool(ctx, work, { ...call, allowOrchestrator: true });
 }
 
 /** 只记录稳定的正式作品状态，不混入播放头、时钟、媒体路径或聊天正文。 */

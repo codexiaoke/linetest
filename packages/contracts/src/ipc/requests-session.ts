@@ -191,13 +191,6 @@ const SESSION_AND_SETTINGS_REQUESTS = [
   z.strictObject({ type: z.literal('send_queued_prompt'), id: IdSchema }),
   z.strictObject({ type: z.literal('remove_authorized_folder'), folderId: IdSchema }),
   z.strictObject({
-    type: z.literal('start_assistant'),
-    ...voiceScope,
-    target: IdSchema,
-    task: z.string().trim().min(1).max(64000),
-    directorTask: z.string().trim().min(1).max(64000).optional(),
-  }),
-  z.strictObject({
     type: z.literal('continue_assistant'),
     workId: IdSchema,
     conversationId: IdSchema,

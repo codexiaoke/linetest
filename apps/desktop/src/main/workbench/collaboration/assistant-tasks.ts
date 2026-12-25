@@ -1,190 +1,243 @@
 import { randomUUID } from 'node:crypto';
-import type { AssistantTask } from '@linetest/contracts';
-import { ProviderRegistry, createRedactor } from '../../agent/builtin/engine/index.js';
-import { BuiltinWorkerHost } from '../../agent/builtin/worker-host.js';
-import {
-  runBuiltinAssistant,
-  runCodexAssistant,
-  type AssistantInput,
-} from '../../agent/session/assistant-task.js';
+import type { VideoToolInput, VideoToolOutput } from '@linetest/contracts';
+import type { SubagentReadOnlyExecutor } from '../../agent/orchestration/index.js';
+import type { DirectorOrchestratorServices } from '../../agent/video-tools/tool-context.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
-import { notifyWork } from '../work-resources.js';
+import { listOrchestratorCapabilities, resolveSubagentTarget } from './capabilities.js';
+import {
+  buildSubagentExecutor,
+  launchSubagent,
+  type ReadOnlyVideoToolCall,
+} from './subagent-runner.js';
+import {
+  awaitSubagentRun,
+  buildTaskReceipt,
+  deriveSubagentTitle,
+  formatContinuationPrompt,
+  scheduleParentWake,
+} from './subagent-wake.js';
 
-type Start = Extract<HostRequest, { type: 'start_assistant' | 'continue_assistant' }>;
-type Stop = Extract<HostRequest, { type: 'stop_assistant' }>;
+export type { ReadOnlyVideoToolCall } from './subagent-runner.js';
 
-/** 只接受宿主目录中的具体目标，不接受命令、密钥或地址，也不覆盖主导演的当前选择。 */
-function resolveTarget(ctx: WorkbenchHostContext, target: string) {
-  if (target === 'codex') {
-    const codex = ctx.agents.detectedAgents.find((agent) => agent.id === 'codex');
-    if (!codex) throw new Error('未找到可用的 Codex，请检查智能体设置。');
-    const resolution = ctx.agents.resolution();
+type ContinueReq = Extract<HostRequest, { type: 'continue_assistant' }>;
+type StopReq = Extract<HostRequest, { type: 'stop_assistant' }>;
+
+const DEFAULT_WAIT_MS = 45_000;
+const MAX_WAIT_MS = 120_000;
+
+function findContinuation(work: OpenWork, conversationId: string, previousId: string) {
+  const history = work.editor.repo.index.assistants.list(conversationId);
+  const previous = history.find((item) => item.id === previousId);
+  if (!previous?.threadId || !previous.target) {
+    throw new Error('找不到原协作子智能体记录，请重新发起委派');
+  }
+  const turns = history.filter((item) => item.threadId === previous.threadId);
+  const runningInThread = [...(work.assistantRuns?.values() ?? [])].some(
+    (run) => run.threadId === previous.threadId,
+  );
+  if (runningInThread) throw new Error('该子智能体仍在运行中，请等待它完成或先停止');
+  return { previous, turns };
+}
+
+function resolveDelegationDraft(
+  work: OpenWork,
+  conversationId: string,
+  input: VideoToolInput<'delegate_task'>,
+) {
+  if (!input.continueTaskId) {
     return {
-      label: 'Codex',
-      run: (input: AssistantInput) => runCodexAssistant(input, codex, resolution),
+      threadId: randomUUID() as string,
+      promptText: input.task,
+      targetRef: input.target,
+      title: deriveSubagentTitle(input.title, input.task),
     };
   }
-  if (!target.startsWith('builtin:')) throw new Error('请选择可用的智能体。');
-  if (!ctx.preferences.builtinDisclosureAccepted) throw new Error('请先确认使用内置模型。');
-  const bundle = ctx.agents.builtinBundle;
-  const create = ctx.options.createBuiltinWorker;
-  if (!bundle && !create) throw new Error('内置导演组件不可用。');
-  const registry = new ProviderRegistry(
-    {
-      builtinProviders: ctx.preferences.builtinProviders,
-      builtinDirector: ctx.preferences.builtinDirector,
-    },
-    bundle?.catalog,
-  );
-  registry.configure('model', target.slice('builtin:'.length));
-  const model = registry.main;
+  const { previous, turns } = findContinuation(work, conversationId, input.continueTaskId);
   return {
-    label: model.accountName + ' / ' + model.name,
-    run: (input: AssistantInput) => {
-      const worker =
-        create?.(() => {}) ?? new BuiltinWorkerHost(bundle ? { entryPath: bundle.entryPath } : {});
-      return runBuiltinAssistant(input, worker, model.config);
-    },
+    threadId: previous.threadId ?? previous.id,
+    promptText: formatContinuationPrompt(turns, input.task),
+    targetRef: input.target ?? previous.target,
+    title: input.title?.trim() || previous.title || deriveSubagentTitle(undefined, previous.task),
   };
 }
 
-type Execution = {
-  input: AssistantInput;
-  run: ReturnType<typeof resolveTarget>['run'];
-  clean: (s: string) => string;
-  cancel: AbortController;
-};
+async function runDelegateTask(params: {
+  ctx: WorkbenchHostContext;
+  work: OpenWork;
+  conversationId: string;
+  input: VideoToolInput<'delegate_task'>;
+  callSignal: AbortSignal;
+  executor: SubagentReadOnlyExecutor;
+}): Promise<VideoToolOutput<'delegate_task'>> {
+  const { ctx, work, conversationId, input, callSignal, executor } = params;
+  const draft = resolveDelegationDraft(work, conversationId, input);
+  const resolved = resolveSubagentTarget(ctx, work, draft.targetRef, input.model);
+  const mode = input.mode ?? 'async';
+  const run = launchSubagent({
+    ctx,
+    work,
+    conversationId,
+    threadId: draft.threadId,
+    resolved,
+    displayTask: input.task,
+    promptText: draft.promptText,
+    title: draft.title,
+    role: input.role,
+    origin: 'delegated',
+    wakePolicy: mode === 'wait' ? 'settled_only' : 'always',
+    executor,
+  });
+  const runningReceipt = {
+    id: run.id,
+    threadId: run.threadId,
+    title: run.title,
+    target: run.target,
+    label: run.label,
+    task: input.task,
+    status: 'running' as const,
+    progress: run.progress,
+    result: '',
+  };
+  if (mode !== 'wait') return buildTaskReceipt(runningReceipt);
+  const waitMs = Math.min(MAX_WAIT_MS, Math.max(1000, input.timeoutMs ?? DEFAULT_WAIT_MS));
+  const outcome = await awaitSubagentRun(run, waitMs, callSignal);
+  if (outcome.settled) {
+    work.subagentDelivery?.set(run.id, 'delivered');
+    return buildTaskReceipt({ ...runningReceipt, status: outcome.status, result: outcome.result });
+  }
+  // 等待超时或父回合取消：升级为异步自动唤醒，确保结果完成后仍送回主导演。
+  run.wakePolicy = 'always';
+  if (!work.assistantRuns?.has(run.id) && work.subagentDelivery?.get(run.id) === 'pending') {
+    scheduleParentWake(ctx, work, conversationId);
+  }
+  return buildTaskReceipt({ ...runningReceipt, progress: run.progress }, { waitTimedOut: true });
+}
 
-async function execute(
+function readTaskStatus(work: OpenWork, conversationId: string, taskId: string) {
+  const live = work.assistantRuns?.get(taskId);
+  if (live && live.conversationId === conversationId) {
+    return buildTaskReceipt({
+      id: live.id,
+      threadId: live.threadId,
+      title: live.title,
+      target: live.target,
+      label: live.label,
+      task: live.title,
+      status: 'running',
+      progress: live.progress,
+      result: live.text,
+    });
+  }
+  const saved = work.editor.repo.index.assistants
+    .list(conversationId)
+    .find((item) => item.id === taskId);
+  if (!saved) throw new Error('找不到对应的子智能体任务：' + taskId);
+  if (saved.status !== 'running' && work.subagentDelivery?.get(saved.id) === 'pending') {
+    work.subagentDelivery.set(saved.id, 'delivered');
+  }
+  return buildTaskReceipt(saved);
+}
+
+async function cancelDelegatedTask(work: OpenWork, conversationId: string, taskId: string) {
+  const live = work.assistantRuns?.get(taskId);
+  if (live && live.conversationId === conversationId) {
+    work.subagentDelivery?.set(live.id, 'disposed');
+    live.cancel.abort();
+    await live.done;
+    return { taskId: live.id, status: 'cancel_requested' as const };
+  }
+  const saved = work.editor.repo.index.assistants
+    .list(conversationId)
+    .find((item) => item.id === taskId);
+  if (!saved) throw new Error('找不到对应的子智能体任务：' + taskId);
+  work.subagentDelivery?.set(saved.id, 'disposed');
+  return {
+    taskId: saved.id,
+    status: saved.status === 'running' ? ('interrupted' as const) : saved.status,
+  };
+}
+
+/** 为主导演构造标准编排工具服务，支持同步等待、异步并发与自动唤醒主导演。 */
+export function createOrchestratorServices(
   ctx: WorkbenchHostContext,
   work: OpenWork,
   conversationId: string,
-  job: Execution,
-) {
-  const { id, signal } = job.input;
-  let status: Exclude<AssistantTask['status'], 'running'> = 'failed';
-  let result = '';
-  try {
-    const text = await job.run(job.input);
-    signal.throwIfAborted();
-    result = job.clean(text.trim());
-    if (result) status = 'completed';
-  } catch {
-    // 适配器可能在报错里返回请求地址、鉴权头或命令参数，历史只记录固定状态。
-    if (job.cancel.signal.aborted || work.media.signal.aborted || ctx.shutdown.signal.aborted)
-      status = 'interrupted';
-  }
-  try {
-    work.editor.repo.index.assistants.finish(id, status, result);
-  } finally {
-    work.assistantRuns?.delete(conversationId);
-    notifyWork(ctx, work);
-  }
+  callReadOnlyTool: ReadOnlyVideoToolCall,
+): DirectorOrchestratorServices {
+  const executor = buildSubagentExecutor(ctx, callReadOnlyTool);
+  return {
+    capabilities: (input) => listOrchestratorCapabilities(ctx, work, input),
+    delegateTask: (input, callSignal) =>
+      runDelegateTask({ ctx, work, conversationId, input, callSignal, executor }),
+    taskStatus: (input) => readTaskStatus(work, conversationId, input.taskId),
+    taskCancel: (input) => cancelDelegatedTask(work, conversationId, input.taskId),
+  };
 }
 
-function checkScope(current: OpenWork, req: Start | Stop) {
+function checkScope(current: OpenWork, req: ContinueReq | StopReq) {
   if (
     req.workId !== current.workId ||
     req.conversationId !== current.editor.log.state.activeConversationId
-  )
-    throw new Error('作品或对话已切换，请重新选择智能体。');
+  ) {
+    throw new Error('作品或对话已切换，请刷新后重试');
+  }
 }
 
-/** 追问必须接在当前协作的最新回合。中断、错误和兄弟会话不能进入模型上下文。 */
-function conversationInput(work: OpenWork, req: Start, id: string) {
-  if (req.type === 'start_assistant') return { threadId: id, target: req.target, text: req.task };
-  const history = work.editor.repo.index.assistants.list(req.conversationId);
-  const previous = history.find((t) => t.id === req.previousId);
-  if (!previous?.threadId || !previous.target) throw new Error('找不到原协作模型，请重新点名。');
-  const { threadId, target } = previous;
-  const turns = history.filter((t) => t.threadId === threadId);
-  if (turns.at(-1)?.id !== req.previousId || turns.some((t) => t.target !== target))
-    throw new Error('这段协作已有新回复，请查看后重试。');
-  // 两种通道均以独立会话运行，用同一份无工具、无思考的纯文字上下文重建对话。
-  const exchanges = turns
-    .filter((t) => t.status === 'completed')
-    .map((t) => ({ 用户: t.task, 回复: t.result }));
-  const text = exchanges.length
-    ? '以下是本段协作的历史对话（JSON）\n' +
-      JSON.stringify(exchanges) +
-      '\n\n用户本次要求\n' +
-      req.task
-    : req.task;
-  return { threadId, target, text };
-}
-
-/** 流式草稿只供当前任务预览。合并连续增量，结束或停止后不再广播。 */
-function progressFor(
+/** 用户在子智能体详情面板手动追问：沿用原模型与只读作品工具，不反向打扰主导演。 */
+export function continueAssistant(
   ctx: WorkbenchHostContext,
   work: OpenWork,
-  conversationId: string,
-  job: Pick<Execution, 'clean'> & { id: string },
+  req: ContinueReq,
+  callReadOnlyTool: ReadOnlyVideoToolCall,
 ) {
-  let last = 0;
-  return (text: string) => {
-    const run = work.assistantRuns?.get(conversationId);
-    if (run?.id !== job.id || run.cancel.signal.aborted || Date.now() - last < 100) return;
-    last = Date.now();
-    run.text = job.clean(text);
-    notifyWork(ctx, work);
-  };
-}
-
-/** 单次委派不占用导演的发送队列。先持久化再启动，任务结果始终属于发起对话。 */
-export function startAssistant(ctx: WorkbenchHostContext, work: OpenWork, req: Start) {
   checkScope(work, req);
-  const id = randomUUID();
-  const { target, threadId, text } = conversationInput(work, req, id);
-  const { label, run } = resolveTarget(ctx, target);
-  const clean = createRedactor(ctx.preferences, ctx.redact).text;
-  const log = work.editor.log;
-  const runs = (work.assistantRuns ??= new Map());
-  if (req.conversationId && runs.has(req.conversationId))
-    throw new Error('本对话已有协作任务，请先停止或等它完成。');
-  const task = clean(req.task);
-  const cancel = new AbortController();
-  const signal = AbortSignal.any([
-    cancel.signal,
-    work.media.signal,
-    ctx.shutdown.signal,
-    AbortSignal.timeout(600000),
-  ]);
-  const conversationId = log.beginAssistant({
-    id,
-    threadId,
-    target,
-    startedAt: Date.now(),
-    label: clean(label),
-    task,
-    anchor: log.state.messages.at(-1)?.id ?? null,
-    status: 'running',
-    result: '',
+  const { previous, turns } = findContinuation(work, req.conversationId, req.previousId);
+  if (turns.at(-1)?.id !== req.previousId) {
+    throw new Error('这段子智能体对话已有新回复，请查看后重试');
+  }
+  const resolved = resolveSubagentTarget(ctx, work, previous.target);
+  const run = launchSubagent({
+    ctx,
+    work,
+    conversationId: req.conversationId,
+    threadId: previous.threadId ?? previous.id,
+    resolved,
+    displayTask: req.task,
+    promptText: formatContinuationPrompt(turns, req.task),
+    title: previous.title ?? deriveSubagentTitle(undefined, previous.task),
+    origin: 'user',
+    wakePolicy: 'none',
+    executor: buildSubagentExecutor(ctx, callReadOnlyTool),
   });
-  const progress = progressFor(ctx, work, conversationId, { id, clean });
-  const done = Promise.resolve().then(() =>
-    execute(ctx, work, conversationId, {
-      input: { id, task: clean(text), signal, progress },
-      run,
-      clean,
-      cancel,
-    }),
-  );
-  runs.set(conversationId, { id, text: '', cancel, done });
-  notifyWork(ctx, work);
-  return done;
+  return run.done;
 }
 
-export function stopAssistant(_ctx: WorkbenchHostContext, current: OpenWork, req: Stop) {
+/** 用户在界面点击停止某个子智能体：立即中止并取消自动唤醒。 */
+export function stopAssistant(_ctx: WorkbenchHostContext, current: OpenWork, req: StopReq) {
   checkScope(current, req);
-  const active = req.conversationId ? current.assistantRuns?.get(req.conversationId) : undefined;
-  if (!active || active.id !== req.taskId) throw new Error('协作任务已结束。');
+  const active = current.assistantRuns?.get(req.taskId);
+  if (!active || active.conversationId !== req.conversationId) {
+    throw new Error('子智能体任务已结束');
+  }
+  current.subagentDelivery?.set(active.id, 'disposed');
   active.cancel.abort();
   return active.done;
 }
 
-/** 删除对话和清空历史先停止该任务，防止清空后迟到的输出重新入库。 */
-export async function releaseAssistant(work: OpenWork, id: string | undefined) {
-  const active = id ? work.assistantRuns?.get(id) : undefined;
-  active?.cancel.abort();
-  await active?.done;
+/** 删除对话或清空历史前停止该对话全部子智能体并清理唤醒定时器，防止迟到回包入库。 */
+export async function releaseAssistant(work: OpenWork, conversationId: string | undefined) {
+  if (!conversationId) return;
+  const timer = work.subagentWakeTimers?.get(conversationId);
+  if (timer) {
+    clearTimeout(timer);
+    work.subagentWakeTimers?.delete(conversationId);
+  }
+  const matching = [...(work.assistantRuns?.values() ?? [])].filter(
+    (run) => run.conversationId === conversationId,
+  );
+  for (const run of matching) {
+    work.subagentDelivery?.set(run.id, 'disposed');
+    run.cancel.abort();
+  }
+  await Promise.allSettled(matching.map((run) => run.done));
 }

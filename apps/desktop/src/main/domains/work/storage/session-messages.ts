@@ -19,7 +19,7 @@ import {
 } from './session-log-helpers.js';
 
 /** 队列仅在本轮有效，ID 用于定位原消息，不作为聊天内容持久化。 */
-export type TurnExtra = Pick<ChatMessage, 'skills' | 'attachments'> & {
+export type TurnExtra = Pick<ChatMessage, 'skills' | 'attachments' | 'subagentWake'> & {
   steerMessageId?: string | undefined;
   queuedSteerIds?: readonly string[];
 };
@@ -61,7 +61,7 @@ export class SessionMessages {
       first?.kind === 'user_request' && first.request.type === 'confirm'
         ? first.request.purpose
         : undefined;
-    if (message.role !== 'user' && !purpose) return updates;
+    if ((message.role !== 'user' || message.subagentWake) && !purpose) return updates;
     const status = purpose ? 'superseded' : 'replied';
     const matches = (item: ChatItem): item is UserRequestCard =>
       item.kind === 'user_request' &&
@@ -86,6 +86,7 @@ export class SessionMessages {
     if (
       current.title === DEFAULT_CONVERSATION_TITLE &&
       message.role === 'user' &&
+      !message.subagentWake &&
       message.turnId &&
       first?.kind === 'text'
     )
@@ -207,6 +208,7 @@ export class SessionMessages {
             ...(references?.length ? { references } : {}),
             ...(extra?.skills?.length ? { skills: extra.skills } : {}),
             ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
+            ...(extra?.subagentWake ? { subagentWake: extra.subagentWake } : {}),
             items: [{ kind: 'text', text, createdAt: now }],
             createdAt: now,
             turnId,

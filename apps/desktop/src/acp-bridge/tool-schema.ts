@@ -18,6 +18,11 @@ const TOOL_FIX_HINTS: Record<VideoToolName, string> = {
   preview_canvas: '{"rangeSec":[0,3.5],"video":true}',
   ask_user: '{"kind":"pick_files","reason":"请选择原片"}',
   export_work: '{"kind":"cover","atSec":2.5,"title":"片头"}',
+  orchestrator_capabilities: '{"search":"deepseek"}',
+  delegate_task:
+    '{"target":"builtin:account/model","task":"请检查当前作品并给出修改建议","mode":"wait"}',
+  task_status: '{"taskId":"task-id"}',
+  task_cancel: '{"taskId":"task-id"}',
 };
 
 function formatSchemaIssue(issue: z.ZodIssue): string {

@@ -29,7 +29,7 @@ it('导入兼容单项和两种 1–8 项批次，禁止空批次、超限、嵌
   }
 });
 
-it('导演会话只注册八个核心工具', () => {
+it('导演会话注册 8 个剪辑工具与 4 个子智能体编排工具', () => {
   expect(Object.keys(VideoToolSchemas)).toEqual([
     'inspect_work',
     'inspect_media',
@@ -39,7 +39,20 @@ it('导演会话只注册八个核心工具', () => {
     'preview_canvas',
     'ask_user',
     'export_work',
+    'orchestrator_capabilities',
+    'delegate_task',
+    'task_status',
+    'task_cancel',
   ]);
+  const { input } = VideoToolSchemas.delegate_task;
+  expect(input.parse({ task: '评价一下当前作品' })).toEqual({ task: '评价一下当前作品' });
+  for (const bad of [
+    { task: '   ' },
+    { task: 'x', timeoutMs: 500 },
+    { task: 'x', role: 'admin' },
+  ]) {
+    expect(input.safeParse(bad).success).toBe(false);
+  }
 });
 
 const audioMix = { duckingEnabled: false, duckingGainDb: -8 };

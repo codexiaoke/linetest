@@ -1,6 +1,5 @@
 import type { ComposerSkillItem } from '../composer-skills';
 import s from '../InlineSkillInput.module.css';
-import type { InlineModel } from '../../collaboration/names';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CUBE_PATHS = [
@@ -44,25 +43,6 @@ export function createSkillTokenNode(
   return span;
 }
 
-/** 名称只负责显示。凭账号和型号定位，避免用户配置的两个同名模型互相替代。 */
-export function createModelToken(model: Pick<InlineModel, 'id' | 'label'>) {
-  const token = document.createElement('span');
-  token.contentEditable = 'false';
-  token.dataset.modelId = model.id;
-  token.dataset.modelLabel = model.label;
-  token.title = '移除点名 · ' + model.label;
-  token.className = s.modelToken ?? '';
-  token.textContent = '@' + model.label;
-  return token;
-}
-
-export function draftNodes(value: string, model?: InlineModel) {
-  if (model && value.startsWith('@' + model.label, model.at)) {
-    return [
-      document.createTextNode(value.slice(0, model.at)),
-      createModelToken(model),
-      document.createTextNode(value.slice(model.at + model.label.length + 1)),
-    ];
-  }
+export function draftNodes(value: string) {
   return value ? [document.createTextNode(value)] : [];
 }

@@ -1,0 +1,117 @@
+/* 对齐 T3 Code ThreadSubagentsPanel：总览列表与底部汇总条 */
+
+.overviewList {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.overviewRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  transition: background-color 0.14s ease;
+}
+.overviewRow:hover {
+  background: var(--ui-hover);
+}
+.overviewTrigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+.overviewTrigger:hover:enabled {
+  background: transparent;
+}
+.overviewContent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.overviewTop,
+.overviewMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.overviewTitle {
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.overviewTrail {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 11px;
+  color: var(--ui-muted);
+  transition: opacity 0.14s ease;
+}
+.overviewTrail[data-status='running'] {
+  color: var(--ui-accent);
+}
+.overviewTrail[data-status='failed'] {
+  color: var(--ui-danger);
+}
+.overviewRow:hover .overviewTrail[data-status='running'] {
+  opacity: 0;
+}
+.overviewMeta {
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.overviewModel {
+  flex: none;
+}
+.overviewPreview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.overviewPreview[data-failed='true'] {
+  color: var(--ui-danger);
+}
+.overviewActions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.overviewRow:hover .overviewActions,
+.overviewRow:focus-within .overviewActions {
+  opacity: 1;
+}
+.overviewFooter {
+  flex: none;
+  padding: 7px 12px;
+  border-top: 1px solid var(--ui-line);
+  font-size: 11px;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}

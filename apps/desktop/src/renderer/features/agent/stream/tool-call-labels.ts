@@ -133,6 +133,10 @@ const STATIC_LABEL_ROWS: readonly StaticLabelSpec[] = [
   ['web_search', 'search', '搜索网页'],
   ['web_fetch', 'read', '阅读网页'],
   ['update_plan', 'tool', '更新制作计划'],
+  ['orchestrator_capabilities', 'read', '查看可用协作模型'],
+  ['delegate_task', 'tool', '委派子智能体'],
+  ['task_status', 'read', '查询子智能体结果'],
+  ['task_cancel', 'tool', '停止子智能体'],
 ];
 
 export const STATIC_TOOL_LABELS = new Map(
@@ -186,6 +190,10 @@ const OPERATIONS: Record<VideoToolName, (args: Record<string, unknown>) => strin
   ask_user: (args) => (typeof args.kind === 'string' ? 'ask_user.' + args.kind : 'ask_user'),
   export_work: (args) =>
     typeof args.kind === 'string' ? 'export_work.' + args.kind : 'export_work.video',
+  orchestrator_capabilities: () => 'orchestrator_capabilities',
+  delegate_task: () => 'delegate_task',
+  task_status: () => 'task_status',
+  task_cancel: () => 'task_cancel',
 };
 
 /** 流式入参可能尚不完整。按主操作选择活动行，附带的大纲、素材和片段不覆盖具体操作。 */

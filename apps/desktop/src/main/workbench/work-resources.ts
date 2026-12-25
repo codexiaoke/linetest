@@ -39,6 +39,12 @@ export async function disposeWork(ctx: WorkbenchHostContext, work: OpenWork) {
     work.mediaSession.clearAllProxyTransientRetryTimers();
     work.media.abort();
     work.queue.close();
+    for (const timer of work.subagentWakeTimers?.values() ?? []) clearTimeout(timer);
+    work.subagentWakeTimers?.clear();
+    for (const run of work.assistantRuns?.values() ?? []) {
+      work.subagentDelivery?.set(run.id, 'disposed');
+      run.cancel.abort();
+    }
     const results = await Promise.allSettled([
       work.analysis.settled(),
       work.capture.cancel(),

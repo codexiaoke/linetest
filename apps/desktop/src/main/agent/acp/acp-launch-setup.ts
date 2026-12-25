@@ -55,6 +55,7 @@ function disabledGlobalServers() {
 }
 
 export interface PreparePiSessionOptions {
+  coreToolNames?: readonly string[] | undefined;
   extraToolNames?: readonly string[] | undefined;
 }
 
@@ -65,7 +66,7 @@ export function preparePiSession(
   bridge: McpServerStdio,
   options: PreparePiSessionOptions = {},
 ) {
-  const { extraToolNames = [] } = options;
+  const { coreToolNames = Object.keys(VideoToolSchemas), extraToolNames = [] } = options;
   const pi = resolveExecutable('pi', dirs);
   if (!pi) throw new Error('未找到 Pi 可执行文件');
   mkdirSync(join(directory, '.pi'), { mode: 0o700 });
@@ -85,7 +86,7 @@ export function preparePiSession(
     }),
   );
   // --no-extensions 也会关闭内置 MCP。只重新加载 builtin:mcp，并限定模型的完整工具清单（含启用的插件工具）。
-  const tools = [...new Set([...Object.keys(VideoToolSchemas), ...extraToolNames])]
+  const tools = [...new Set([...coreToolNames, ...extraToolNames])]
     .map((name) => 'mcp__linetest__' + name)
     .join(',');
   const argv = [

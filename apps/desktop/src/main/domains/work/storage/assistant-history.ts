@@ -1,7 +1,41 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { AssistantTaskSchema, type AssistantTask } from '@linetest/contracts';
+import {
+  AssistantTaskSchema,
+  SubagentActivityItemSchema,
+  type AssistantTask,
+  type SubagentActivityItem,
+} from '@linetest/contracts';
+import { z } from 'zod';
 
-/** 协作稿单独落盘，不切断主导演正在流式写入的消息，也不进入它的模型上下文。 */
+const ActivityListSchema = z.array(SubagentActivityItemSchema);
+
+function parseItems(raw: unknown): SubagentActivityItem[] | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed = ActivityListSchema.safeParse(JSON.parse(raw));
+    return parsed.success && parsed.data.length ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const EXTRA_COLUMNS = [
+  'threadId TEXT',
+  'target TEXT',
+  'startedAt INTEGER',
+  'finishedAt INTEGER',
+  'title TEXT',
+  'role TEXT',
+  'origin TEXT',
+  'parentTurnId TEXT',
+  'agentId TEXT',
+  'items TEXT',
+] as const;
+
+const SELECT_SQL =
+  'SELECT id,label,task,anchor,status,result,threadId,target,startedAt,finishedAt,title,role,origin,parentTurnId,agentId,items FROM assistant_tasks WHERE conversation_id=? ORDER BY rowid';
+
+/** 子智能体回合记录单独落盘，保留完整工作日志与结果，不与主导演流式消息互相切断。 */
 export class AssistantHistory {
   private cached?: { conversationId: string; tasks: AssistantTask[] };
   constructor(private readonly db: DatabaseSync) {}
@@ -14,14 +48,9 @@ export class AssistantHistory {
       CREATE INDEX IF NOT EXISTS assistant_by_conversation ON assistant_tasks(conversation_id);
       UPDATE assistant_tasks SET status='interrupted' WHERE status='running';
     `);
-    // 老索引的任务没有可信目标，沿用原记录展示。每列单独检查以兼容升级中断。
+    // 兼容旧版索引库：每列单独检查并平滑补齐，升级中断不会破坏已有记录。
     const columns = this.db.prepare('PRAGMA table_info(assistant_tasks)').all();
-    for (const field of [
-      'threadId TEXT',
-      'target TEXT',
-      'startedAt INTEGER',
-      'finishedAt INTEGER',
-    ]) {
+    for (const field of EXTRA_COLUMNS) {
       if (!columns.some((column) => column.name === field.split(' ')[0]))
         this.db.exec('ALTER TABLE assistant_tasks ADD COLUMN ' + field);
     }
@@ -29,56 +58,75 @@ export class AssistantHistory {
   }
   list(conversationId: string) {
     if (this.cached?.conversationId === conversationId) return this.cached.tasks;
-    const rows = this.db
-      .prepare(
-        'SELECT id,label,task,anchor,status,result,threadId,target,startedAt,finishedAt FROM assistant_tasks WHERE conversation_id=? ORDER BY rowid',
-      )
-      .all(conversationId);
-    const tasks = rows.map(({ threadId, target, startedAt, finishedAt, ...row }) =>
-      AssistantTaskSchema.parse({
-        ...row,
-        threadId: threadId ?? undefined,
-        target: target ?? undefined,
-        startedAt: startedAt ?? undefined,
-        finishedAt: finishedAt ?? undefined,
-      }),
+    const rows = this.db.prepare(SELECT_SQL).all(conversationId);
+    const tasks = rows.map(
+      ({
+        threadId,
+        target,
+        startedAt,
+        finishedAt,
+        title,
+        role,
+        origin,
+        parentTurnId,
+        agentId,
+        items,
+        ...row
+      }) =>
+        AssistantTaskSchema.parse({
+          ...row,
+          threadId: threadId ?? undefined,
+          target: target ?? undefined,
+          startedAt: startedAt ?? undefined,
+          finishedAt: finishedAt ?? undefined,
+          title: title ?? undefined,
+          role: role ?? undefined,
+          origin: origin ?? undefined,
+          parentTurnId: parentTurnId ?? undefined,
+          agentId: agentId ?? undefined,
+          items: parseItems(items),
+        }),
     );
     this.cached = { conversationId, tasks };
     return tasks;
   }
   add(conversationId: string, task: AssistantTask) {
-    const {
-      id,
-      label,
-      task: prompt,
-      anchor,
-      threadId,
-      target,
-      startedAt,
-    } = AssistantTaskSchema.parse(task);
+    const parsed = AssistantTaskSchema.parse(task);
     this.db
       .prepare(
-        "INSERT INTO assistant_tasks(id,conversation_id,label,task,anchor,status,result,threadId,target,startedAt) VALUES(?,?,?,?,?,'running','',?,?,?)",
+        "INSERT INTO assistant_tasks(id,conversation_id,label,task,anchor,status,result,threadId,target,startedAt,title,role,origin,parentTurnId,agentId,items) VALUES(?,?,?,?,?,'running','',?,?,?,?,?,?,?,?,?)",
       )
       .run(
-        id,
+        parsed.id,
         conversationId,
-        label,
-        prompt,
-        anchor,
-        threadId ?? null,
-        target ?? null,
-        startedAt ?? null,
+        parsed.label,
+        parsed.task,
+        parsed.anchor,
+        parsed.threadId ?? null,
+        parsed.target ?? null,
+        parsed.startedAt ?? null,
+        parsed.title ?? null,
+        parsed.role ?? null,
+        parsed.origin ?? null,
+        parsed.parentTurnId ?? null,
+        parsed.agentId ?? null,
+        parsed.items?.length ? JSON.stringify(parsed.items) : null,
       );
     delete this.cached;
   }
   /** 已删除的对话或已停止的请求不能被异步回包重新创建。 */
-  finish(id: string, status: Exclude<AssistantTask['status'], 'running'>, result: string) {
+  finish(
+    id: string,
+    status: Exclude<AssistantTask['status'], 'running'>,
+    result: string,
+    items?: readonly SubagentActivityItem[],
+  ) {
+    const serialized = items?.length ? JSON.stringify(ActivityListSchema.parse(items)) : null;
     this.db
       .prepare(
-        "UPDATE assistant_tasks SET status=?,result=?,finishedAt=? WHERE id=? AND status='running'",
+        "UPDATE assistant_tasks SET status=?,result=?,finishedAt=?,items=COALESCE(?,items) WHERE id=? AND status='running'",
       )
-      .run(status, result, Date.now(), id);
+      .run(status, result, Date.now(), serialized, id);
     delete this.cached;
   }
   clear(conversationId?: string) {

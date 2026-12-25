@@ -18,7 +18,6 @@ import { draftKey, saveDraft, takeDraft, type SavedDraft } from './draft-memory'
 
 interface DraftValues {
   readonly draft: string;
-  readonly model?: SavedDraft['model'];
   readonly selectedSkillIds: readonly string[];
   readonly availableSkills: readonly ComposerSkillItem[];
   readonly attachments: readonly DraftAttachment[];
@@ -31,7 +30,6 @@ export interface ComposerLifecycleOptions extends DraftValues {
   readonly activeConversationId: string | undefined;
   readonly composerInputRef: RefObject<InlineSkillInputHandle | null>;
   readonly hasVoiceDraftRef: MutableRefObject<boolean>;
-  readonly setModel?: (model: SavedDraft['model']) => void;
   readonly setDraft: Dispatch<SetStateAction<string>>;
   readonly setVoiceNote: Dispatch<SetStateAction<VoiceNoteTarget | undefined>>;
   readonly setSelectedSkillIds: Dispatch<SetStateAction<string[]>>;
@@ -47,7 +45,6 @@ function toSaved(values: DraftValues, voiceDraft: boolean): SavedDraft {
   });
   return {
     text: values.draft,
-    model: values.model,
     skills,
     attachments: values.attachments,
     voiceNote: values.voiceNote,
@@ -61,7 +58,7 @@ function toSaved(values: DraftValues, voiceDraft: boolean): SavedDraft {
  */
 function useDraftMemory(opts: ComposerLifecycleOptions): void {
   const { workId, activeConversationId, composerInputRef, hasVoiceDraftRef } = opts;
-  const { setModel, setDraft, setVoiceNote, setSelectedSkillIds, setAttachments } = opts;
+  const { setDraft, setVoiceNote, setSelectedSkillIds, setAttachments } = opts;
   const { setCommandTrigger, setPlusOpen } = opts;
   // 清理函数在下一次提交里执行，读到的是上一次提交时的草稿，正好属于要离开的对话。
   const latest = useRef<DraftValues>(opts);
@@ -73,13 +70,11 @@ function useDraftMemory(opts: ComposerLifecycleOptions): void {
   useLayoutEffect(() => {
     const key = draftKey(workId, activeConversationId);
     const input = composerInputRef.current;
-    // 从无会话到同一作品的首条会话时，独立启动协作不能带走导演输入框里的草稿。
     const blank = draftKey(workId, undefined);
     const saved = takeDraft(key) ?? (previous.current === blank ? takeDraft(blank) : undefined);
     previous.current = key;
     if (saved) {
-      input?.restore(saved.text, saved.skills, saved.model);
-      setModel?.(saved.model);
+      input?.restore(saved.text, saved.skills);
       setDraft(saved.text);
       setSelectedSkillIds(saved.skills.map((skill) => skill.id));
       setAttachments([...saved.attachments]);
@@ -89,7 +84,6 @@ function useDraftMemory(opts: ComposerLifecycleOptions): void {
       latest.current = {
         ...latest.current,
         draft: saved.text,
-        model: saved.model,
         selectedSkillIds: saved.skills.map((skill) => skill.id),
         availableSkills: [...saved.skills, ...latest.current.availableSkills],
         attachments: saved.attachments,
@@ -102,7 +96,6 @@ function useDraftMemory(opts: ComposerLifecycleOptions): void {
       // 输入框本来就空时不碰 DOM，面板卸载时也省掉一次无用的清空。
       if (leaving.draft || leaving.selectedSkillIds.length > 0) input?.clear();
       setDraft('');
-      setModel?.(undefined);
       hasVoiceDraftRef.current = false;
       setVoiceNote(undefined);
       setSelectedSkillIds([]);
@@ -116,7 +109,6 @@ function useDraftMemory(opts: ComposerLifecycleOptions): void {
     composerInputRef,
     hasVoiceDraftRef,
     setDraft,
-    setModel,
     setVoiceNote,
     setSelectedSkillIds,
     setAttachments,

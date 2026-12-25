@@ -14,7 +14,6 @@ import {
 import type { WorkIndexDb } from './work-index-db.js';
 import {
   DEFAULT_CONVERSATION_TITLE,
-  titleFromPrompt,
   exactSessionCard,
   withSessionCard,
   resolveSessionCard,
@@ -125,19 +124,20 @@ export class SessionLog {
     return this.state.activeConversationId ?? this.newConversation(this.state.prompting);
   }
 
-  /** 协作可作为首条输入。与普通对话共用标题和排序，不插入导演消息或中断握手。 */
-  beginAssistant(task: AssistantTask) {
-    const id = this.ensureConversation();
-    const current = this.state.conversations.find((c) => c.id === id);
-    if (!current) throw new Error('会话不存在');
-    const title =
-      current.title === DEFAULT_CONVERSATION_TITLE ? titleFromPrompt(task.task) : current.title;
+  /** 读取指定对话当前正在生成的回合 ID，用于将委派子智能体绑定到发起回合。 */
+  activeTurnId(conversationId = this.state.activeConversationId) {
+    return conversationId ? this.activeTurns.get(conversationId)?.turnId : undefined;
+  }
+
+  /** 子智能体任务随所属对话落盘并刷新会话时间戳，不覆盖对话标题或切断主回合。 */
+  recordAssistantTask(conversationId: string, task: AssistantTask) {
+    if (!this.state.conversations.some((c) => c.id === conversationId))
+      throw new Error('会话不存在');
     this.db.transaction(() => {
-      this.db.assistants.add(id, task);
-      this.db.updateConversation(id, { title, updatedAt: new Date().toISOString() });
+      this.db.assistants.add(conversationId, task);
+      this.db.updateConversation(conversationId, { updatedAt: new Date().toISOString() });
     });
     this.state.conversations = this.db.listConversations();
-    return id;
   }
 
   /** 新建空白对话只切换视图，原对话的回合继续有效。 */

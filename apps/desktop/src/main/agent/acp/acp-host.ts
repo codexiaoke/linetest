@@ -5,6 +5,7 @@ import type {
   AgentPermissionMode,
   PreferredAgent,
   PromptReference,
+  SubagentWakeMeta,
   VideoToolName,
 } from '@linetest/contracts';
 import type { DirectorRuntime } from '../runtime/index.js';
@@ -218,6 +219,12 @@ export class AcpHostManager implements DirectorRuntime {
   /** 回执在卡片落库后入队。只向本连接发送，每轮收尾时取出下一条，绝不跨会话重发。 */
   replyToUserRequest(text: string, references: PromptReference[]) {
     this.turns.reply(text, references);
+  }
+
+  /** 外接 ACP 连接只绑定当前对话；若对话未切换且连接存活则自动唤醒主导演消化子任务结果。 */
+  wakeFromSubagents(conversationId: string, text: string, meta: SubagentWakeMeta): boolean {
+    if (this.host.log.state.activeConversationId !== conversationId) return false;
+    return this.turns.wake(text, meta);
   }
 
   get promptQueue() {

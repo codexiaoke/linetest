@@ -5,10 +5,11 @@ import { builtinFiles } from '../../agent/builtin/builtin-director.js';
 import { chooseRequestFiles, respondToUserRequest } from '../../agent/session/user-requests.js';
 import { rebuildAgentHost, refreshAgentDetection, workAgent } from '../acp-bridge.js';
 import {
-  startAssistant,
+  continueAssistant,
   stopAssistant,
   releaseAssistant,
 } from '../collaboration/assistant-tasks.js';
+import { executeReadOnlySubagentTool } from '../director-work-port.js';
 import { promptHandlers } from './prompt-handlers.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
@@ -262,19 +263,15 @@ export const agentAppHandlers = {
 
 export const agentWorkHandlers = {
   ...promptHandlers,
-  async start_assistant(ctx: WorkbenchHostContext, work: OpenWork, req: Req<'start_assistant'>) {
-    // 先同步校验协作目标和作用域。用户明确分给导演的另一句复用普通发送及忙时排队。
-    const pending = startAssistant(ctx, work, req);
-    if (!req.directorTask) return pending;
-    await Promise.all([
-      pending,
-      promptHandlers.queue_prompt(ctx, work, {
-        type: 'queue_prompt',
-        text: req.directorTask,
+  continue_assistant: (ctx: WorkbenchHostContext, work: OpenWork, req: Req<'continue_assistant'>) =>
+    continueAssistant(ctx, work, req, (name, input, signal) =>
+      executeReadOnlySubagentTool(ctx, work, {
+        name,
+        input,
+        signal,
+        conversationId: req.conversationId,
       }),
-    ]);
-  },
-  continue_assistant: startAssistant,
+    ),
   stop_assistant: stopAssistant,
   permission_response: (
     _ctx: WorkbenchHostContext,

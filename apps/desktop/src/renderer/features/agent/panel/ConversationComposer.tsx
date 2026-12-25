@@ -1,6 +1,5 @@
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
-import { useAssistantComposer } from '../collaboration/AssistantComposer';
 import { ComposerAttachmentStrip } from '../composer/ComposerAttachmentStrip';
 import { InlineSkillInput } from '../composer/InlineSkillInput';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
@@ -29,14 +28,12 @@ function ComposerInputBox({
   viewStatus,
   capturing,
   paletteLength,
-  assist,
   st,
   onRequestSubmit,
 }: {
   viewStatus: WorkbenchSnapshot['view']['status'];
   capturing: boolean;
   paletteLength: number;
-  assist: boolean;
   st: ConversationPanelState;
   onRequestSubmit: () => void;
 }) {
@@ -55,10 +52,8 @@ function ComposerInputBox({
       ariaLabel="智能体指令"
       placeholder={placeholder}
       value={st.draft}
-      model={st.model}
       disabled={viewStatus === 'empty'}
-      onChange={({ text, skillIds, trigger, model }) => {
-        st.setModel(model);
+      onChange={({ text, skillIds, trigger }) => {
         st.setDraft(text);
         st.setSelectedSkillIds([...skillIds]);
         st.setCommandTrigger(trigger);
@@ -85,7 +80,7 @@ function ComposerInputBox({
           filteredMentions: st.derived.filteredMentions,
           isEmptyInput: Boolean(st.composerInputRef.current?.isEmpty()),
           capturing,
-          onSteer: !assist && st.canSteer ? st.steer : undefined,
+          onSteer: st.canSteer ? st.steer : undefined,
           setPaletteIndex: st.setPaletteIndex,
           closePalette: () => st.setCommandTrigger(null),
           onSelectSkill: st.handleSelectSkill,
@@ -113,9 +108,8 @@ export function ConversationComposer({
 }: ConversationComposerProps) {
   const view = snapshot.view;
   const authorizedFolders = snapshot.authorizedFolders ?? [];
-  const assistant = useAssistantComposer(snapshot, send, st);
   function submitDraft() {
-    if (capturing || assistant.submit()) return;
+    if (capturing) return;
     if (!st.busy) void st.submitPrompt(st.draft, 'draft');
     else void st.queue();
   }
@@ -133,8 +127,8 @@ export function ConversationComposer({
       <ComposerBanners
         viewStatus={view.status}
         connection={snapshot.session.connection}
-        missingKey={st.derived.missingKey && !assistant.disclose}
-        needsDisclosure={st.derived.needsDisclosure || assistant.disclose}
+        missingKey={st.derived.missingKey}
+        needsDisclosure={st.derived.needsDisclosure}
         canReconnect={st.canReconnect}
         currentReviewScope={st.derived.currentReviewScope}
         pendingCards={st.derived.pendingCards}
@@ -220,9 +214,7 @@ export function ConversationComposer({
             onOpenFolderMenu={() => st.setPlusOpen(true)}
             onClearVoiceNote={() => st.setVoiceNote(undefined)}
           />
-          {assistant.hint}
           <ComposerInputBox
-            assist={assistant.active}
             viewStatus={view.status}
             capturing={capturing}
             paletteLength={paletteLength}
@@ -230,13 +222,7 @@ export function ConversationComposer({
             onRequestSubmit={submitDraft}
           />
           <VoiceStatus voice={st.voice} />
-          <ComposerFooter
-            assist={assistant.active}
-            snapshot={snapshot}
-            send={send}
-            capturing={capturing}
-            st={st}
-          />
+          <ComposerFooter snapshot={snapshot} send={send} capturing={capturing} st={st} />
         </form>
       </div>
     </div>

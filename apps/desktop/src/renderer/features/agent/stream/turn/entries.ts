@@ -20,6 +20,17 @@ export function messageBlock(msg: ChatMessageView): TimelineBlock | undefined {
     .trim();
   if (msg.role !== 'user' && !text) return;
   const base = { id: msg.id, text, createdAt: msg.createdAt };
+  if (msg.role === 'user' && msg.subagentWake) {
+    const block: TimelineBlock = {
+      id: msg.id,
+      kind: 'subagent_wake',
+      taskIds: msg.subagentWake.taskIds,
+      summary: msg.subagentWake.summary ?? '子智能体已完成',
+      createdAt: msg.createdAt,
+    };
+    messages.set(msg, block);
+    return block;
+  }
   const block: TimelineBlock =
     msg.role === 'user'
       ? {

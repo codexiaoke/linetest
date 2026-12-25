@@ -91,6 +91,13 @@ export type TimelineBlock =
     }
   | {
       readonly id: string;
+      readonly kind: 'subagent_wake';
+      readonly taskIds: readonly string[];
+      readonly summary: string;
+      readonly createdAt?: string | undefined;
+    }
+  | {
+      readonly id: string;
       readonly kind: 'agent_turn';
       readonly workEntries: readonly WorkLogEntry[];
       readonly workSections: readonly WorkLogSection[];

@@ -72,6 +72,22 @@ const TOOL_HANDLERS: ToolHandlers = {
         return exportPublishTextTool(ctx, input);
     }
   },
+  orchestrator_capabilities(ctx, input) {
+    if (!ctx.services.orchestrator) throw new Error('当前会话不支持委派子智能体');
+    return ctx.services.orchestrator.capabilities(input);
+  },
+  delegate_task(ctx, input) {
+    if (!ctx.services.orchestrator) throw new Error('当前会话不支持委派子智能体');
+    return ctx.services.orchestrator.delegateTask(input, ctx.request);
+  },
+  task_status(ctx, input) {
+    if (!ctx.services.orchestrator) throw new Error('当前会话不支持委派子智能体');
+    return ctx.services.orchestrator.taskStatus(input);
+  },
+  task_cancel(ctx, input) {
+    if (!ctx.services.orchestrator) throw new Error('当前会话不支持委派子智能体');
+    return ctx.services.orchestrator.taskCancel(input);
+  },
 };
 
 function dispatchTool<Name extends VideoToolName>(name: Name, call: VideoToolCall): unknown {

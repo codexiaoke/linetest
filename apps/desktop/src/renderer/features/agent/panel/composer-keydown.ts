@@ -115,13 +115,6 @@ export function useCommandPickers(opts: {
     (mention: MentionOption) => {
       const replaceChars = commandTrigger ? commandTrigger.end - commandTrigger.start : 0;
       setCommandTrigger(null);
-      if (mention.kind === 'model') {
-        composerInputRef.current?.insertModel(
-          { id: mention.target.id, label: mention.title },
-          replaceChars,
-        );
-        return;
-      }
       composer?.api.addReference(mention.ref);
       if (replaceChars > 0) composerInputRef.current?.replaceBeforeCaret(replaceChars, '');
       else composerInputRef.current?.focus();

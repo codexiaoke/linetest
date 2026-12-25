@@ -1,11 +1,9 @@
-import type { InlineModel } from '../../collaboration/names';
 import type { VoiceNoteTarget } from '@linetest/contracts';
 import type { ComposerSkillItem, DraftAttachment } from '../../composer/composer-skills';
 
 /** 某个对话没发出去的输入框内容。技能存完整条目，还原时不依赖技能列表是否已经加载。 */
 export interface SavedDraft {
   readonly text: string;
-  readonly model?: InlineModel | undefined;
   readonly skills: readonly ComposerSkillItem[];
   readonly attachments: readonly DraftAttachment[];
   readonly voiceNote: VoiceNoteTarget | undefined;

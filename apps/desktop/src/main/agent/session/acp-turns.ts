@@ -1,4 +1,4 @@
-import type { PromptReference } from '@linetest/contracts';
+import type { PromptReference, SubagentWakeMeta } from '@linetest/contracts';
 import {
   formatAcpError,
   type AcpHostOptions,
@@ -40,6 +40,13 @@ export class AcpTurns {
     if (this.lifetime.aborted || this.host.log.state.connection.status === 'failed')
       this.disconnect();
     else this.next();
+  }
+
+  wake(text: string, meta: SubagentWakeMeta): boolean {
+    if (this.lifetime.aborted || this.host.log.state.connection.status === 'failed') return false;
+    if (!this.queue.wake(text, meta)) return false;
+    this.next();
+    return true;
   }
 
   private next() {

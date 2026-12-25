@@ -4,16 +4,16 @@ import { mcpInputSchemaFor } from '../compact-tools.js';
 import { richDirectorParameters } from '../rich-schema.js';
 import { z } from 'zod';
 
-it('8 个秒级工具的完整 MCP 清单不超过 28000 字符，保留嵌套字段和枚举', () => {
+it('12 个秒级与编排工具的完整 MCP 清单不超过 32000 字符，保留嵌套字段和枚举', () => {
   const tools = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
     name,
     description,
     inputSchema: mcpInputSchemaFor(name as VideoToolName),
   }));
-  expect(tools).toHaveLength(8);
+  expect(tools).toHaveLength(12);
   const serialized = JSON.stringify(tools);
   console.info('tools/list 字符数', serialized.length);
-  expect(serialized.length).toBeLessThanOrEqual(28_000);
+  expect(serialized.length).toBeLessThanOrEqual(32_000);
   const scene = mcpInputSchemaFor('write_scene');
   expect(scene).toEqual(richDirectorParameters(VideoToolSchemas.write_scene.input));
   expect(scene.properties?.edits).toMatchObject({

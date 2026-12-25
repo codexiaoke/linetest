@@ -1,100 +1,12 @@
-import { useDismissPopovers } from './useDerivedSessionState';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import {
-  AiChat02Icon,
-  Clock01Icon,
-  Delete02Icon,
-  PlusSignIcon,
-  Tick02Icon,
-} from '@hugeicons/core-free-icons';
+import { AiChat02Icon, Clock01Icon, Layers01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon } from '../../../shared/ui';
 import { ProviderGlyph } from '../settings/ProviderGlyph';
-import { formatClockTime } from '../stream/timeline-types';
-import { agentDisplayName } from './panel-helpers';
+import { HistoryPopover } from './extras/HistoryPopover';
+import { useDismissPopovers } from './useDerivedSessionState';
 import s from './ConversationHeader.module.css';
-
-function HistoryPopover({
-  session,
-  send,
-  onClose,
-}: {
-  session: WorkbenchSnapshot['session'];
-  send: Send;
-  onClose: () => void;
-}) {
-  const { conversations, activeConversationId, runningConversationId, runningConversationIds } =
-    session;
-  const runningIds = new Set(
-    runningConversationIds ?? (runningConversationId ? [runningConversationId] : []),
-  );
-  return (
-    <div className={s.historyPopover} role="dialog" aria-label="会话列表">
-      <div className={s.historyHead}>
-        <span>会话管理（{conversations.length}）</span>
-        <Button
-          size="xs"
-          variant="ghost"
-          className={s.historyNewBtn}
-          onClick={() => {
-            onClose();
-            void send({ type: 'create_conversation' });
-          }}
-        >
-          <Icon icon={PlusSignIcon} size={11} />
-          新建
-        </Button>
-      </div>
-      <div className={s.historyList}>
-        {conversations.map((conv) => {
-          const running = runningIds.has(conv.id);
-          const active = conv.id === activeConversationId;
-          const meta = [
-            conv.messageCount > 0 ? `${conv.messageCount} 条` : '空对话',
-            conv.agentId ? agentDisplayName(conv.agentId) : undefined,
-            formatClockTime(conv.updatedAt),
-          ]
-            .filter(Boolean)
-            .join(' · ');
-          return (
-            <div key={conv.id} className={s.historyRow} data-active={active || undefined}>
-              <Button
-                variant="ghost"
-                className={s.historySelectBtn}
-                aria-current={active ? 'true' : undefined}
-                onClick={() => {
-                  onClose();
-                  if (!active) void send({ type: 'select_conversation', conversationId: conv.id });
-                }}
-              >
-                <span className={s.historyItemTitle}>{conv.title}</span>
-                <span className={s.historyItemMeta}>{meta}</span>
-              </Button>
-              {running && <span className={s.running}>制作中</span>}
-              {active && (
-                <span className={s.historyCheck} aria-hidden="true">
-                  <Icon icon={Tick02Icon} size={12} />
-                </span>
-              )}
-              <Button
-                iconOnly
-                variant="ghost"
-                className={s.historyDeleteBtn}
-                aria-label={`删除会话 ${conv.title}`}
-                disabled={running}
-                title="删除会话"
-                onClick={() => void send({ type: 'delete_conversation', conversationId: conv.id })}
-              >
-                <Icon icon={Delete02Icon} size={12} />
-              </Button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 export interface ConversationHeaderProps {
   readonly fusedHeader: boolean;
@@ -106,9 +18,48 @@ export interface ConversationHeaderProps {
   readonly canReconnect: boolean;
   readonly hasWork: boolean;
   readonly session: WorkbenchSnapshot['session'];
+  readonly subagentCount?: number;
+  readonly runningSubagentCount?: number;
+  readonly subagentsOpen?: boolean;
+  readonly onToggleSubagents?: () => void;
   readonly headerActions?: ReactNode;
   readonly onReconnect: () => void;
   readonly send: Send;
+}
+
+function SubagentsHeaderButton({
+  count,
+  runningCount,
+  open,
+  onClick,
+}: {
+  count: number;
+  runningCount: number;
+  open: boolean;
+  onClick: () => void;
+}) {
+  if (count <= 0) return null;
+  const title =
+    runningCount > 0
+      ? `${runningCount} 个子智能体运行中（共 ${count} 个）`
+      : `查看全部 ${count} 个子智能体`;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className={s.subagentsBtn}
+      data-active={open || undefined}
+      data-running={runningCount > 0 || undefined}
+      aria-label={`子智能体（${count}）`}
+      aria-expanded={open}
+      title={title}
+      onClick={onClick}
+    >
+      <Icon icon={Layers01Icon} size={13} />
+      <span className={s.subagentsCount}>{count}</span>
+      {runningCount > 0 && <span className={s.subagentsDot} aria-hidden="true" />}
+    </Button>
+  );
 }
 
 function HeaderStatusControl({
@@ -155,7 +106,38 @@ function historyControls(
   };
 }
 
-/** 导演面板顶栏：智能体身份、连接状态、会话历史切换与新建入口。 */
+function HeaderIdentity({
+  headerAgentId,
+  headerAgentName,
+  connectionStatus,
+  state,
+  busy,
+}: Pick<
+  ConversationHeaderProps,
+  'headerAgentId' | 'headerAgentName' | 'connectionStatus' | 'state' | 'busy'
+>) {
+  const titleText = headerAgentId ? `AI 导演 · ${headerAgentName}` : 'AI 导演';
+  const dotStatus = busy && connectionStatus === 'ready' ? 'connecting' : connectionStatus;
+  return (
+    <div className={s.headerTitle}>
+      {headerAgentId ? (
+        <ProviderGlyph id={headerAgentId} size={14} />
+      ) : (
+        <Icon icon={AiChat02Icon} size={15} />
+      )}
+      <h2 title={titleText}>AI 导演</h2>
+      <span
+        className={s.connection}
+        role="status"
+        aria-label={state}
+        title={headerAgentId ? `${headerAgentName} · ${state}` : state}
+        data-status={dotStatus}
+      />
+    </div>
+  );
+}
+
+/** 导演面板顶栏：智能体身份、子智能体总览入口、会话历史切换与新建入口。 */
 export function ConversationHeader({
   fusedHeader,
   headerAgentId,
@@ -166,6 +148,10 @@ export function ConversationHeader({
   canReconnect,
   hasWork,
   session,
+  subagentCount = 0,
+  runningSubagentCount = 0,
+  subagentsOpen = false,
+  onToggleSubagents,
   headerActions,
   onReconnect,
   send,
@@ -180,27 +166,28 @@ export function ConversationHeader({
     useCallback(() => setHistoryOpen(false), []),
   );
   const { canSwitch, showNewConversation } = historyControls(busy, headerAgentId, hasWork, session);
-  const titleText = headerAgentId ? `AI 导演 · ${headerAgentName}` : 'AI 导演';
-  const dotStatus = busy && connectionStatus === 'ready' ? 'connecting' : connectionStatus;
 
   return (
     <header className={s.header} data-fused={fusedHeader || undefined}>
-      <div className={s.headerTitle}>
-        {headerAgentId ? (
-          <ProviderGlyph id={headerAgentId} size={14} />
-        ) : (
-          <Icon icon={AiChat02Icon} size={15} />
-        )}
-        <h2 title={titleText}>AI 导演</h2>
-        <span
-          className={s.connection}
-          role="status"
-          aria-label={state}
-          title={headerAgentId ? `${headerAgentName} · ${state}` : state}
-          data-status={dotStatus}
-        />
-      </div>
+      <HeaderIdentity
+        headerAgentId={headerAgentId}
+        headerAgentName={headerAgentName}
+        connectionStatus={connectionStatus}
+        state={state}
+        busy={busy}
+      />
       <div className={s.headerMeta} ref={historyMenuRef}>
+        {hasWork && onToggleSubagents && (
+          <SubagentsHeaderButton
+            count={subagentCount}
+            runningCount={runningSubagentCount}
+            open={subagentsOpen}
+            onClick={() => {
+              setHistoryOpen(false);
+              onToggleSubagents();
+            }}
+          />
+        )}
         {hasWork && conversations.length > 0 && (
           <Button
             iconOnly

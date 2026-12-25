@@ -17,7 +17,17 @@ import {
 } from './tool-content.js';
 import { extractQualitySignals, QualityTracker } from './quality-signals.js';
 
-const reads = new Set(['inspect_work', 'preview_canvas', 'export_work', 'web_search', 'web_fetch']);
+const reads = new Set([
+  'inspect_work',
+  'preview_canvas',
+  'export_work',
+  'web_search',
+  'web_fetch',
+  'orchestrator_capabilities',
+  'delegate_task',
+  'task_status',
+  'task_cancel',
+]);
 function isRead({ name, args }: DirectorToolCall) {
   if (name !== 'inspect_media') return reads.has(name);
   return (

@@ -1,4 +1,4 @@
-import { AtSignIcon, Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
+import { Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 import {
   MAX_PROMPT_REFERENCES,
   promptReferenceKey,
@@ -188,13 +188,11 @@ export function ComposerContextChips({
 
 /** 输入卡底栏：加号附件入口、权限档位、模型切换、语音按钮与发送/停止按钮。 */
 export function ComposerFooter({
-  assist,
   snapshot,
   send,
   capturing,
   st,
 }: {
-  assist: boolean;
   snapshot: WorkbenchSnapshot;
   send: Send;
   capturing: boolean;
@@ -218,17 +216,6 @@ export function ComposerFooter({
         >
           <Icon icon={Attachment01Icon} size={16} />
         </Button>
-        <Button
-          iconOnly
-          className={s.attachBtn}
-          type="button"
-          aria-label="点名模型或引用作品内容"
-          title="点名模型或引用作品内容 (@)"
-          disabled={!st.workId}
-          onClick={() => st.openTriggerFromPlus('mention')}
-        >
-          <Icon icon={AtSignIcon} size={16} />
-        </Button>
         {snapshot.guideRequiresApproval ? (
           <small title="当前模板与本机模板库不一致，导演的修改需手动确认。">逐项确认</small>
         ) : (
@@ -247,11 +234,7 @@ export function ComposerFooter({
           send={send}
         />
         <VoiceButton voice={st.voice} disabled={!st.workId || capturing} />
-        <SubmitButtons
-          assist={assist && !capturing && !st.voice.busy && !!st.workId}
-          state={st}
-          send={send}
-        />
+        <SubmitButtons state={st} send={send} />
       </div>
     </div>
   );

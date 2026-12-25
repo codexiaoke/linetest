@@ -28,6 +28,7 @@ interface PendingCall {
 
 const READY_SCHEMA = z.strictObject({
   ready: z.literal(true),
+  allowedTools: z.array(z.string().min(1)).optional(),
   extraTools: z
     .array(
       z.strictObject({
@@ -38,6 +39,11 @@ const READY_SCHEMA = z.strictObject({
     )
     .optional(),
 });
+
+interface BridgeReadyInfo {
+  readonly allowedTools?: readonly string[] | undefined;
+  readonly extraTools: readonly ExtraToolDescriptor[];
+}
 
 const replyFields = { id: z.string(), notice: z.string().optional(), steer: z.string().optional() };
 const REPLY_SCHEMA = z.union([
@@ -53,7 +59,7 @@ function connectHostSocket(
   server: Server,
 ) {
   const socket = createConnection(address);
-  const ready = new Promise<ExtraToolDescriptor[]>((resolve, reject) => {
+  const ready = new Promise<BridgeReadyInfo>((resolve, reject) => {
     socket.once('connect', () => socket.write(JSON.stringify({ token }) + '\n'));
     socket.on('error', reject);
     socket.once('close', () => {
@@ -66,7 +72,10 @@ function connectHostSocket(
     receiveLines(socket, (value) => {
       const readyMsg = READY_SCHEMA.safeParse(value);
       if (readyMsg.success) {
-        resolve(readyMsg.data.extraTools ?? []);
+        resolve({
+          allowedTools: readyMsg.data.allowedTools,
+          extraTools: readyMsg.data.extraTools ?? [],
+        });
         return;
       }
       const reply = REPLY_SCHEMA.parse(value);
@@ -78,18 +87,21 @@ function connectHostSocket(
   return { socket, ready };
 }
 
-function buildExposedTools(extraTools: readonly ExtraToolDescriptor[]) {
+function buildExposedTools({ allowedTools, extraTools }: BridgeReadyInfo) {
+  const allowed = allowedTools ? new Set(allowedTools) : undefined;
   const plugins = new Map(
     extraTools.map((tool) => [
       tool.name,
       { ...tool, schema: restoreExtraToolInputSchema(tool.inputJsonSchema) },
     ]),
   );
-  const tools: Tool[] = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
-    name,
-    description,
-    inputSchema: mcpInputSchemaFor(name as VideoToolName),
-  }));
+  const tools: Tool[] = Object.entries(VideoToolSchemas)
+    .filter(([name]) => !allowed || allowed.has(name))
+    .map(([name, { description }]) => ({
+      name,
+      description,
+      inputSchema: mcpInputSchemaFor(name as VideoToolName),
+    }));
   for (const { name, description, schema } of plugins.values()) {
     const json = z.toJSONSchema(schema, { io: 'input' });
     if (json.type !== undefined && json.type !== 'object')
@@ -100,7 +112,7 @@ function buildExposedTools(extraTools: readonly ExtraToolDescriptor[]) {
       inputSchema: { ...z.record(z.string(), z.json()).parse(json), type: 'object' },
     });
   }
-  return { plugins, tools };
+  return { allowed, plugins, tools };
 }
 
 function createBridgeInvoker(
@@ -157,17 +169,39 @@ function toolResult(server: Server, name: string, plugin: boolean, reply: Bridge
   }
 }
 
+function attachReplyNotes(result: ReturnType<typeof toolResult>, reply: BridgeReply) {
+  const notes = [reply.notice, reply.steer].flatMap((text) =>
+    text ? [{ type: 'text' as const, text }] : [],
+  );
+  // 只读 structuredContent 的客户端看不到追加的文本块，插话同时放在结构化结果的最前面。
+  const structured: unknown = 'structuredContent' in result ? result.structuredContent : undefined;
+  return {
+    ...result,
+    content: [...result.content, ...notes],
+    ...(structured !== null &&
+      typeof structured === 'object' && {
+        structuredContent: {
+          ...(reply.steer && { userSteer: reply.steer }),
+          ...(reply.notice && { permissionNotice: reply.notice }),
+          ...structured,
+        },
+      }),
+  };
+}
+
 function registerToolCallHandler(
   server: Server,
-  plugins: ReturnType<typeof buildExposedTools>['plugins'],
+  exposed: Pick<ReturnType<typeof buildExposedTools>, 'allowed' | 'plugins'>,
   invoke: ReturnType<typeof createBridgeInvoker>,
   transport: SteerTransport,
 ) {
+  const { allowed, plugins } = exposed;
   server.setRequestHandler('tools/call', async ({ params }, { mcpReq }) => {
     const { name } = params;
     const input = params.arguments ?? {};
     const plugin = plugins.get(name);
-    if (!plugin && !Object.hasOwn(VideoToolSchemas, name))
+    const coreAllowed = Object.hasOwn(VideoToolSchemas, name) && (!allowed || allowed.has(name));
+    if (!plugin && !coreAllowed)
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, '未知工具');
     let checked: unknown;
     let validationError: string | undefined;
@@ -184,24 +218,7 @@ function registerToolCallHandler(
     const result = toolResult(server, name, Boolean(plugin), reply);
     if (!reply.steer && !reply.notice) return result;
     if (reply.steer) transport.track(mcpReq.id, reply.id, mcpReq.signal);
-    const notes = [reply.notice, reply.steer].flatMap((text) =>
-      text ? [{ type: 'text' as const, text }] : [],
-    );
-    // 只读 structuredContent 的客户端看不到追加的文本块，插话同时放在结构化结果的最前面。
-    const structured: unknown =
-      'structuredContent' in result ? result.structuredContent : undefined;
-    return {
-      ...result,
-      content: [...result.content, ...notes],
-      ...(structured !== null &&
-        typeof structured === 'object' && {
-          structuredContent: {
-            ...(reply.steer && { userSteer: reply.steer }),
-            ...(reply.notice && { permissionNotice: reply.notice }),
-            ...structured,
-          },
-        }),
-    };
+    return attachReplyNotes(result, reply);
   });
 }
 
@@ -217,10 +234,15 @@ async function serve() {
   const pending = new Map<string, PendingCall>();
   const { socket, ready } = connectHostSocket(address, token, pending, server);
   try {
-    const { plugins, tools } = buildExposedTools(await ready);
+    const { allowed, plugins, tools } = buildExposedTools(await ready);
     server.setRequestHandler('tools/list', () => ({ tools }));
     const transport = new SteerTransport(socket);
-    registerToolCallHandler(server, plugins, createBridgeInvoker(socket, pending), transport);
+    registerToolCallHandler(
+      server,
+      { allowed, plugins },
+      createBridgeInvoker(socket, pending),
+      transport,
+    );
     server.onclose = () => socket.destroy();
     await server.connect(transport);
   } catch (error) {

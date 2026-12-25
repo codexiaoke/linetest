@@ -1,5 +1,4 @@
 import { createSkillTokenNode, draftNodes } from './inline/tokens';
-import type { InlineModel } from '../collaboration/names';
 import type { ComposerSkillItem } from './composer-skills';
 
 export function isSkillToken(node: Node): node is HTMLElement {
@@ -36,9 +35,7 @@ function collectSkillToken(
 export function extractEditorState(root: HTMLElement): {
   text: string;
   skillIds: string[];
-  model?: InlineModel;
 } {
-  let model: InlineModel | undefined;
   const skillIds: string[] = [];
   const seen = new Set<string>();
   const parts: string[] = [];
@@ -50,11 +47,6 @@ export function extractEditorState(root: HTMLElement): {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as HTMLElement;
-    if (el.dataset.modelId && el.dataset.modelLabel) {
-      model = { id: el.dataset.modelId, label: el.dataset.modelLabel, at: parts.join('').length };
-      parts.push('@' + model.label);
-      return;
-    }
     if (el.dataset.skillId) {
       collectSkillToken(el, seen, skillIds, parts);
       return;
@@ -74,7 +66,7 @@ export function extractEditorState(root: HTMLElement): {
   if (text === '\n' && root.childNodes.length === 1 && root.firstChild?.nodeName === 'BR') {
     text = '';
   }
-  return { text, skillIds, ...(model && { model }) };
+  return { text, skillIds };
 }
 
 interface CaretWalkContext {
@@ -97,7 +89,7 @@ function visitAnchorNode(node: Node, ctx: CaretWalkContext): void {
 }
 
 function isInlineToken(el: HTMLElement) {
-  return Boolean(el.dataset.skillId || el.dataset.modelId);
+  return Boolean(el.dataset.skillId);
 }
 function walkBeforeCaret(node: Node, ctx: CaretWalkContext): void {
   if (ctx.reached) return;
@@ -238,13 +230,9 @@ export function insertToken(range: Range, token: HTMLElement) {
 }
 
 /** 保留内联技能。替换节点会重置光标，只有焦点仍在输入框时才恢复到提示末尾。 */
-export function syncExternalDraftToDom(
-  root: HTMLElement,
-  value: string,
-  model?: InlineModel,
-): boolean {
+export function syncExternalDraftToDom(root: HTMLElement, value: string): boolean {
   const tokens = Array.from(root.childNodes).filter(isSkillToken);
-  root.replaceChildren(...tokens, ...draftNodes(value, model));
+  root.replaceChildren(...tokens, ...draftNodes(value));
   if (value && document.activeElement === root) placeCaretAtEnd(root);
   return Boolean(value || tokens.length);
 }

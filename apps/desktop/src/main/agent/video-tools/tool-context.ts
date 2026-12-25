@@ -75,11 +75,25 @@ export interface DirectorTemplateServices {
   };
 }
 
+/** 主导演主动编排子智能体所依赖的宿主服务。 */
+export interface DirectorOrchestratorServices {
+  capabilities: (
+    input: VideoToolInput<'orchestrator_capabilities'>,
+  ) => VideoToolOutput<'orchestrator_capabilities'>;
+  delegateTask: (
+    input: VideoToolInput<'delegate_task'>,
+    signal: AbortSignal,
+  ) => Promise<VideoToolOutput<'delegate_task'>>;
+  taskStatus: (input: VideoToolInput<'task_status'>) => VideoToolOutput<'task_status'>;
+  taskCancel: (input: VideoToolInput<'task_cancel'>) => Promise<VideoToolOutput<'task_cancel'>>;
+}
+
 /** 视频工具按调用读取宿主当前的指南、配音、素材插件和导出服务。 */
 export interface VideoToolServices {
   /** 课节片名归课程清单管理，宿主按本次调用所属作品判定。 */
   isCourseEpisode?: boolean;
   templates?: DirectorTemplateServices;
+  orchestrator?: DirectorOrchestratorServices;
   /** 导演只能提交请求，具体动作由创作者经工作台确认。 */
   requestFromUser?: (input: VideoToolInput<'ask_user'>) => VideoToolOutput<'ask_user'>;
   analysis?: AssetAnalysisService;

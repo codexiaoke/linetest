@@ -12,9 +12,10 @@ import { ReferenceChips } from '../composer/ReferenceChips';
 import type { Card } from '../review/card-responses';
 import { ChatItemView } from '../stream/ChatItemView';
 import { ChatMarkdown } from '../stream/ChatMarkdown';
-import type { TimelineBlock } from '../stream/timeline-types';
+import { formatClockTime, type TimelineBlock } from '../stream/timeline-types';
 import { buildTurnCardSections } from '../stream/turn-card-sections';
 import { WorkLogGroup } from '../stream/WorkLogGroup';
+import collab from '../collaboration/Assistant.module.css';
 import cards from '../stream/ChatCards.module.css';
 
 export function CopyMessageButton({ text }: { text: string }) {
@@ -54,9 +55,10 @@ export interface ConversationBlockRowProps {
   readonly onToggleDisclosure: () => void;
   readonly onFocusPermission: () => void;
   readonly onEditResend: (text: string) => void;
+  readonly onOpenSubagentTaskId?: ((taskId: string) => void) | undefined;
 }
 
-/** 渲染单条时间线块（用户气泡、系统提示或导演回合与修改卡）。 */
+/** 渲染单条时间线块（用户气泡、系统提示、子智能体回执或导演回合与修改卡）。 */
 export const ConversationBlockRow = memo(function ConversationBlockRow({
   block,
   chains,
@@ -70,6 +72,7 @@ export const ConversationBlockRow = memo(function ConversationBlockRow({
   onToggleDisclosure,
   onFocusPermission,
   onEditResend,
+  onOpenSubagentTaskId,
 }: ConversationBlockRowProps) {
   if (block.kind === 'user') {
     const userText = displayDirectorPrompt(block.text);
@@ -107,6 +110,26 @@ export const ConversationBlockRow = memo(function ConversationBlockRow({
           <p className={cards.messageText}>{block.text}</p>
         </div>
       </section>
+    );
+  }
+  if (block.kind === 'subagent_wake') {
+    const time = formatClockTime(block.createdAt);
+    const firstId = block.taskIds[0];
+    return (
+      <div className={collab.wakeRow} role="status">
+        <Button
+          variant="ghost"
+          className={collab.wakeBtn}
+          disabled={!firstId || !onOpenSubagentTaskId}
+          onClick={() => firstId && onOpenSubagentTaskId?.(firstId)}
+        >
+          <span className={collab.ok} aria-hidden="true">
+            <Icon icon={Tick02Icon} size={12} />
+          </span>
+          <span>{block.summary}</span>
+          {time && <span className={collab.wakeTime}>{time}</span>}
+        </Button>
+      </div>
     );
   }
   const copyText = block.finalText.trim();

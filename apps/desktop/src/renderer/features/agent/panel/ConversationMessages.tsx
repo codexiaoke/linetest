@@ -124,6 +124,7 @@ export function ConversationMessages(props: ConversationMessagesProps) {
                   onToggleDisclosure={props.onDisableFollow}
                   onFocusPermission={props.onFocusPermission}
                   onEditResend={props.onEditResend}
+                  onOpenSubagentTaskId={props.assistants.selectByTaskId}
                 />
               ),
             )}

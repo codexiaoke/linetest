@@ -43,6 +43,7 @@ export class ToolBridgeServer {
   private closed = false;
   private readonly server = createServer((socket) => this.attach(socket));
   private readonly extraTools = new Map<string, AgentToolDefinition>();
+  private readonly allowedCoreTools: ReadonlySet<string> | undefined;
   constructor(
     private readonly call: (
       name: VideoToolName,
@@ -51,7 +52,9 @@ export class ToolBridgeServer {
     ) => Promise<unknown>,
     pluginTools: readonly AgentToolDefinition[] = [],
     private readonly turnSignal?: () => AbortSignal | undefined,
+    allowedTools?: readonly VideoToolName[],
   ) {
+    this.allowedCoreTools = allowedTools ? new Set<string>(allowedTools) : undefined;
     for (const tool of pluginTools) {
       if (!coreToolNames.has(tool.name) && !tool.requiresConfirmation) {
         this.extraTools.set(tool.name, tool);
@@ -95,12 +98,19 @@ export class ToolBridgeServer {
     socket.setTimeout(0);
     const extraTools = this.serializeExtraTools();
     socket.write(
-      JSON.stringify(extraTools.length ? { ready: true, extraTools } : { ready: true }) + '\n',
+      JSON.stringify({
+        ready: true,
+        ...(this.allowedCoreTools ? { allowedTools: [...this.allowedCoreTools] } : {}),
+        ...(extraTools.length ? { extraTools } : {}),
+      }) + '\n',
     );
   }
   private async executeInvocation(name: string, input: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     if (coreToolNames.has(name)) {
+      if (this.allowedCoreTools && !this.allowedCoreTools.has(name)) {
+        throw new Error('当前会话不允许调用工具：' + name);
+      }
       const toolName = name as VideoToolName;
       const checked = parseVideoToolInput(toolName, input);
       const result = await this.call(toolName, checked, signal);

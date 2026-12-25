@@ -7,7 +7,6 @@ import {
   mergeComposerSkills,
   type ComposerCommandTrigger,
 } from '../composer/composer-skills';
-import { taskTargets } from '../collaboration/names';
 import { isDirectorWorkEmpty } from '../composer/director-presets';
 import { hasBuiltinKey } from '../settings/builtin/accounts';
 import { groupPlans, supersededChains } from '../stream/turn-card-sections';
@@ -138,17 +137,10 @@ export function useDerivedSessionState(
         : [],
     [availableSkills, commandTrigger],
   );
-  const { agentConfigs, detectedAgents, builtinDirector, builtinProviders } = snapshot;
-  const targets = useMemo(
-    () => taskTargets({ agentConfigs, detectedAgents, builtinDirector, builtinProviders }),
-    [agentConfigs, detectedAgents, builtinDirector, builtinProviders],
-  );
   const filteredMentions = useMemo(
     () =>
-      commandTrigger?.mode === 'mention'
-        ? buildMentionOptions(view, commandTrigger.query, targets)
-        : [],
-    [view, commandTrigger, targets],
+      commandTrigger?.mode === 'mention' ? buildMentionOptions(view, commandTrigger.query) : [],
+    [view, commandTrigger],
   );
   const timeline = useSessionCardsAndTimeline(messages, busy, view);
   const isEmptyWork = view.status !== 'empty' && isDirectorWorkEmpty(view.work);
@@ -159,7 +151,6 @@ export function useDerivedSessionState(
   return {
     availableSkills,
     filteredSkills,
-    targets,
     filteredMentions,
     ...timeline,
     isEmptyWork,

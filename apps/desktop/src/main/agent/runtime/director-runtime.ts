@@ -4,6 +4,7 @@ import type {
   BuiltinDirectorToolName,
   PromptReference,
   SessionConfigItem,
+  SubagentWakeMeta,
   VideoToolName,
   VoiceNoteTarget,
   WebResearchConfig,
@@ -29,6 +30,8 @@ export interface DirectorRuntime {
   respondPermission(id: string, option: string | null): void;
   respondClarification?(id: string, answers: Record<string, string | string[]> | null): void;
   replyToUserRequest(text: string, references: PromptReference[]): void;
+  /** 异步子智能体结算后唤醒发起对话的主导演继续综合汇报；会话已切换或关闭时返回 false。 */
+  wakeFromSubagents?(conversationId: string, text: string, meta: SubagentWakeMeta): boolean;
   close(failure?: Error): Promise<void>;
 }
 

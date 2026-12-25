@@ -1,64 +1,98 @@
-import { useContext } from 'react';
+import { useMemo } from 'react';
 import {
   ArrowDown01Icon,
   ArrowLeft01Icon,
-  ArrowTurnBackwardIcon,
   Cancel01Icon,
   Loading03Icon,
+  StopIcon,
 } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
-import { FollowUp, type FollowUpProps } from './FollowUp';
 import { Button, Icon } from '../../../shared/ui';
-import { MessageContext } from '../message/context';
 import { SelectionTools } from '../message/SelectionTools';
 import { CopyMessageButton } from '../panel/ConversationMessageRow';
 import { useConversationScroll } from '../panel/useConversationScroll';
 import { ChatMarkdown } from '../stream/ChatMarkdown';
+import { WorkLogGroup } from '../stream/WorkLogGroup';
+import { groupTimelineBlocks, type ChatMessageView } from '../stream/turn-timeline';
 import cards from '../stream/ChatCards.module.css';
 import panel from '../panel/ConversationPanel.module.css';
-import { AssistantGlyph, states } from './AssistantRow';
-import type { Turn } from './threads';
-import s from './Assistant.module.css';
+import { FollowUp, type FollowUpProps } from './FollowUp';
+import { SubagentAvatar, SubagentElapsed } from './SubagentVisuals';
+import { SUBAGENT_STATUS_LABELS, modelShortName, type Turn } from './threads';
+import row from './Assistant.module.css';
+import s from './AssistantThread.module.css';
 
 interface Props extends FollowUpProps {
+  totalThreads: number;
+  backToOverview: () => void;
   close: () => void;
   onOpenLink: (url: string) => void;
 }
 
-function Exchange({ turn, onOpenLink }: { turn: Turn; onOpenLink: Props['onOpenLink'] }) {
-  const context = useContext(MessageContext);
+function buildSubagentTurnBlock(turn: Turn, view: WorkbenchSnapshot['view']) {
+  if (!turn.items?.length) return undefined;
+  const startedAt = turn.startedAt ? new Date(turn.startedAt).toISOString() : undefined;
+  const completedAt = turn.finishedAt ? new Date(turn.finishedAt).toISOString() : undefined;
+  const synthetic: ChatMessageView = {
+    id: `sub:${turn.id}`,
+    role: 'agent',
+    items: turn.items,
+    ...(startedAt ? { createdAt: startedAt } : {}),
+    ...(completedAt ? { completedAt } : {}),
+    turnId: turn.id,
+    status: turn.status,
+  };
+  const blocks = groupTimelineBlocks([synthetic], turn.status === 'running', view);
+  return blocks.find((block) => block.kind === 'agent_turn');
+}
+
+function Exchange({
+  turn,
+  first,
+  view,
+  onOpenLink,
+}: {
+  turn: Turn;
+  first: boolean;
+  view: WorkbenchSnapshot['view'];
+  onOpenLink: Props['onOpenLink'];
+}) {
   const { status, result, task } = turn;
+  const workBlock = useMemo(() => buildSubagentTurnBlock(turn, view), [turn, view]);
+  const delegated = turn.origin === 'delegated' || (first && turn.origin !== 'user');
+
   return (
     <>
       <section className={cards.message} data-role="user">
         <div className={cards.messageBody}>
           <div className={cards.userBubble}>
+            {delegated && <span className={s.originTag}>主导演委派</span>}
             <ChatMarkdown text={task} variant="bubble" onOpenLink={onOpenLink} />
           </div>
         </div>
       </section>
       <section className={cards.message} data-role="agent">
-        {result && (
-          <div className={cards.messageBody}>
-            <ChatMarkdown text={result} variant="prose" onOpenLink={onOpenLink} />
-          </div>
-        )}
+        <div className={cards.messageBody}>
+          {workBlock && <WorkLogGroup turn={workBlock} onOpenLink={onOpenLink} />}
+          {result && <ChatMarkdown text={result} variant="prose" onOpenLink={onOpenLink} />}
+        </div>
         {status === 'completed' ? (
           <div className={s.actions}>
-            <CopyMessageButton text={result} />
-            <Button size="xs" title="引用到导演输入框" onClick={() => context?.quote(result)}>
-              <Icon icon={ArrowTurnBackwardIcon} size={13} />
-              带回导演
-            </Button>
+            {result && <CopyMessageButton text={result} />}
+            {delegated && <span className={s.returnedHint}>已自动回传主导演</span>}
           </div>
         ) : (
           <div className={s.activity} role="status">
             {status === 'running' && (
-              <span className={s.spin}>
+              <span className={row.spin}>
                 <Icon icon={Loading03Icon} size={14} />
               </span>
             )}
-            {status === 'failed' ? '没有收到回复，请检查模型设置后重试。' : states[status]}
+            {status === 'failed'
+              ? '没有收到回复，请检查模型设置后重试。'
+              : status === 'running' && turn.progress
+                ? turn.progress
+                : SUBAGENT_STATUS_LABELS[status]}
           </div>
         )}
       </section>
@@ -68,14 +102,25 @@ function Exchange({ turn, onOpenLink }: { turn: Turn; onOpenLink: Props['onOpenL
 
 const emptyMessages: WorkbenchSnapshot['session']['messages'] = [];
 
-/** 同一任务的多轮始终使用独立的阅读位置，面板收起后任务仍继续。 */
-export function AssistantThread({ thread, snapshot, send, close, stop, onOpenLink }: Props) {
-  const { first, latest, turns } = thread;
-  const scroll = useConversationScroll(emptyMessages, latest.status === 'running', turns);
+/** 对齐 T3 Code 子线程侧栏：展示子智能体完整工具过程与回复，结果自动回传主导演，无需手动带回。 */
+export function AssistantThread({
+  thread,
+  totalThreads,
+  snapshot,
+  send,
+  backToOverview,
+  close,
+  stop,
+  onOpenLink,
+}: Props) {
+  const { latest, turns, title } = thread;
+  const live = latest.status === 'running';
+  const scroll = useConversationScroll(emptyMessages, live, turns);
+
   return (
     <section
       className={s.thread}
-      aria-label={latest.label + ' 的协作对话'}
+      aria-label={`${title} · ${latest.label}`}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented) {
           event.stopPropagation();
@@ -84,20 +129,45 @@ export function AssistantThread({ thread, snapshot, send, close, stop, onOpenLin
       }}
     >
       <header className={s.header}>
-        <Button className={s.back} aria-label="返回导演" onClick={close}>
+        <Button
+          variant="ghost"
+          className={s.back}
+          data-always={totalThreads > 1 || undefined}
+          aria-label={totalThreads > 1 ? '返回子智能体列表' : '返回导演'}
+          onClick={totalThreads > 1 ? backToOverview : close}
+        >
           <Icon icon={ArrowLeft01Icon} size={15} />
-          导演
+          {totalThreads > 1 ? '全部' : '导演'}
         </Button>
-        <AssistantGlyph turn={latest} />
-        <strong className={s.summary} title={first.task}>
-          {first.task}
-        </strong>
-        <span className={s.status}>{states[latest.status]}</span>
+        <SubagentAvatar turn={latest} framed />
+        <div className={s.headerCopy}>
+          <strong className={s.headerTitle} title={title}>
+            {title}
+          </strong>
+          <span className={s.headerSub} title={latest.label}>
+            {modelShortName(latest.label)} · {SUBAGENT_STATUS_LABELS[latest.status]} ·{' '}
+            <SubagentElapsed key={latest.id} turn={latest} />
+          </span>
+        </div>
+        {live && (
+          <Button
+            size="xs"
+            iconOnly
+            variant="ghost"
+            className={row.stopBtn}
+            aria-label="停止子智能体"
+            title="停止子智能体"
+            onClick={() => stop(latest)}
+          >
+            <Icon icon={StopIcon} size={14} />
+          </Button>
+        )}
         <Button
           className={s.close}
           iconOnly
-          aria-label="关闭协作对话"
-          title="关闭协作对话"
+          variant="ghost"
+          aria-label="关闭子智能体对话"
+          title="关闭"
           onClick={close}
         >
           <Icon icon={Cancel01Icon} size={15} />
@@ -111,8 +181,14 @@ export function AssistantThread({ thread, snapshot, send, close, stop, onOpenLin
           onScroll={scroll.onScroll}
         >
           <div className={panel.timeline} ref={scroll.timelineRef}>
-            {turns.map((turn) => (
-              <Exchange key={turn.id} turn={turn} onOpenLink={onOpenLink} />
+            {turns.map((turn, idx) => (
+              <Exchange
+                key={turn.id}
+                turn={turn}
+                first={idx === 0}
+                view={snapshot.view}
+                onOpenLink={onOpenLink}
+              />
             ))}
           </div>
         </div>

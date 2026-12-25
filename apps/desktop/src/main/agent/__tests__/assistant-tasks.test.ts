@@ -11,268 +11,364 @@ function fixture() {
       return worker;
     },
   };
-  async function at(i: number) {
-    await vi.waitFor(() => expect(workers[i]?.requests).toHaveLength(1));
+  async function at(i: number, turnIndex = 0) {
+    await vi.waitFor(() => expect(workers[i]?.requests.length).toBeGreaterThan(turnIndex));
     const worker = workers[i];
-    const turn = worker?.requests[0];
+    const turn = worker?.requests[turnIndex];
     if (!worker || !turn) throw Error('缺少智能体请求');
     return { worker, turn };
   }
-  return { workers, options, at };
+  async function receipt(worker: TestWorker, callId: string) {
+    await vi.waitFor(() => expect(worker.receipts.some((r) => r.callId === callId)).toBe(true));
+    const found = worker.receipts.find((r) => r.callId === callId);
+    if (!found) throw Error('缺少工具回执：' + callId);
+    const text = found.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
+    return { ...found, text };
+  }
+  return { workers, options, at, receipt };
 }
-it('点名才启动，协作与导演独立运行，结果只进原对话，转录、权限与模型互不影响', async () => {
-  const { workers, options, at } = fixture();
+
+it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能体自带只读工具并直接交回结果', async () => {
+  const { workers, options, at, receipt } = fixture();
   await withMediaWork(async (host) => {
-    const work = await setup(host);
+    await setup(host);
     await host.dispatch({
       type: 'save_builtin_provider',
-      provider: { ...provider, id: 'writer', name: '编剧' },
+      provider: { ...provider, id: 'deepseek', name: 'DeepSeek' },
     });
-    const main = host.dispatch({ type: 'send_prompt', text: '写镜头代码' });
+    const main = host.dispatch({ type: 'send_prompt', text: '让 DeepSeek 评价一下当前作品' });
     const director = await at(0);
-    expect(workers).toHaveLength(1);
-    const convo = director.turn.conversationId;
-    const request = {
-      type: 'start_assistant',
-      workId: work.workId,
-      conversationId: convo,
-      target: 'builtin:writer/text',
-      task: '写剧本',
-    } as const;
-    const task = host.dispatch(request);
+
+    // 1. 查询可用编排能力，不含密钥且列出只读工具
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'cap-1',
+      name: 'orchestrator_capabilities',
+      args: { search: 'deepseek' },
+    });
+    const cap = await receipt(director.worker, 'cap-1');
+    expect(cap.isError).toBe(false);
+    expect(cap.text).toContain('builtin:deepseek/text');
+    expect(cap.text).toContain('inspect_work');
+    expect(cap.text).not.toContain(secret);
+
+    // 2. 主导演发起同步等待委派
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'del-1',
+      name: 'delegate_task',
+      args: {
+        target: 'builtin:deepseek/text',
+        title: '评价当前作品',
+        role: 'review',
+        mode: 'wait',
+        task: '请检查当前作品的时间轴与片长，给出具体评价。',
+      },
+    });
     const child = await at(1);
-    expect(child.turn).toMatchObject({
-      userMessage: { text: '写剧本' },
-      tools: [],
-      transcript: [],
+    const childToolNames = child.turn.tools.map((t) => t.name);
+    expect(childToolNames).toEqual([
+      'inspect_work',
+      'inspect_media',
+      'preview_canvas',
+      'web_search',
+      'web_fetch',
+    ]);
+    for (const forbidden of [
+      'write_scene',
+      'edit_timeline',
+      'speak_narration',
+      'export_work',
+      'ask_user',
+      'delegate_task',
+    ]) {
+      expect(childToolNames).not.toContain(forbidden);
+    }
+
+    // 子智能体调用只读 inspect_work 检查真实作品
+    child.worker.emit({
+      type: 'tool_call',
+      turnId: child.turn.turnId,
+      callId: 'child-inspect',
+      name: 'inspect_work',
+      args: {},
     });
-    expect(child.turn.conversationId).not.toBe(convo);
-    expect(host.getSnapshot().session).toMatchObject({
-      prompting: true,
-      assistantTasks: [{ label: '编剧 / text', status: 'running' }],
+    const inspectRes = await receipt(child.worker, 'child-inspect');
+    expect(inspectRes.isError).toBe(false);
+
+    // 子智能体尝试越权写入或修改场记被只读边界拦截
+    child.worker.emit({
+      type: 'tool_call',
+      turnId: child.turn.turnId,
+      callId: 'child-mut',
+      name: 'inspect_media',
+      args: { assetId: 'a1', visualNote: '越权写入' },
     });
-    await expect(host.dispatch(request)).rejects.toThrow('已有协作任务');
-    await host.dispatch({ type: 'create_conversation' });
-    expect(host.getSnapshot().session.assistantTasks).toBeUndefined();
+    const mutRes = await receipt(child.worker, 'child-mut');
+    expect(mutRes.isError).toBe(true);
+    expect(mutRes.text).toContain('只读');
+
+    child.worker.emit({
+      type: 'stream_event',
+      event: 'thinking',
+      turnId: child.turn.turnId,
+      delta: '先看片长和镜头节奏',
+    });
     child.worker.emit({
       type: 'stream_event',
       event: 'text',
       turnId: child.turn.turnId,
-      delta: '第一幕 ' + secret,
+      delta: '整体节奏紧凑，建议加强开场 ' + secret,
     });
     child.worker.finish(child.turn);
-    await task;
-    expect(host.getSnapshot().session.assistantTasks).toBeUndefined();
-    await host.dispatch({ type: 'select_conversation', conversationId: convo });
-    const snap = host.getSnapshot().session;
-    expect(snap.assistantTasks).toMatchObject([{ status: 'completed', result: '第一幕 [已隐藏]' }]);
-    expect(snap.prompting).toBe(true);
-    expect(JSON.stringify(snap.messages)).not.toContain('第一幕');
-    expect(work.editor.repo.index.getAgentTranscript(convo)).toBeUndefined();
+
+    // 主导演在同轮工具回执里直接收到脱敏结论，不触发重复异步唤醒
+    const delegated = await receipt(director.worker, 'del-1');
+    expect(delegated.isError).toBe(false);
+    const parsed = JSON.parse(delegated.text) as { status: string; summary: string };
+    expect(parsed.status).toBe('completed');
+    expect(parsed.summary).toBe('整体节奏紧凑，建议加强开场 [已隐藏]');
+
     director.worker.finish(director.turn);
     await main;
+    // wait 模式已当场送达，不再额外唤醒主导演
+    await new Promise((r) => setTimeout(r, 120));
+    expect(director.worker.requests).toHaveLength(1);
     expect(workers).toHaveLength(2);
-    await host.dispatch({ type: 'reset_session', clearHistory: true });
-    expect(host.getSnapshot().session.assistantTasks).toBeUndefined();
+    const tasks = host.getSnapshot().session.assistantTasks;
+    expect(tasks).toMatchObject([
+      {
+        title: '评价当前作品',
+        origin: 'delegated',
+        status: 'completed',
+        result: '整体节奏紧凑，建议加强开场 [已隐藏]',
+      },
+    ]);
+    expect(tasks?.[0]?.items?.some((item) => item.kind === 'tool_call')).toBe(true);
+    expect(tasks?.[0]?.items?.some((item) => item.kind === 'thought')).toBe(true);
   }, options);
 });
-it('错目标和未确认的内置服务不消耗额度，停止协作不打断当前导演', async () => {
-  const { workers, options, at } = fixture();
+
+it('异步并行委派多个子智能体，完成后自动合并结果唤醒主导演且不污染用户气泡或标题', async () => {
+  const { options, at, receipt } = fixture();
   await withMediaWork(async (host) => {
-    const work = host['current'];
-    if (!work) throw Error('缺少作品');
-    const start = {
-      type: 'start_assistant',
-      workId: work.workId,
-      conversationId: work.editor.log.state.activeConversationId,
-      target: 'builtin:one/text',
-      task: '审稿',
-    } as const;
-    await expect(host.dispatch(start)).rejects.toThrow('确认使用');
     await setup(host);
-    const main = host.dispatch({ type: 'send_prompt', text: '当前导演' });
-    const director = await at(0);
-    const req = { ...start, conversationId: director.turn.conversationId };
-    await expect(host.dispatch({ ...req, workId: 'stale' })).rejects.toThrow('已切换');
-    await expect(host.dispatch({ ...req, target: 'builtin:lost/model' })).rejects.toThrow();
-    expect(workers).toHaveLength(1);
-    const child = host.dispatch(req);
-    const { turn } = await at(1);
-    const stop = {
-      type: 'stop_assistant',
-      workId: req.workId,
-      conversationId: req.conversationId,
-      taskId: turn.turnId,
-    } as const;
-    await expect(host.dispatch({ ...stop, taskId: 'old' })).rejects.toThrow();
-    await host.dispatch(stop);
-    await child;
-    expect(host.getSnapshot().session).toMatchObject({
-      prompting: true,
-      assistantTasks: [{ status: 'interrupted' }],
+    await host.dispatch({
+      type: 'save_builtin_provider',
+      provider: { ...provider, id: 'ds', name: 'DeepSeek' },
     });
+    const main = host.dispatch({ type: 'send_prompt', text: '同时让两位评审各自提意见' });
+    const director = await at(0);
+
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'async-1',
+      name: 'delegate_task',
+      args: { target: 'builtin:one/text', title: '节奏评审', mode: 'async', task: '评价节奏' },
+    });
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'async-2',
+      name: 'delegate_task',
+      args: { target: 'builtin:ds/text', title: '文案评审', mode: 'async', task: '评价文案' },
+    });
+    const r1 = await receipt(director.worker, 'async-1');
+    const r2 = await receipt(director.worker, 'async-2');
+    expect(JSON.parse(r1.text)).toMatchObject({ status: 'running', summary: null });
+    expect(JSON.parse(r2.text)).toMatchObject({ status: 'running', summary: null });
+
+    // 主导演先结束本轮
     director.worker.finish(director.turn);
     await main;
-  }, options);
-});
 
-it('协作能作为首条输入，重开恢复结果并标记中断，删除不遗留任务', async () => {
-  const { workers, options, at } = fixture();
-  await withMediaWork(async (host, directory) => {
-    const work = await setup(host);
-    const first = host.dispatch({
-      type: 'start_assistant',
-      workId: work.workId,
-      conversationId: work.editor.log.state.activeConversationId,
-      target: 'builtin:one/text',
-      task: '写一段开场',
-    });
-    const { turn, worker } = await at(0);
-    worker.emit({ type: 'stream_event', event: 'text', turnId: turn.turnId, delta: '火车进站。' });
-    worker.finish(turn);
-    await first;
-    const { activeConversationId, conversations, messages } = host.getSnapshot().session;
-    if (!activeConversationId) throw Error('缺少首条对话');
-    expect(conversations?.[0]?.title).toBe('写一段开场');
-    expect(messages).toEqual([]);
-    work.editor.repo.index.assistants.add(activeConversationId, {
-      id: 'unfinished',
-      label: '编剧',
-      task: '未完成任务',
-      anchor: null,
-      status: 'running',
-      result: '',
-    });
-    await host.dispatch({ type: 'close_work' });
-    await host.dispatch({ type: 'open_work', directory });
-    expect(host.getSnapshot().session.assistantTasks).toMatchObject([
-      { status: 'completed', result: '火车进站。' },
-      { status: 'interrupted', result: '' },
-    ]);
-    expect(workers).toHaveLength(1);
-    await host.dispatch({ type: 'delete_conversation', conversationId: activeConversationId });
-    const history = host['current']?.editor.repo.index.assistants;
-    history?.finish('unfinished', 'completed', '迟到回包');
-    expect(history?.list(activeConversationId)).toEqual([]);
-  }, options);
-});
-
-it('点名的模型失败后不重试、不切换到导演，也不把残缺的输出当成完成稿', async () => {
-  const { workers, options, at } = fixture();
-  await withMediaWork(async (host) => {
-    const work = await setup(host);
-    const start = host.dispatch({
-      type: 'start_assistant',
-      workId: work.workId,
-      conversationId: work.editor.log.state.activeConversationId,
-      target: 'builtin:one/text',
-      task: '独立写稿',
-    });
-    const { turn, worker } = await at(0);
-    expect(turn.config.fallbackModelId).toBeUndefined();
-    worker.emit({ type: 'stream_event', event: 'text', turnId: turn.turnId, delta: '还没写完' });
-    worker.finish(turn, 'error');
-    await start;
-    expect(host.getSnapshot().session).toMatchObject({
-      messages: [],
-      prompting: false,
-      assistantTasks: [{ status: 'failed', result: '' }],
-    });
-    expect(workers).toHaveLength(1);
-    expect(worker.requests).toHaveLength(1);
-    expect(worker.listeners.size).toBe(0);
-    expect(work.assistantRuns?.size).toBe(0);
-  }, options);
-});
-
-it('跨重开只把同一协作的已完成稿交给原模型；其他协作、伪造与过期追问均不串入', async () => {
-  const { options, at, workers } = fixture();
-  await withMediaWork(async (host, directory) => {
-    const work = await setup(host);
-    const workId = work.workId;
-    const start = (task: string) =>
-      host.dispatch({
-        type: 'start_assistant',
-        workId,
-        conversationId: host.getSnapshot().session.activeConversationId,
-        target: 'builtin:one/text',
-        task,
-      });
-    const initial = start('练琴开场');
-    const a = await at(0);
-    const first = a.turn.turnId;
-    a.worker.emit({ type: 'stream_event', event: 'text', turnId: first, delta: '第一声琴响' });
-    expect(host.getSnapshot().session.assistantTasks?.[0]).toMatchObject({
-      status: 'running',
-      threadId: first,
-      result: '第一声琴响',
-    });
-    a.worker.finish(a.turn);
-    await initial;
-    const other = start('其他主题');
-    const b = await at(1);
-    b.worker.emit({
+    // 两个并行子智能体先后完成
+    const c1 = await at(1);
+    const c2 = await at(2);
+    c1.worker.emit({
       type: 'stream_event',
       event: 'text',
-      turnId: b.turn.turnId,
-      delta: '另一个故事',
+      turnId: c1.turn.turnId,
+      delta: '节奏偏慢',
     });
-    b.worker.finish(b.turn);
-    await other;
-    await host.dispatch({ type: 'close_work' });
-    await host.dispatch({ type: 'open_work', directory });
-    const conversationId = host.getSnapshot().session.activeConversationId;
-    if (!conversationId) throw Error('没有对话');
-    const next = {
-      type: 'continue_assistant',
-      workId,
-      conversationId,
-      previousId: first,
-      task: '再短一点',
-    } as const;
-    await expect(host.dispatch({ ...next, previousId: 'missing' })).rejects.toThrow();
-    await expect(host.dispatch({ ...next, conversationId: 'other' })).rejects.toThrow();
-    const more = host.dispatch(next);
-    const c = await at(2);
-    expect(c.turn.userMessage.text).toContain('第一声琴响');
-    expect(c.turn.userMessage.text).toContain('再短一点');
-    expect(c.turn.userMessage.text).not.toContain('另一个故事');
-    expect(c.turn.config).toEqual(a.turn.config);
-    c.worker.emit({ type: 'stream_event', event: 'text', turnId: c.turn.turnId, delta: '琴响' });
-    c.worker.finish(c.turn);
-    await more;
-    const last = host.getSnapshot().session.assistantTasks?.at(-1);
-    expect(last).toMatchObject({
-      threadId: first,
-      status: 'completed',
-      result: '琴响',
-      target: 'builtin:one/text',
+    c2.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: c2.turn.turnId,
+      delta: '金句到位',
     });
-    expect(last?.finishedAt).toBeGreaterThanOrEqual(last?.startedAt ?? Infinity);
-    await expect(host.dispatch(next)).rejects.toThrow('已有新回复');
-    expect(workers).toHaveLength(3);
+    c1.worker.finish(c1.turn);
+    c2.worker.finish(c2.turn);
+
+    // 宿主自动唤醒主导演跑第 2 轮，带上两位子智能体的结论
+    const wakeTurn = await at(0, 1);
+    expect(wakeTurn.turn.userMessage.text).toContain('节奏偏慢');
+    expect(wakeTurn.turn.userMessage.text).toContain('金句到位');
+    wakeTurn.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: wakeTurn.turn.turnId,
+      delta: '综合两位评审意见：保留金句并加快前 10 秒节奏。',
+    });
+    wakeTurn.worker.finish(wakeTurn.turn);
+
+    await vi.waitFor(() => expect(host.getSnapshot().session.prompting).toBe(false));
+    const snap = host.getSnapshot().session;
+    const wakeMsg = snap.messages.find((m) => m.subagentWake);
+    expect(wakeMsg?.subagentWake?.taskIds).toHaveLength(2);
+    expect(snap.conversations[0]?.title).toContain('同时让两位评审');
   }, options);
 });
 
-it('一句话明确分工时两边各自只收到自己的任务', async () => {
-  const { options, at } = fixture();
-  await withMediaWork(async (host) => {
+it('task_cancel 立即中止子智能体并取消自动唤醒，界面追问沿用只读工具且不打扰主导演', async () => {
+  const { options, at, receipt } = fixture();
+  await withMediaWork(async (host, directory) => {
     const work = await setup(host);
-    const both = host.dispatch({
-      type: 'start_assistant',
-      workId: work.workId,
-      conversationId: work.editor.log.state.activeConversationId,
-      target: 'builtin:one/text',
-      task: '写一段独白',
-      directorTask: '继续做手部特写',
+    const main = host.dispatch({ type: 'send_prompt', text: '派发一个子任务' });
+    const director = await at(0);
+
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'spawn',
+      name: 'delegate_task',
+      args: { target: 'builtin:one/text', title: '可取消任务', mode: 'async', task: '检查字幕' },
     });
-    const pair = await Promise.all([at(0), at(1)]);
-    const child = pair.find((v) => !v.turn.tools.length);
-    const main = pair.find((v) => v.turn.tools.length);
-    expect(child?.turn.userMessage.text).toBe('写一段独白');
-    expect(main?.turn.userMessage.text).toContain('继续做手部特写');
-    expect(main?.turn.userMessage.text).not.toContain('写一段独白');
-    for (const { worker, turn } of pair) worker.finish(turn);
-    await both;
+    const spawned = JSON.parse((await receipt(director.worker, 'spawn')).text) as {
+      taskId: string;
+    };
+    await at(1);
+
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'cancel',
+      name: 'task_cancel',
+      args: { taskId: spawned.taskId },
+    });
+    const cancelled = JSON.parse((await receipt(director.worker, 'cancel')).text) as {
+      status: string;
+    };
+    expect(cancelled.status).toBe('cancel_requested');
+
+    // 重新委派一个已完成任务，供用户侧栏手动追问
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'spawn-2',
+      name: 'delegate_task',
+      args: { target: 'builtin:one/text', title: '字幕审校', mode: 'wait', task: '看字幕' },
+    });
+    const child2 = await at(2);
+    child2.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: child2.turn.turnId,
+      delta: '第 3 秒有错别字',
+    });
+    child2.worker.finish(child2.turn);
+    const done2 = JSON.parse((await receipt(director.worker, 'spawn-2')).text) as {
+      taskId: string;
+    };
+
+    director.worker.finish(director.turn);
+    await main;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(director.worker.requests).toHaveLength(1);
+
+    // 关闭重开后恢复历史，用户在侧栏追问子智能体
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory });
+    const convId = host.getSnapshot().session.activeConversationId;
+    if (!convId) throw Error('缺少对话');
+    // 关闭联网查资料后，界面追问仅暴露只读作品工具，不含联网与写入工具
+    await host.dispatch({ type: 'save_web_research_config', config: { enabled: false } });
+    const followUp = host.dispatch({
+      type: 'continue_assistant',
+      workId: work.workId,
+      conversationId: convId,
+      previousId: done2.taskId,
+      task: '具体是哪个字？',
+    });
+    const child3 = await at(3);
+    expect(child3.turn.tools.map((t) => t.name)).toEqual([
+      'inspect_work',
+      'inspect_media',
+      'preview_canvas',
+    ]);
+    expect(child3.turn.userMessage.text).toContain('第 3 秒有错别字');
+    expect(child3.turn.userMessage.text).toContain('具体是哪个字？');
+    child3.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: child3.turn.turnId,
+      delta: '把「的」改成「得」。',
+    });
+    child3.worker.finish(child3.turn);
+    await followUp;
+
+    const latest = host.getSnapshot().session.assistantTasks?.at(-1);
+    expect(latest).toMatchObject({
+      origin: 'user',
+      status: 'completed',
+      result: '把「的」改成「得」。',
+    });
+  }, options);
+});
+
+it('wait 模式等待超时后返回 waitTimedOut，并无缝升级为完成后自动唤醒主导演', async () => {
+  const { options, at, receipt } = fixture();
+  await withMediaWork(async (host) => {
+    await setup(host);
+    const main = host.dispatch({ type: 'send_prompt', text: '慢速评审测试' });
+    const director = await at(0);
+
+    director.worker.emit({
+      type: 'tool_call',
+      turnId: director.turn.turnId,
+      callId: 'wait-slow',
+      name: 'delegate_task',
+      args: {
+        target: 'builtin:one/text',
+        title: '深度审片',
+        mode: 'wait',
+        timeoutMs: 1000,
+        task: '详细评估整片结构',
+      },
+    });
+    const child = await at(1);
+    const timedOut = JSON.parse((await receipt(director.worker, 'wait-slow')).text) as {
+      status: string;
+      waitTimedOut?: boolean;
+      next?: string;
+    };
+    expect(timedOut.status).toBe('running');
+    expect(timedOut.waitTimedOut).toBe(true);
+    expect(timedOut.next).toContain('自动唤醒');
+
+    // 主导演先结束首轮，子智能体稍后完成并自动唤醒主导演第 2 轮
+    director.worker.finish(director.turn);
+    await main;
+    child.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: child.turn.turnId,
+      delta: '中段过渡偏急，建议留 1.5 秒呼吸感',
+    });
+    child.worker.finish(child.turn);
+
+    const wakeTurn = await at(0, 1);
+    expect(wakeTurn.turn.userMessage.text).toContain('中段过渡偏急');
+    wakeTurn.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: wakeTurn.turn.turnId,
+      delta: '收到深度审片意见，已整理建议给你。',
+    });
+    wakeTurn.worker.finish(wakeTurn.turn);
+    await vi.waitFor(() => expect(host.getSnapshot().session.prompting).toBe(false));
   }, options);
 });

@@ -96,9 +96,23 @@ function buildWorkFields(ctx: WorkbenchHostContext, cache: ReturnType<typeof sna
   const view = buildViewSnapshot(opened, cache);
   const conversation = editor.log.state.activeConversationId;
   const saved = conversation ? editor.repo.index.assistants.list(conversation) : [];
-  const run = conversation ? opened.assistantRuns?.get(conversation) : undefined;
-  const tasks = run?.text
-    ? saved.map((t) => (t.id === run.id ? { ...t, result: run.text } : t))
+  const liveRuns = new Map(
+    [...(opened.assistantRuns?.values() ?? [])]
+      .filter((run) => run.conversationId === conversation)
+      .map((run) => [run.id, run]),
+  );
+  const tasks = liveRuns.size
+    ? saved.map((t) => {
+        const live = liveRuns.get(t.id);
+        return live
+          ? {
+              ...t,
+              result: live.text,
+              ...(live.progress ? { progress: live.progress } : {}),
+              ...(live.items.length ? { items: [...live.items] } : {}),
+            }
+          : t;
+      })
     : saved;
   return {
     ...captureFields,

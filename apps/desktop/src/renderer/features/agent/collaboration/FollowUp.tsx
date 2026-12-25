@@ -4,9 +4,9 @@ import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon, TextArea } from '../../../shared/ui';
 import { draftKey, saveDraft, takeDraft } from '../panel/extras/draft-memory';
-import { AssistantGlyph } from './AssistantRow';
+import { SubagentAvatar } from './SubagentVisuals';
 import type { Thread, Turn } from './threads';
-import s from './Assistant.module.css';
+import s from './AssistantThread.module.css';
 
 export interface FollowUpProps {
   thread: Thread;
@@ -14,7 +14,8 @@ export interface FollowUpProps {
   send: Send;
   stop: (turn: Turn) => void;
 }
-/** 切换协作时只在内存保存未发的追问，和导演的附件、语音及草稿完全分开。 */
+
+/** 独立追问框只锁定当前子线程，不阻断其他并行子智能体，也不改写主导演草稿。 */
 export function FollowUp({
   thread,
   snapshot,
@@ -23,7 +24,7 @@ export function FollowUp({
   bottom,
 }: FollowUpProps & { bottom: () => void }) {
   const { latest } = thread;
-  const { activeConversationId: conversationId, assistantTasks } = snapshot.session;
+  const { activeConversationId: conversationId } = snapshot.session;
   const workId = snapshot.view.status === 'empty' ? undefined : snapshot.view.work.metadata.id;
   const key = draftKey(workId, 'assistant:' + thread.id);
   const [text, setText] = useState('');
@@ -31,7 +32,7 @@ export function FollowUp({
   const draft = useRef('');
   const pending = useRef(false);
   const live = latest.status === 'running';
-  const busy = assistantTasks?.some((t) => t.status === 'running');
+
   useLayoutEffect(() => {
     draft.current = takeDraft(key)?.text ?? '';
     setText(draft.current);
@@ -47,11 +48,13 @@ export function FollowUp({
   useLayoutEffect(() => {
     pending.current = false;
   }, [latest.id]);
+
   if (!latest.target || !latest.threadId)
-    return <p className={s.notice}>旧记录仅供查看。请在导演输入框重新点名。</p>;
+    return <p className={s.notice}>旧记录仅供查看，无法继续追问。</p>;
+
   async function submit() {
     const task = text.trim();
-    if (!task || busy || pending.current || !conversationId || !workId) return;
+    if (!task || live || pending.current || !conversationId || !workId) return;
     pending.current = true;
     setFailure(false);
     draft.current = '';
@@ -74,6 +77,7 @@ export function FollowUp({
       }
     }
   }
+
   return (
     <div className={s.dock}>
       {failure && (
@@ -86,8 +90,8 @@ export function FollowUp({
         className={s.input}
         rows={2}
         maxLength={64000}
-        aria-label="协作追问"
-        placeholder={busy && !live ? '其他协作正在工作，稍后可发送…' : '继续追问，或说说要怎么改…'}
+        aria-label="子智能体追问"
+        placeholder={live ? '正在工作，可点击停止…' : '向该子智能体继续追问…'}
         value={text}
         onChange={(e) => {
           draft.current = e.target.value;
@@ -101,7 +105,7 @@ export function FollowUp({
         }}
       />
       <div className={s.footer}>
-        <AssistantGlyph turn={latest} />
+        <SubagentAvatar turn={latest} showDot={false} />
         <span className={s.model} title={latest.label}>
           {latest.label}
         </span>
@@ -110,7 +114,7 @@ export function FollowUp({
             iconOnly
             className={s.send}
             variant="primary"
-            aria-label="停止协作"
+            aria-label="停止子智能体"
             onClick={() => stop(latest)}
           >
             <Icon icon={StopIcon} size={15} />
@@ -121,7 +125,7 @@ export function FollowUp({
             className={s.send}
             variant="primary"
             aria-label="发送追问"
-            disabled={!text.trim() || busy}
+            disabled={!text.trim()}
             onClick={() => void submit()}
           >
             <Icon icon={ArrowUp02Icon} size={16} />

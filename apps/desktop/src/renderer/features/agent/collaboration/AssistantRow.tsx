@@ -1,40 +1,20 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight01Icon, Loading03Icon, StopIcon, Tick02Icon } from '@hugeicons/core-free-icons';
+import { StopIcon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../../shared/ui';
-import { ProviderGlyph } from '../settings/ProviderGlyph';
-import { formatWorkDuration } from '../stream/turn-timeline';
-import type { AssistantThreads, Thread, Turn } from './threads';
+import {
+  SubagentAvatar,
+  SubagentElapsed,
+  SubagentHoverCard,
+  SubagentStatusIcon,
+} from './SubagentVisuals';
+import {
+  SUBAGENT_STATUS_LABELS,
+  threadPreview,
+  type AssistantThreads,
+  type Thread,
+} from './threads';
 import s from './Assistant.module.css';
 
-export const states = {
-  running: '正在工作',
-  completed: '已完成',
-  failed: '未完成',
-  interrupted: '已停止',
-};
-
-function Elapsed({ turn }: { turn: Turn }) {
-  const [now, setNow] = useState(Date.now);
-  const live = turn.status === 'running';
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
-  const end = live ? now : turn.finishedAt;
-  if (!turn.startedAt || !end) return <>{states[turn.status]}</>;
-  const ms = end - turn.startedAt;
-  return <>{ms < 1000 ? '不到 1 秒' : formatWorkDuration(ms)}</>;
-}
-
-export function AssistantGlyph({ turn }: { turn: Turn }) {
-  return (
-    <span className={s.glyph}>
-      <ProviderGlyph id={turn.target === 'codex' ? 'codex' : 'builtin'} size={15} />
-    </span>
-  );
-}
-
+/** 对齐 T3 Code `SubagentTimelineLink`：内联无框工作行 + 单行实时/结果预览 + 悬停详情卡。 */
 export function AssistantRow({
   thread,
   assistants,
@@ -42,48 +22,54 @@ export function AssistantRow({
   thread: Thread;
   assistants: AssistantThreads;
 }) {
-  const { first, latest, id } = thread;
+  const { latest, id, title } = thread;
   const { status, label } = latest;
   const open = assistants.opened?.id === id;
   const live = status === 'running';
-  const title = first.task.replace(/\s+/gu, ' ');
+  const preview = threadPreview(latest);
+  const showPreview = Boolean(
+    preview && preview !== title && preview !== SUBAGENT_STATUS_LABELS[status],
+  );
+
   return (
-    <section className={s.row} data-status={status}>
-      <Button
-        className={s.entry}
-        aria-expanded={open}
-        title={label + ' · ' + states[status] + '\n' + title}
-        aria-label={'查看协作 · ' + label + ' · ' + states[status] + ' · ' + title}
-        onClick={() => (open ? assistants.close() : assistants.select(id))}
-      >
-        <AssistantGlyph turn={latest} />
-        <span className={s.summary}>{title}</span>
-        <span className={s.name}>{label.split(' / ').at(-1)}</span>
-        <span className={s.elapsed}>
-          <Elapsed key={latest.id} turn={latest} />
-        </span>
-        {live ? (
-          <span className={s.spin}>
-            <Icon icon={Loading03Icon} size={14} />
+    <section className={s.row} data-status={status} data-open={open || undefined}>
+      <div className={s.rowTriggerWrap}>
+        <Button
+          variant="ghost"
+          className={s.entry}
+          aria-expanded={open}
+          aria-label={`查看子智能体 · ${title} · ${label} · ${SUBAGENT_STATUS_LABELS[status]}`}
+          onClick={() => (open ? assistants.close() : assistants.select(id))}
+        >
+          <SubagentAvatar turn={latest} />
+          <span className={s.entryBody}>
+            <span className={s.summary}>{title}</span>
+            {showPreview && (
+              <span className={s.preview} data-failed={status === 'failed' || undefined}>
+                {preview}
+              </span>
+            )}
           </span>
-        ) : status === 'completed' ? (
-          <span className={s.ok}>
-            <Icon icon={Tick02Icon} size={14} />
+          <span className={s.trailing}>
+            <span className={s.elapsed}>
+              <SubagentElapsed key={latest.id} turn={latest} />
+            </span>
+            <SubagentStatusIcon status={status} />
           </span>
-        ) : (
-          latest.finishedAt && <span className={s.outcome}>{states[status]}</span>
-        )}
-        {!live && <Icon icon={ArrowRight01Icon} size={12} />}
-      </Button>
+        </Button>
+        <SubagentHoverCard thread={thread} />
+      </div>
       {live && (
         <Button
           size="xs"
           iconOnly
-          aria-label="停止协作"
-          title="停止协作"
+          variant="ghost"
+          className={s.stopBtn}
+          aria-label={`停止子智能体 ${title}`}
+          title="停止子智能体"
           onClick={() => assistants.stop(latest)}
         >
-          <Icon icon={StopIcon} size={14} />
+          <Icon icon={StopIcon} size={13} />
         </Button>
       )}
     </section>

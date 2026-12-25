@@ -53,14 +53,14 @@ afterEach(() => {
   repository.close();
   rmSync(repository.directory, { recursive: true, force: true });
 });
-it('8 个核心完整对象工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
+it('12 个导演核心与编排工具及三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
   expect(dispatcher.tools.map((t) => t.name)).toEqual([
     ...Object.keys(VideoToolSchemas),
     'update_plan',
     'web_search',
     'web_fetch',
   ]);
-  expect(dispatcher.tools).toHaveLength(11);
+  expect(dispatcher.tools).toHaveLength(15);
   // 全部内置导演工具须顶层 type=object 且零 $ref，兼顾完整嵌套字段与主流厂商兼容性。
   for (const tool of dispatcher.tools) {
     expect(tool.parameters.type).toBe('object');

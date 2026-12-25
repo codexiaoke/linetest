@@ -20,13 +20,11 @@ import {
   type InlineSkillInputHandle,
   type InlineSkillInputValue,
 } from './inline/handle';
-import type { InlineModel } from '../collaboration/names';
 import s from './InlineSkillInput.module.css';
 export type { InlineSkillInputHandle, InlineSkillInputValue };
 
 export interface InlineSkillInputProps {
   readonly value: string;
-  readonly model?: InlineModel | undefined;
   readonly placeholder: string;
   readonly disabled?: boolean | undefined;
   readonly autoFocus?: boolean | undefined;
@@ -45,7 +43,6 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
   function InlineSkillInput(
     {
       value,
-      model,
       placeholder,
       disabled,
       autoFocus,
@@ -78,19 +75,13 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
       [onChange],
     );
 
-    const setDomContent = useCallback(
-      (text: string, skills?: readonly ComposerSkillItem[], model?: InlineModel) => {
-        const root = editorRef.current;
-        if (!root) return;
-        root.replaceChildren(
-          ...(skills ?? []).map(createSkillTokenNode),
-          ...draftNodes(text, model),
-        );
-        lastTextRef.current = text;
-        setHasContent(Boolean(text) || Boolean(skills?.length));
-      },
-      [],
-    );
+    const setDomContent = useCallback((text: string, skills?: readonly ComposerSkillItem[]) => {
+      const root = editorRef.current;
+      if (!root) return;
+      root.replaceChildren(...(skills ?? []).map(createSkillTokenNode), ...draftNodes(text));
+      lastTextRef.current = text;
+      setHasContent(Boolean(text) || Boolean(skills?.length));
+    }, []);
 
     // 外部程序性更新草稿（如语音填入、快捷建议、清空发送、失败回滚）时同步 DOM，正常键入不碰 DOM 保护中文输入法。
     useEffect(() => {
@@ -98,8 +89,8 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
       const root = editorRef.current;
       if (!root) return;
       lastTextRef.current = value;
-      setHasContent(syncExternalDraftToDom(root, value, model));
-    }, [value, model]);
+      setHasContent(syncExternalDraftToDom(root, value));
+    }, [value]);
 
     useEffect(() => {
       if (autoFocus && !disabled) editorRef.current?.focus();
@@ -178,10 +169,7 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
             onKeyUp?.(e);
             if (NAV_KEYS.has(e.key)) emitChange(true);
           }}
-          onClick={(e) => {
-            if (e.target instanceof HTMLElement && e.target.dataset.modelId) e.target.remove();
-            emitChange(true);
-          }}
+          onClick={() => emitChange(true)}
           onPaste={handlePaste}
           onBlur={onBlur}
         >

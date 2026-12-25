@@ -30,8 +30,14 @@ function mountConversation() {
         <ConversationMessages
           assistants={{
             threads: new Map(),
+            runningCount: 0,
             opened: undefined,
+            overviewOpen: false,
+            panelOpen: false,
             select: noop,
+            selectByTaskId: noop,
+            toggleOverview: noop,
+            backToOverview: noop,
             close: noop,
             stop: noop,
           }}

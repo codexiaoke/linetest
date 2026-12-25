@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PromptReference } from '@linetest/contracts';
+import type { PromptReference, SubagentWakeMeta } from '@linetest/contracts';
 import type {
   DirectorRuntime,
   DirectorWorkPort,
@@ -287,6 +287,18 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     if (!id || this.closing) throw new Error('请求对话已失效');
     this.session(id).queue.reply(text, references);
     this.next(id);
+  }
+  /** 异步子智能体完成后按原对话 ID 自动唤醒主导演，即使视图已切到别的对话也精准归位。 */
+  wakeFromSubagents(conversationId: string, text: string, meta: SubagentWakeMeta): boolean {
+    if (
+      this.closing ||
+      !this.work.log.state.conversations.some((conv) => conv.id === conversationId)
+    ) {
+      return false;
+    }
+    if (!this.session(conversationId).queue.wake(text, meta)) return false;
+    this.next(conversationId);
+    return true;
   }
   private next(id: string) {
     if (this.closing || this.active.has(id)) return;

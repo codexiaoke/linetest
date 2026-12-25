@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   PreferredAgent,
   JobRecord,
+  SubagentActivityItem,
   WorkSnapshotEntry,
 } from '@linetest/contracts';
 import type { DirectorRuntime } from '../agent/runtime/index.js';
@@ -13,16 +14,35 @@ import type { AssetAnalysisService, WorkMediaSession } from '../domains/media/in
 import type { WorkEditor } from '../domains/work/index.js';
 import type { JobQueue } from '../infra/job-queue.js';
 
+/** 单个正在运行的子智能体实时句柄，支持多子任务并发与结果自动回传。 */
+export interface LiveSubagentRun {
+  readonly id: string;
+  readonly threadId: string;
+  readonly conversationId: string;
+  readonly title: string;
+  readonly label: string;
+  readonly target: string;
+  readonly agentId: string;
+  readonly origin: 'delegated' | 'user';
+  text: string;
+  progress: string;
+  items: readonly SubagentActivityItem[];
+  wakePolicy: 'always' | 'settled_only' | 'none';
+  readonly cancel: AbortController;
+  readonly done: Promise<{ status: 'completed' | 'failed' | 'interrupted'; result: string }>;
+}
+
 /** 单个已打开作品在宿主内的全部运行态句柄。 */
 export interface OpenWork {
   capture: MacCaptureHost;
   editor: WorkEditor;
   acp: DirectorRuntime;
-  /** 每个对话至多一个用户点名的协作任务，独立于导演回合的中断控制器。 */
-  assistantRuns?: Map<
-    string,
-    { id: string; text: string; cancel: AbortController; done: Promise<void> }
-  >;
+  /** 按 taskId 索引的运行中子智能体，允许单对话并行多个子智能体。 */
+  assistantRuns?: Map<string, LiveSubagentRun>;
+  /** 记录已委派子任务的回传状态，避免 wait 返回、task_status 读取或取消后重复唤醒主导演。 */
+  subagentDelivery?: Map<string, 'pending' | 'delivered' | 'disposed'>;
+  /** 合并同批次极短时间内先后完成的异步子任务唤醒定时器。 */
+  subagentWakeTimers?: Map<string, ReturnType<typeof setTimeout>>;
   /** 驻留期间其他作品可能更换通道，恢复时必须展示实际持有的导演。 */
   selectedAgent: PreferredAgent | null;
   disposed: boolean;

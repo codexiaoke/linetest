@@ -62,6 +62,7 @@ function useDraftMemory(opts: ComposerLifecycleOptions): void {
   const { setCommandTrigger, setPlusOpen } = opts;
   // 清理函数在下一次提交里执行，读到的是上一次提交时的草稿，正好属于要离开的对话。
   const latest = useRef<DraftValues>(opts);
+  const previous = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     latest.current = opts;
   });
@@ -69,7 +70,10 @@ function useDraftMemory(opts: ComposerLifecycleOptions): void {
   useLayoutEffect(() => {
     const key = draftKey(workId, activeConversationId);
     const input = composerInputRef.current;
-    const saved = takeDraft(key);
+    // 从无会话到同一作品的首条会话时，独立启动协作不能带走导演输入框里的草稿。
+    const blank = draftKey(workId, undefined);
+    const saved = takeDraft(key) ?? (previous.current === blank ? takeDraft(blank) : undefined);
+    previous.current = key;
     if (saved) {
       input?.restore(saved.text, saved.skills);
       setDraft(saved.text);

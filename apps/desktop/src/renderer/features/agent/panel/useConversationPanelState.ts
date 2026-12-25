@@ -195,7 +195,7 @@ export function useConversationPanelState(input: ConversationPanelStateInput) {
     files,
     availableSkills: derived.availableSkills,
   });
-  const scroll = useConversationScroll(messages, busy);
+  const scroll = useConversationScroll(messages, busy, snapshot.session.assistantTasks);
   const bindings = useComposerBindings(input, ui, {
     previewOnly,
     tooMany,

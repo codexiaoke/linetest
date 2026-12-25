@@ -1,5 +1,6 @@
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
+import { useAssistantComposer } from '../collaboration/AssistantComposer';
 import { ComposerAttachmentStrip } from '../composer/ComposerAttachmentStrip';
 import { InlineSkillInput } from '../composer/InlineSkillInput';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
@@ -28,12 +29,14 @@ function ComposerInputBox({
   viewStatus,
   capturing,
   paletteLength,
+  assist,
   st,
   onRequestSubmit,
 }: {
   viewStatus: WorkbenchSnapshot['view']['status'];
   capturing: boolean;
   paletteLength: number;
+  assist: boolean;
   st: ConversationPanelState;
   onRequestSubmit: () => void;
 }) {
@@ -80,7 +83,7 @@ function ComposerInputBox({
           filteredMentions: st.derived.filteredMentions,
           isEmptyInput: Boolean(st.composerInputRef.current?.isEmpty()),
           capturing,
-          onSteer: st.canSteer ? st.steer : undefined,
+          onSteer: !assist && st.canSteer ? st.steer : undefined,
           setPaletteIndex: st.setPaletteIndex,
           closePalette: () => st.setCommandTrigger(null),
           onSelectSkill: st.handleSelectSkill,
@@ -108,7 +111,9 @@ export function ConversationComposer({
 }: ConversationComposerProps) {
   const view = snapshot.view;
   const authorizedFolders = snapshot.authorizedFolders ?? [];
+  const assistant = useAssistantComposer(snapshot, send, st);
   function submitDraft() {
+    if (capturing || assistant.submit()) return;
     if (!st.busy) void st.submitPrompt(st.draft, 'draft');
     else void st.queue();
   }
@@ -123,6 +128,7 @@ export function ConversationComposer({
 
   return (
     <div className={s.composerDock} data-focused-studio={focusedStudio || undefined}>
+      {assistant.dialog}
       <ComposerBanners
         viewStatus={view.status}
         connection={snapshot.session.connection}
@@ -158,6 +164,7 @@ export function ConversationComposer({
       />
       <div className={s.composerShell} ref={st.plusWrapRef}>
         <ComposerPopovers
+          onAssistant={assistant.open}
           plusOpen={st.plusOpen}
           skillGalleryOpen={st.skillGalleryOpen}
           commandTrigger={st.commandTrigger}
@@ -213,7 +220,9 @@ export function ConversationComposer({
             onOpenFolderMenu={() => st.setPlusOpen(true)}
             onClearVoiceNote={() => st.setVoiceNote(undefined)}
           />
+          {assistant.hint}
           <ComposerInputBox
+            assist={!!assistant.hint}
             viewStatus={view.status}
             capturing={capturing}
             paletteLength={paletteLength}
@@ -221,7 +230,13 @@ export function ConversationComposer({
             onRequestSubmit={submitDraft}
           />
           <VoiceStatus voice={st.voice} />
-          <ComposerFooter snapshot={snapshot} send={send} capturing={capturing} st={st} />
+          <ComposerFooter
+            assist={!!assistant.hint}
+            snapshot={snapshot}
+            send={send}
+            capturing={capturing}
+            st={st}
+          />
         </form>
       </div>
     </div>

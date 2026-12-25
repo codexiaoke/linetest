@@ -79,6 +79,7 @@ function updateScrollFollow(
 export function useConversationScroll(
   messages: WorkbenchSnapshot['session']['messages'],
   busy: boolean,
+  tasks?: WorkbenchSnapshot['session']['assistantTasks'],
 ) {
   const listRef = useRef<HTMLDivElement>(null);
   const timelineRef = useRef<HTMLDivElement>(null);
@@ -120,14 +121,14 @@ export function useConversationScroll(
     if (!el) return;
     if (followRef.current) lockToBottom(el, 'auto');
     else setShowScrollBottom(el.scrollHeight - el.clientHeight - el.scrollTop > 40);
-  }, [messages, busy, lockToBottom]);
+  }, [messages, busy, tasks, lockToBottom]);
 
   useFollowResizeObserver({
     listRef,
     timelineRef,
     followRef,
     busyRef,
-    messageCount: messages.length,
+    messageCount: messages.length + (tasks?.length ?? 0),
     lockToBottom,
     setShowScrollBottom,
   });

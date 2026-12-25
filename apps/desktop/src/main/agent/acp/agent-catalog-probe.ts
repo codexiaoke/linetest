@@ -7,6 +7,8 @@ import {
   ndJsonStream,
   PROTOCOL_VERSION,
   type SessionConfigOption,
+  type ClientConnection,
+  type SessionNotification,
 } from '@agentclientprotocol/sdk';
 import type { PreferredAgent, SessionConfigItem } from '@linetest/contracts';
 import {
@@ -98,6 +100,27 @@ export async function probeAgentConfigs(
   timeoutMs = 15_000,
   resolution?: AgentResolutionOptions,
 ): Promise<SessionConfigItem[]> {
+  return withIsolatedAgent({ target, signal, timeoutMs, resolution }, async ({ options }) =>
+    normalizeSessionConfigs(options),
+  );
+}
+
+/** 探测和单次协作用独立空目录，不注册作品工具，也不继承任何会话权限。 */
+export async function withIsolatedAgent<T>(
+  input: {
+    target: PreferredAgent;
+    signal: AbortSignal;
+    timeoutMs: number;
+    resolution: AgentResolutionOptions | undefined;
+    update?: (event: SessionNotification) => void;
+  },
+  run: (session: {
+    connection: ClientConnection;
+    sessionId: string;
+    options: SessionConfigOption[];
+  }) => Promise<T>,
+): Promise<T> {
+  const { target, signal, timeoutMs, resolution } = input;
   signal.throwIfAborted();
   const dirs = await agentSearchDirs();
   signal.throwIfAborted();
@@ -112,7 +135,10 @@ export async function probeAgentConfigs(
     child.on('error', (error) => connection?.close(error));
     const stream = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
     connection = client()
-      .onNotification('session/update', () => {})
+      .onRequest('session/request_permission', async () => ({
+        outcome: { outcome: 'cancelled' as const },
+      }))
+      .onNotification('session/update', ({ params }) => input.update?.(params))
       .connect(stream);
     const callOpts = { cancellationSignal: combined, stopWaitingOnCancel: true };
     const init = await connection.agent.request(
@@ -131,7 +157,12 @@ export async function probeAgentConfigs(
       { cwd, mcpServers: [] },
       callOpts,
     );
-    return normalizeSessionConfigs(session.configOptions ?? []);
+    signal.throwIfAborted();
+    return await run({
+      connection,
+      sessionId: session.sessionId,
+      options: session.configOptions ?? [],
+    });
   } finally {
     connection?.close();
     if (child) await terminateAgent(child).catch(() => {});

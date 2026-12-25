@@ -94,6 +94,8 @@ function buildWorkFields(ctx: WorkbenchHostContext, cache: ReturnType<typeof sna
   }
   const { editor } = opened;
   const view = buildViewSnapshot(opened, cache);
+  const conversation = editor.log.state.activeConversationId;
+  const tasks = conversation ? editor.repo.index.assistants.list(conversation) : [];
   return {
     ...captureFields,
     authorizedFolders: cache.authorizedFolders(opened, resolveGlobalLibraryDir(ctx.preferences)),
@@ -110,7 +112,11 @@ function buildWorkFields(ctx: WorkbenchHostContext, cache: ReturnType<typeof sna
     currentWorkHasCustomCover: cache.cover([editor.repo.directory, ctx.coverRevision], () =>
       ctx.covers.hasCustomCover('work', editor.repo.directory),
     ),
-    session: { ...cache.session(editor), ...opened.acp.promptQueue?.snapshot() },
+    session: {
+      ...cache.session(editor),
+      ...opened.acp.promptQueue?.snapshot(),
+      ...(tasks.length && { assistantTasks: tasks }),
+    },
   };
 }
 

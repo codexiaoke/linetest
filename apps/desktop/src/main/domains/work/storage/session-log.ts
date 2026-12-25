@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   AcpSessionSchema,
+  type AssistantTask,
   ChatMessageSchema,
   type AcpSession,
   type ChatItem,
@@ -13,6 +14,7 @@ import {
 import type { WorkIndexDb } from './work-index-db.js';
 import {
   DEFAULT_CONVERSATION_TITLE,
+  titleFromPrompt,
   exactSessionCard,
   withSessionCard,
   resolveSessionCard,
@@ -121,6 +123,21 @@ export class SessionLog {
   private ensureConversation() {
     // 旧 ACP 入口先握手再创建首条消息，握手失败时不提前插入空对话。
     return this.state.activeConversationId ?? this.newConversation(this.state.prompting);
+  }
+
+  /** 协作可作为首条输入。与普通对话共用标题和排序，不插入导演消息或中断握手。 */
+  beginAssistant(task: AssistantTask) {
+    const id = this.ensureConversation();
+    const current = this.state.conversations.find((c) => c.id === id);
+    if (!current) throw new Error('会话不存在');
+    const title =
+      current.title === DEFAULT_CONVERSATION_TITLE ? titleFromPrompt(task.task) : current.title;
+    this.db.transaction(() => {
+      this.db.assistants.add(id, task);
+      this.db.updateConversation(id, { title, updatedAt: new Date().toISOString() });
+    });
+    this.state.conversations = this.db.listConversations();
+    return id;
   }
 
   /** 新建空白对话只切换视图，原对话的回合继续有效。 */

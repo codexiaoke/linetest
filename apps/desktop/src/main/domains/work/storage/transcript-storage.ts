@@ -51,3 +51,19 @@ export function readAgentTranscript(
     entries: decodeIndexJson(row.entries),
   });
 }
+
+/** 校验在执行前完成，返回的写入操作由宿主在短事务中执行。 */
+export function prepareAgentTranscript(db: DatabaseSync, record: AgentTranscriptRecord) {
+  const { conversationId, piAiVersion, updatedAt, entries } =
+    AgentTranscriptRecordSchema.parse(record);
+  const json = JSON.stringify(entries);
+
+  return () =>
+    db
+      .prepare(
+        `INSERT INTO agent_transcript(conversation_id, pi_ai_version, updated_at, entries)
+         VALUES (?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET
+         pi_ai_version=excluded.pi_ai_version, updated_at=excluded.updated_at, entries=excluded.entries`,
+      )
+      .run(conversationId, piAiVersion, updatedAt, json);
+}

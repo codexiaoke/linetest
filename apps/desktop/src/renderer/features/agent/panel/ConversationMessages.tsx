@@ -3,6 +3,7 @@ import { ArrowDown01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import type { PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon } from '../../../shared/ui';
+import { AssistantCard, withAssistants } from '../collaboration/AssistantCard';
 import { SelectionTools } from '../message/SelectionTools';
 import { DirectorStart } from '../composer/DirectorActions';
 import type { Card } from '../review/card-responses';
@@ -79,9 +80,11 @@ export function ConversationMessages(props: ConversationMessagesProps) {
   const { connection, messages } = props.snapshot.session;
   const view = props.snapshot.view;
   const hideAutoAccepted = props.snapshot.agentPermissionMode !== 'approval_required';
-  const showEmptyHero = !messages.length && !props.busy && !props.isEmptyWork;
+  const rows = withAssistants(props.blocks, props.snapshot.session);
+  const empty = messages.length + rows.length === 0;
+  const showEmptyHero = empty && !props.busy && !props.isEmptyWork;
   const showDirectorStart =
-    props.showSuggestions && props.isEmptyWork && !messages.length && view.status !== 'empty';
+    props.showSuggestions && props.isEmptyWork && empty && view.status !== 'empty';
 
   return (
     <div className={s.messagesStage}>
@@ -99,25 +102,35 @@ export function ConversationMessages(props: ConversationMessagesProps) {
             onSubmitShortcut={(prompt) => props.onSubmitShortcut(prompt)}
           />
         )}
-        {(messages.length > 0 || props.busy) && (
+        {(!empty || props.busy) && (
           <div ref={props.timelineRef} className={s.timeline}>
-            {props.blocks.map((block) => (
-              <ConversationBlockRow
-                key={block.id}
-                block={block}
-                chains={props.chains}
-                plans={props.plans}
-                hideAutoAccepted={hideAutoAccepted}
-                view={view}
-                busy={props.busy}
-                batchAccepting={props.batchAccepting}
-                send={props.send}
-                onOpenLink={props.onOpenLink}
-                onToggleDisclosure={props.onDisableFollow}
-                onFocusPermission={props.onFocusPermission}
-                onEditResend={props.onEditResend}
-              />
-            ))}
+            {rows.map((block) =>
+              block.kind === 'assistant' ? (
+                <AssistantCard
+                  key={block.id}
+                  snapshot={props.snapshot}
+                  task={block.task}
+                  send={props.send}
+                  onOpenLink={props.onOpenLink}
+                />
+              ) : (
+                <ConversationBlockRow
+                  key={block.id}
+                  block={block}
+                  chains={props.chains}
+                  plans={props.plans}
+                  hideAutoAccepted={hideAutoAccepted}
+                  view={view}
+                  busy={props.busy}
+                  batchAccepting={props.batchAccepting}
+                  send={props.send}
+                  onOpenLink={props.onOpenLink}
+                  onToggleDisclosure={props.onDisableFollow}
+                  onFocusPermission={props.onFocusPermission}
+                  onEditResend={props.onEditResend}
+                />
+              ),
+            )}
             {props.busy && !props.tailHasLiveWork && (
               <div className={s.workingRow} role="status">
                 <span className={s.workingDot} aria-hidden="true" />

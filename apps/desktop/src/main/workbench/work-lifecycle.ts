@@ -298,7 +298,11 @@ async function prepareWorkSwitch(
 function interruptionReasons(current: OpenWork) {
   const session = current.editor.log.state;
   return workInterruptionReasons({
-    session: { ...session, prompting: session.prompting || Boolean(session.runningConversationId) },
+    session: {
+      ...session,
+      prompting:
+        session.prompting || Boolean(session.runningConversationId || current.assistantRuns?.size),
+    },
     jobs: current.editor.repo.index.jobs(),
     capture: current.capture.state,
   });

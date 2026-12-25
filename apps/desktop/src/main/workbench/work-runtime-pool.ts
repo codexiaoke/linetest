@@ -18,6 +18,8 @@ export interface OpenWork {
   capture: MacCaptureHost;
   editor: WorkEditor;
   acp: DirectorRuntime;
+  /** 每个对话至多一个用户点名的协作任务，独立于导演回合的中断控制器。 */
+  assistantRuns?: Map<string, { id: string; cancel: AbortController; done: Promise<void> }>;
   /** 驻留期间其他作品可能更换通道，恢复时必须展示实际持有的导演。 */
   selectedAgent: PreferredAgent | null;
   disposed: boolean;
@@ -48,7 +50,10 @@ function runningExport(jobs: readonly JobRecord[]) {
 export function workRunning(work: OpenWork) {
   const { prompting, runningConversationId } = work.editor.log.state;
   return Boolean(
-    prompting || runningConversationId || runningExport(work.editor.repo.index.jobs()),
+    prompting ||
+    runningConversationId ||
+    work.assistantRuns?.size ||
+    runningExport(work.editor.repo.index.jobs()),
   );
 }
 
@@ -111,7 +116,7 @@ function summarize(work: OpenWork, failed: boolean, hiddenCards: number): Backgr
   const { prompting, runningConversationId, connection } = editor.log.state;
   const job = runningExport(editor.repo.index.jobs());
   const pendingCardCount = hiddenCards + countPending(editor.log.state.messages);
-  const running = job || prompting || runningConversationId;
+  const running = job || prompting || runningConversationId || work.assistantRuns?.size;
   const hasFailure = failed || connection.status === 'failed';
   const status = running
     ? 'running'

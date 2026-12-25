@@ -4,6 +4,11 @@ import { BuiltinDirectorHost } from '../../agent/builtin/engine/index.js';
 import { builtinFiles } from '../../agent/builtin/builtin-director.js';
 import { chooseRequestFiles, respondToUserRequest } from '../../agent/session/user-requests.js';
 import { rebuildAgentHost, refreshAgentDetection, workAgent } from '../acp-bridge.js';
+import {
+  startAssistant,
+  stopAssistant,
+  releaseAssistant,
+} from '../collaboration/assistant-tasks.js';
 import { promptHandlers } from './prompt-handlers.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
@@ -29,6 +34,7 @@ async function resetAgentSession(
   current.editor.log.clearSavedSession();
   if (req.clearHistory) {
     current.editor.endPreview();
+    await releaseAssistant(current, current.editor.log.state.activeConversationId);
     current.editor.log.clearMessages();
   }
   rebuildAgentHost(ctx, current);
@@ -60,7 +66,10 @@ async function switchConversation(
     !log.state.conversations.some((c) => c.id === req.conversationId)
   )
     throw new Error('会话不存在');
-  if (req.type === 'delete_conversation') await builtin?.forgetConversation(req.conversationId);
+  if (req.type === 'delete_conversation') {
+    await releaseAssistant(current, req.conversationId);
+    await builtin?.forgetConversation(req.conversationId);
+  }
   if (leavesActive) {
     ctx.voiceInput?.cancel.abort();
     if (!builtin) await current.acp.close();
@@ -253,6 +262,8 @@ export const agentAppHandlers = {
 
 export const agentWorkHandlers = {
   ...promptHandlers,
+  start_assistant: startAssistant,
+  stop_assistant: stopAssistant,
   permission_response: (
     _ctx: WorkbenchHostContext,
     current: OpenWork,

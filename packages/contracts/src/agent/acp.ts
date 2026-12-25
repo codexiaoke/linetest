@@ -232,8 +232,20 @@ export const QueuedPromptSummarySchema = z.strictObject({
 });
 export type QueuedPromptSummary = z.infer<typeof QueuedPromptSummarySchema>;
 
+/** 协作智能体仅收到用户指定的文字。anchor 指向发起时的最后一条消息，协作结果不会切断导演回合。 */
+export const AssistantTaskSchema = z.strictObject({
+  id: IdSchema,
+  label: IdSchema,
+  task: IdSchema,
+  anchor: IdSchema.nullable(),
+  status: z.enum(['running', 'completed', 'interrupted', 'failed']),
+  result: z.string(),
+});
+export type AssistantTask = z.infer<typeof AssistantTaskSchema>;
+
 /** 右栏保留当前连接状态、会话消息、多会话列表与可切换配置；失败原因可在空态中呈现。 */
 export const AcpSessionSchema = z.strictObject({
+  assistantTasks: z.array(AssistantTaskSchema).optional(),
   connection: z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('disconnected') }),
     z.strictObject({ status: z.literal('connecting') }),

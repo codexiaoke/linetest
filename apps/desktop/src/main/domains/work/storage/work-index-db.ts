@@ -1,3 +1,4 @@
+import { AssistantHistory } from './assistant-history.js';
 import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -37,7 +38,7 @@ import {
   type VideoVoice,
 } from './work-index-schema.js';
 import {
-  AgentTranscriptRecordSchema,
+  prepareAgentTranscript,
   readAgentTranscript,
   type AgentTranscriptRecord,
 } from './transcript-storage.js';
@@ -55,6 +56,7 @@ export {
 /** 一个打开的作品独占一个同步连接。清单为事实源，每次打开均可修复丢失或过期的派生索引。 */
 export class WorkIndexDb {
   private readonly db: DatabaseSync;
+  readonly assistants: AssistantHistory;
   private jobCache: readonly JobRecord[] | undefined;
   constructor(private readonly directory: string) {
     const path = workPath(directory, '.linetest/index.sqlite');
@@ -64,6 +66,7 @@ export class WorkIndexDb {
       if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('索引文件不安全');
     }
     this.db = new DatabaseSync(path, { timeout: 5000 });
+    this.assistants = new AssistantHistory(this.db);
     try {
       // 会话逐条提交，WAL 让常规提交共享检查点刷盘，避免每个流式片段都等待磁盘同步。
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
@@ -78,6 +81,7 @@ export class WorkIndexDb {
   /** 取得作品写锁后再建立派生表、恢复中断任务。 */
   initialize(work: WorkDocument) {
     this.db.exec(WORK_INDEX_DDL);
+    this.assistants.initialize();
     // 平滑迁移旧版 messages 表，补充 conversation_id 列并建索引。
     const msgCols = this.db
       .prepare('PRAGMA table_info(messages)')
@@ -233,6 +237,7 @@ export class WorkIndexDb {
     const cards = this.pendingCards(conversationId);
     // 消息和模型上下文同生共灭，避免清空后仍能恢复旧内容。
     this.transaction(() => {
+      this.assistants.clear(conversationId);
       if (conversationId !== undefined) {
         this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
         this.deleteAgentTranscript(conversationId);
@@ -246,18 +251,7 @@ export class WorkIndexDb {
   }
   /** 校验和序列化在事务外完成，版本与整批条目原子替换。 */
   saveAgentTranscript(record: AgentTranscriptRecord) {
-    const { conversationId, piAiVersion, updatedAt, entries } =
-      AgentTranscriptRecordSchema.parse(record);
-    const json = JSON.stringify(entries);
-    this.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO agent_transcript(conversation_id, pi_ai_version, updated_at, entries)
-         VALUES (?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET
-         pi_ai_version=excluded.pi_ai_version, updated_at=excluded.updated_at, entries=excluded.entries`,
-        )
-        .run(conversationId, piAiVersion, updatedAt, json);
-    });
+    this.transaction(prepareAgentTranscript(this.db, record));
   }
   /** 可与删除对话、清空消息共用外层事务。 */
   deleteAgentTranscript(conversationId: string) {
@@ -288,6 +282,7 @@ export class WorkIndexDb {
     this.transaction(() => {
       this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
       this.deleteAgentTranscript(id);
+      this.assistants.clear(id);
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
     this.releaseCardFiles(cards);

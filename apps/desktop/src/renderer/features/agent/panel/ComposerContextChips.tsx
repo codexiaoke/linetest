@@ -188,11 +188,13 @@ export function ComposerContextChips({
 
 /** 输入卡底栏：加号附件入口、权限档位、模型切换、语音按钮与发送/停止按钮。 */
 export function ComposerFooter({
+  assist,
   snapshot,
   send,
   capturing,
   st,
 }: {
+  assist: boolean;
   snapshot: WorkbenchSnapshot;
   send: Send;
   capturing: boolean;
@@ -208,7 +210,7 @@ export function ComposerFooter({
           disabled={snapshot.view.status === 'empty'}
           aria-label="添加素材、文件夹或选择技能"
           aria-expanded={st.plusOpen}
-          title="添加素材、文稿、授权文件夹或技能"
+          title="添加素材、文稿、文件夹、技能或启动智能体"
           onClick={() => {
             st.setCommandTrigger(null);
             st.setPlusOpen((open) => !open);
@@ -234,7 +236,11 @@ export function ComposerFooter({
           send={send}
         />
         <VoiceButton voice={st.voice} disabled={!st.workId || capturing} />
-        <SubmitButtons state={st} send={send} />
+        <SubmitButtons
+          assist={assist && !capturing && !st.voice.busy && !!st.workId}
+          state={st}
+          send={send}
+        />
       </div>
     </div>
   );

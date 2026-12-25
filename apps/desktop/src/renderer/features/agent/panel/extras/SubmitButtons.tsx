@@ -11,17 +11,25 @@ function sendHint({ busy, canSteer, previewOnly }: ConversationPanelState) {
 }
 
 /** 生成中写好下一句才出现发送键；停止键始终保留，有草稿时也能随时中断。 */
-export function SubmitButtons({ state, send }: { state: ConversationPanelState; send: Send }) {
+export function SubmitButtons({
+  state,
+  send,
+  assist,
+}: {
+  assist: boolean;
+  state: ConversationPanelState;
+  send: Send;
+}) {
   const { busy, canQueue, canSend, previewOnly } = state;
   return (
     <span className={s.submitButtons}>
-      {(!busy || canQueue) && (
+      {(assist || !busy || canQueue) && (
         <Button
           type="submit"
           className={s.sendCircle}
-          aria-label={!busy && previewOnly ? '直接发给导演' : '发送'}
-          title={sendHint(state)}
-          disabled={!busy && !canSend}
+          aria-label={assist ? '发送协作任务' : !busy && previewOnly ? '直接发给导演' : '发送'}
+          title={assist ? '发送协作任务 (Enter)' : sendHint(state)}
+          disabled={!assist && !busy && !canSend}
         >
           <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true">
             <path

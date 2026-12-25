@@ -43,6 +43,7 @@ export async function disposeWork(ctx: WorkbenchHostContext, work: OpenWork) {
       work.analysis.settled(),
       work.capture.cancel(),
       work.acp.close(),
+      ...Array.from(work.assistantRuns?.values() ?? [], (task) => task.done),
       Promise.allSettled(work.exports),
     ]);
     const failure = results.find((r) => r.status === 'rejected');

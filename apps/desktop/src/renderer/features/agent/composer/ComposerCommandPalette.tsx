@@ -8,6 +8,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Icon } from '../../../shared/ui';
 import type { ComposerSkillItem, MentionOption } from './composer-skills';
+import { ProviderGlyph } from '../settings/ProviderGlyph';
 import c from './ComposerPalette.module.css';
 
 const SKILL_CATEGORY_LABELS: Record<ComposerSkillItem['category'], string> = {
@@ -18,6 +19,7 @@ const SKILL_CATEGORY_LABELS: Record<ComposerSkillItem['category'], string> = {
 };
 
 const MENTION_GROUP_LABELS: Record<MentionOption['kind'], string> = {
+  model: '模型',
   clip: '画面片段',
   asset: '作品素材',
   annotation: '待处理批注',
@@ -120,7 +122,7 @@ function MentionPaletteBody({
 }) {
   let mentionIndex = -1;
   const mentionGroups: { kind: MentionOption['kind']; items: MentionOption[] }[] = [];
-  for (const kind of ['clip', 'asset', 'annotation'] as const) {
+  for (const kind of ['model', 'clip', 'asset', 'annotation'] as const) {
     const items = mentions.filter((m) => m.kind === kind);
     if (items.length > 0) mentionGroups.push({ kind, items });
   }
@@ -128,7 +130,7 @@ function MentionPaletteBody({
   return (
     <div ref={listRef} className={c.paletteList}>
       {mentionGroups.length === 0 ? (
-        <div className={c.paletteEmpty}>当前作品还没有可引用的素材或片段</div>
+        <div className={c.paletteEmpty}>没有匹配的模型或作品内容</div>
       ) : (
         mentionGroups.map((group) => (
           <div key={group.kind} className={c.paletteGroup}>
@@ -146,6 +148,7 @@ function MentionPaletteBody({
               return (
                 <button
                   key={item.key}
+                  data-kind={item.kind}
                   type="button"
                   role="option"
                   aria-selected={highlighted}
@@ -158,7 +161,14 @@ function MentionPaletteBody({
                   }}
                 >
                   <span className={c.paletteOptionIcon} aria-hidden="true">
-                    <Icon icon={icon} size={13} />
+                    {item.kind === 'model' ? (
+                      <ProviderGlyph
+                        id={item.target.id === 'codex' ? 'codex' : 'builtin'}
+                        size={15}
+                      />
+                    ) : (
+                      <Icon icon={icon} size={13} />
+                    )}
                   </span>
                   <span className={c.paletteOptionBody}>
                     <span className={c.paletteOptionTitle}>{item.title}</span>
@@ -228,9 +238,9 @@ export function ComposerCommandPalette({
   }
 
   return (
-    <div className={c.commandPalette} role="listbox" aria-label="引用作品内容">
+    <div className={c.commandPalette} role="listbox" aria-label="点名模型或引用作品内容">
       <div className={c.paletteHead}>
-        <span>引用作品内容</span>
+        <span>点名或引用</span>
         <span className={c.paletteHint}>{hint}</span>
       </div>
       <MentionPaletteBody

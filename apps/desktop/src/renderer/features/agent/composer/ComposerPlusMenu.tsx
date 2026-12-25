@@ -1,5 +1,4 @@
 import {
-  AiBrain01Icon,
   CubeIcon,
   Delete02Icon,
   Folder01Icon,
@@ -12,7 +11,6 @@ import c from './ComposerPlusMenu.module.css';
 
 /** 底部 `+` 按钮弹出的精简添加与授权目录管理菜单。 */
 export function ComposerPlusMenu({
-  onAssistant,
   authorizedFolders,
   onPickFiles,
   onPickFolder,
@@ -21,7 +19,6 @@ export function ComposerPlusMenu({
   onOpenMentions,
   onRemoveFolder,
 }: {
-  onAssistant?: (() => void) | undefined;
   authorizedFolders: readonly AuthorizedFolderSummary[];
   onPickFiles: () => void;
   onPickFolder: () => void;
@@ -71,17 +68,6 @@ export function ComposerPlusMenu({
           </span>
           <kbd className={c.kbd}>/</kbd>
         </button>
-        {onAssistant && (
-          <button type="button" role="menuitem" className={c.menuItem} onClick={onAssistant}>
-            <span className={c.menuIcon} aria-hidden="true">
-              <Icon icon={AiBrain01Icon} size={14} />
-            </span>
-            <span className={c.menuCopy}>
-              <span className={c.menuTitle}>启动智能体</span>
-              <span className={c.menuDesc}>指定一个模型，单独交给它一项任务</span>
-            </span>
-          </button>
-        )}
         <button type="button" role="menuitem" className={c.menuItem} onClick={onOpenMentions}>
           <span className={c.menuIcon} aria-hidden="true">
             <Icon icon={TimelineIcon} size={14} />

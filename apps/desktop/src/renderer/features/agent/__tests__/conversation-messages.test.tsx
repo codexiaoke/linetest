@@ -28,6 +28,13 @@ function mountConversation() {
       };
       root.render(
         <ConversationMessages
+          assistants={{
+            threads: new Map(),
+            opened: undefined,
+            select: noop,
+            close: noop,
+            stop: noop,
+          }}
           snapshot={{ ...base, session }}
           blocks={groupTimelineBlocks(messages, busy, base.view)}
           listRef={createRef()}

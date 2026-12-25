@@ -19,7 +19,10 @@ export interface OpenWork {
   editor: WorkEditor;
   acp: DirectorRuntime;
   /** 每个对话至多一个用户点名的协作任务，独立于导演回合的中断控制器。 */
-  assistantRuns?: Map<string, { id: string; cancel: AbortController; done: Promise<void> }>;
+  assistantRuns?: Map<
+    string,
+    { id: string; text: string; cancel: AbortController; done: Promise<void> }
+  >;
   /** 驻留期间其他作品可能更换通道，恢复时必须展示实际持有的导演。 */
   selectedAgent: PreferredAgent | null;
   disposed: boolean;

@@ -130,6 +130,8 @@ function usePanelVoice(
     composerInputRef: ui.composerInputRef,
     hasVoiceDraftRef: ui.hasVoiceDraftRef,
     draft: ui.draft,
+    model: ui.model,
+    setModel: ui.setModel,
     selectedSkillIds: ui.selectedSkillIds,
     availableSkills: ctx.availableSkills,
     attachments: ctx.files.attachments,

@@ -262,7 +262,19 @@ export const agentAppHandlers = {
 
 export const agentWorkHandlers = {
   ...promptHandlers,
-  start_assistant: startAssistant,
+  async start_assistant(ctx: WorkbenchHostContext, work: OpenWork, req: Req<'start_assistant'>) {
+    // 先同步校验协作目标和作用域。用户明确分给导演的另一句复用普通发送及忙时排队。
+    const pending = startAssistant(ctx, work, req);
+    if (!req.directorTask) return pending;
+    await Promise.all([
+      pending,
+      promptHandlers.queue_prompt(ctx, work, {
+        type: 'queue_prompt',
+        text: req.directorTask,
+      }),
+    ]);
+  },
+  continue_assistant: startAssistant,
   stop_assistant: stopAssistant,
   permission_response: (
     _ctx: WorkbenchHostContext,

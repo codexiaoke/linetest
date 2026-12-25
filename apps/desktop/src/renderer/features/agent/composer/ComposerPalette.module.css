@@ -159,3 +159,16 @@
   display: inline-flex;
   flex: none;
 }
+
+.paletteOption[data-kind='model'] .paletteOptionBody {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+}
+.paletteOption[data-kind='model'] .paletteOptionDesc {
+  margin-left: auto;
+  max-width: 44%;
+}
+.paletteOption[data-kind='model'] .paletteOptionIcon {
+  background: transparent;
+}

@@ -1,4 +1,4 @@
-import { Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
+import { AtSignIcon, Attachment01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 import {
   MAX_PROMPT_REFERENCES,
   promptReferenceKey,
@@ -210,13 +210,24 @@ export function ComposerFooter({
           disabled={snapshot.view.status === 'empty'}
           aria-label="添加素材、文件夹或选择技能"
           aria-expanded={st.plusOpen}
-          title="添加素材、文稿、文件夹、技能或启动智能体"
+          title="添加素材、文稿、文件夹或技能"
           onClick={() => {
             st.setCommandTrigger(null);
             st.setPlusOpen((open) => !open);
           }}
         >
           <Icon icon={Attachment01Icon} size={16} />
+        </Button>
+        <Button
+          iconOnly
+          className={s.attachBtn}
+          type="button"
+          aria-label="点名模型或引用作品内容"
+          title="点名模型或引用作品内容 (@)"
+          disabled={!st.workId}
+          onClick={() => st.openTriggerFromPlus('mention')}
+        >
+          <Icon icon={AtSignIcon} size={16} />
         </Button>
         {snapshot.guideRequiresApproval ? (
           <small title="当前模板与本机模板库不一致，导演的修改需手动确认。">逐项确认</small>

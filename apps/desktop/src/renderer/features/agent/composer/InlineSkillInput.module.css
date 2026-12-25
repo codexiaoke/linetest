@@ -71,3 +71,29 @@
   display: inline-block;
   vertical-align: middle;
 }
+
+.modelToken {
+  display: inline-block;
+  max-width: min(90%, 24ch);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  padding: 1px 6px;
+  margin-inline: 2px 4px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-weight: 550;
+  color: var(--ui-accent);
+  background: var(--ui-tint);
+  border-radius: 6px;
+  user-select: all;
+  cursor: pointer;
+}
+.modelToken:hover {
+  background: color-mix(in srgb, var(--ui-accent) 20%, transparent);
+}
+.modelToken::after {
+  content: ' ×';
+  opacity: 0.75;
+}

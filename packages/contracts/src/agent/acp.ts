@@ -236,6 +236,11 @@ export type QueuedPromptSummary = z.infer<typeof QueuedPromptSummarySchema>;
 export const AssistantTaskSchema = z.strictObject({
   id: IdSchema,
   label: IdSchema,
+  // 旧版单次任务缺少目标凭据以外的模型标识，只可回看，不能凭显示名猜测接收方。
+  threadId: IdSchema.optional(),
+  target: IdSchema.optional(),
+  startedAt: z.number().int().nonnegative().optional(),
+  finishedAt: z.number().int().nonnegative().optional(),
   task: IdSchema,
   anchor: IdSchema.nullable(),
   status: z.enum(['running', 'completed', 'interrupted', 'failed']),

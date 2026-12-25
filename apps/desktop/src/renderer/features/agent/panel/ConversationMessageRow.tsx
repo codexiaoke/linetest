@@ -17,7 +17,7 @@ import { buildTurnCardSections } from '../stream/turn-card-sections';
 import { WorkLogGroup } from '../stream/WorkLogGroup';
 import cards from '../stream/ChatCards.module.css';
 
-function CopyMessageButton({ text }: { text: string }) {
+export function CopyMessageButton({ text }: { text: string }) {
   const context = useContext(MessageContext);
   const [copied, setCopied] = useState(false);
   useEffect(() => {

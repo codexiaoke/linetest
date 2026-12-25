@@ -5,12 +5,13 @@ import type { DirectorWorker } from '../builtin/engine/index.js';
 import type { WorkerProviderConfig } from '../builtin/worker-protocol.js';
 
 const instructions =
-  '你是 Linetest 中由用户点名的协作智能体。按这次任务直接交付文字、剧本或代码，使用用户的语言。只有这条任务是你的上下文。不要调用工具、读写文件或声称已经修改了作品。';
+  '你是 Linetest 中由用户点名的协作智能体。按这次任务直接交付文字、剧本或代码，使用用户的语言。如有历史，只参考本次协作已有的文字和稿件。不要调用工具、读写文件或声称已经修改了作品。';
 
 export interface AssistantInput {
   id: string;
   task: string;
   signal: AbortSignal;
+  progress: (text: string) => void;
 }
 
 /** 每个任务使用全新的 Worker，只授予这次选中的模型，不带主对话、工具或备用路由。 */
@@ -27,8 +28,10 @@ export async function runBuiltinAssistant(
   };
   signal.addEventListener('abort', cancel, { once: true });
   const off = worker.subscribeTurnEvents((event) => {
-    if (event.turnId === id && event.type === 'stream_event' && event.event === 'text')
+    if (event.turnId === id && event.type === 'stream_event' && event.event === 'text') {
       result += event.delta;
+      input.progress(result);
+    }
   });
   try {
     signal.throwIfAborted();
@@ -73,8 +76,10 @@ export async function runCodexAssistant(
           sessionId === active &&
           update.sessionUpdate === 'agent_message_chunk' &&
           update.content.type === 'text'
-        )
+        ) {
           result += update.content.text;
+          input.progress(result);
+        }
       },
     },
     async ({ connection, sessionId, options }) => {

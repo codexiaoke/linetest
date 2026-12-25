@@ -112,7 +112,6 @@ export function ComposerBanners({
 }
 
 export interface ComposerPopoversProps {
-  readonly onAssistant: () => void;
   readonly plusOpen: boolean;
   readonly skillGalleryOpen: boolean;
   readonly commandTrigger: ComposerCommandTrigger | null;
@@ -137,7 +136,6 @@ export interface ComposerPopoversProps {
 
 /** 输入框上方弹出的加号菜单、技能图库与 `/` `@` 命令浮层。 */
 export function ComposerPopovers({
-  onAssistant,
   plusOpen,
   skillGalleryOpen,
   commandTrigger,
@@ -163,7 +161,6 @@ export function ComposerPopovers({
     <>
       {plusOpen && (
         <ComposerPlusMenu
-          onAssistant={onAssistant}
           authorizedFolders={authorizedFolders}
           onPickFiles={() => onIntakeFiles({ mode: 'files' })}
           onPickFolder={() => onIntakeFiles({ mode: 'folder' })}

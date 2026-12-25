@@ -14,33 +14,71 @@ export class AssistantHistory {
       CREATE INDEX IF NOT EXISTS assistant_by_conversation ON assistant_tasks(conversation_id);
       UPDATE assistant_tasks SET status='interrupted' WHERE status='running';
     `);
+    // 老索引的任务没有可信目标，沿用原记录展示。每列单独检查以兼容升级中断。
+    const columns = this.db.prepare('PRAGMA table_info(assistant_tasks)').all();
+    for (const field of [
+      'threadId TEXT',
+      'target TEXT',
+      'startedAt INTEGER',
+      'finishedAt INTEGER',
+    ]) {
+      if (!columns.some((column) => column.name === field.split(' ')[0]))
+        this.db.exec('ALTER TABLE assistant_tasks ADD COLUMN ' + field);
+    }
     delete this.cached;
   }
   list(conversationId: string) {
     if (this.cached?.conversationId === conversationId) return this.cached.tasks;
     const rows = this.db
       .prepare(
-        'SELECT id,label,task,anchor,status,result FROM assistant_tasks WHERE conversation_id=? ORDER BY rowid',
+        'SELECT id,label,task,anchor,status,result,threadId,target,startedAt,finishedAt FROM assistant_tasks WHERE conversation_id=? ORDER BY rowid',
       )
       .all(conversationId);
-    const tasks = rows.map((row) => AssistantTaskSchema.parse(row));
+    const tasks = rows.map(({ threadId, target, startedAt, finishedAt, ...row }) =>
+      AssistantTaskSchema.parse({
+        ...row,
+        threadId: threadId ?? undefined,
+        target: target ?? undefined,
+        startedAt: startedAt ?? undefined,
+        finishedAt: finishedAt ?? undefined,
+      }),
+    );
     this.cached = { conversationId, tasks };
     return tasks;
   }
   add(conversationId: string, task: AssistantTask) {
-    const { id, label, task: prompt, anchor } = AssistantTaskSchema.parse(task);
+    const {
+      id,
+      label,
+      task: prompt,
+      anchor,
+      threadId,
+      target,
+      startedAt,
+    } = AssistantTaskSchema.parse(task);
     this.db
       .prepare(
-        "INSERT INTO assistant_tasks(id,conversation_id,label,task,anchor,status,result) VALUES(?,?,?,?,?,'running','')",
+        "INSERT INTO assistant_tasks(id,conversation_id,label,task,anchor,status,result,threadId,target,startedAt) VALUES(?,?,?,?,?,'running','',?,?,?)",
       )
-      .run(id, conversationId, label, prompt, anchor);
+      .run(
+        id,
+        conversationId,
+        label,
+        prompt,
+        anchor,
+        threadId ?? null,
+        target ?? null,
+        startedAt ?? null,
+      );
     delete this.cached;
   }
   /** 已删除的对话或已停止的请求不能被异步回包重新创建。 */
   finish(id: string, status: Exclude<AssistantTask['status'], 'running'>, result: string) {
     this.db
-      .prepare("UPDATE assistant_tasks SET status=?,result=? WHERE id=? AND status='running'")
-      .run(status, result, id);
+      .prepare(
+        "UPDATE assistant_tasks SET status=?,result=?,finishedAt=? WHERE id=? AND status='running'",
+      )
+      .run(status, result, Date.now(), id);
     delete this.cached;
   }
   clear(conversationId?: string) {

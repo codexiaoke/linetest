@@ -184,3 +184,95 @@ it('点名的模型失败后不重试、不切换到导演，也不把残缺的�
     expect(work.assistantRuns?.size).toBe(0);
   }, options);
 });
+
+it('跨重开只把同一协作的已完成稿交给原模型；其他协作、伪造与过期追问均不串入', async () => {
+  const { options, at, workers } = fixture();
+  await withMediaWork(async (host, directory) => {
+    const work = await setup(host);
+    const workId = work.workId;
+    const start = (task: string) =>
+      host.dispatch({
+        type: 'start_assistant',
+        workId,
+        conversationId: host.getSnapshot().session.activeConversationId,
+        target: 'builtin:one/text',
+        task,
+      });
+    const initial = start('练琴开场');
+    const a = await at(0);
+    const first = a.turn.turnId;
+    a.worker.emit({ type: 'stream_event', event: 'text', turnId: first, delta: '第一声琴响' });
+    expect(host.getSnapshot().session.assistantTasks?.[0]).toMatchObject({
+      status: 'running',
+      threadId: first,
+      result: '第一声琴响',
+    });
+    a.worker.finish(a.turn);
+    await initial;
+    const other = start('其他主题');
+    const b = await at(1);
+    b.worker.emit({
+      type: 'stream_event',
+      event: 'text',
+      turnId: b.turn.turnId,
+      delta: '另一个故事',
+    });
+    b.worker.finish(b.turn);
+    await other;
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory });
+    const conversationId = host.getSnapshot().session.activeConversationId;
+    if (!conversationId) throw Error('没有对话');
+    const next = {
+      type: 'continue_assistant',
+      workId,
+      conversationId,
+      previousId: first,
+      task: '再短一点',
+    } as const;
+    await expect(host.dispatch({ ...next, previousId: 'missing' })).rejects.toThrow();
+    await expect(host.dispatch({ ...next, conversationId: 'other' })).rejects.toThrow();
+    const more = host.dispatch(next);
+    const c = await at(2);
+    expect(c.turn.userMessage.text).toContain('第一声琴响');
+    expect(c.turn.userMessage.text).toContain('再短一点');
+    expect(c.turn.userMessage.text).not.toContain('另一个故事');
+    expect(c.turn.config).toEqual(a.turn.config);
+    c.worker.emit({ type: 'stream_event', event: 'text', turnId: c.turn.turnId, delta: '琴响' });
+    c.worker.finish(c.turn);
+    await more;
+    const last = host.getSnapshot().session.assistantTasks?.at(-1);
+    expect(last).toMatchObject({
+      threadId: first,
+      status: 'completed',
+      result: '琴响',
+      target: 'builtin:one/text',
+    });
+    expect(last?.finishedAt).toBeGreaterThanOrEqual(last?.startedAt ?? Infinity);
+    await expect(host.dispatch(next)).rejects.toThrow('已有新回复');
+    expect(workers).toHaveLength(3);
+  }, options);
+});
+
+it('一句话明确分工时两边各自只收到自己的任务', async () => {
+  const { options, at } = fixture();
+  await withMediaWork(async (host) => {
+    const work = await setup(host);
+    const both = host.dispatch({
+      type: 'start_assistant',
+      workId: work.workId,
+      conversationId: work.editor.log.state.activeConversationId,
+      target: 'builtin:one/text',
+      task: '写一段独白',
+      directorTask: '继续做手部特写',
+    });
+    const pair = await Promise.all([at(0), at(1)]);
+    const child = pair.find((v) => !v.turn.tools.length);
+    const main = pair.find((v) => v.turn.tools.length);
+    expect(child?.turn.userMessage.text).toBe('写一段独白');
+    expect(main?.turn.userMessage.text).toContain('继续做手部特写');
+    expect(main?.turn.userMessage.text).not.toContain('写一段独白');
+    for (const { worker, turn } of pair) worker.finish(turn);
+    await both;
+  }, options);
+});

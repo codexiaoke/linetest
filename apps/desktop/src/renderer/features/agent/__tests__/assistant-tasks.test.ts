@@ -1,4 +1,9 @@
-import { emptyDirector, renderDirector } from './agent-panel-harness';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AssistantThread } from '../collaboration/AssistantThread';
+import { groupThreads, withAssistants, type Turn } from '../collaboration/threads';
+import { detectCommandTrigger, buildMentionOptions } from '../composer/composer-skills';
+import { emptyDirector, renderDirector, noopSend } from './agent-panel-harness';
 import { expect, it } from 'vitest';
 import { namedTask, resolveTask } from '../collaboration/names';
 
@@ -28,6 +33,10 @@ it('点名只认直接分派或开头的 @，讨论、否定、引用、建议�
   ]) {
     expect(namedTask(text, [deepseek, codex]), text).toBeUndefined();
   }
+  expect(namedTask('@DeepSeek Chat', [deepseek, codex])).toMatchObject({
+    task: '',
+    target: deepseek,
+  });
   expect(namedTask('让 DeepSeek 写剧本', [deepseek, codex])).toMatchObject({
     task: '写剧本',
     target: deepseek,
@@ -57,7 +66,7 @@ it('同名或未配置的目标不给别的模型，已指定的精确型号优�
   expect(resolveTask('DeepSeek', [codex])).toEqual([]);
 });
 
-it('空作品的协作卡展示任务、正文和独立操作，不抢占导演输入', () => {
+it('主对话一行展示协作进度和独立停止，正文只在协作对话出现', () => {
   const snapshot = emptyDirector();
   const task = {
     id: 'child',
@@ -76,7 +85,91 @@ it('空作品的协作卡展示任务、正文和独立操作，不抢占导演�
     });
   expect(render('running')).toContain('停止协作');
   expect(render('running')).not.toContain('停止生成');
-  expect(render('completed')).toContain('引用给导演');
-  expect(render('completed')).toContain('<strong>火车进站</strong>');
+  expect(render('completed')).toContain('查看协作 · 编剧 · 已完成 · 写一段开场');
+  expect(render('completed')).not.toContain('火车进站');
+  expect(render('completed')).not.toContain('启动智能体');
   expect(render('completed')).not.toContain('停止协作');
+});
+
+it('中文句内 @ 沿用引用菜单，选择后按具体账号分派，只拆分指定给导演的部分', () => {
+  const targets = [deepseek, { ...deepseek, id: 'builtin:other/chat' }, codex];
+  expect(detectCommandTrigger('让@de', 4)).toMatchObject({
+    mode: 'mention',
+    query: 'de',
+    start: 1,
+    end: 4,
+  });
+  expect(detectCommandTrigger('abc@de', 6)).toBeNull();
+  const options = buildMentionOptions(emptyDirector().view, 'dee', targets);
+  expect(options.map((o) => o.key)).toEqual(['model:builtin:ds/chat', 'model:builtin:other/chat']);
+  const model = { id: 'builtin:other/chat', at: 2, label: 'DeepSeek Chat' };
+  const text = '让 @DeepSeek Chat 写一段练琴独白，你继续做手部特写。';
+  expect(namedTask(text, targets, model)).toMatchObject({
+    target: targets[1],
+    task: '写一段练琴独白',
+    directorTask: '继续做手部特写。',
+  });
+  expect(namedTask(text, [deepseek], model)?.target).toBeUndefined();
+  expect(namedTask('让 DeepSeek 写剧本，你负责做片头', [deepseek])).toMatchObject({
+    task: '写剧本',
+    directorTask: '负责做片头',
+  });
+  expect(namedTask('让 DeepSeek 写一段「开场独白」，你继续画分镜', [deepseek])).toMatchObject({
+    task: '写一段「开场独白」',
+    directorTask: '继续画分镜',
+  });
+  expect(namedTask('让 DeepSeek 写旁白“好，你继续”，再补一句', [deepseek])).toMatchObject({
+    task: '写旁白“好，你继续”，再补一句',
+  });
+  expect(
+    namedTask('请审稿 @DeepSeek Chat', [deepseek], { ...model, id: deepseek.id, at: 4 }),
+  ).toMatchObject({ task: '请审稿' });
+});
+
+it('多轮追问只占一行，回复可复制带回，旧记录只读', () => {
+  const first: Turn = {
+    id: 'a',
+    threadId: 'a',
+    target: 'codex',
+    status: 'completed',
+    task: '写开场',
+    result: '**火车进站**',
+    label: 'Codex',
+    anchor: null,
+  };
+  const legacy: Turn = {
+    id: 'old',
+    status: 'completed',
+    task: '老任务',
+    result: '老结果',
+    label: '编剧',
+    anchor: null,
+  };
+  const latest: Turn = { ...first, id: 'b', task: '请再短一点', result: '进站了。' };
+  const threads = groupThreads([first, legacy, latest]);
+  const rows = withAssistants([], [], threads);
+  expect(rows.map((r) => r.id)).toEqual(['a', 'old']);
+  const render = (id: string) => {
+    const thread = threads.get(id);
+    if (!thread) throw Error(id);
+    return renderToStaticMarkup(
+      createElement(AssistantThread, {
+        thread,
+        snapshot: emptyDirector(),
+        send: noopSend,
+        close: () => {},
+        stop: () => {},
+        onOpenLink: () => {},
+      }),
+    );
+  };
+  const html = render('a');
+  expect(html).toContain('<strong>火车进站</strong>');
+  expect(html).toContain('请再短一点');
+  expect(html).toContain('进站了。');
+  expect(html).toContain('发送追问');
+  expect(html).toContain('复制回复内容');
+  expect(html).toContain('带回导演');
+  expect(render('old')).toContain('老结果');
+  expect(render('old')).not.toContain('发送追问');
 });

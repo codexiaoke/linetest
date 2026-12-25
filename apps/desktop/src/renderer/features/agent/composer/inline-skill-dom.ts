@@ -1,47 +1,6 @@
+import { createSkillTokenNode, draftNodes } from './inline/tokens';
+import type { InlineModel } from '../collaboration/names';
 import type { ComposerSkillItem } from './composer-skills';
-import s from './InlineSkillInput.module.css';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const CUBE_PATHS = [
-  'M12 2.75L20 7.35V16.65L12 21.25L4 16.65V7.35L12 2.75Z',
-  'M12 12L20 7.35',
-  'M12 12L4 7.35',
-  'M12 12V21.25',
-];
-
-/** 生成与 Hugeicons CubeIcon 视觉一致的内联立方体 SVG 节点，用于嵌入 contentEditable。 */
-function createCubeSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', s.skillTokenIcon ?? '');
-  for (const d of CUBE_PATHS) {
-    const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('d', d);
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.8');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(path);
-  }
-  return svg;
-}
-
-export function createSkillTokenNode(
-  skill: Pick<ComposerSkillItem, 'id' | 'label'>,
-): HTMLSpanElement {
-  const span = document.createElement('span');
-  span.contentEditable = 'false';
-  span.dataset.skillId = skill.id;
-  span.dataset.skillLabel = skill.label;
-  span.className = s.skillToken ?? '';
-  span.appendChild(createCubeSvg());
-  const labelEl = document.createElement('span');
-  labelEl.textContent = skill.label;
-  span.appendChild(labelEl);
-  return span;
-}
 
 export function isSkillToken(node: Node): node is HTMLElement {
   return node.nodeType === Node.ELEMENT_NODE && Boolean((node as HTMLElement).dataset?.skillId);
@@ -74,7 +33,12 @@ function collectSkillToken(
 }
 
 /** 遍历编辑区 DOM，提取纯文本与内联技能 ID 列表（顺序去重）。句首技能仅作顶部标签，句中/句尾技能保留名称防止留空。 */
-export function extractEditorState(root: HTMLElement): { text: string; skillIds: string[] } {
+export function extractEditorState(root: HTMLElement): {
+  text: string;
+  skillIds: string[];
+  model?: InlineModel;
+} {
+  let model: InlineModel | undefined;
   const skillIds: string[] = [];
   const seen = new Set<string>();
   const parts: string[] = [];
@@ -86,6 +50,11 @@ export function extractEditorState(root: HTMLElement): { text: string; skillIds:
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as HTMLElement;
+    if (el.dataset.modelId && el.dataset.modelLabel) {
+      model = { id: el.dataset.modelId, label: el.dataset.modelLabel, at: parts.join('').length };
+      parts.push('@' + model.label);
+      return;
+    }
     if (el.dataset.skillId) {
       collectSkillToken(el, seen, skillIds, parts);
       return;
@@ -105,7 +74,7 @@ export function extractEditorState(root: HTMLElement): { text: string; skillIds:
   if (text === '\n' && root.childNodes.length === 1 && root.firstChild?.nodeName === 'BR') {
     text = '';
   }
-  return { text, skillIds };
+  return { text, skillIds, ...(model && { model }) };
 }
 
 interface CaretWalkContext {
@@ -127,6 +96,9 @@ function visitAnchorNode(node: Node, ctx: CaretWalkContext): void {
   ctx.reached = true;
 }
 
+function isInlineToken(el: HTMLElement) {
+  return Boolean(el.dataset.skillId || el.dataset.modelId);
+}
 function walkBeforeCaret(node: Node, ctx: CaretWalkContext): void {
   if (ctx.reached) return;
   if (node === ctx.anchorNode) {
@@ -139,7 +111,7 @@ function walkBeforeCaret(node: Node, ctx: CaretWalkContext): void {
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return;
   const el = node as HTMLElement;
-  if (el.dataset.skillId) {
+  if (isInlineToken(el)) {
     // 技能令牌视作空白分隔，紧随其后敲 /、$、@ 也能立刻唤起面板
     ctx.out += ' ';
     return;
@@ -219,16 +191,16 @@ export function deleteCharsBeforeCaret(root: HTMLElement, count: number): Range 
 }
 
 /** 在光标紧邻左侧定位技能令牌，支持 Backspace 一次整块删除。 */
-export function findPreviousSkillToken(root: HTMLElement): HTMLElement | null {
+export function findPreviousToken(root: HTMLElement): HTMLElement | null {
   const sel = window.getSelection();
   if (!sel || !sel.isCollapsed || !sel.anchorNode || !root.contains(sel.anchorNode)) return null;
   if (sel.anchorNode === root && sel.anchorOffset > 0) {
     const prev = root.childNodes[sel.anchorOffset - 1];
-    return prev && isSkillToken(prev) ? prev : null;
+    return prev instanceof HTMLElement && isInlineToken(prev) ? prev : null;
   }
   if (sel.anchorNode.nodeType === Node.TEXT_NODE && sel.anchorOffset === 0) {
     const prev = sel.anchorNode.previousSibling;
-    return prev && isSkillToken(prev) ? prev : null;
+    return prev instanceof HTMLElement && isInlineToken(prev) ? prev : null;
   }
   return null;
 }
@@ -249,7 +221,10 @@ export function insertSkillTokenAtCaret(
     setSelectionRange(after);
     return;
   }
-  const token = createSkillTokenNode(skill);
+  insertToken(range, createSkillTokenNode(skill));
+}
+
+export function insertToken(range: Range, token: HTMLElement) {
   range.insertNode(token);
   const nextNode =
     token.nextSibling && token.nextSibling.nodeType === Node.TEXT_NODE
@@ -263,9 +238,13 @@ export function insertSkillTokenAtCaret(
 }
 
 /** 保留内联技能。替换节点会重置光标，只有焦点仍在输入框时才恢复到提示末尾。 */
-export function syncExternalDraftToDom(root: HTMLElement, value: string): boolean {
+export function syncExternalDraftToDom(
+  root: HTMLElement,
+  value: string,
+  model?: InlineModel,
+): boolean {
   const tokens = Array.from(root.childNodes).filter(isSkillToken);
-  root.replaceChildren(...tokens, ...(value ? [document.createTextNode(value)] : []));
+  root.replaceChildren(...tokens, ...draftNodes(value, model));
   if (value && document.activeElement === root) placeCaretAtEnd(root);
   return Boolean(value || tokens.length);
 }

@@ -95,7 +95,11 @@ function buildWorkFields(ctx: WorkbenchHostContext, cache: ReturnType<typeof sna
   const { editor } = opened;
   const view = buildViewSnapshot(opened, cache);
   const conversation = editor.log.state.activeConversationId;
-  const tasks = conversation ? editor.repo.index.assistants.list(conversation) : [];
+  const saved = conversation ? editor.repo.index.assistants.list(conversation) : [];
+  const run = conversation ? opened.assistantRuns?.get(conversation) : undefined;
+  const tasks = run?.text
+    ? saved.map((t) => (t.id === run.id ? { ...t, result: run.text } : t))
+    : saved;
   return {
     ...captureFields,
     authorizedFolders: cache.authorizedFolders(opened, resolveGlobalLibraryDir(ctx.preferences)),

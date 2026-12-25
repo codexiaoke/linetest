@@ -3,7 +3,8 @@ import { ArrowDown01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import type { PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon } from '../../../shared/ui';
-import { AssistantCard, withAssistants } from '../collaboration/AssistantCard';
+import { AssistantRow } from '../collaboration/AssistantRow';
+import { withAssistants, type AssistantThreads } from '../collaboration/threads';
 import { SelectionTools } from '../message/SelectionTools';
 import { DirectorStart } from '../composer/DirectorActions';
 import type { Card } from '../review/card-responses';
@@ -13,6 +14,7 @@ import type { QuickActionItem } from './panel-helpers';
 import s from './ConversationPanel.module.css';
 
 export interface ConversationMessagesProps {
+  readonly assistants: AssistantThreads;
   readonly listRef: RefObject<HTMLDivElement | null>;
   readonly timelineRef: RefObject<HTMLDivElement | null>;
   readonly onWheel: (e: WheelEvent<HTMLDivElement>) => void;
@@ -80,7 +82,7 @@ export function ConversationMessages(props: ConversationMessagesProps) {
   const { connection, messages } = props.snapshot.session;
   const view = props.snapshot.view;
   const hideAutoAccepted = props.snapshot.agentPermissionMode !== 'approval_required';
-  const rows = withAssistants(props.blocks, props.snapshot.session);
+  const rows = withAssistants(props.blocks, messages, props.assistants.threads);
   const empty = messages.length + rows.length === 0;
   const showEmptyHero = empty && !props.busy && !props.isEmptyWork;
   const showDirectorStart =
@@ -106,13 +108,7 @@ export function ConversationMessages(props: ConversationMessagesProps) {
           <div ref={props.timelineRef} className={s.timeline}>
             {rows.map((block) =>
               block.kind === 'assistant' ? (
-                <AssistantCard
-                  key={block.id}
-                  snapshot={props.snapshot}
-                  task={block.task}
-                  send={props.send}
-                  onOpenLink={props.onOpenLink}
-                />
+                <AssistantRow key={block.id} thread={block.thread} assistants={props.assistants} />
               ) : (
                 <ConversationBlockRow
                   key={block.id}

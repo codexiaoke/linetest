@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { InlineModel } from '../../collaboration/names';
 import type { VoiceNoteTarget } from '@linetest/contracts';
 import type { ComposerCommandTrigger } from '../../composer/composer-skills';
 import type { InlineSkillInputHandle } from '../../composer/InlineSkillInput';
@@ -13,6 +14,7 @@ export function useDraftControls() {
   const [commandTrigger, setCommandTrigger] = useState<ComposerCommandTrigger | null>(null);
   const [paletteIndex, setPaletteIndex] = useState(0);
   const [voiceNote, setVoiceNote] = useState<VoiceNoteTarget>();
+  const [model, setModel] = useState<InlineModel>();
   const composerInputRef = useRef<InlineSkillInputHandle>(null);
   const permissionButtonRef = useRef<HTMLButtonElement>(null);
   const plusWrapRef = useRef<HTMLDivElement>(null);
@@ -20,6 +22,8 @@ export function useDraftControls() {
   return {
     draft,
     setDraft,
+    model,
+    setModel,
     sending,
     setSending,
     batchAccepting,

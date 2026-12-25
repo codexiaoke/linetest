@@ -88,6 +88,20 @@ describe('ComposerMenus', () => {
       return root;
     };
 
+    const model = document.createElement('span');
+    Object.assign(model, {
+      dataset: { modelId: 'builtin:account/chat', modelLabel: 'DeepSeek Chat' },
+    });
+    expect(
+      extractEditorState(
+        rootWith([document.createTextNode('让 '), model, document.createTextNode(' 写独白')]),
+      ),
+    ).toEqual({
+      text: '让 @DeepSeek Chat 写独白',
+      model: { id: 'builtin:account/chat', label: 'DeepSeek Chat', at: 2 },
+      skillIds: [],
+    });
+
     const leading = extractEditorState(
       rootWith([
         skillNode('acp:$ego-browser', 'ego-browser'),

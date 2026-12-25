@@ -168,3 +168,25 @@
     opacity: 0.35;
   }
 }
+
+.conversations {
+  container: conversations / inline-size;
+  flex: 1;
+  display: flex;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+}
+.primaryConversation {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+@container conversations (max-width: 679px) {
+  .conversations[data-split] .primaryConversation {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+}

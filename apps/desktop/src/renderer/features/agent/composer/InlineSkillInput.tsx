@@ -2,51 +2,31 @@ import {
   forwardRef,
   useCallback,
   useEffect,
-  useImperativeHandle,
   useRef,
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
-  type Ref,
-  type RefObject,
 } from 'react';
+import { detectCommandTrigger, type ComposerSkillItem } from './composer-skills';
 import {
-  detectCommandTrigger,
-  type ComposerCommandTrigger,
-  type ComposerSkillItem,
-} from './composer-skills';
-import {
-  createSkillTokenNode,
-  deleteCharsBeforeCaret,
   extractEditorState,
   extractTextBeforeCaret,
-  findPreviousSkillToken,
-  insertSkillTokenAtCaret,
-  placeCaretAtEnd,
-  setSelectionRange,
+  findPreviousToken,
   syncExternalDraftToDom,
 } from './inline-skill-dom';
+import { draftNodes, createSkillTokenNode } from './inline/tokens';
+import {
+  useInlineSkillHandle,
+  type InlineSkillInputHandle,
+  type InlineSkillInputValue,
+} from './inline/handle';
+import type { InlineModel } from '../collaboration/names';
 import s from './InlineSkillInput.module.css';
-
-export interface InlineSkillInputValue {
-  readonly text: string;
-  readonly skillIds: readonly string[];
-  readonly trigger: ComposerCommandTrigger | null;
-}
-
-export interface InlineSkillInputHandle {
-  readonly focus: () => void;
-  readonly insertSkill: (skill: ComposerSkillItem, replaceChars?: number) => void;
-  readonly replaceBeforeCaret: (deleteChars: number, insertText: string) => void;
-  readonly setDraft: (text: string, skills?: readonly ComposerSkillItem[]) => void;
-  /** 换回某个对话时只还原 DOM：不放光标免得抢焦点，也不回调 onChange，草稿状态由调用方同步写回。 */
-  readonly restore: (text: string, skills: readonly ComposerSkillItem[]) => void;
-  readonly clear: () => void;
-  readonly isEmpty: () => boolean;
-}
+export type { InlineSkillInputHandle, InlineSkillInputValue };
 
 export interface InlineSkillInputProps {
   readonly value: string;
+  readonly model?: InlineModel | undefined;
   readonly placeholder: string;
   readonly disabled?: boolean | undefined;
   readonly autoFocus?: boolean | undefined;
@@ -60,76 +40,12 @@ export interface InlineSkillInputProps {
 
 const NAV_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End']);
 
-function replaceRangeWithText(root: HTMLElement, deleteChars: number, insertText: string): void {
-  root.focus();
-  const range = deleteCharsBeforeCaret(root, deleteChars);
-  if (!insertText) {
-    setSelectionRange(range);
-    return;
-  }
-  const textNode = document.createTextNode(insertText);
-  range.insertNode(textNode);
-  const after = document.createRange();
-  after.setStart(textNode, insertText.length);
-  after.collapse(true);
-  setSelectionRange(after);
-}
-
-function useInlineSkillHandle(input: {
-  ref: Ref<InlineSkillInputHandle>;
-  editorRef: RefObject<HTMLDivElement | null>;
-  emitChange: (detectTrigger?: boolean) => void;
-  setDomContent: (text: string, skills?: readonly ComposerSkillItem[]) => void;
-  onChange: (next: InlineSkillInputValue) => void;
-}) {
-  const { ref, editorRef, emitChange, setDomContent, onChange } = input;
-  useImperativeHandle(
-    ref,
-    () => ({
-      focus: () => {
-        const root = editorRef.current;
-        if (!root) return;
-        root.focus();
-        placeCaretAtEnd(root);
-      },
-      insertSkill: (skill, replaceChars = 0) => {
-        const root = editorRef.current;
-        if (!root) return;
-        insertSkillTokenAtCaret(root, skill, replaceChars);
-        emitChange(false);
-      },
-      replaceBeforeCaret: (deleteChars, insertText) => {
-        const root = editorRef.current;
-        if (!root) return;
-        replaceRangeWithText(root, deleteChars, insertText);
-        emitChange(true);
-      },
-      setDraft: (text, skills) => {
-        setDomContent(text, skills);
-        if (editorRef.current) placeCaretAtEnd(editorRef.current);
-        emitChange(false);
-      },
-      restore: setDomContent,
-      clear: () => {
-        setDomContent('', []);
-        onChange({ text: '', skillIds: [], trigger: null });
-      },
-      isEmpty: () => {
-        const root = editorRef.current;
-        if (!root) return true;
-        const { text, skillIds } = extractEditorState(root);
-        return !text && skillIds.length === 0;
-      },
-    }),
-    [editorRef, emitChange, onChange, setDomContent],
-  );
-}
-
 /** 支持无边框紫色内联技能令牌（`[立方体] skill-name|`）的创作者提示词输入框。 */
 export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillInputProps>(
   function InlineSkillInput(
     {
       value,
+      model,
       placeholder,
       disabled,
       autoFocus,
@@ -151,25 +67,30 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
       (detectTrigger = true) => {
         const root = editorRef.current;
         if (!root) return;
-        const { text, skillIds } = extractEditorState(root);
+        const state = extractEditorState(root);
+        const { text, skillIds } = state;
         lastTextRef.current = text;
         setHasContent(Boolean(text) || skillIds.length > 0);
         const before = detectTrigger && !composingRef.current ? extractTextBeforeCaret(root) : null;
         const trigger = before !== null ? detectCommandTrigger(before, before.length) : null;
-        onChange({ text, skillIds, trigger });
+        onChange({ ...state, trigger });
       },
       [onChange],
     );
 
-    const setDomContent = useCallback((text: string, skills?: readonly ComposerSkillItem[]) => {
-      const root = editorRef.current;
-      if (!root) return;
-      root.replaceChildren();
-      for (const skill of skills ?? []) root.appendChild(createSkillTokenNode(skill));
-      if (text) root.appendChild(document.createTextNode(text));
-      lastTextRef.current = text;
-      setHasContent(Boolean(text) || Boolean(skills?.length));
-    }, []);
+    const setDomContent = useCallback(
+      (text: string, skills?: readonly ComposerSkillItem[], model?: InlineModel) => {
+        const root = editorRef.current;
+        if (!root) return;
+        root.replaceChildren(
+          ...(skills ?? []).map(createSkillTokenNode),
+          ...draftNodes(text, model),
+        );
+        lastTextRef.current = text;
+        setHasContent(Boolean(text) || Boolean(skills?.length));
+      },
+      [],
+    );
 
     // 外部程序性更新草稿（如语音填入、快捷建议、清空发送、失败回滚）时同步 DOM，正常键入不碰 DOM 保护中文输入法。
     useEffect(() => {
@@ -177,8 +98,8 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
       const root = editorRef.current;
       if (!root) return;
       lastTextRef.current = value;
-      setHasContent(syncExternalDraftToDom(root, value));
-    }, [value]);
+      setHasContent(syncExternalDraftToDom(root, value, model));
+    }, [value, model]);
 
     useEffect(() => {
       if (autoFocus && !disabled) editorRef.current?.focus();
@@ -213,7 +134,7 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
       (e: KeyboardEvent<HTMLDivElement>) => {
         // Backspace 紧跟在技能令牌后时，一次按键整块删掉该技能令牌
         if (e.key === 'Backspace' && !e.nativeEvent.isComposing && !composingRef.current) {
-          const prevToken = editorRef.current ? findPreviousSkillToken(editorRef.current) : null;
+          const prevToken = editorRef.current ? findPreviousToken(editorRef.current) : null;
           if (prevToken) {
             e.preventDefault();
             prevToken.remove();
@@ -257,7 +178,10 @@ export const InlineSkillInput = forwardRef<InlineSkillInputHandle, InlineSkillIn
             onKeyUp?.(e);
             if (NAV_KEYS.has(e.key)) emitChange(true);
           }}
-          onClick={() => emitChange(true)}
+          onClick={(e) => {
+            if (e.target instanceof HTMLElement && e.target.dataset.modelId) e.target.remove();
+            emitChange(true);
+          }}
           onPaste={handlePaste}
           onBlur={onBlur}
         >

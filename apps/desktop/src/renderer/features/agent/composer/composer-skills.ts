@@ -7,6 +7,7 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import type { DraftReference, WorkView } from '../../../shared/model';
+import { matchingModels, type TaskTarget } from '../collaboration/names';
 import { reviewTime } from '../review/review-labels';
 
 export type DraftAttachment = PromptAttachment & {
@@ -30,7 +31,9 @@ export type ComposerSkillItem = {
   readonly category: 'genre' | 'capability' | 'custom' | 'acp';
 };
 
-export interface MentionOption {
+export type MentionOption =
+  WorkMention | { key: string; kind: 'model'; title: string; subtitle: string; target: TaskTarget };
+interface WorkMention {
   readonly key: string;
   readonly kind: 'asset' | 'clip' | 'annotation';
   readonly title: string;
@@ -113,7 +116,9 @@ export function detectCommandTrigger(text: string, caret: number): ComposerComma
       end: caret,
     };
   }
-  const match = /(^|[\s\n])([/@])([^\s/@$\n]*)$/.exec(before);
+  const match =
+    /(^|[\s，。！、：（(\u4e00-\u9fff])(@)([^\s/@$]*)$/u.exec(before) ??
+    /(^|\s)(\/)([^\s/@$]*)$/u.exec(before);
   if (!match) return null;
   const symbol = match[2] as '/' | '@';
   const query = match[3] ?? '';
@@ -214,10 +219,18 @@ function buildAnnotationMentions(view: WorkView, q: string): MentionOption[] {
 export function buildMentionOptions(
   view: WorkbenchSnapshot['view'],
   query: string,
+  targets: readonly TaskTarget[] = [],
 ): MentionOption[] {
   if (view.status === 'empty') return [];
   const q = query.trim().toLowerCase();
   return [
+    ...matchingModels(targets, q).map((target) => ({
+      kind: 'model' as const,
+      key: 'model:' + target.id,
+      target,
+      title: target.label.split(' / ').slice(1).join(' / ') || target.label,
+      subtitle: target.id === 'codex' ? '本机' : (target.label.split(' / ')[0] ?? ''),
+    })),
     ...buildClipMentions(view, q),
     ...buildAssetMentions(view, q),
     ...buildAnnotationMentions(view, q),

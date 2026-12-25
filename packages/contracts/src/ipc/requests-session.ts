@@ -195,6 +195,15 @@ const SESSION_AND_SETTINGS_REQUESTS = [
     ...voiceScope,
     target: IdSchema,
     task: z.string().trim().min(1).max(64000),
+    directorTask: z.string().trim().min(1).max(64000).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('continue_assistant'),
+    workId: IdSchema,
+    conversationId: IdSchema,
+    // 接收方与上下文只从宿主已保存的上轮记录解析。
+    previousId: IdSchema,
+    task: z.string().trim().min(1).max(64000),
   }),
   z.strictObject({ type: z.literal('stop_assistant'), ...voiceScope, taskId: IdSchema }),
   z.strictObject({ type: z.literal('cancel_prompt') }),

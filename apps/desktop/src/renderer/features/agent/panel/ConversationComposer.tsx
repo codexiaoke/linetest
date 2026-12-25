@@ -55,8 +55,10 @@ function ComposerInputBox({
       ariaLabel="智能体指令"
       placeholder={placeholder}
       value={st.draft}
+      model={st.model}
       disabled={viewStatus === 'empty'}
-      onChange={({ text, skillIds, trigger }) => {
+      onChange={({ text, skillIds, trigger, model }) => {
+        st.setModel(model);
         st.setDraft(text);
         st.setSelectedSkillIds([...skillIds]);
         st.setCommandTrigger(trigger);
@@ -128,12 +130,11 @@ export function ConversationComposer({
 
   return (
     <div className={s.composerDock} data-focused-studio={focusedStudio || undefined}>
-      {assistant.dialog}
       <ComposerBanners
         viewStatus={view.status}
         connection={snapshot.session.connection}
-        missingKey={st.derived.missingKey}
-        needsDisclosure={st.derived.needsDisclosure}
+        missingKey={st.derived.missingKey && !assistant.disclose}
+        needsDisclosure={st.derived.needsDisclosure || assistant.disclose}
         canReconnect={st.canReconnect}
         currentReviewScope={st.derived.currentReviewScope}
         pendingCards={st.derived.pendingCards}
@@ -164,7 +165,6 @@ export function ConversationComposer({
       />
       <div className={s.composerShell} ref={st.plusWrapRef}>
         <ComposerPopovers
-          onAssistant={assistant.open}
           plusOpen={st.plusOpen}
           skillGalleryOpen={st.skillGalleryOpen}
           commandTrigger={st.commandTrigger}
@@ -222,7 +222,7 @@ export function ConversationComposer({
           />
           {assistant.hint}
           <ComposerInputBox
-            assist={!!assistant.hint}
+            assist={assistant.active}
             viewStatus={view.status}
             capturing={capturing}
             paletteLength={paletteLength}
@@ -231,7 +231,7 @@ export function ConversationComposer({
           />
           <VoiceStatus voice={st.voice} />
           <ComposerFooter
-            assist={!!assistant.hint}
+            assist={assistant.active}
             snapshot={snapshot}
             send={send}
             capturing={capturing}

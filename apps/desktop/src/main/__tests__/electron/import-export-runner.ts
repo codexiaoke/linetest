@@ -143,6 +143,7 @@ async function checkImport() {
 
 async function checkExport() {
   assert(ffmpeg);
+  const compactExports: boolean[] = [];
   await withMediaWork(
     async (host, directory, root) => {
       const image = join(root, '画面.png'),
@@ -191,9 +192,10 @@ async function checkExport() {
       }));
       await acceptEdit(host, 'edit_timeline', { summary: '测试导出', commands });
       const { click, wait, run, page, close } = await openWindow(host);
-      const checked = (enabled: boolean) =>
+      const loudnessLabel = '音量统一到适合发布的响度（推荐）';
+      const checked = (label: string, enabled: boolean) =>
         wait(
-          `document.querySelector('[role=checkbox]')?.getAttribute('aria-checked')==='${enabled}'`,
+          `[...document.querySelectorAll('[role=checkbox]')].find(el=>el.textContent.trim()===${JSON.stringify(label)})?.getAttribute('aria-checked')==='${enabled}'`,
         );
       async function finished(n: number) {
         for (let i = 0; i < 600; i++) {
@@ -206,7 +208,8 @@ async function checkExport() {
       }
       try {
         await click('导出 MP4');
-        await checked(true);
+        await checked(loudnessLabel, true);
+        await checked('小体积', false);
         await wait("document.querySelector('input[name=output]')?.spellcheck===false");
         await click('有 2 个素材还没标注来源（自己拍的可以忽略），不影响导出');
         await wait(
@@ -235,17 +238,20 @@ async function checkExport() {
         };
         const lufs = loudness(path);
         assert(Math.abs(lufs + 16) < 1, String(lufs));
-        await click('音量统一到适合发布的响度（推荐）');
-        await checked(false);
+        await click(loudnessLabel);
+        await checked(loudnessLabel, false);
         const store = new AppConfigStore(join(root, 'config'));
         assert.equal(store.read().defaultExportPreset.normalizeLoudness, false);
         if (process.platform !== 'win32') assert.equal(statSync(store.path).mode & 0o777, 0o600);
         await page.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
         await click('导出 MP4');
-        await checked(false);
+        await checked(loudnessLabel, false);
+        await click('小体积');
+        await checked('小体积', true);
         await run("document.querySelector('[aria-label=同时导出横竖双版]').click()");
         await click('加入双版队列');
         await finished(3);
+        assert.deepEqual(compactExports, [false, true, true]);
         assert(first.equals(readFileSync(path)));
         for (const name of ['字幕 A (2).mp4', '字幕 A（竖屏）.mp4'])
           assert(statSync(join(directory, 'exports', name)).size > 0);
@@ -255,7 +261,10 @@ async function checkExport() {
       }
     },
     {
-      exportWork: exportWorkToMp4,
+      exportWork: (...args) => {
+        compactExports.push(args[2].compact === true);
+        return exportWorkToMp4(...args);
+      },
     },
   );
 }

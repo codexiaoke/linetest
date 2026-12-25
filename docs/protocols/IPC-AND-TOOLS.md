@@ -208,6 +208,7 @@
   - `compareWith.ignoreCamera` 默认关闭。设为 `true` 时仅本次抽帧和排版检查忽略 HTML 场景返回的 `camera`，保留页面滚动和时间轴合成，不修改作品或导出设置。
 - **`ask_user`** 仅用于选素材 `pick_files`、同意云端转写 `transcribe_consent`、真人录音 `record_voice`、关键方向选择 `form`，以及请用户点头 `confirm`。`confirm` 的 `purpose` 为 `start`（新片开工）或 `polish`（返工到上限后是否继续），任何权限档位都不跳过，用户谢绝时不触发新回合。新片在获准前，`write_scene` 与会合成配音的 `speak_narration` 会被宿主拦截。用户在请求卡之后用文字回复，或说过「直接做」「不用确认」，也算获准。请求卡完成后回执给导演。
 - **`export_work`** 用 `kind: "preflight"` 预检。`video` 输出成片 MP4 或 `layer: "overlay"` 的透明 ProRes 4444 MOV，`subtitles` 输出 SRT/VTT，`cover` 按 `atSec` 生成 PNG 封面，`publish_text` 输出文案与按 `atSec` 标记的章节。只按用户要求生成文件。
+  - 仅 MP4 视频支持 `compact: true` 小体积导出，默认关闭。顶层参数优先于 `preset.compact`。只调整视频压缩强度，分辨率、帧率和音轨设置保持不变。
   - 标准 MP4 的预检和导出共用字幕校验。`includeSubtitles: false` 仅在导出画幅和源帧范围内没有可见旁白字幕时作为无操作接受。按编码帧率、当前候选的主副文、画幅透明度和 `cutId` 对应的实际取帧窗口判断。透明包装层仍可单独选择是否包含字幕。
   - 视频（默认）提交后立即返回 `jobId`、`status` 和时间轴预计片长 `durationSec`。预检、编码和验片在作品队列内串行执行，其他 kind 保持同步。
   - 只读查询 `{"kind":"status","jobId":"…","waitSec":30}`，等待终态或到时返回，整数秒 0–30，默认 30。排队为 `queued`，运行中为 `running`，附 `progress`（0–1），有进度样本时估算剩余耗时 `estimatedRemainingSec`。进度到 1 仍须等终态。

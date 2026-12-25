@@ -67,6 +67,10 @@ export const exportWorkTool = {
       aspectRatio: AspectRatioSchema.optional(),
       resolution: z.enum(['720p', '1080p', '4k']).optional(),
       fps: z.literal([24, 25, 30, 60]).optional(),
+      compact: z
+        .boolean()
+        .optional()
+        .describe('用户需要小体积 MP4 时开启。保留所选分辨率和帧率，画面细节可能减少。'),
       motionBlur: z
         .boolean()
         .optional()
@@ -95,6 +99,11 @@ export const exportWorkTool = {
         .optional(),
     })
     .superRefine((v, ctx) => {
+      if (
+        ((v.kind !== 'video' && v.kind !== 'preflight') || v.layer) &&
+        (v.compact ?? v.preset?.compact)
+      )
+        ctx.addIssue({ code: 'custom', path: ['compact'], message: '小体积仅适用于 MP4 成片' });
       if (v.kind === 'status' && !v.jobId)
         ctx.addIssue({ code: 'custom', path: ['jobId'], message: '查询导出需要任务编号' });
       if (v.kind !== 'status' && (v.jobId !== undefined || v.waitSec !== undefined))

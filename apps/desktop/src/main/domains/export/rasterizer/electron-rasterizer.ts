@@ -260,6 +260,8 @@ function createOffscreenBrowserWindow(
     height: viewport.heightPx,
     webPreferences: {
       offscreen: true,
+      // 仅离屏成片需要原生子树绘制记录，工作台不启用实验接口。
+      enableBlinkFeatures: 'CanvasDrawElement',
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,

@@ -161,7 +161,7 @@ async function setupEncoderSession(input: Parameters<OffscreenControls['encodeMp
   const { widthPx, heightPx, fpsNumerator, fpsDenominator, totalFrames } = input;
   const format = new Mp4OutputFormat();
   const frameRate = fpsNumerator / fpsDenominator;
-  const quality = new Quality('high');
+  const quality = new Quality(input.compact ? 'medium' : 'high');
   const codec = await getFirstEncodableVideoCodec(format.getSupportedVideoCodecs(), {
     width: widthPx,
     height: heightPx,

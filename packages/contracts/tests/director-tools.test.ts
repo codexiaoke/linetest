@@ -411,6 +411,13 @@ it('画布按秒抽帧可切换画幅和待审方案，视频区间最长三十�
 it('导出默认为视频，预检与字幕各自校验，封面选点与文案章节只收自然秒', () => {
   const { input, output } = VideoToolSchemas.export_work;
   expect(input.parse({})).toEqual({ kind: 'video' });
+  expect(input.parse({ compact: true, resolution: '4k' })).toEqual({
+    kind: 'video',
+    resolution: '4k',
+    compact: true,
+  });
+  expect(input.safeParse({ compact: true, layer: 'overlay' }).success).toBe(false);
+  expect(input.safeParse({ compact: true, kind: 'cover' }).success).toBe(false);
   expect(input.parse({ kind: 'preflight', aspectRatios: ['9:16'] })).toEqual({
     kind: 'preflight',
     aspectRatios: ['9:16'],

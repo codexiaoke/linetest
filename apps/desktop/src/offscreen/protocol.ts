@@ -54,7 +54,7 @@ export interface OffscreenControls {
   /** 预先缓存在主进程编译好的自定义画面源码，避免逐帧重复通过 IPC 发送大段源码。 */
   loadCompiledScene(path: string, compiledSource: string): Promise<void>;
   /**
-   * 阶段 1（无 DOM 副作用）：在离屏后台完成图片预解码、字体就绪与表面离屏绘制，并检测与当前已提交画面的差异。
+   * 阶段 1 不更新成片像素。预解码图片、加载字体、准备矢量绘制记录或离屏表面，检测与已提交画面的差异。
    * 返回 `true` 表示画面有变化且已准备好同步提交；返回 `false` 表示外层 HTML 与全部表面逐像素完全一致，调用方可安全复用上一帧位图。
    */
   prepareSceneFrame(
@@ -97,6 +97,8 @@ export interface OffscreenControls {
     seconds: number,
   ): Promise<{ dataUrl: string; widthPx: number; heightPx: number }>;
   encodeMp4WebCodecs(input: {
+    /** 小体积只调整视频编码质量，音频仍按原混音输出。 */
+    compact?: boolean;
     widthPx: number;
     heightPx: number;
     fpsNumerator: number;

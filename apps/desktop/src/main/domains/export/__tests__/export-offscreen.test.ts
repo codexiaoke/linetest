@@ -357,12 +357,12 @@ it('直通帧前后的相同静帧重新写入 PNG，中间连续静帧仍可复
 });
 
 it.each([
-  [true, undefined, -16],
-  [true, -20, -20],
-  [false, -20, undefined],
+  [true, undefined, -16, false],
+  [true, -20, -20, true],
+  [false, -20, undefined, true],
 ] as const)(
-  'WebCodecs 将响度开关 %s 和预设目标 %s 传至离线混音',
-  async (normalizeLoudness, targetLufs, expected) => {
+  'WebCodecs 分别传递响度开关 %s、预设目标 %s 与小体积选项',
+  async (normalizeLoudness, targetLufs, expected, compact) => {
     const root = temporary();
     makeWork(root);
     const work = WorkDocumentSchema.parse(
@@ -372,7 +372,12 @@ it.each([
     await exportWorkToMp4(
       work,
       root,
-      { ...preset, normalizeLoudness, ...(targetLufs === undefined ? {} : { targetLufs }) },
+      {
+        ...preset,
+        compact,
+        normalizeLoudness,
+        ...(targetLufs === undefined ? {} : { targetLufs }),
+      },
       {
         outputPath: join(root, 'out.mp4'),
         signal: new AbortController().signal,
@@ -382,6 +387,8 @@ it.each([
     );
     const start = dispatch.mock.calls.find(([method]) => method === 'encodeMp4WebCodecs');
     expect(start?.[1]).toMatchObject({ hasAudio: true });
+    if (compact) expect(start?.[1]).toHaveProperty('compact', true);
+    else expect(start?.[1]).not.toHaveProperty('compact');
     if (expected === undefined) expect(start?.[1]).not.toHaveProperty('targetLufs');
     else expect(start?.[1]).toHaveProperty('targetLufs', expected);
     expect(dispatch.mock.calls.filter(([method]) => method === 'addAudioClip')).toHaveLength(2);

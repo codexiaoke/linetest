@@ -39,6 +39,7 @@ export async function encodeWithWebCodecs(ctx: ExportContext): Promise<void> {
           heightPx: preset.heightPx,
           fpsNumerator: preset.fps.numerator,
           fpsDenominator: preset.fps.denominator,
+          ...(preset.compact && { compact: true }),
           totalFrames: Math.max(1, ctx.endFrame - ctx.startFrame),
           hasAudio: ctx.audio.length > 0,
           duckGainDb: ctx.duckGainDb,

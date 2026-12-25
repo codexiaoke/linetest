@@ -12,7 +12,11 @@ import { JobsDrawer, sortJobsForDisplay } from '../JobsDrawer';
 vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
 
-it.each([false, true])('导出弹窗按复选框提交全片响度设置（勾选=%s）', async (checked) => {
+it.each([
+  [false, true],
+  [true, false],
+  [true, true],
+])('4K 导出分别提交响度统一 %s 和小体积 %s', async (checked, compact) => {
   const { view } = fixture('base');
   if (view.status === 'empty') throw new Error('缺少合成作品');
   const send = vi.fn<Send>().mockResolvedValue(true);
@@ -26,17 +30,21 @@ it.each([false, true])('导出弹窗按复选框提交全片响度设置（勾�
   expect(html).not.toContain('LUFS');
   expect(html).toContain('role="checkbox" aria-checked="true"');
   const field = checkbox.mock.calls.find(([props]) => props.name === 'normalizeLoudness')?.[0];
+  const small = checkbox.mock.calls.find(([props]) => props.name === 'compact')?.[0];
+  expect(small?.label).toBe('小体积');
+  expect(small?.defaultChecked).toBeFalsy();
   const form = factory.mock.results
     .map(({ value }) => value)
     .find(
       (candidate): candidate is ReactElement<ComponentProps<'form'>> =>
         isValidElement(candidate) && candidate.type === 'form',
     );
-  if (!field || !form?.props.onSubmit) throw new Error('缺少响度复选框或导出表单');
+  if (!field || !small || !form?.props.onSubmit) throw new Error('缺少导出选项或表单');
   const fields = new FormData();
-  fields.set('scale', '1');
+  fields.set('scale', '2');
   fields.set('fps', '0');
   if (checked) fields.set(field.name, field.value);
+  if (compact) fields.set(small.name, small.value);
   vi.spyOn(globalThis, 'FormData').mockImplementation(function () {
     return fields;
   });
@@ -44,6 +52,8 @@ it.each([false, true])('导出弹窗按复选框提交全片响度设置（勾�
   const request = DesktopRequestSchema.parse(send.mock.lastCall?.[0]);
   expect(request).toMatchObject({ type: 'start_export' });
   if (request.type !== 'start_export') throw new Error('未发出导出请求');
+  expect(request.preset).toMatchObject({ widthPx: 3840, heightPx: 2160, fps: view.work.fps });
+  expect(request.preset?.compact).toBe(compact || undefined);
   if (checked) expect(request.preset).toMatchObject({ normalizeLoudness: true, targetLufs: -16 });
   else {
     expect(request.preset?.normalizeLoudness).toBe(false);

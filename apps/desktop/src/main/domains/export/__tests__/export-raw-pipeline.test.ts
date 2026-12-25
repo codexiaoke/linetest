@@ -526,10 +526,10 @@ require('node:fs').writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(proc
       { mode: 0o755 },
     );
     const hdPreset = { ...preset, widthPx: 1920, heightPx: 1080 };
-    const probe = (file: string) =>
+    const probe = (file: string, settings: ExportPreset = hdPreset) =>
       resolveVideoEncoderArgs(
         { command: file, env: process.env, source: 'bundled' },
-        hdPreset,
+        settings,
         new AbortController().signal,
         'darwin',
       );
@@ -539,7 +539,26 @@ require('node:fs').writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(proc
     expect(recorded).toContain('color=s=1920x1080:r=30/1');
     const start = recorded.indexOf('-frames:v');
     expect(recorded.slice(start, start + 2 + args.length)).toEqual(['-frames:v', '1', ...args]);
-    expect(await probe(createFakeFfmpeg(root))).toEqual(['-c:v', 'mpeg4', '-q:v', '3']);
+    const failed = createFakeFfmpeg(root);
+    expect(await probe(failed)).toEqual(['-c:v', 'mpeg4', '-q:v', '3']);
+    const compact = {
+      ...hdPreset,
+      widthPx: 2160,
+      heightPx: 3840,
+      fps: { numerator: 60, denominator: 1 },
+      compact: true,
+    };
+    expect(await probe(command, compact)).toEqual([
+      '-c:v',
+      'h264_videotoolbox',
+      '-q:v',
+      '50',
+      '-maxrate',
+      '12M',
+      '-bufsize',
+      '24M',
+    ]);
+    expect(await probe(failed, compact)).toEqual(['-c:v', 'mpeg4', '-q:v', '6']);
   });
 
   it('win32 优先探测 h264_mf 并按分辨率选择码率，试编码失败时回退 mpeg4', async () => {
@@ -576,6 +595,14 @@ process.exitCode = args.includes('h264_mf') ? 0 : 1;
       await resolveVideoEncoderArgs(verifiedOk, uhdPreset, new AbortController().signal, 'win32'),
     ).toEqual(['-c:v', 'h264_mf', '-b:v', '24M']);
 
+    expect(
+      await resolveVideoEncoderArgs(
+        verifiedOk,
+        { ...uhdPreset, compact: true },
+        new AbortController().signal,
+        'win32',
+      ),
+    ).toEqual(['-c:v', 'h264_mf', '-b:v', '8M']);
     const failFfmpeg = nodeExecutable(root, 'ffmpeg-mf-fail');
     writeFileSync(failFfmpeg, `#!${process.execPath}\nprocess.exitCode = 1;\n`, { mode: 0o755 });
     const fallbackArgs = await resolveVideoEncoderArgs(

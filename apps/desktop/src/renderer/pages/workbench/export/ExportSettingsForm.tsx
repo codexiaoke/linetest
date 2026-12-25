@@ -38,6 +38,7 @@ async function enqueueExports({
         heightPx: target.heightPx * scale,
         fps: rate,
         format: 'mp4',
+        ...(data.has('compact') && { compact: true }),
         normalizeLoudness,
         ...(normalizeLoudness && { targetLufs: -16 }),
       },
@@ -46,6 +47,25 @@ async function enqueueExports({
     if (!accepted) return false;
   }
   return true;
+}
+
+interface ExportSettingsProps {
+  view: WorkView;
+  targetRatios: readonly AspectRatio[];
+  dualAspect: boolean;
+  defaultNormalizeLoudness: boolean;
+  preflight?: ExportPreflight | undefined;
+  checking: boolean;
+  checkError: string;
+  fallbackIssues: ExportPreflight['issues'];
+  submitting: boolean;
+  blocked: boolean;
+  hasFinishedExports: boolean;
+  onDualAspectChange: (next: boolean) => void;
+  onSubmittingChange: (next: boolean) => void;
+  onSubmitted: () => void;
+  send: Send;
+  close: () => void;
 }
 
 /** 新建导出参数配置表单（分辨率、帧率、响度统一、横竖双版与自定义路径）。 */
@@ -66,24 +86,7 @@ export function ExportSettingsForm({
   onSubmitted,
   send,
   close,
-}: {
-  view: WorkView;
-  targetRatios: readonly AspectRatio[];
-  dualAspect: boolean;
-  defaultNormalizeLoudness: boolean;
-  preflight?: ExportPreflight | undefined;
-  checking: boolean;
-  checkError: string;
-  fallbackIssues: ExportPreflight['issues'];
-  submitting: boolean;
-  blocked: boolean;
-  hasFinishedExports: boolean;
-  onDualAspectChange: (next: boolean) => void;
-  onSubmittingChange: (next: boolean) => void;
-  onSubmitted: () => void;
-  send: Send;
-  close: () => void;
-}) {
+}: ExportSettingsProps) {
   const fps = [
     view.work.fps,
     ...FPS_PRESETS.filter(
@@ -152,6 +155,12 @@ export function ExportSettingsForm({
       </div>
 
       <div className={styles.optionsCard}>
+        <div className={styles.optionRow}>
+          <div className={styles.optionCopy}>
+            <Checkbox name="compact" value="yes" label="小体积" />
+            <span className={styles.checkboxHint}>保留分辨率和帧率，压缩后画面细节可能减少。</span>
+          </div>
+        </div>
         <div className={styles.optionRow}>
           <div className={styles.optionCopy}>
             <Checkbox

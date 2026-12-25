@@ -120,6 +120,7 @@ function resolveVideoPreset(
   if (input.normalizeLoudness !== undefined) {
     base = { ...base, normalizeLoudness: input.normalizeLoudness };
   }
+  if (input.compact !== undefined) base = { ...base, compact: input.compact };
   return input.layer ? overlayPreset(ctx.work, base, Boolean(input.preset)) : base;
 }
 

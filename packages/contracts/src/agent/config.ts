@@ -121,6 +121,8 @@ export const ExportPresetSchema = z.strictObject({
   widthPx: z.int().positive(),
   fps: RationalFpsSchema,
   format: z.literal('mp4'),
+  /** 仅压缩视频流。缺省保持原有画质，不改变所选帧率、分辨率和混音。 */
+  compact: z.boolean().optional(),
   /** 由调用方显式开启，缺省沿用原混音响度。 */
   normalizeLoudness: z.boolean().optional(),
   /** 响度归一化目标，单位为 LUFS；开启归一化且缺省时使用 -16 LUFS。 */

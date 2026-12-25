@@ -21,22 +21,29 @@ import {
 
 const run = promisify(execFile);
 
-/**
- * 根据目标画幅推导 Windows Media Foundation H.264 编码参数。
- * 使用 `-b:v` 控制目标码率：4K 及以上 24 Mbps，1080p 及以上 10 Mbps，720p 及以下 6 Mbps。
- */
-function windowsMediaFoundationArgs(preset: ExportPreset): string[] {
+/** 按像素总数兼容横竖屏。高帧率给运动细节多留码率，不改变作品时间基。 */
+function hardwareArgs(preset: ExportPreset, platform: NodeJS.Platform): string[] | undefined {
   const pixels = preset.widthPx * preset.heightPx;
-  const bitrateMbps = pixels >= 3840 * 2160 ? 24 : pixels >= 1920 * 1080 ? 10 : 6;
-  return ['-c:v', 'h264_mf', '-b:v', `${bitrateMbps}M`];
+  const uhd = pixels >= 3840 * 2160;
+  const hd = pixels >= 1920 * 1080;
+  const rate =
+    (uhd ? 8 : hd ? 3 : 2) * (preset.fps.numerator > 30 * preset.fps.denominator ? 1.5 : 1);
+  if (platform === 'darwin') {
+    // 质量模式保留简单画面的低码率，另限复杂场景的峰值，避免固定码率反而增大静帧文件。
+    const quality = preset.compact
+      ? ['-q:v', '50', '-maxrate', `${rate}M`, '-bufsize', `${rate * 2}M`]
+      : ['-q:v', '65'];
+    return ['-c:v', 'h264_videotoolbox', ...quality];
+  }
+  if (platform === 'win32') {
+    const target = preset.compact ? rate : uhd ? 24 : hd ? 10 : 6;
+    return ['-c:v', 'h264_mf', '-b:v', `${target}M`];
+  }
+  return undefined;
 }
 
 /**
- * 探测并选择当前平台的视频编码器参数：
- * - darwin：试编码 1 帧 `h264_videotoolbox -q:v 65`，失败回退 `mpeg4 -q:v 3`。
- *   质量模式允许简单画面降低码率。调整前应对照编码前的离屏帧，区分压缩损失与渲染模糊。
- * - win32：先试编码 1 帧 `h264_mf`（按画幅设合理码率），失败回退 `mpeg4 -q:v 3`；
- * - 其他平台：直接回退 `mpeg4 -q:v 3`。
+ * 用本次导出的完整硬件参数试编码，回退到 MPEG-4 时也保留体积偏好。
  */
 export async function resolveVideoEncoderArgs(
   ffmpeg: VerifiedFfmpeg,
@@ -44,12 +51,7 @@ export async function resolveVideoEncoderArgs(
   signal: AbortSignal,
   platform: NodeJS.Platform = process.platform,
 ): Promise<string[]> {
-  const hardware =
-    platform === 'darwin'
-      ? ['-c:v', 'h264_videotoolbox', '-q:v', '65']
-      : platform === 'win32'
-        ? windowsMediaFoundationArgs(preset)
-        : undefined;
+  const hardware = hardwareArgs(preset, platform);
   if (hardware) {
     // 实际试编码一帧可同时发现未编入系统硬件编码器和当前硬件无法创建编码会话的情况。
     try {
@@ -76,7 +78,7 @@ export async function resolveVideoEncoderArgs(
       signal.throwIfAborted();
     }
   }
-  return ['-c:v', 'mpeg4', '-q:v', '3'];
+  return ['-c:v', 'mpeg4', '-q:v', preset.compact ? '6' : '3'];
 }
 
 /** 构造 FFmpeg 视频标准输入参数，确保 `raw-bgra` 与 `png` 两种管道均使用精确有理数帧率。 */

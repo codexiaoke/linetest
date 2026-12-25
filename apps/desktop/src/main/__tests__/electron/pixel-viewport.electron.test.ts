@@ -10,3 +10,12 @@ it.skipIf(!electron)(
   },
   60_000,
 );
+
+it.skipIf(!electron)(
+  '4K 推拉叠化逐帧保留前景，不缺块、不复用上一帧',
+  async () => {
+    if (electron)
+      await runElectronTest(electron, new URL('./uhd-crossfade-runner.ts', import.meta.url));
+  },
+  60_000,
+);

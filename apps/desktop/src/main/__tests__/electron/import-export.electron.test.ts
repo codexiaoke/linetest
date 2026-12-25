@@ -18,7 +18,7 @@ it.skipIf(!electron)(
 );
 
 it.skipIf(!electron || !testFfmpeg)(
-  '真实导出默认统一音量，记住取消选择，双版发布按标题独占命名',
+  '真实导出默认统一音量，记住取消选择，小体积双版发布按标题独占命名',
   async () => {
     if (electron && testFfmpeg)
       await runElectronTest(electron, entry, {

@@ -1,3 +1,4 @@
+import { prepareSvgCommit } from './svg-frame.js';
 import { prepareCameraCommit } from './camera-commit.js';
 import type { OffscreenControls, SurfaceSlotDescriptor } from './protocol.js';
 import { ensureSurfaceHost, getCompiledScene } from './surface-host.js';
@@ -160,25 +161,15 @@ function requireSceneElement(widthPx: number, heightPx: number): HTMLElement {
   return scene;
 }
 
+/** 单次 HTML 抓帧沿用相同的两阶段提交，避免 4K 静帧与视频走不同的合成路径。 */
 export async function renderSceneHtml(
   html: string,
   widthPx: number,
   heightPx: number,
 ): Promise<void> {
-  clearPreparedCommit();
-  resetMountedSceneState();
-  const scene = requireSceneElement(widthPx, heightPx);
-  const predecoded = await prewarmAssetsForHtml(html);
-  try {
-    // 主动卸载上一帧 DOM 与 SVG image 引用，避免长视频抽帧时 Blink 图像缓存不断堆积。
-    scene.replaceChildren();
-    scene.innerHTML = html;
-    scene.getBoundingClientRect();
-    await document.fonts.ready;
-    lastSceneHtml = html;
-  } finally {
-    releaseImageElements(predecoded);
-  }
+  if (!(await prepareSceneFrame(html, widthPx, heightPx))) return;
+  commitPreparedScene();
+  await document.fonts.ready;
   await nextPaint();
   await nextPaint();
 }
@@ -281,7 +272,7 @@ async function stageSurfacesAndCompare(
 }
 
 /**
- * 阶段 1（无 DOM 副作用）：在修改可见 `#scene` 之前完成图片预解码、字体就绪、SurfaceHost 离屏绘制与逐像素比对。
+ * 阶段 1 只准备绘制记录和素材，不更新成片像素，防止准备过程的 paint 被当成已提交的帧。
  */
 export async function prepareSceneFrame(
   html: string,
@@ -294,15 +285,23 @@ export async function prepareSceneFrame(
   if (surfaces.length === 0) {
     const previous = mountedSurfaceSlots.size === 0 ? lastSceneHtml : undefined;
     if (previous === html) return false;
-    const update = previous === undefined ? undefined : prepareCameraCommit(scene, previous, html);
-    if (update === false) return false;
-    if (update) await prewarmFontsForHtml(html);
-    else preparedPredecodedImages = await prewarmAssetsForHtml(html);
+    let commit = previous === undefined ? undefined : prepareCameraCommit(scene, previous, html);
+    if (commit === false) return false;
+    if (commit) await prewarmFontsForHtml(html);
+    else {
+      preparedPredecodedImages = await prewarmAssetsForHtml(html);
+      try {
+        commit = await prepareSvgCommit(scene, html);
+      } catch (error) {
+        releaseImageElements(preparedPredecodedImages);
+        throw error;
+      }
+    }
     preparedCommit = () => {
       try {
-        if (update) update();
+        resetMountedSceneState();
+        if (commit) commit();
         else {
-          resetMountedSceneState();
           scene.replaceChildren();
           scene.innerHTML = html;
           scene.getBoundingClientRect();

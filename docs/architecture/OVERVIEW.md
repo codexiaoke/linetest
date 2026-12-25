@@ -115,7 +115,9 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
    - 导入视频由后台纯 LGPL FFmpeg 生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引（v2 含 `proxySha256` 校验与损坏自愈）；渲染层经 `linetest-media://proxy/<assetId>?g=<n>` 流式取帧，代理不可用或解码失败时上报并回退原件，陈旧帧沿用上限 1 秒。
 3. **离屏精确导出双管道**：
    - **主路径（纯 LGPL FFmpeg）**：主进程驱动离屏窗口两阶段同步提交（`prepareSceneFrame` → `webContents.on('paint')` 屏障 → `commitPreparedScene`），按帧将原始 BGRA 像素经有界异步队列送入 `ffmpeg`（macOS VideoToolbox / Windows Media Foundation `h264_mf` / 兜底 `mpeg4`），异常时自动无缝回退 PNG 管道；支持纯包装层 ProRes 4444 透明 `.mov` 导出与 EBU R128 `-16 LUFS` 响度归一化。
+   - 4K 及以上的纯 SVG 帧由离屏窗口用 `CanvasDrawElement` 在准备阶段生成整帧绘制记录，同步提交时覆盖原尺寸画布，避免推拉叠化时合成层超出分块内存而漏画。内嵌 HTML 和可编程画布槽位沿用各自的提交路径。
    - **MP4 编码参数**：macOS 用 `h264_videotoolbox -q:v 65` 按质量编码，平均码率随画面复杂度变化。Windows 用 `h264_mf` 按画幅设置目标码率。两端均用导出参数试编码一帧，失败时回退 `mpeg4 -q:v 3`。
+   - MP4 小体积模式保留画幅、帧率与混音。按 4K、1080p 和更低分辨率分别取 8、3、2 Mbps，超过 30 fps 时乘 1.5。macOS 用作码率上限并将质量调至 50，Windows 用作目标码率，MPEG-4 回退使用 `-q:v 6`，WebCodecs 使用中等质量。文件大小随内容变化。
    - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
    - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
    - **成片响度**：编码前用 `ebur128` 完整测量混音的综合响度与真峰值，再对整片施加同一个固定增益，不使用会边播边调音量的单遍 `loudnorm`。预计真峰值超过 -1.5 dBTP 时才用 `alimiter` 处理瞬时峰值；静音、极弱底噪和不足一个测量块的短音频不放大。WebCodecs 回退同样是固定增益，但只按近似响度和采样峰值计算。

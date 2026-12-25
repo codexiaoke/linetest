@@ -1,16 +1,21 @@
 import * as React from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
+import { createPortal } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DirectorComposerContext, type Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { TimelinePanel } from '../TimelinePanel';
-import css from '../TimelineContextMenu.module.css#source?raw';
+import css from '../../../shared/ui/overlays/ContextMenu.module.css#source?raw';
 import { TimeRuler } from '../TimeRuler';
 
 vi.mock('react', { spy: true });
 vi.mock('react/jsx-dev-runtime', { spy: true });
+vi.mock('react-dom', async (original) => ({
+  ...(await original<typeof import('react-dom')>()),
+  createPortal: vi.fn((children: React.ReactNode) => children),
+}));
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -48,9 +53,14 @@ function panel(locked = false, initiallySelected = true) {
     seek = vi.fn();
   const composer = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const buttons = vi.spyOn(ui, 'Button');
+  const menus = vi.spyOn(ui, 'ContextMenu');
   const events = Object.assign(new EventTarget(), { innerWidth: 1200, innerHeight: 800 });
   vi.stubGlobal('window', events);
-  vi.stubGlobal('document', { querySelector: () => null });
+  const root = { id: 'workbench' };
+  vi.stubGlobal('document', {
+    querySelector: () => null,
+    getElementById: (id: string) => (id === root.id ? root : null),
+  });
   vi.stubGlobal('HTMLElement', class {});
   // 静态渲染中保留面板状态（zoom, snap, multiIds, marquee, contextMenu, selection, clipboard, groupDelta, revealedTracks, dropPreview, transitionPreview, surfaceWidth）。
   const state: unknown[] = [1, true, [], null, null, undefined, [], null, [], null, null, 0];
@@ -97,17 +107,29 @@ function panel(locked = false, initiallySelected = true) {
     return props;
   }
   function key(key: string, metaKey = false) {
-    events.dispatchEvent(Object.assign(new Event('keydown'), { key, metaKey }));
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key, metaKey });
+    events.dispatchEvent(event);
+    return event.defaultPrevented;
   }
-  return { html, button, send, select, seek, composer, draw, key, buttons };
+  return { html, button, send, select, seek, composer, draw, key, buttons, menus };
 }
+
+it('片段已选中时，文字选区优先使用系统复制，取消文字选择后恢复片段复制', () => {
+  const { key } = panel();
+  vi.mocked(React.useEffect).mock.calls[1]?.[0]();
+  let isCollapsed = false;
+  Object.assign(window, { getSelection: () => ({ isCollapsed }) });
+  expect(key('c', true)).toBe(false);
+  isCollapsed = true;
+  expect(key('c', true)).toBe(true);
+});
 
 it('窗口放大后右键菜单顶到窗口拖动区时仍可点击', () => {
   expect(css).toMatch(/\.contextMenu\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
 });
 
 it('开放时间轴微调入口、快捷键与右键引用，定稿锁定与试看态严禁修改', () => {
-  const { html, button, send, select, composer, draw, key } = panel();
+  const { html, button, send, select, composer, draw, key, menus } = panel();
   for (const token of ['data-edge="left"', 'data-edge="right"', '新增轨道', '吸附', '切分', '副本'])
     expect(html).toContain(token);
   const strip = button('片尾');
@@ -126,11 +148,13 @@ it('开放时间轴微调入口、快捷键与右键引用，定稿锁定与试�
 
   Reflect.apply(strip.onContextMenu ?? vi.fn(), undefined, [event]);
   const menu = draw();
+  // 菜单使用屏幕坐标，必须脱离时间轴和工作记录中带 transform 的裁剪容器。
+  expect(createPortal).toHaveBeenCalledWith(expect.anything(), { id: 'workbench' });
   expect(menu).toContain('引用给导演');
   expect(menu).toContain('在播放头切分');
   expect(menu).toContain('这段满意，定稿');
   expect(menu).toContain('删除片段');
-  Reflect.apply(button('menuitem').onClick ?? vi.fn(), undefined, []);
+  menus.mock.calls[0]?.[0].actions.find((action) => action.label === '引用给导演')?.run();
   expect(composer.addReference).toHaveBeenCalledWith({
     kind: 'clip',
     clipId: 'second',

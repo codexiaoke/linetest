@@ -211,7 +211,12 @@ function parseSingleBlock(lines: readonly string[], i: number, end: number): Blo
   return parseParagraphBlock(lines, i, end);
 }
 
-function parseBlocks(lines: readonly string[], start: number, end: number): BlockNode[] {
+function parseBlocks(
+  lines: readonly string[],
+  start: number,
+  end: number,
+  starts?: number[],
+): BlockNode[] {
   const blocks: BlockNode[] = [];
   let i = start;
   while (i < end) {
@@ -219,6 +224,7 @@ function parseBlocks(lines: readonly string[], start: number, end: number): Bloc
       i++;
       continue;
     }
+    starts?.push(i);
     const hit = parseSingleBlock(lines, i, end);
     blocks.push(hit.block);
     i = hit.nextIndex;
@@ -230,4 +236,30 @@ function parseBlocks(lines: readonly string[], start: number, end: number): Bloc
 export function parseMarkdown(source: string): BlockNode[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   return parseBlocks(lines, 0, lines.length);
+}
+
+/** 每条消息独立复用已完成的块。尾行可能补成表格表头、列表或分隔线，所以回看前一块。
+ * 只在相同前缀上续写，编辑或切换消息时从头解析，不跨消息缓存正文。 */
+export function createMarkdownParser() {
+  let previous = '';
+  let prefix = '';
+  let done: BlockNode[] = [];
+  return (source: string) => {
+    const text = source.replace(/\r\n?/g, '\n');
+    if (!text.startsWith(previous)) {
+      prefix = '';
+      done = [];
+    }
+    previous = text;
+    const lines = text.slice(prefix.length).split('\n');
+    const starts: number[] = [];
+    const tail = parseBlocks(lines, 0, lines.length, starts);
+    const blocks = done.concat(tail);
+    const cutoff = starts.at(-2);
+    if (cutoff !== undefined && tail.length > 2) {
+      prefix += lines.slice(0, cutoff).join('\n') + '\n';
+      done = blocks.slice(0, -2);
+    }
+    return blocks;
+  };
 }

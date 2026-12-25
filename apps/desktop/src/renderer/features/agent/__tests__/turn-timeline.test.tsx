@@ -390,6 +390,7 @@ it.each([
 });
 
 it('过滤行首的导演指令，保留冒号、行内示例和用户原文', () => {
+  expect(stripDirectorDirectives('::artifact-template{title="分镜稿"}')).toContain('分镜稿');
   const directive = '::browser-complete{title="x"}';
   const prose = '时间：12:30，示例 ' + directive;
   expect(stripDirectorDirectives('  ' + directive + '\r\n' + prose + '\n::名称{}')).toBe(

@@ -47,6 +47,8 @@ function handleEditModShortcut(
   key: string,
   ctx: UseTimelineShortcutsInput,
 ): void {
+  // 聊天区有选中文字时，剪贴板属于原生选区，保留时间轴上的片段选择。
+  if (key === 'c' && window.getSelection?.()?.isCollapsed === false) return;
   if (key === 'c' && ctx.selectedCount > 0) {
     e.preventDefault();
     ctx.handleCopy();

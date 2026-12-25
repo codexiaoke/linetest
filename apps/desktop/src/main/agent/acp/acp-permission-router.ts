@@ -15,6 +15,7 @@ import type { TextRedaction } from '../builtin/engine/redaction.js';
 import type { StreamChunkCoalescer } from '../session/chunk-coalescer.js';
 import type { AcpInteractions } from './acp-interactions.js';
 import {
+  displayAcpContent,
   normalizeAvailableCommands,
   normalizePlanEntries,
   toToolCallPatch,
@@ -120,13 +121,11 @@ function handleToolCallUpdate(
 
 function handleActiveStreamUpdate(hooks: AcpRouterHooks, u: SessionNotification['update']) {
   const key = hooks.redact;
-  if (
-    (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') &&
-    u.content.type === 'text'
-  ) {
+  if (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') {
     const kind = u.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought';
-    if (u.content.text) hooks.onSegment(kind, u.messageId);
-    hooks.chunks.push(kind, u.content.text);
+    const text = displayAcpContent(u.content);
+    if (text) hooks.onSegment(kind, u.messageId);
+    hooks.chunks.push(kind, u.content.type === 'text' ? text : '\n\n' + text + '\n\n');
     return;
   }
   // 所有非文本通知都是顺序屏障，工具状态、计划等不能早于上一段增量进入快照。

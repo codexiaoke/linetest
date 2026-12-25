@@ -163,5 +163,12 @@ const UNFINISHED = new RegExp(DIRECTIVE + String.raw`(?:\{[^\n]*)?$(?![\s\S])`, 
  * 否则会先露出半截再消失，对话跟着跳动。正文、行内冒号及用户原话不受影响。
  */
 export function stripDirectorDirectives(text: string): string {
-  return text.replace(CLOSED, '').replace(UNFINISHED, '');
+  return text
+    .replace(CLOSED, (directive) => {
+      // 外部导演偶尔只用作品模板指令回复，保留读者可见的名称，不透出内部参数。
+      if (!directive.trimStart().startsWith('::artifact-template{')) return '';
+      const title = directive.match(/\b(?:title|displayName)="([^"\n]+)"/)?.[1];
+      return (title ? '模板：' + title : '收到模板，暂不支持直接打开') + '\n';
+    })
+    .replace(UNFINISHED, '');
 }

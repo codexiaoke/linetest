@@ -205,6 +205,8 @@ export function WorkbenchPage({
         {!inSettings && (
           <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
             <AgentPanel
+              seek={seek}
+              select={select}
               composer={composer}
               focusedStudio={layout.isEmptyStudio}
               fusedHeader={layout.fusedHeader}

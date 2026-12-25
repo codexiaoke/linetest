@@ -1,3 +1,4 @@
+import { registerEditMenu } from './edit-menu.js';
 import { fileURLToPath } from 'node:url';
 import {
   app,
@@ -209,6 +210,7 @@ export class WorkbenchWindowManager {
     }
     this.lastAppliedWindowTheme = initialTheme;
     this.bindWindowEvents(window);
+    registerEditMenu(window);
     await this.loadRenderer(window);
     if (!this.options.isQuitting()) activateWorkbench(window);
     return window;

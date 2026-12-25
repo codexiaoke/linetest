@@ -239,6 +239,9 @@
   opacity: 1;
   animation: workPulse 1.4s ease-in-out infinite;
 }
+.entryRow .entryLabel {
+  user-select: text;
+}
 .entryLabel {
   flex: 0 1 auto;
   min-width: 0;
@@ -305,6 +308,10 @@
 }
 .failureNote pre {
   margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+pre.details {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

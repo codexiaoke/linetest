@@ -404,3 +404,27 @@ it.each(['cancel', 'close', 'fail'])(
     ]);
   },
 );
+
+it('外接导演的非文本回复按原顺序进入历史，不保存音画载荷或 data 地址', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  const marker = 'dGVzdENvbnRlbnQ=';
+  const updates = [
+    { type: 'text', text: '开头' },
+    { type: 'resource_link', name: '样片', uri: 'file:///tmp/shot.mp4' },
+    { type: 'resource', resource: { uri: 'file:///notes', text: '近景镜头' } },
+    { type: 'image', mimeType: 'image/png', data: marker, uri: 'data:image/png;base64,' + marker },
+    { type: 'audio', mimeType: 'audio/wav', data: marker },
+    { type: 'resource', resource: { uri: 'file:///story.bin', blob: marker } },
+    { type: 'text', text: '结尾' },
+  ].map((content) => ({ sessionUpdate: 'agent_message_chunk', content }));
+  await host.dispatch({ type: 'send_prompt', text: '流式 ' + JSON.stringify({ updates }) });
+  const editor = host['current']?.editor;
+  const id = editor?.log.state.activeConversationId;
+  if (!editor || !id) throw Error('缺少对话');
+  const message = editor.repo.index.lastMessage(id);
+  const text = message?.items.flatMap((item) => (item.kind === 'text' ? item.text : [])).join('');
+  expect(text).toMatch(/开头.*样片.*shot\.mp4.*近景镜头.*图片.*音频.*story\.bin.*结尾/s);
+  expect(JSON.stringify(message)).not.toContain(marker);
+});

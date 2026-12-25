@@ -3,6 +3,7 @@ import { ArrowDown01Icon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import type { PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon } from '../../../shared/ui';
+import { SelectionTools } from '../message/SelectionTools';
 import { DirectorStart } from '../composer/DirectorActions';
 import type { Card } from '../review/card-responses';
 import type { TimelineBlock } from '../stream/timeline-types';
@@ -140,6 +141,7 @@ export function ConversationMessages(props: ConversationMessagesProps) {
           />
         )}
       </div>
+      <SelectionTools listRef={props.listRef} pause={props.onDisableFollow} />
       {props.showScrollBottom && (
         <Button
           size="xs"

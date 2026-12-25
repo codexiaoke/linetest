@@ -46,6 +46,7 @@ export {
   ingestGeneratedMedia,
   mediaMime,
   readAssetBytes,
+  registeredMediaPath,
   type IngestAssetRequest,
   type IngestGeneratedMediaOptions,
 } from './ingest/asset-ingest.js';

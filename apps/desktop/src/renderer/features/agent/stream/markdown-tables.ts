@@ -5,6 +5,7 @@ export const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$
 
 export interface TableBlockNode {
   type: 'table';
+  source: string;
   alignments: readonly ('left' | 'center' | 'right' | null)[];
   header: InlineNode[][];
   rows: InlineNode[][][];
@@ -60,5 +61,8 @@ export function parseTableBlock(
     rows.push(splitTableRow(rowLine).map((cell) => parseInline(cell)));
     i++;
   }
-  return { nextIndex: i, block: { type: 'table', alignments, header, rows } };
+  return {
+    nextIndex: i,
+    block: { type: 'table', source: lines.slice(start, i).join('\n'), alignments, header, rows },
+  };
 }

@@ -137,43 +137,15 @@
   background: var(--ui-accent);
   border-color: var(--ui-accent);
 }
-.inlineCode,
-.pathChip {
+.inlineCode {
   font-family: var(--ui-mono);
   font-size: 0.85em;
   border-radius: 4px;
   padding: 0.1em 0.36em;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-}
-.inlineCode {
   background: color-mix(in srgb, var(--ui-text) 10%, transparent);
   color: var(--ui-text);
-}
-.pathChip {
-  appearance: none;
-  display: inline;
-  background: color-mix(in srgb, var(--ui-text) 7%, transparent);
-  border: 1px solid var(--ui-line);
-  color: color-mix(in srgb, var(--ui-text) 90%, var(--ui-muted));
-  font-size: 0.82em;
-  line-height: inherit;
-  cursor: pointer;
-  transition:
-    border-color var(--ui-transition),
-    background-color var(--ui-transition),
-    color var(--ui-transition);
-}
-.pathChip:hover,
-.pathChip:focus-visible {
-  border-color: var(--ui-accent-border);
-  background: var(--ui-tint);
-  color: var(--ui-text);
-  outline: none;
-}
-.pathChip[data-copied='true'] {
-  border-color: var(--ui-accent-border);
-  color: var(--ui-accent);
 }
 .markdown a {
   color: var(--ui-accent);

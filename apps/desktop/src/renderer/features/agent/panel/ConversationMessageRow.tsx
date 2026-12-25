@@ -1,8 +1,9 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useContext, useEffect, useState } from 'react';
 import { Copy01Icon, Edit02Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon } from '../../../shared/ui';
+import { MessageContext, copyText as writeText } from '../message/context';
 import { PlanCardView } from '../cards/PlanCardView';
 import { SettledModificationsGroup } from '../cards/SettledModificationsGroup';
 import { UserMessageTags } from '../composer/ComposerAttachmentStrip';
@@ -17,6 +18,7 @@ import { WorkLogGroup } from '../stream/WorkLogGroup';
 import cards from '../stream/ChatCards.module.css';
 
 function CopyMessageButton({ text }: { text: string }) {
+  const context = useContext(MessageContext);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -30,7 +32,7 @@ function CopyMessageButton({ text }: { text: string }) {
       aria-label="复制回复内容"
       title="复制"
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => setCopied(true));
+        void writeText(text, context?.notify).then(setCopied);
       }}
     >
       <Icon icon={copied ? Tick02Icon : Copy01Icon} size={12} />

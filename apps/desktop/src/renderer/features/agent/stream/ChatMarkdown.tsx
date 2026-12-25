@@ -1,10 +1,14 @@
-import { memo, Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Copy01Icon, TextWrapIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../../shared/ui';
-import { parseMarkdown, type BlockNode, type InlineNode } from './markdown-parser';
+import { MessageFile, MessageText } from '../message/MessageInline';
+import { MessageActions } from '../message/MessageActions';
+import { copyText, MessageContext } from '../message/context';
+import { createMarkdownParser, type BlockNode, type InlineNode } from './markdown-parser';
 import s from './ChatMarkdown.module.css';
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
+  const context = useContext(MessageContext);
   const [copied, setCopied] = useState(false);
   const [wrapped, setWrapped] = useState(true);
 
@@ -16,7 +20,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 
   return (
     <div className={s.codeblock} data-wrap={wrapped ? 'true' : 'false'}>
-      <div className={s.codeHeader}>
+      <div className={s.codeHeader} data-copy-skip="">
         <span className={s.codeLang}>{language || 'text'}</span>
         <div className={s.codeActions}>
           <Button
@@ -37,7 +41,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
             aria-label="复制代码块"
             title={copied ? '已复制' : '复制代码'}
             onClick={() => {
-              void navigator.clipboard?.writeText(code).then(() => setCopied(true));
+              void copyText(code, context?.notify).then(setCopied);
             }}
           >
             <Icon icon={copied ? Tick02Icon : Copy01Icon} size={12} />
@@ -51,56 +55,44 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   );
 }
 
-function PathChip({ path }: { path: string }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1400);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  return (
-    <button
-      type="button"
-      className={s.pathChip}
-      data-copied={copied || undefined}
-      title={copied ? '已复制路径' : `点击复制路径：${path}`}
-      onClick={() => {
-        void navigator.clipboard?.writeText(path).then(() => setCopied(true));
-      }}
-    >
-      {copied ? '已复制 · ' + path : path}
-    </button>
-  );
-}
-
 function renderInline(
   nodes: readonly InlineNode[],
   prefix: string,
   onOpenLink?: (url: string) => void,
+  inLink = false,
 ): ReactNode[] {
   return nodes.map((node, index) => {
     const key = prefix + '-' + index;
-    switch (node.type) {
-      case 'text':
-        return <Fragment key={key}>{node.text}</Fragment>;
-      case 'br':
-        return <br key={key} />;
-      case 'code':
+    if (inLink) {
+      if (node.type === 'text') return node.text;
+      if (node.type === 'path') return node.label || node.path;
+      if (node.type === 'code')
         return (
           <code key={key} className={s.inlineCode}>
             {node.code}
           </code>
         );
+      if (node.type === 'link') return renderInline(node.children, key, onOpenLink, true);
+    }
+    switch (node.type) {
+      case 'text':
+        return <MessageText key={key} text={node.text} />;
+      case 'br':
+        return <br key={key} />;
+      case 'code':
+        return (
+          <code key={key} className={s.inlineCode}>
+            <MessageText text={node.code} code />
+          </code>
+        );
       case 'path':
-        return <PathChip key={key} path={node.path} />;
+        return <MessageFile key={key} {...node} />;
       case 'strong':
-        return <strong key={key}>{renderInline(node.children, key, onOpenLink)}</strong>;
+        return <strong key={key}>{renderInline(node.children, key, onOpenLink, inLink)}</strong>;
       case 'em':
-        return <em key={key}>{renderInline(node.children, key, onOpenLink)}</em>;
+        return <em key={key}>{renderInline(node.children, key, onOpenLink, inLink)}</em>;
       case 'del':
-        return <del key={key}>{renderInline(node.children, key, onOpenLink)}</del>;
+        return <del key={key}>{renderInline(node.children, key, onOpenLink, inLink)}</del>;
       case 'link':
         return (
           <a
@@ -115,7 +107,7 @@ function renderInline(
               onOpenLink(node.href);
             }}
           >
-            {renderInline(node.children, key, onOpenLink)}
+            {renderInline(node.children, key, onOpenLink, true)}
           </a>
         );
     }
@@ -137,7 +129,7 @@ function renderTable(
   onOpenLink?: (url: string) => void,
 ): ReactNode {
   return (
-    <div key={key} className={s.tableWrap}>
+    <div key={key} className={s.tableWrap} data-source={block.source}>
       <table>
         <thead>
           <tr>
@@ -224,6 +216,16 @@ function renderBlock(block: BlockNode, key: string, onOpenLink?: (url: string) =
   }
 }
 
+const MessageBlock = memo(function MessageBlock({
+  block,
+  onOpenLink,
+}: {
+  block: BlockNode;
+  onOpenLink: ((url: string) => void) | undefined;
+}) {
+  return renderBlock(block, 'block', onOpenLink);
+});
+
 /** 参考 T3 Code 的 ChatMarkdown 排版：支持标题、嵌套列表、行内代码、可复制路径芯片、可点击外链、围栏代码块与表格。 */
 export const ChatMarkdown = memo(function ChatMarkdown({
   text,
@@ -234,10 +236,13 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   variant?: 'prose' | 'bubble' | 'muted';
   onOpenLink?: ((url: string) => void) | undefined;
 }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
+  const parse = useMemo(createMarkdownParser, []);
+  const blocks = useMemo(() => parse(text), [parse, text]);
   return (
-    <div className={s.markdown} data-variant={variant}>
-      {blocks.map((block, index) => renderBlock(block, 'b-' + index, onOpenLink))}
-    </div>
+    <MessageActions variant={variant} text={text}>
+      {blocks.map((block, index) => (
+        <MessageBlock key={index} block={block} onOpenLink={onOpenLink} />
+      ))}
+    </MessageActions>
   );
 });

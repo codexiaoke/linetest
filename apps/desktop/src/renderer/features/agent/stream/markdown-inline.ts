@@ -1,9 +1,10 @@
+import { barePath, linkDestination, localPath } from '../message/links';
 /** 行内 Markdown AST 类型与扫描器（行内代码、加粗、斜体、删除线、安全链接、自动链接与本机路径芯片）。 */
 
 export type InlineNode =
   | { type: 'text'; text: string }
   | { type: 'code'; code: string }
-  | { type: 'path'; path: string }
+  | { type: 'path'; path: string; label?: string; image?: boolean }
   | { type: 'strong'; children: InlineNode[] }
   | { type: 'em'; children: InlineNode[] }
   | { type: 'del'; children: InlineNode[] }
@@ -11,9 +12,8 @@ export type InlineNode =
   | { type: 'br' };
 
 const SAFE_HREF = /^(?:https?:\/\/|mailto:)/i;
-// 识别独立的本机绝对路径（例如 /Users/.../SKILL.md），按等宽路径芯片呈现以方便扫读。
-const FILE_PATH_RE = /^\/(?:[\w.@-]+\/)+[\w.@-]+(?::\d+(?:-\d+)?)?/;
-const AUTO_URL_RE = /^https?:\/\/[^\s<>()]+[^\s<>().,;:!?"']/;
+const AUTO_URL_RE =
+  /^https?:\/\/[^\s<>()，。；！？、（）【】「」]*[^\s<>()，。；！？、（）【】「」.,;:!?"']/i;
 const ESCAPE_CHAR_RE = /[\\`*_{}[\]()#+\-.!~|]/;
 
 interface ScanHit {
@@ -58,14 +58,27 @@ function scanCodeSpan(text: string, i: number): ScanHit | null {
 function scanMarkdownLink(text: string, i: number): ScanHit | null {
   const closeBracket = findMatchingPair(text, i, '[', ']');
   if (closeBracket === -1 || text[closeBracket + 1] !== '(') return null;
-  const closeParen = findMatchingPair(text, closeBracket + 1, '(', ')');
+  const endAngle = text[closeBracket + 2] === '<' ? text.indexOf('>)', closeBracket + 3) : -1;
+  const closeParen =
+    endAngle >= 0 ? endAngle + 1 : findMatchingPair(text, closeBracket + 1, '(', ')');
   if (closeParen === -1) return null;
   const label = text.slice(i + 1, closeBracket);
-  const rawHref = text.slice(closeBracket + 2, closeParen).trim();
-  const href = rawHref.split(/\s+/)[0] ?? '';
-  const children = parseInline(label);
-  const nodes: InlineNode[] = SAFE_HREF.test(href) ? [{ type: 'link', href, children }] : children;
-  return { nextIndex: closeParen + 1, nodes };
+  const href = linkDestination(text.slice(closeBracket + 2, closeParen));
+  const image = text[i - 1] === '!';
+  const nextIndex = closeParen + 1;
+  const path = localPath(href);
+  if (path) return { nextIndex, nodes: [{ type: 'path', path, label, image }] };
+  if (!SAFE_HREF.test(href)) {
+    return {
+      nextIndex,
+      nodes: [{ type: 'text', text: label || (image ? '图片不可用' : '链接不可用') }],
+    };
+  }
+  const children: InlineNode[] = [{ type: 'text', text: label || href }];
+  return {
+    nextIndex,
+    nodes: [{ type: 'link', href, children: image || !label ? children : parseInline(label) }],
+  };
 }
 
 function scanStrong(text: string, i: number): ScanHit | null {
@@ -108,7 +121,7 @@ function scanDelimited(text: string, i: number): ScanHit | null {
 function scanAutoToken(text: string, i: number): ScanHit | null {
   const ch = text[i] ?? '';
   const prev = text[i - 1] ?? '';
-  if (ch === 'h' && (i === 0 || /[\s(（【]/.test(prev))) {
+  if (/[hH]/.test(ch) && (i === 0 || /[\s(（【：]/.test(prev))) {
     const urlMatch = text.slice(i).match(AUTO_URL_RE);
     if (urlMatch) {
       const href = urlMatch[0];
@@ -118,11 +131,13 @@ function scanAutoToken(text: string, i: number): ScanHit | null {
       };
     }
   }
-  if (ch === '/' && (i === 0 || /[\s(（【:：]/.test(prev))) {
-    const pathMatch = text.slice(i).match(FILE_PATH_RE);
-    if (pathMatch) {
-      return { nextIndex: i + pathMatch[0].length, nodes: [{ type: 'path', path: pathMatch[0] }] };
-    }
+  if (i === 0 || /[\s(（【:：]/.test(prev)) {
+    const path = barePath(text.slice(i));
+    if (path)
+      return {
+        nextIndex: i + path.length,
+        nodes: [{ type: 'path', path: /^file:/i.test(path) ? (localPath(path) ?? path) : path }],
+      };
   }
   return null;
 }
@@ -131,10 +146,10 @@ function scanInlineToken(text: string, i: number): ScanHit | null {
   const ch = text[i] ?? '';
   if (ch === '\n') return { nextIndex: i + 1, nodes: [{ type: 'br' }] };
   if (ch === '`') return scanCodeSpan(text, i);
+  if (ch === '!' && text[i + 1] === '[') return scanMarkdownLink(text, i + 1);
   if (ch === '[') return scanMarkdownLink(text, i);
   if (ch === '*' || ch === '_' || ch === '~') return scanDelimited(text, i);
-  if (ch === 'h' || ch === '/') return scanAutoToken(text, i);
-  return null;
+  return scanAutoToken(text, i);
 }
 
 /** 行内语法解析：行内代码、加粗、斜体、删除线、安全链接、自动链接与本机文件路径芯片。 */

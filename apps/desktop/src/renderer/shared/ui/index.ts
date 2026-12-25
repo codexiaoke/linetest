@@ -20,3 +20,4 @@ export { isShortcutReserved } from './keyboard';
 export { GuideGallery } from './guides/GuideGallery';
 export { GuideDialog, type Panel as GuidePanelState } from './guides/GuidePanel';
 export { WorkGuidePicker } from './guides/GuidePicker';
+export { ContextMenu, type ContextMenuAction } from './overlays/ContextMenu';

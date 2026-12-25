@@ -10,6 +10,8 @@ import { ProjectCoverKindSchema } from './snapshot.js';
 
 /** 作品、课程、素材、录屏、快照与导出相关的渲染层结构化请求分支。 */
 export const WORK_AND_MEDIA_REQUESTS = [
+  // 文件定位只接受当前作品已经登记的素材 ID，导演消息不能指定宿主路径。
+  z.strictObject({ type: z.literal('reveal_asset'), assetId: IdSchema }),
   z.strictObject({ type: z.literal('retry_asset_analysis'), assetId: IdSchema }),
   z.strictObject({ type: z.literal('transcribe_asset'), assetId: IdSchema }),
   z.strictObject({

@@ -1,15 +1,17 @@
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useMemo, type ReactNode } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { ClipView, Send } from '../../../shared/model';
 import { ComposerDropOverlay } from '../composer/ComposerAttachmentStrip';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
+import { MessageContext } from '../message/context';
+import { messageTargets, type MessageNavigation } from '../message/targets';
 import { ConversationComposer } from './ConversationComposer';
 import { ConversationHeader } from './ConversationHeader';
 import { ConversationMessages } from './ConversationMessages';
 import { useConversationPanelState } from './useConversationPanelState';
 import s from './ConversationPanel.module.css';
 
-export interface ConversationPanelProps {
+export interface ConversationPanelProps extends MessageNavigation {
   composer?: ReturnType<typeof useDirectorComposer>;
   snapshot: WorkbenchSnapshot;
   send: Send;
@@ -29,6 +31,8 @@ export interface ConversationPanelProps {
 /** 参考 T3 Code 聊天面板布局：极简顶栏、无噪点消息流、底部圆角悬浮输入卡与内嵌通道/发送区。 */
 export function ConversationPanel({
   composer,
+  seek,
+  select,
   snapshot,
   send,
   clip,
@@ -73,6 +77,22 @@ export function ConversationPanel({
     },
     [hasVoiceDraftRef, setDraft, setVoiceNote, composerInputRef],
   );
+  const quoteGap = st.draft && !st.draft.endsWith('\n') ? '\n\n' : '';
+  const quote = useCallback(
+    (text: string) => {
+      const input = composerInputRef.current;
+      if (!input || !text.trim()) return;
+      input.focus();
+      input.replaceBeforeCaret(0, quoteGap + text.trim().replace(/^/gm, '> ') + '\n\n');
+    },
+    [composerInputRef, quoteGap],
+  );
+  const notify = st.files.setComposerNotice;
+  const targets = useMemo(
+    () => messageTargets(view, snapshot.jobs, send, { seek, select }),
+    [view, snapshot.jobs, send, seek, select],
+  );
+  const context = useMemo(() => ({ targets, quote, notify }), [targets, quote, notify]);
   const reconnectAgent = useCallback(
     () => void send({ type: 'reset_session', clearHistory: false }),
     [send],
@@ -101,35 +121,37 @@ export function ConversationPanel({
         onReconnect={reconnectAgent}
         send={send}
       />
-      <ConversationMessages
-        listRef={st.scroll.listRef}
-        timelineRef={st.scroll.timelineRef}
-        onWheel={st.scroll.onWheel}
-        onScroll={st.scroll.onScroll}
-        showScrollBottom={st.scroll.showScrollBottom}
-        onScrollToBottom={() => st.scroll.scrollToBottom('smooth')}
-        onDisableFollow={st.scroll.disableFollow}
-        snapshot={snapshot}
-        blocks={st.derived.blocks}
-        chains={st.derived.chains}
-        plans={st.derived.plans}
-        busy={st.busy}
-        tailHasLiveWork={st.derived.tailHasLiveWork}
-        isEmptyWork={st.derived.isEmptyWork}
-        showSuggestions={view.status === 'base' && !st.busy && !st.derived.pendingCards.length}
-        focusedStudio={focusedStudio}
-        quickActions={st.derived.quickActions}
-        capturing={capturing}
-        shortcutDisabled={capturing || st.derived.missingKey || st.derived.needsDisclosure}
-        batchAccepting={st.batchAccepting}
-        send={send}
-        onOpenLink={openExternalLink}
-        onFocusPermission={focusPermission}
-        onEditResend={editResend}
-        onSubmitShortcut={(prompt, references) =>
-          void st.submitPrompt(prompt, 'shortcut', references)
-        }
-      />
+      <MessageContext value={context}>
+        <ConversationMessages
+          listRef={st.scroll.listRef}
+          timelineRef={st.scroll.timelineRef}
+          onWheel={st.scroll.onWheel}
+          onScroll={st.scroll.onScroll}
+          showScrollBottom={st.scroll.showScrollBottom}
+          onScrollToBottom={() => st.scroll.scrollToBottom('smooth')}
+          onDisableFollow={st.scroll.disableFollow}
+          snapshot={snapshot}
+          blocks={st.derived.blocks}
+          chains={st.derived.chains}
+          plans={st.derived.plans}
+          busy={st.busy}
+          tailHasLiveWork={st.derived.tailHasLiveWork}
+          isEmptyWork={st.derived.isEmptyWork}
+          showSuggestions={view.status === 'base' && !st.busy && !st.derived.pendingCards.length}
+          focusedStudio={focusedStudio}
+          quickActions={st.derived.quickActions}
+          capturing={capturing}
+          shortcutDisabled={capturing || st.derived.missingKey || st.derived.needsDisclosure}
+          batchAccepting={st.batchAccepting}
+          send={send}
+          onOpenLink={openExternalLink}
+          onFocusPermission={focusPermission}
+          onEditResend={editResend}
+          onSubmitShortcut={(prompt, references) =>
+            void st.submitPrompt(prompt, 'shortcut', references)
+          }
+        />
+      </MessageContext>
       <ConversationComposer
         snapshot={snapshot}
         send={send}

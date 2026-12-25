@@ -1,3 +1,4 @@
+import type { ContextMenuAction } from '../../../shared/ui';
 import type { TransitionSpec } from '@linetest/contracts';
 import {
   activeTake,
@@ -13,7 +14,6 @@ import { detachAnchor, splitAt } from '../timeline-snap';
 import { transitionPreview } from './timeline-seam';
 import {
   clipReference,
-  type ContextMenuAction,
   type CopiedClip,
   type TimelineComposer,
   type TimelineMenuState,

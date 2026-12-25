@@ -48,7 +48,7 @@ export {
 };
 
 /** 主进程根据清单定位文件；归档项不能通过链接越过作品目录。 */
-function registeredMediaPath(directory: string, asset: AssetRecord) {
+export function registeredMediaPath(directory: string, asset: AssetRecord) {
   const file =
     asset.location.kind === 'archived'
       ? workPath(directory, asset.location.path)

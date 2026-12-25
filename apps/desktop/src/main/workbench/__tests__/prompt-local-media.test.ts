@@ -8,6 +8,27 @@ import {
   withMediaWork,
 } from '../../__tests__/fixtures/media-fixtures.js';
 
+it('对话只按登记 ID 显示素材，不能传入本机路径或定位已移走的文件', async () => {
+  const revealFileInExplorer = vi.fn(async () => {});
+  await withMediaWork(
+    async (host, _work, root) => {
+      const filePath = join(root, '示例 原图.png');
+      writeFileSync(filePath, '图片');
+      await host.dispatch({ type: 'import_asset', filePath });
+      const asset = currentWork(host).assets[0];
+      if (!asset) throw new Error('缺少素材');
+      const reveal = (assetId: string) => host.dispatch({ type: 'reveal_asset', assetId });
+      await reveal(asset.id);
+      expect(revealFileInExplorer).toHaveBeenCalledExactlyOnceWith(filePath);
+      await expect(reveal(filePath)).rejects.toThrow();
+      renameSync(filePath, join(root, '移走.png'));
+      await expect(reveal(asset.id)).rejects.toThrow('素材文件不存在');
+      expect(revealFileInExplorer).toHaveBeenCalledOnce();
+    },
+    { revealFileInExplorer },
+  );
+});
+
 it('发给导演前广播外部素材与独立文稿，工具只读点名文稿，重复发送不增加登记也不落轨', async () => {
   await withMediaWork(async (host, work, root) => {
     const current = host['current'];

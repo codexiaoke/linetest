@@ -42,15 +42,6 @@ export interface TimelinePoint {
   label?: string | undefined;
 }
 
-export interface ContextMenuAction {
-  label: string;
-  shortcut?: string | undefined;
-  danger?: boolean | undefined;
-  disabled?: boolean | undefined;
-  separatorBefore?: boolean | undefined;
-  run: () => void;
-}
-
 export interface MarqueeRect {
   left: number;
   top: number;

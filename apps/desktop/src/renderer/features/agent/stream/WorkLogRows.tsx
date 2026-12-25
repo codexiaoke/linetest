@@ -14,6 +14,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { toolFailure } from './tool-call-labels';
 import { Button, Disclosure, Icon } from '../../../shared/ui';
+import { ToolOutput } from '../message/MessageActions';
 import { ChatMarkdown } from './ChatMarkdown';
 import {
   formatClockTime,
@@ -73,6 +74,8 @@ export function ToolCallRow({
 }) {
   const icon = entry.failed ? AlertCircleIcon : CATEGORY_ICONS[entry.icon];
   const failure = toolFailure(entry);
+  const [expanded, setExpanded] = useState(false);
+  const output = entry.tool.status === 'completed' && entry.tool.outputText;
 
   return (
     <div className={s.entryWrap}>
@@ -88,18 +91,29 @@ export function ToolCallRow({
         <span className={s.entryLabel} title={entry.label}>
           {entry.label}
         </span>
+        {output && (
+          <Button
+            size="xs"
+            aria-expanded={expanded}
+            aria-label={expanded ? '收起工具结果' : '查看工具结果'}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            <Icon icon={ArrowRight01Icon} size={12} />
+          </Button>
+        )}
         {timeText && (
           <span className={s.entryTrailing}>
             <span className={s.entryTime}>{timeText}</span>
           </span>
         )}
       </div>
+      {expanded && output && <ToolOutput text={output} className={s.details} />}
       {failure && (
         <div className={s.failureNote}>
           {failure.reason}
           {failure.details && (
             <Disclosure title="查看详情">
-              <pre className={s.details}>{failure.details}</pre>
+              <ToolOutput text={failure.details} className={s.details} />
             </Disclosure>
           )}
         </div>

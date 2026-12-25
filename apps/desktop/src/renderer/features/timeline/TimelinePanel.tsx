@@ -1,7 +1,7 @@
 import { memo } from 'react';
 import type { TimelinePanelProps } from './model/timeline-types';
 import { useTimelineController } from './model/useTimelineController';
-import { TimelineContextMenu } from './TimelineContextMenu';
+import { ContextMenu } from '../../shared/ui';
 import { StoryStrip } from './ui/StoryStrip';
 import { TimelineSurface } from './ui/TimelineSurface';
 import { TimelineToolbar } from './ui/TimelineToolbar';
@@ -139,7 +139,8 @@ export const TimelinePanel = memo(function TimelinePanel(props: TimelinePanelPro
         </div>
       )}
       {state.contextMenu && contextActions.length > 0 && (
-        <TimelineContextMenu
+        <ContextMenu
+          label="片段快捷操作"
           x={state.contextMenu.x}
           y={state.contextMenu.y}
           actions={contextActions}

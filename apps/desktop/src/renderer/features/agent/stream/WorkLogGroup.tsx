@@ -84,7 +84,22 @@ export const WorkLogGroup = memo(function WorkLogGroup({
       </Button>
 
       <AnimatedCollapse open={expanded}>
-        <div className={s.sections} role="region" aria-label="工作过程详情">
+        <div
+          className={s.sections}
+          role="region"
+          aria-label="工作过程详情"
+          onMouseUp={(event) => {
+            // 用户正选取过程文字时，回合结束后保留展开状态，避免选区随内容一起消失。
+            const selection = window.getSelection();
+            if (
+              isRunning &&
+              selection &&
+              !selection.isCollapsed &&
+              event.currentTarget.contains(selection.anchorNode)
+            )
+              setUserExpanded(true);
+          }}
+        >
           {turn.workSections.map((section) => {
             const rawTime = formatClockTime(
               section.kind === 'tool_group' ? section.createdAt : section.entry.createdAt,

@@ -7,6 +7,7 @@ import {
   ingestGeneratedMedia,
   MEDIA_EXTENSIONS,
   mediaMime,
+  registeredMediaPath,
 } from '../../domains/media/index.js';
 import {
   addAuthorizedFolder,
@@ -271,6 +272,16 @@ export const mediaLifecycleHandlers = {
 };
 
 export const mediaWorkHandlers = {
+  reveal_asset: (
+    ctx: WorkbenchHostContext,
+    current: OpenWork,
+    req: Extract<HostRequest, { type: 'reveal_asset' }>,
+  ) => {
+    const repo = current.editor.repo;
+    const asset = repo.work.assets.find((item) => item.id === req.assetId);
+    if (!asset || !ctx.options.revealFileInExplorer) throw new Error('无法定位此素材');
+    return ctx.options.revealFileInExplorer(registeredMediaPath(repo.directory, asset));
+  },
   retry_asset_analysis: (_ctx: WorkbenchHostContext, current: OpenWork, req: RetryAnalysisReq) =>
     current.analysis.retry(req.assetId),
   transcribe_asset: (_ctx: WorkbenchHostContext, current: OpenWork, req: TranscribeAssetReq) =>

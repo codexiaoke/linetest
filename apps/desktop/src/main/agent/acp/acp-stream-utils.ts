@@ -1,4 +1,9 @@
-import type { PlanEntry, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
+import type {
+  ContentBlock,
+  PlanEntry,
+  ToolCallContent,
+  ToolCallLocation,
+} from '@agentclientprotocol/sdk';
 import {
   IMAGE_INPUT_NOTICE,
   VideoToolSchemas,
@@ -128,14 +133,56 @@ function toolOutputText(text: string) {
   }
 }
 
+// 只让文件地址和普通网页链接进入可点击区域，二进制 data URI 不进快照和对话历史。
+function resourceLabel(label: string, uri?: string | null) {
+  const name = label
+    .trim()
+    .slice(0, 512)
+    .replace(/[\r\n[\]\\]/g, ' ');
+  const path = uri?.trim();
+  if (!path || path.length > 4096 || !/^(?:https?:\/\/|file:\/\/\/|\/|[a-z]:[\\/])/i.test(path))
+    return name;
+  if (/[\r\n<>]/.test(path)) return name;
+  return '[' + name + '](<' + path + '>)';
+}
+
+/** 非文本块独占一段，防止和前后增量拼成同一个链接。历史只保留可读内容和安全引用。 */
+export function displayAcpContent(block: ContentBlock): string {
+  switch (block.type) {
+    case 'text':
+      return block.text;
+    case 'resource_link': {
+      const link = resourceLabel(block.title || block.name || '资源', block.uri);
+      return block.description ? link + ' · ' + block.description.slice(0, 2048) : link;
+    }
+    case 'resource':
+      if ('text' in block.resource) {
+        const text = block.resource.text;
+        return text.length > 65536
+          ? text.slice(0, 65536) + '\n（仅显示资源前 65536 个字符）'
+          : text || '空文本资源';
+      }
+      return resourceLabel(
+        '附件（' + (block.resource.mimeType || '二进制文件') + '）',
+        block.resource.uri,
+      );
+    case 'image':
+      return resourceLabel('图片（' + block.mimeType + '）', block.uri);
+    case 'audio':
+      return resourceLabel('音频（' + block.mimeType + '，无可播放地址）');
+    default:
+      return '暂不支持显示此类内容';
+  }
+}
+
 function extractToolContentText(
   content: readonly ToolCallContent[] | null | undefined,
   rawOutput: unknown,
 ): string | undefined {
   const chunks: string[] = [];
   for (const entry of content ?? []) {
-    if (entry.type === 'content' && entry.content.type === 'text') {
-      const text = entry.content.text.trim();
+    if (entry.type === 'content') {
+      const text = displayAcpContent(entry.content).trim();
       if (text) chunks.push(toolOutputText(text));
     } else if (entry.type === 'diff' && 'path' in entry && typeof entry.path === 'string') {
       chunks.push(`修改文件：${entry.path}`);

@@ -91,6 +91,42 @@ function FilePreviewDialog({
   return null;
 }
 
+function FileActions({
+  reveal,
+  canCopy,
+  target,
+  notify,
+}: {
+  reveal?: (() => void) | undefined;
+  canCopy: boolean;
+  target: string;
+  notify?: ((text: string) => void) | undefined;
+}) {
+  if (!reveal && !canCopy) return null;
+  return (
+    <span className={s.fileActions} data-copy-skip="">
+      {reveal && (
+        <Button size="xs" onClick={reveal}>
+          在文件夹中显示
+        </Button>
+      )}
+      {canCopy && (
+        <Button
+          size="xs"
+          iconOnly
+          variant="ghost"
+          className={s.copyPathBtn}
+          aria-label="复制文件路径"
+          title={'复制路径：' + target}
+          onClick={copyPathAction(target, notify)}
+        >
+          <Icon icon={Copy01Icon} size={12} />
+        </Button>
+      )}
+    </span>
+  );
+}
+
 /** 已导出成片和已登记音视频/图片点击直接在应用内弹窗播放；其余路径保留复制入口。 */
 export function MessageFile({
   path,
@@ -118,25 +154,12 @@ export function MessageFile({
         {fileLabel(path, name, label)}
       </FileChip>
       <MediaPreview asset={file?.asset} inline={Boolean(image)} />
-      {file?.reveal ? (
-        <Button size="xs" data-copy-skip="" onClick={file.reveal}>
-          在文件夹中显示
-        </Button>
-      ) : null}
-      {playHint && (
-        <Button
-          size="xs"
-          iconOnly
-          variant="ghost"
-          className={s.copyPathBtn}
-          data-copy-skip=""
-          aria-label="复制文件路径"
-          title={'复制路径：' + target}
-          onClick={copyPathAction(target, context?.notify)}
-        >
-          <Icon icon={Copy01Icon} size={12} />
-        </Button>
-      )}
+      <FileActions
+        reveal={file?.reveal}
+        canCopy={Boolean(playHint)}
+        target={target}
+        notify={context?.notify}
+      />
       {dialogOpen && file && (
         <FilePreviewDialog file={file} title={name} close={() => setDialogOpen(false)} />
       )}

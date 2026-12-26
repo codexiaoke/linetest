@@ -45,10 +45,15 @@
   color: var(--ui-accent);
   vertical-align: -1px;
 }
+.fileActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
 .copyPathBtn {
   color: var(--ui-muted);
-  margin-inline-start: 2px;
-  vertical-align: middle;
 }
 .dialogVideo {
   display: block;

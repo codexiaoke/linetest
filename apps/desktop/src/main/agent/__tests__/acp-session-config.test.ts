@@ -2,9 +2,12 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import { agentCacheKey } from '@linetest/contracts';
 import { AppConfigStore } from '../../infra/config/config-store.js';
 import { AgentCacheStore } from '../acp/agent-cache-store.js';
+import { authenticateAcpIfNeeded, type AcpAuthRequester } from '../acp/agent-catalog-probe.js';
+import { decideSubagentPermission } from '../orchestration/subagent-tools.js';
 import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
 import { buildTestBridgeEntry, writeSyntheticAgent } from './acp-test-harness.js';
 
@@ -211,3 +214,171 @@ await conn.closed;
     rmSync(root, { recursive: true, force: true });
   }
 }, 40000);
+
+it('Antigravity 会话在建会前自动执行 oauth-personal 认证，未登录时给出中文登录指引，其他通道不触发', async () => {
+  const request = vi.fn<AcpAuthRequester['agent']['request']>(async () => ({}));
+  const connection: AcpAuthRequester = { agent: { request } };
+  const callOpts = {
+    cancellationSignal: new AbortController().signal,
+    stopWaitingOnCancel: true,
+  };
+
+  // 非 Antigravity 通道不发送 authenticate 请求。
+  await authenticateAcpIfNeeded(
+    connection,
+    { id: 'codex', file: '/usr/local/bin/codex-acp' },
+    { agentInfo: { name: 'Codex ACP' }, authMethods: [{ id: 'oauth-personal' }] },
+    callOpts,
+  );
+  expect(request).not.toHaveBeenCalled();
+
+  // Antigravity 通道优先选用 oauth-personal。
+  await authenticateAcpIfNeeded(
+    connection,
+    { id: 'antigravity', file: '/usr/local/bin/agy' },
+    {
+      agentInfo: { name: 'Antigravity ACP Server' },
+      authMethods: [{ id: 'api-key' }, { id: 'oauth-personal' }],
+    },
+    callOpts,
+  );
+  expect(request).toHaveBeenCalledWith('authenticate', { methodId: 'oauth-personal' }, callOpts);
+
+  // 未登录报错被转换成明确的中文操作提示。
+  request.mockRejectedValueOnce(new Error('Authentication required'));
+  await expect(
+    authenticateAcpIfNeeded(
+      connection,
+      { id: 'custom', file: '/opt/bin/agy' },
+      { authMethods: [{ id: 'oauth-personal' }] },
+      callOpts,
+    ),
+  ).rejects.toThrow(/agy login/);
+});
+
+it('外部 ACP 子智能体权限门禁仅放行单次 Linetest 只读 MCP，拒绝命令、写入、外源 MCP 与长期授权', () => {
+  const options: RequestPermissionRequest['options'] = [
+    { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+    { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+  ];
+  const makeReq = (
+    toolCall: RequestPermissionRequest['toolCall'],
+    opts: RequestPermissionRequest['options'] = options,
+    sessionId = 'sess-1',
+  ): RequestPermissionRequest => ({ sessionId, toolCall, options: opts });
+
+  // Antigravity 结构的只读 inspect_work -> 放行单次授权。
+  expect(
+    decideSubagentPermission(
+      makeReq({
+        toolCallId: 'c1',
+        kind: 'execute',
+        title: 'MCP Tool inspect_work',
+        rawInput: { ServerName: 'linetest', ToolName: 'inspect_work', Arguments: {} },
+      }),
+      'sess-1',
+    ),
+  ).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+
+  // Codex 结构的只读 preview_canvas 及前置 reported 回退 -> 放行单次授权。
+  const codexReported: RequestPermissionRequest['toolCall'] = {
+    toolCallId: 'c2',
+    kind: 'execute',
+    title: 'linetest: preview_canvas',
+    rawInput: { server: 'linetest', tool: 'preview_canvas', arguments: {} },
+  };
+  expect(
+    decideSubagentPermission(
+      makeReq({ toolCallId: 'c2', kind: 'execute' }),
+      'sess-1',
+      codexReported,
+    ),
+  ).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+
+  // 命名式只读 inspect_media -> 放行；带写入参数 visualNote / importFrom -> 拒绝。
+  expect(
+    decideSubagentPermission(
+      makeReq({
+        toolCallId: 'c3',
+        kind: 'execute',
+        title: 'mcp__linetest__inspect_media',
+        rawInput: { assetId: 'a1' },
+      }),
+      'sess-1',
+    ),
+  ).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+  expect(
+    decideSubagentPermission(
+      makeReq({
+        toolCallId: 'c4',
+        kind: 'execute',
+        title: 'MCP Tool inspect_media',
+        rawInput: {
+          ServerName: 'linetest',
+          ToolName: 'inspect_media',
+          Arguments: { assetId: 'a1', visualNote: '越权写场记' },
+        },
+      }),
+      'sess-1',
+    ),
+  ).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+
+  // 写入型工具、非 linetest MCP、本机命令（即便标题伪装）、文件编辑与会话不匹配一律拒绝。
+  const deniedCases: Array<RequestPermissionRequest['toolCall']> = [
+    {
+      toolCallId: 'd1',
+      kind: 'execute',
+      rawInput: { ServerName: 'linetest', ToolName: 'write_scene', Arguments: {} },
+    },
+    {
+      toolCallId: 'd2',
+      kind: 'execute',
+      title: 'linetest: inspect_work',
+      rawInput: { ServerName: 'other', ToolName: 'inspect_work', Arguments: {} },
+    },
+    {
+      toolCallId: 'd3',
+      kind: 'execute',
+      title: 'linetest: inspect_work',
+      rawInput: { CommandLine: 'ls -la' },
+    },
+    {
+      toolCallId: 'd4',
+      kind: 'edit',
+      title: 'mcp__linetest__inspect_work',
+      rawInput: {},
+    },
+  ];
+  for (const tc of deniedCases) {
+    expect(decideSubagentPermission(makeReq(tc), 'sess-1')).toEqual({
+      outcome: { outcome: 'selected', optionId: 'deny' },
+    });
+  }
+  expect(
+    decideSubagentPermission(
+      makeReq(
+        {
+          toolCallId: 'd5',
+          kind: 'execute',
+          rawInput: { ServerName: 'linetest', ToolName: 'inspect_work', Arguments: {} },
+        },
+        [{ optionId: 'allow_always', name: 'Always', kind: 'allow_once' }],
+      ),
+      'sess-1',
+    ),
+  ).toEqual({ outcome: { outcome: 'cancelled' } });
+  expect(
+    decideSubagentPermission(
+      makeReq(
+        {
+          toolCallId: 'd6',
+          kind: 'execute',
+          rawInput: { ServerName: 'linetest', ToolName: 'inspect_work', Arguments: {} },
+        },
+        options,
+        'other-session',
+      ),
+      'sess-1',
+    ),
+  ).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+});

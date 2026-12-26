@@ -20,6 +20,7 @@ import {
   resolveExecutable,
   terminateAgent,
   type AgentResolutionOptions,
+  type ResolvedAgentProcess,
 } from './agent-process.js';
 import { writeFileAtomic } from '../../infra/atomic-fs.js';
 
@@ -105,6 +106,51 @@ export async function probeAgentConfigs(
   );
 }
 
+export interface AcpAuthRequester {
+  readonly agent: {
+    request(
+      method: 'authenticate',
+      params: { methodId: string },
+      options?: { cancellationSignal?: AbortSignal; stopWaitingOnCancel?: boolean },
+    ): Promise<unknown>;
+  };
+}
+
+/**
+ * Antigravity（agy acp）需在 session/new 或 session/load 之前显式执行 ACP authenticate 以选择凭据来源；
+ * 仅对 Antigravity 通道触发，不影响其他免显式认证的 ACP 适配器。
+ */
+export async function authenticateAcpIfNeeded(
+  connection: AcpAuthRequester,
+  agent: Pick<ResolvedAgentProcess, 'id' | 'file'>,
+  init: {
+    readonly agentInfo?: { readonly name?: string } | null | undefined;
+    readonly authMethods?: readonly { readonly id: string }[] | null | undefined;
+  },
+  callOpts: { readonly cancellationSignal: AbortSignal; readonly stopWaitingOnCancel: boolean },
+): Promise<void> {
+  const isAntigravity =
+    agent.id === 'antigravity' ||
+    /^agy(?:\.(?:exe|cmd|bat))?$/i.test(basename(agent.file)) ||
+    init.agentInfo?.name === 'Antigravity ACP Server';
+  if (!isAntigravity) return;
+  const methods = init.authMethods ?? [];
+  const preferred =
+    methods.find((m) => m.id === 'oauth-personal')?.id ?? methods[0]?.id ?? 'oauth-personal';
+  try {
+    await connection.agent.request('authenticate', { methodId: preferred }, callOpts);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/authentication required|sign in|no browser|login|not authenticated/i.test(msg)) {
+      throw new Error(
+        'Antigravity 尚未登录，请先在终端运行 agy login（或 agy acp --login）完成登录后重连。',
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
 /** 探测和单次协作用独立空目录，不注册作品工具，也不继承任何会话权限。 */
 export async function withIsolatedAgent<T>(
   input: {
@@ -152,6 +198,7 @@ export async function withIsolatedAgent<T>(
       callOpts,
     );
     if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP 协议版本不兼容');
+    await authenticateAcpIfNeeded(connection, agent, init, callOpts);
     const session = await connection.agent.request(
       'session/new',
       { cwd, mcpServers: [] },

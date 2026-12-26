@@ -179,6 +179,32 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
   expect(prefixedThinkingHtml).toContain('>高<');
   expect(prefixedThinkingHtml).not.toContain('Thinking: high');
 
+  const agyExtraHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      connection: { status: 'ready', agentId: 'antigravity', sessionId: 'sess-3' },
+      configOptions: [
+        {
+          kind: 'session_config',
+          id: 'model',
+          label: 'Model',
+          value: 'gemini-4-neon',
+          options: [{ id: 'gemini-4-neon', label: 'Gemini Neon' }],
+        },
+        {
+          kind: 'session_config',
+          id: 'thought_level',
+          label: 'Thinking Level',
+          value: 'xhigh',
+          options: [{ id: 'xhigh', label: 'Extra' }],
+        },
+      ],
+    },
+  });
+  expect(agyExtraHtml).toContain('Gemini Neon');
+  expect(agyExtraHtml).toContain('>极高<');
+
   const fallbackHtml = renderDirector({
     ...base,
     preferredAgent: null,

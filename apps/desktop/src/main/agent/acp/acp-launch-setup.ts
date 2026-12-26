@@ -22,7 +22,7 @@ import {
 import { ToolBridgeServer } from './tool-bridge-server.js';
 
 export function buildMcpServerConfig(
-  host: AcpHostOptions,
+  host: { readonly bridgeEntry?: string | undefined },
   bridge: ToolBridgeServer,
 ): McpServerStdio {
   return {

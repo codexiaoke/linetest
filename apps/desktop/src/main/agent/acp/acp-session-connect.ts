@@ -14,6 +14,7 @@ import {
 } from '@linetest/contracts';
 import { launchConnectedAgent } from './acp-launch-setup.js';
 import type { AcpHostOptions } from './acp-stream-utils.js';
+import { authenticateAcpIfNeeded } from './agent-catalog-probe.js';
 import {
   agentSearchDirs,
   resolveAgent,
@@ -57,28 +58,6 @@ async function tryLoadSavedSession(input: {
   return { sessionId: savedSessionId, configOptions };
 }
 
-async function openNewAcpSession(
-  connection: ClientConnection,
-  agent: ResolvedAgentProcess,
-  sessionRequest: NewSessionRequest,
-  timeout: { cancellationSignal: AbortSignal; stopWaitingOnCancel: true },
-) {
-  try {
-    return await connection.agent.request('session/new', sessionRequest, timeout);
-  } catch (error) {
-    if (
-      agent.id === 'antigravity' &&
-      error instanceof Error &&
-      /authentication required/i.test(error.message)
-    ) {
-      throw new Error('Antigravity 尚未登录，请先在终端运行 agy login 完成登录后重连。', {
-        cause: error,
-      });
-    }
-    throw error;
-  }
-}
-
 /** 完成 initialize 与 session/load（或回退 session/new）握手。 */
 async function negotiateAcpSession(input: {
   host: AcpHostOptions;
@@ -110,6 +89,8 @@ async function negotiateAcpSession(input: {
     timeout,
   );
   if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP 协议版本不兼容');
+  await authenticateAcpIfNeeded(connection, agent, init, timeout);
+  lifetime.throwIfAborted();
   const images = init.agentCapabilities?.promptCapabilities?.image ?? false;
   // 扩展声明在 initialize 顶层 _meta，续接历史会话也只认本次握手。
   const nativeSteering = z
@@ -146,7 +127,7 @@ async function negotiateAcpSession(input: {
   }
 
   const sessionRequest: NewSessionRequest = { cwd, mcpServers: [mcp] };
-  const session = await openNewAcpSession(connection, agent, sessionRequest, timeout);
+  const session = await connection.agent.request('session/new', sessionRequest, timeout);
   lifetime.throwIfAborted();
   return {
     sessionId: session.sessionId,

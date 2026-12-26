@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   type ClientConnection,
   type McpServerStdio,
+  type RequestPermissionRequest,
   type SessionConfigOption,
   type SessionNotification,
 } from '@agentclientprotocol/sdk';
@@ -17,17 +18,12 @@ import {
   type SubagentReadOnlyVideoToolName,
   type VideoToolName,
 } from '@linetest/contracts';
-import { fileURLToPath } from 'node:url';
-import { preparePiSession } from '../acp/acp-launch-setup.js';
-import {
-  LINETEST_MCP_SERVER,
-  stripToolOutputImages,
-  toToolCallPatch,
-} from '../acp/acp-stream-utils.js';
+import { buildMcpServerConfig, preparePiSession } from '../acp/acp-launch-setup.js';
+import { authenticateAcpIfNeeded } from '../acp/agent-catalog-probe.js';
+import { stripToolOutputImages, toToolCallPatch } from '../acp/acp-stream-utils.js';
 import { isCodexAgent } from '../acp/agent-channel-catalog.js';
 import {
   agentSearchDirs,
-  electronNodeExecutable,
   launchAgent,
   resolveAgent,
   resolveClaudeCli,
@@ -46,6 +42,8 @@ import {
   SubagentActivityTracker,
   assertSubagentReadOnlyCall,
   buildSubagentSystemPrompt,
+  decideSubagentPermission,
+  isUnsafeSubagentToolCall,
   subagentToolProgressLabel,
 } from './subagent-tools.js';
 
@@ -55,19 +53,6 @@ export interface AcpSubagentOptions {
   readonly resolution: AgentResolutionOptions;
   readonly bridgeEntry?: string | undefined;
   readonly executor: SubagentReadOnlyExecutor;
-}
-
-function buildChildMcp(bridge: ToolBridgeServer, bridgeEntry?: string): McpServerStdio {
-  return {
-    name: LINETEST_MCP_SERVER,
-    command: electronNodeExecutable(),
-    args: [bridgeEntry ?? fileURLToPath(new URL('../acp/acp-bridge.js', import.meta.url))],
-    env: [
-      { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-      { name: 'LINETEST_SOCKET', value: bridge.address },
-      { name: 'LINETEST_TOKEN', value: bridge.token },
-    ],
-  };
 }
 
 function buildChildEnv(
@@ -106,6 +91,7 @@ function applyChildUpdate(
   update: SessionNotification['update'],
   tracker: SubagentActivityTracker,
   input: SubagentRunInput,
+  reportedCalls: Map<string, RequestPermissionRequest['toolCall']>,
 ) {
   if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
     tracker.appendText(update.content.text);
@@ -118,6 +104,11 @@ function applyChildUpdate(
     return;
   }
   if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+    if (update.status === 'completed' || update.status === 'failed') {
+      reportedCalls.delete(update.toolCallId);
+    } else if (update.sessionUpdate === 'tool_call' || isUnsafeSubagentToolCall(update)) {
+      reportedCalls.set(update.toolCallId, update);
+    }
     const patch = toToolCallPatch(update, input.clean);
     const label = subagentToolProgressLabel(update.title ?? patch.name ?? 'tool', update.rawInput);
     tracker.upsertTool(patch, label);
@@ -171,6 +162,7 @@ async function configureAcpChildSession(input: {
 
 async function executeAcpChildTurn(params: {
   connection: ClientConnection;
+  agent: ReturnType<typeof resolveAgent>;
   cwd: string;
   mcp: McpServerStdio;
   isCodex: boolean;
@@ -178,7 +170,7 @@ async function executeAcpChildTurn(params: {
   input: SubagentRunInput;
   setActive: (info: { sessionId: string; supportsImages: boolean }) => void;
 }) {
-  const { connection, cwd, mcp, isCodex, model, input, setActive } = params;
+  const { connection, agent, cwd, mcp, isCodex, model, input, setActive } = params;
   const { signal, task, role } = input;
   const handshakeSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
   const handshakeOpts = { cancellationSignal: handshakeSignal, stopWaitingOnCancel: true as const };
@@ -191,6 +183,7 @@ async function executeAcpChildTurn(params: {
     handshakeOpts,
   );
   if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP 协议版本不兼容');
+  await authenticateAcpIfNeeded(connection, agent, init, handshakeOpts);
   const supportsImages = init.agentCapabilities?.promptCapabilities?.image ?? false;
   const session = await connection.agent.request(
     'session/new',
@@ -228,6 +221,7 @@ export async function runAcpSubagent(
   const agent = resolveAgent(opts.target, dirs, opts.resolution);
   const cwd = mkdtempSync(join(tmpdir(), 'linetest-subagent-'));
   const tracker = new SubagentActivityTracker(clean);
+  const reportedCalls = new Map<string, RequestPermissionRequest['toolCall']>();
   let supportsImages = false;
   let activeSessionId: string | undefined;
   const bridge = new ToolBridgeServer(
@@ -246,22 +240,29 @@ export async function runAcpSubagent(
   try {
     await bridge.listen();
     signal.throwIfAborted();
-    const mcp = buildChildMcp(bridge, opts.bridgeEntry);
+    const mcp = buildMcpServerConfig({ bridgeEntry: opts.bridgeEntry }, bridge);
     const { env, isCodex } = buildChildEnv(agent, cwd, dirs, mcp);
     child = launchAgent(cwd, agent, dirs, env);
     child.stderr.resume();
     child.on('error', (error) => connection?.close(error));
     const stream = ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout));
     connection = client()
-      .onRequest('session/request_permission', async () => ({
-        outcome: { outcome: 'cancelled' as const },
-      }))
+      .onRequest('session/request_permission', async ({ params }) =>
+        decideSubagentPermission(
+          params,
+          activeSessionId,
+          reportedCalls.get(params.toolCall.toolCallId),
+        ),
+      )
       .onNotification('session/update', ({ params }) => {
-        if (params.sessionId === activeSessionId) applyChildUpdate(params.update, tracker, input);
+        if (params.sessionId === activeSessionId) {
+          applyChildUpdate(params.update, tracker, input, reportedCalls);
+        }
       })
       .connect(stream);
     await executeAcpChildTurn({
       connection,
+      agent,
       cwd,
       mcp,
       isCodex,

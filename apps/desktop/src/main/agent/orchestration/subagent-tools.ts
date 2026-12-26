@@ -1,3 +1,4 @@
+import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import {
   BuiltinDirectorToolSchemas,
   SUBAGENT_READ_ONLY_VIDEO_TOOLS,
@@ -208,4 +209,110 @@ export class SubagentActivityTracker {
       items: this.list.map((item) => ({ ...item })),
     };
   }
+}
+
+const PERSISTENT_PERMISSION_IDS = new Set([
+  'allow_always',
+  'allow_session',
+  'allow_for_session',
+  'allow_permissions_session',
+  'accept_execpolicy_amendment',
+]);
+
+const UNSAFE_SUBAGENT_INPUT_KEYS = [
+  'CommandLine',
+  'command',
+  'cmd',
+  'argv',
+  'script',
+  'file',
+  'file_path',
+  'filePath',
+  'Path',
+] as const;
+
+const LINETEST_MCP_NAME_RE = /^(?:mcp__)?linetest(?:__|\s*[:./]\s*)([a-z0-9_]+)$/iu;
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** 判断 ACP 工具调用是否携带文件修改、diff 或本机命令/文件参数，子智能体权限门禁必须无条件拦截。 */
+export function isUnsafeSubagentToolCall(call: RequestPermissionRequest['toolCall']): boolean {
+  if (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move') return true;
+  if (call.content?.some((item) => item.type === 'diff')) return true;
+  const raw = asRecord(call.rawInput);
+  return Boolean(raw && UNSAFE_SUBAGENT_INPUT_KEYS.some((key) => key in raw));
+}
+
+function extractStructuredLinetestMcp(
+  raw: Record<string, unknown>,
+): { tool: string; args: unknown } | null | undefined {
+  const server = raw.ServerName ?? raw.server;
+  const tool = raw.ToolName ?? raw.tool;
+  if (server === undefined && tool === undefined) return undefined;
+  if (server !== 'linetest' || typeof tool !== 'string') return null;
+  return { tool, args: raw.Arguments ?? raw.arguments };
+}
+
+function extractNamedLinetestMcp(
+  call: RequestPermissionRequest['toolCall'],
+): { tool: string; args: unknown } | null {
+  const meta = asRecord(call._meta);
+  const claudeMeta = asRecord(meta?.claudeCode);
+  const candidates = [Reflect.get(call, 'name'), claudeMeta?.toolName, meta?.toolName, call.title];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') continue;
+    const match = LINETEST_MCP_NAME_RE.exec(candidate.trim());
+    if (match?.[1]) return { tool: match[1], args: call.rawInput };
+  }
+  return null;
+}
+
+function isAllowedSubagentMcpCall(call: RequestPermissionRequest['toolCall']): boolean {
+  if (isUnsafeSubagentToolCall(call)) return false;
+  const raw = asRecord(call.rawInput);
+  const structured = raw ? extractStructuredLinetestMcp(raw) : undefined;
+  const extracted = structured !== undefined ? structured : extractNamedLinetestMcp(call);
+  if (!extracted) return false;
+  try {
+    return assertSubagentReadOnlyCall(extracted.tool, extracted.args, false) === 'video';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 外部 ACP 子智能体的权限门禁：仅放行单次（allow_once）调用 Linetest 只读 MCP 工具，
+ * 拒绝一切长期授权、本机命令、外部 MCP、文件读写及写入型工具参数。
+ */
+export function decideSubagentPermission(
+  req: RequestPermissionRequest,
+  activeSessionId: string | undefined,
+  reported?: RequestPermissionRequest['toolCall'],
+) {
+  const canUseReported = Boolean(
+    !req.toolCall.rawInput && !req.toolCall.title && reported && isAllowedSubagentMcpCall(reported),
+  );
+  const allowed =
+    Boolean(activeSessionId && req.sessionId === activeSessionId) &&
+    !isUnsafeSubagentToolCall(req.toolCall) &&
+    (isAllowedSubagentMcpCall(req.toolCall) || canUseReported);
+  if (allowed) {
+    const once = req.options.find(
+      (o) => o.kind === 'allow_once' && !PERSISTENT_PERMISSION_IDS.has(o.optionId),
+    );
+    if (once) return { outcome: { outcome: 'selected' as const, optionId: once.optionId } };
+  }
+  const rejections = req.options.filter(
+    (o) => o.kind === 'reject_once' && !PERSISTENT_PERMISSION_IDS.has(o.optionId),
+  );
+  const reject = rejections.find((o) => o.optionId === 'decline') ?? rejections[0];
+  return {
+    outcome: reject
+      ? { outcome: 'selected' as const, optionId: reject.optionId }
+      : { outcome: 'cancelled' as const },
+  };
 }

@@ -46,6 +46,7 @@ const EFFORT_LABELS = new Map([
   ['medium', '中'],
   ['high', '高'],
   ['xhigh', '极高'],
+  ['extra', '极高'],
   ['max', '最高'],
   ['off', '关闭'],
   ['none', '关闭'],

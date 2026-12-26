@@ -146,13 +146,14 @@
 | 接触表与原片               | 视频接触表每格 480×300。`framesAtSec: [1.5, 4.0]` 抽高清原片帧，图片可直接查看。                       |
 | `visualNote`、`shotNotes`  | 看图后可随请求缓存整份素材与逐镜场记。`query` 跨素材搜索台词和场记。                                   |
 
-`folderId` 与 `relativePath` 配合读取授权文稿。`importFrom` 导入授权本地或插件素材，也可经生成插件生图入库。入库与放上时间轴是两步，授权和生成确认仍由宿主执行。
+`folderId` 与 `relativePath` 配合读取授权文稿或图片；对本机外接 ACP 通道，查询授权目录内的音视频文件也会直接返回经核验的 `localPath` 与媒体类型，便于模型用自有工具只读分析。`importFrom` 导入授权本地或插件素材，也可经生成插件生图入库。入库与放上时间轴是两步，授权和生成确认仍由宿主执行。
 
-#### 作品内参考图
+#### 本机外接 ACP 的素材 `localPath` 与参考素材落盘目录
 
-`inspect_work({})` 返回 `outline.referenceFolder = { folderId: "work_references", path }`，其中 `path` 是当前作品 `assets/参考图/` 的绝对路径。首次查询带素材的大纲时创建目录。若目录被链接或普通文件占用，省略该字段。固定授权不写入授权清单，也不在输入框的可撤销授权列表中显示。
+- **读取已有素材（`localPath`）**：对本机外接 ACP 通道（含外接子智能体），`inspect_work({})` 会在 `outline.inventory.assets[*].localPath` 与 `outline.inventory.authorizedFolders[*].path` 中提供经宿主实时核验的磁盘绝对路径，`inspect_media`（按 `assetId`、`folderId+relativePath`、`query` 及 `importFrom`）同样附带 `localPath`。外接模型可直接用自有声音分析、歌词/频谱分析或视觉工具只读分析原件，无需用户手动复制路径。内置云端导演保持关闭，绝不向远端云接口外发本机用户路径；系统报错与第三方插件输出继续严格脱敏。
+- **回流自生成媒体（`referenceFolder`）**：`inspect_work({})` 返回 `outline.referenceFolder = { folderId: "work_references", path }`，其中 `path` 是当前作品 `assets/参考图/` 的绝对路径。首次查询带素材的大纲时创建目录。若目录被链接或普通文件占用，省略该字段。固定授权不写入授权清单，也不在输入框的可撤销授权列表中显示。
 
-将截图或下载的图片、视频保存到该目录后，用下列参数调用 `inspect_media`。入库后原件仍在原位，作品按相对路径引用。
+将自有工具截图、生成的图片、视频或音频（`.png/.jpg/.jpeg/.webp/.mp4/.mov/.webm/.wav/.mp3/.m4a/.aac/.ogg/.flac`）保存到该目录后，用下列参数调用 `inspect_media`。入库后原件仍在原位，作品按相对路径引用，再经 `edit_timeline` 修改卡落轨。
 
 ```json
 {
@@ -161,7 +162,7 @@
 ```
 
 - `outline.inventory.authorizedFolders` 沿用授权目录扫描限制，最多下探 6 层，列出 1000 个文件，超出时标记 `truncated`。只接收独立普通文件，拒绝路径穿越、链接、隐藏项和敏感文件名。
-- 参考图目录里的普通文件可新增或更新，不产生画面修改卡。通过 `fs/write_text_file` 保存支持的图片或视频时，`content` 传标准 Base64 文本，宿主核对文件头后解码落盘。外部工具自行写盘的字节不经过文件代理。素材入库仍按授权目录规则校验。
+- 参考素材目录里的普通文件可新增或更新，不产生画面修改卡。通过 `fs/write_text_file` 保存支持的图片、视频或音频时，`content` 传标准 Base64 文本，宿主核对文件魔数头后解码落盘（拒绝伪装脚本或文本）。外部工具自行写盘的字节不经过文件代理。素材入库仍按授权目录规则校验。
 
 ### 2. 画面、剪辑与声音
 

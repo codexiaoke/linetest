@@ -15,7 +15,7 @@ import {
 } from '../../../infra/local-path-policy.js';
 
 const REFERENCE_ID = 'work_references';
-const INVALID_REFERENCE_FILE = '参考图文件夹里只能导入图片和视频。';
+const INVALID_REFERENCE_FILE = '参考素材文件夹里只能导入图片、视频和音频。';
 const STORAGE_REL = join('.linetest', 'authorized-folders.json');
 const MAX_SCAN_DEPTH = 6;
 const MAX_SCAN_FILES = 1000;
@@ -73,6 +73,8 @@ export interface AuthorizedFolderFile {
 export interface ScannedAuthorizedFolder {
   readonly id: string;
   readonly name: string;
+  /** 已经过 verifiedLocalPath 校验的真实目录或单文稿磁盘路径。 */
+  readonly path: string;
   readonly source: 'work' | 'library';
   readonly files: AuthorizedFolderFile[];
   readonly mediaCount: number;
@@ -308,6 +310,7 @@ export function scanAuthorizedFolder(folder: AuthorizedFolderRecord): ScannedAut
   return {
     id: folder.id,
     name: folder.name,
+    path: folder.path,
     source: folder.source,
     files,
     mediaCount,

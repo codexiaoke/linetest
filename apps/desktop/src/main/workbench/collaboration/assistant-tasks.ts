@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import type { VideoToolInput, VideoToolOutput } from '@linetest/contracts';
-import type { SubagentReadOnlyExecutor } from '../../agent/orchestration/index.js';
 import type { DirectorOrchestratorServices } from '../../agent/video-tools/tool-context.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { listOrchestratorCapabilities, resolveSubagentTarget } from './capabilities.js';
@@ -67,9 +66,9 @@ async function runDelegateTask(params: {
   conversationId: string;
   input: VideoToolInput<'delegate_task'>;
   callSignal: AbortSignal;
-  executor: SubagentReadOnlyExecutor;
+  callReadOnlyTool: ReadOnlyVideoToolCall;
 }): Promise<VideoToolOutput<'delegate_task'>> {
-  const { ctx, work, conversationId, input, callSignal, executor } = params;
+  const { ctx, work, conversationId, input, callSignal, callReadOnlyTool } = params;
   const draft = resolveDelegationDraft(work, conversationId, input);
   const resolved = resolveSubagentTarget(ctx, work, draft.targetRef, input.model);
   const mode = input.mode ?? 'async';
@@ -85,7 +84,7 @@ async function runDelegateTask(params: {
     role: input.role,
     origin: 'delegated',
     wakePolicy: mode === 'wait' ? 'settled_only' : 'always',
-    executor,
+    executor: buildSubagentExecutor(ctx, callReadOnlyTool, resolved.exposeLocalPaths),
   });
   const runningReceipt = {
     id: run.id,
@@ -164,11 +163,10 @@ export function createOrchestratorServices(
   conversationId: string,
   callReadOnlyTool: ReadOnlyVideoToolCall,
 ): DirectorOrchestratorServices {
-  const executor = buildSubagentExecutor(ctx, callReadOnlyTool);
   return {
     capabilities: (input) => listOrchestratorCapabilities(ctx, work, input),
     delegateTask: (input, callSignal) =>
-      runDelegateTask({ ctx, work, conversationId, input, callSignal, executor }),
+      runDelegateTask({ ctx, work, conversationId, input, callSignal, callReadOnlyTool }),
     taskStatus: (input) => readTaskStatus(work, conversationId, input.taskId),
     taskCancel: (input) => cancelDelegatedTask(work, conversationId, input.taskId),
   };
@@ -207,7 +205,7 @@ export function continueAssistant(
     title: previous.title ?? deriveSubagentTitle(undefined, previous.task),
     origin: 'user',
     wakePolicy: 'none',
-    executor: buildSubagentExecutor(ctx, callReadOnlyTool),
+    executor: buildSubagentExecutor(ctx, callReadOnlyTool, resolved.exposeLocalPaths),
   });
   return run.done;
 }

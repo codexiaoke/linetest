@@ -282,9 +282,13 @@ it.skipIf(!testFfmpeg)(
       assert(listed);
       expect(listed.assets[0]?.analysis).toMatchObject({ shotCount: 2, transcriptStatus: 'done' });
       const location = { path: basename(a.location.path), external: true };
-      expect(inspected).toMatchObject(location);
-      expect(search.matches[0]).toMatchObject({ externalFileName: location.path });
+      expect(inspected).toMatchObject({ ...location, localPath: a.location.path });
+      expect(search.matches[0]).toMatchObject({
+        externalFileName: location.path,
+        localPath: a.location.path,
+      });
       expect(listed.assets[0]?.location).toEqual({ kind: 'external', ...location });
+      expect(listed.assets[0]?.localPath).toBe(a.location.path);
       const exposed = JSON.stringify([
         listed,
         frames,
@@ -293,9 +297,11 @@ it.skipIf(!testFfmpeg)(
         listed.assets[0]?.analysis,
         f.host.getSnapshot().assetAnalysis,
       ]);
-      for (const p of [a.location.path, f.root, '.linetest/analysis', 'keyframes/shot-']) {
+      // 内部缓存目录与快照严禁泄露，但外接 ACP 回执中的已登记素材 localPath 合法存在。
+      for (const p of ['.linetest/analysis', 'keyframes/shot-']) {
         expect(exposed).not.toContain(p);
       }
+      expect(JSON.stringify(f.host.getSnapshot().assetAnalysis)).not.toContain(f.root);
       expect((await f.outline()).pendingCardCount).toBe(0);
     } finally {
       release();

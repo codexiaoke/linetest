@@ -100,14 +100,20 @@ function buildMediaAndSpeechServices(
 function buildVideoToolServices(
   ctx: WorkbenchHostContext,
   current: OpenWork,
-  opts: { editor: WorkEditor; conversationId?: string | undefined; allowOrchestrator?: boolean },
+  opts: {
+    editor: WorkEditor;
+    conversationId?: string | undefined;
+    allowOrchestrator?: boolean;
+    exposeLocalPaths?: boolean | undefined;
+  },
 ): VideoToolServices {
-  const { editor, conversationId, allowOrchestrator = true } = opts;
+  const { editor, conversationId, allowOrchestrator = true, exposeLocalPaths = false } = opts;
   const exportWork = scheduledExport(ctx, current);
   const ffmpegPath = ctx.preferences.ffmpegPath ?? null;
   const activeConversationId = conversationId ?? editor.log.state.activeConversationId;
   return {
     isCourseEpisode: current.episodeId !== undefined,
+    exposeLocalPaths,
     templates: {
       search: (input) => ctx.templates.search(input),
       inspect: ({ kind, id }) => ctx.templates.inspect(kind, id),
@@ -121,12 +127,13 @@ function buildVideoToolServices(
             ctx,
             current,
             activeConversationId,
-            (name, input, signal) =>
+            (name, input, signal, childLocalPaths) =>
               executeReadOnlySubagentTool(ctx, current, {
                 name,
                 input,
                 signal,
                 conversationId: activeConversationId,
+                exposeLocalPaths: childLocalPaths,
               }),
           ),
         }
@@ -204,19 +211,21 @@ function conversationEditor(editor: WorkEditor, id: string) {
   });
 }
 
+interface VideoToolCallRequest<Name extends VideoToolName = VideoToolName> {
+  readonly name: Name;
+  readonly input: unknown;
+  readonly signal: AbortSignal;
+  readonly conversationId?: string | undefined;
+  readonly exposeLocalPaths?: boolean | undefined;
+}
+
 async function runScheduledVideoTool(
   ctx: WorkbenchHostContext,
   work: OpenWork,
-  opts: {
-    name: VideoToolName;
-    input: unknown;
-    signal: AbortSignal;
-    conversationId?: string | undefined;
-    allowOrchestrator: boolean;
-  },
+  opts: VideoToolCallRequest & { allowOrchestrator: boolean },
 ) {
   assertLive(ctx, work);
-  const { name, input, signal, conversationId, allowOrchestrator } = opts;
+  const { name, input, signal, conversationId, allowOrchestrator, exposeLocalPaths } = opts;
   const request = AbortSignal.any([signal, work.media.signal]);
   if (['inspect_work', 'write_scene', 'edit_timeline'].includes(name)) {
     await awaitWithAbort(ensureTemplatesLoaded(ctx), request);
@@ -243,7 +252,12 @@ async function runScheduledVideoTool(
       name,
       input: normalizedInput,
       request,
-      services: buildVideoToolServices(ctx, work, { editor, conversationId, allowOrchestrator }),
+      services: buildVideoToolServices(ctx, work, {
+        editor,
+        conversationId,
+        allowOrchestrator,
+        exposeLocalPaths,
+      }),
     });
   if (name !== 'preview_canvas' && name !== 'inspect_media') return run();
   return ctx.scheduler.run(
@@ -258,12 +272,7 @@ async function runScheduledVideoTool(
 export function executeReadOnlySubagentTool(
   ctx: WorkbenchHostContext,
   work: OpenWork,
-  call: {
-    name: SubagentReadOnlyVideoToolName;
-    input: unknown;
-    signal: AbortSignal;
-    conversationId?: string;
-  },
+  call: VideoToolCallRequest<SubagentReadOnlyVideoToolName>,
 ) {
   return runScheduledVideoTool(ctx, work, { ...call, allowOrchestrator: false });
 }
@@ -272,7 +281,7 @@ export function executeReadOnlySubagentTool(
 export function executeVideoTool(
   ctx: WorkbenchHostContext,
   work: OpenWork,
-  call: { name: VideoToolName; input: unknown; signal: AbortSignal; conversationId?: string },
+  call: VideoToolCallRequest,
 ) {
   return runScheduledVideoTool(ctx, work, { ...call, allowOrchestrator: true });
 }

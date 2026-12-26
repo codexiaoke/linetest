@@ -15,6 +15,7 @@ import {
   type AssetAnalysisService,
 } from '../../../domains/media/index.js';
 import { isSupportedDocumentFile, readLocalDocumentFile } from '../../../domains/work/index.js';
+import { directorAssetLocalPath } from '../asset-local-path.js';
 import { awaitToolJob, directorAssetPath, type ToolContext } from '../tool-context.js';
 
 function formatAssetTranscript(
@@ -107,6 +108,10 @@ export async function inspectMediaTool(ctx: ToolContext, input: Input) {
   return inspectAsset(ctx, input, Boolean(writing));
 }
 
+function assetDurationFields(durationTicks?: number) {
+  return durationTicks ? { durationTicks, durationSec: ticksToSec(durationTicks) } : {};
+}
+
 async function inspectAsset(ctx: ToolContext, input: Input, writing: boolean) {
   const { assetId } = input;
   const asset = ctx.work.assets.find((a) => a.id === assetId);
@@ -118,13 +123,15 @@ async function inspectAsset(ctx: ToolContext, input: Input, writing: boolean) {
     ? await service?.retry(asset.id, 'director', ctx.request)
     : undefined;
   ctx.request.throwIfAborted();
-  const durationTicks = result?.durationTicks ?? asset.durationTicks;
+  const localPath = directorAssetLocalPath(ctx, asset);
   return {
     assetId,
+    kind: asset.kind,
     ...directorAssetPath(asset),
+    ...(localPath ? { localPath } : {}),
     analysis: service?.status(asset.id) ?? initialAnalysisStatus(asset),
     ...(message && { message }),
-    ...(durationTicks && { durationTicks, durationSec: ticksToSec(durationTicks) }),
+    ...assetDurationFields(result?.durationTicks ?? asset.durationTicks),
     ...(await visualMedia(ctx, asset, input, result)),
     ...(result && details(result, input.includeWords)),
   };
@@ -169,6 +176,7 @@ async function inspectAuthorizedFolderFile(
     return {
       folderId: resolved.folder.id,
       relativePath: resolved.relativePath,
+      ...(ctx.services.exposeLocalPaths ? { localPath: resolved.absolutePath } : {}),
       documentText: doc.text,
       ...(doc.truncated && { truncated: true }),
       analysis,
@@ -188,9 +196,22 @@ async function inspectAuthorizedFolderFile(
     return {
       folderId: resolved.folder.id,
       relativePath: resolved.relativePath,
+      kind: 'image' as const,
+      ...(ctx.services.exposeLocalPaths ? { localPath: resolved.absolutePath } : {}),
       analysis,
       image: { mimeType: 'image/jpeg', data },
       imageSize: { width, height },
+    };
+  }
+  if (ctx.services.exposeLocalPaths && (mime?.startsWith('audio/') || mime?.startsWith('video/'))) {
+    return {
+      folderId: resolved.folder.id,
+      relativePath: resolved.relativePath,
+      kind: mime.startsWith('audio/') ? ('audio' as const) : ('video' as const),
+      localPath: resolved.absolutePath,
+      analysis,
+      message:
+        '本地通道可直接读取 localPath 分析原件；如需纳入时间轴或使用内置镜头/台词分析，请先用 inspect_media 的 importFrom 导入作品。',
     };
   }
   throw new Error(
@@ -290,11 +311,13 @@ function searchAssetsTool(ctx: ToolContext, { assetIds, limit }: Input, query: s
     }
     if (!result || matches.length >= limit) continue;
     const location = directorAssetPath(asset);
+    const localPath = directorAssetLocalPath(ctx, asset);
     for (const entry of searchable(result)) {
       if (!normalizeTranscriptText(entry.text).includes(needle)) continue;
       matches.push({
         assetId: asset.id,
         ...('external' in location ? { externalFileName: location.path } : { path: location.path }),
+        ...(localPath ? { localPath } : {}),
         ...entry,
       });
       if (matches.length >= limit) break;

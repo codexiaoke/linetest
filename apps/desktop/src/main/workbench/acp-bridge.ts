@@ -51,7 +51,8 @@ export function makeAcpHost(ctx: WorkbenchHostContext, work: OpenWork): Director
     onConfigs: (agent, options) => ctx.agents.saveConfigs(agent, options),
     pluginTools: () => ctx.pluginHost.listAgentTools(),
     ...(ctx.options.bridgeEntry ? { bridgeEntry: ctx.options.bridgeEntry } : {}),
-    tool: (name, input, signal) => executeVideoTool(ctx, work, { name, input, signal }),
+    tool: (name, input, signal) =>
+      executeVideoTool(ctx, work, { name, input, signal, exposeLocalPaths: true }),
     staged: (path, selection) => {
       if (work.disposed || ctx.closed) return;
       editor.staged(path, selection?.clipId);

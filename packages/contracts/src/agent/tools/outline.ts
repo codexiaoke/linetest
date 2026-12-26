@@ -115,12 +115,12 @@ const outline = z
     workId: IdSchema,
     referenceFolder: z
       .strictObject({
-        folderId: IdSchema.describe('导入这个文件夹里的图时，importFrom 填的 folderId。'),
+        folderId: IdSchema.describe('导入这个文件夹里的图/视/音频时，importFrom 填的 folderId。'),
         path: z
           .string()
           .min(1)
           .describe(
-            '作品的参考图文件夹。浏览器截图或下载的界面图、录屏存到这里，文件名就是导入时的 relativePath。',
+            '作品的参考素材落盘目录。自有工具截图、生成的图片/视频/配音/音乐/音效存到这里，文件名就是导入时的 relativePath。',
           ),
       })
       .optional(),
@@ -215,7 +215,7 @@ const filters = TemplateToolSchemas.search_templates.input.shape;
 /** 未选片段、源码、技能或模板时，宿主默认返回带素材清单的大纲。指定查询时可显式并读。 */
 export const inspectWorkTool = {
   description:
-    '开工传 {} 取大纲和素材。自己截的或下载的界面图存进 referenceFolder.path，再用 inspect_media 的 importFrom 导入。大纲的 bgmBeats 是底乐落在成片上的拍点秒数，downbeatsSec 是小节重拍，有 repeatEverySec 时按这个周期往后重复。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效（如「海浪」「转场 轻」）。可加 includeOutline 并读。',
+    '开工传 {} 取大纲、素材（外接通道含 localPath 可直接用自有工具只读分析）与授权目录。自有工具生成的图片/视频/音频或截图存进 referenceFolder.path，再用 inspect_media 的 importFrom 导入。bgmBeats 是底乐拍点秒数，downbeatsSec 是小节重拍。clipId/clipIds 查片段，path 读源码，source 查出处，listSkills/skill/skills 读技能，templateQuery/templateId 查模板，sfxQuery 搜音效。可加 includeOutline 并读。',
   input: z.object({
     includeOutline: z.boolean().optional(),
     bgmClipId: IdSchema.optional().describe(

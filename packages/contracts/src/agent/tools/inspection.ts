@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AbsolutePathSchema } from '../config.js';
 import {
   AssetAnalysisStatusSchema,
   AssetUnderstandingSchema,
@@ -73,6 +74,8 @@ export const assetInventory = z.strictObject({
   assets: z.array(
     AssetRecordSchema.extend({
       location: publicLocation,
+      /** 仅面向本机外接 ACP 暴露的经核验磁盘绝对路径，供模型自有分析工具只读访问。 */
+      localPath: AbsolutePathSchema.optional(),
       durationSec: sec.optional(),
       imageSize: AssetUnderstandingSchema.shape.imageSize,
       visualNote: VisualNoteSchema.optional(),
@@ -92,6 +95,8 @@ export const assetInventory = z.strictObject({
       z.strictObject({
         id: IdSchema,
         name: z.string(),
+        /** 仅面向本机外接 ACP 暴露的已授权目录或单文稿真实绝对路径。 */
+        path: AbsolutePathSchema.optional(),
         files: z.array(
           z.strictObject({
             path: z.string(),
@@ -135,12 +140,15 @@ const rangeSec = z
   .refine((r) => r.inSec < r.outSec, '素材入点必须早于出点');
 const mediaDetails = z.strictObject({
   assetId: IdSchema.optional(),
+  kind: AssetRecordSchema.shape.kind.optional(),
   folderId: IdSchema.optional(),
   relativePath: z.string().optional(),
   documentText: z.string().optional(),
   truncated: z.boolean().optional(),
   path: z.union([WorkAssetPathSchema, externalFilename]).optional(),
   external: z.literal(true).optional(),
+  /** 仅面向本机外接 ACP 暴露的经核验原件磁盘绝对路径。 */
+  localPath: AbsolutePathSchema.optional(),
   analysis: AssetAnalysisStatusSchema,
   message: z.string().min(1).optional(),
   durationTicks: z.int().positive().optional(),
@@ -186,6 +194,7 @@ const mediaLocation = {
   assetId: IdSchema,
   path: WorkAssetPathSchema.optional(),
   externalFileName: externalFilename.optional(),
+  localPath: AbsolutePathSchema.optional(),
 };
 const mediaMatches = z.strictObject({
   transcribed: z.int().nonnegative(),
@@ -231,7 +240,7 @@ const importBatch = z.array(importItemSchema).min(1).max(8);
 /** 素材时间均相对原件。导入只登记素材，投放到时间轴另走修改卡。 */
 export const inspectMediaTool = {
   description:
-    'assetId 查素材、抽原片帧或写场记，folderId + relativePath 读授权文稿，query 搜台词和场记，importFrom 导入或生成素材，传数组可按顺序导入 1–8 项。',
+    'assetId 查素材、抽原片帧、取 localPath 或写场记；folderId + relativePath 读授权文稿或查文件 localPath；query 搜台词和场记；importFrom 导入本地/referenceFolder 图视音频或生图入库（数组支持 1–8 项）。',
   input: z
     .object({
       assetId: IdSchema.optional(),

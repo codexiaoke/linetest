@@ -1,5 +1,5 @@
 import {
-  outlineReferenceFolder,
+  allowedAcpLocalPathObjects,
   publicToolError,
   publicToolField,
 } from '../../../acp-bridge/tool-output.js';
@@ -139,15 +139,13 @@ export class ToolBridgeServer {
     // decline 可以直接续做，适配器只读取选项 ID。下次工具回执单独附上宿主说明。
     const notice = active?.offerNotice();
     const reply = { id, ...result, steer, notice };
-    const reference =
-      name === 'inspect_work' && 'output' in result
-        ? outlineReferenceFolder(result.output)
-        : undefined;
+    const allowedPaths =
+      'output' in result ? allowedAcpLocalPathObjects(name, result.output) : undefined;
     try {
-      // 仅保留用户原文和当前作品专用的参考图绝对路径。
+      // 仅保留用户原文，以及经宿主核验的核心素材/授权目录/参考目录对象身份上的真实路径。
       socket.write(
         JSON.stringify(reply, function (key, value: unknown) {
-          if (this === reference && key === 'path') return value;
+          if (allowedPaths?.has(this) && (key === 'path' || key === 'localPath')) return value;
           return this === reply && key === 'steer' ? value : publicToolField(key, value);
         }) + '\n',
       );

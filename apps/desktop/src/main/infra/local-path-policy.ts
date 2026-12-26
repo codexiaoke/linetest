@@ -9,7 +9,7 @@ export const REFERENCE_FOLDER_REL = 'assets/参考图';
 export function isReferenceMediaPath(name: string): boolean {
   return (
     name.startsWith(REFERENCE_FOLDER_REL + '/') &&
-    /\.(?:png|jpe?g|webp|mp4|mov|webm)$/iu.test(name) &&
+    /\.(?:png|jpe?g|webp|mp4|mov|webm|wav|mp3|m4a|aac|ogg|flac)$/iu.test(name) &&
     isSafeLocalRelativePath(name) &&
     WorkAssetPathSchema.safeParse(name).success
   );
@@ -67,6 +67,20 @@ export function verifiedLocalPath(input: string) {
     throw new Error('只允许普通目录或独立文件');
   }
   return { path, stat };
+}
+
+/** 核验已登记素材对应的磁盘路径：仅返回存在的普通文件且避开系统与凭据敏感位置。 */
+export function safeExistingLocalFile(input: string): string | undefined {
+  const absolute =
+    process.platform === 'win32' ? /^[a-z]:[\\/]/iu.test(input) : /^\/(?!\/)/u.test(input);
+  if (!absolute || input.slice(2).includes(':') || isProtected(input)) return undefined;
+  try {
+    const path = realpathSync.native(input);
+    if (isProtected(path)) return undefined;
+    return lstatSync(path).isFile() ? path : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** 仅检查相对路径的语法和敏感项。实际读取必须继续按授权 ID 和真实路径校验。 */

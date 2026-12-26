@@ -176,9 +176,28 @@ async function handleSessionUpdate(hooks: AcpRouterHooks, params: SessionNotific
 }
 
 const INVALID_REFERENCE =
-  '参考图文件夹只收图片或视频：内容用 Base64 传入，扩展名要和实际格式一致。';
+  '参考素材文件夹只收图片、视频或音频：内容用 Base64 传入，扩展名要和实际格式一致。';
+
+const AUDIO_HEADER_CHECKS: Record<string, (bytes: Buffer) => boolean> = {
+  'audio/wav': (bytes) =>
+    bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE',
+  'audio/mpeg': (bytes) =>
+    bytes.toString('latin1', 0, 3) === 'ID3' ||
+    (bytes.length >= 2 && bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0),
+  'audio/flac': (bytes) => bytes.toString('latin1', 0, 4) === 'fLaC',
+  'audio/ogg': (bytes) => bytes.toString('latin1', 0, 4) === 'OggS',
+  'audio/mp4': isMp4Header,
+  'audio/aac': (bytes) =>
+    bytes.toString('latin1', 0, 4) === 'ADIF' ||
+    (bytes.length >= 2 && bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xf6) === 0xf0),
+};
+
+function matchesAudioHeader(mime: string, bytes: Buffer): boolean {
+  return AUDIO_HEADER_CHECKS[mime]?.(bytes) ?? false;
+}
 
 function matchesMediaHeader(mime: string, bytes: Buffer) {
+  if (mime.startsWith('audio/')) return matchesAudioHeader(mime, bytes);
   switch (mime) {
     case 'image/png':
       return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';

@@ -20,6 +20,7 @@ import {
 import { cutDuration, ticksToSec } from '@linetest/core';
 import { captureEventsForPath } from '../../../domains/capture/index.js';
 import { referenceFolder, sessionCards } from '../../../domains/work/index.js';
+import { directorAssetLocalPath } from '../asset-local-path.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 import { collectCourseUsedBgm } from './course-bgm.js';
 import { outlineMusic } from './music-beats.js';
@@ -177,6 +178,7 @@ function summarizeInventoryAsset(ctx: ToolContext, asset: AssetRecord) {
   const state = ctx.services.analysis?.status(asset.id);
   const data = ctx.services.analysis?.understanding(asset.id);
   const duration = data?.durationTicks ?? asset.durationTicks;
+  const localPath = directorAssetLocalPath(ctx, asset);
   const { location, sourceUrl, ...record } = asset;
   return {
     ...record,
@@ -184,6 +186,7 @@ function summarizeInventoryAsset(ctx: ToolContext, asset: AssetRecord) {
     imageSize: data?.imageSize,
     visualNote: data?.visualNote,
     location: { kind: location.kind, ...directorAssetPath(asset) },
+    ...(localPath ? { localPath } : {}),
     ...(sourceUrl && /^https?:\/\//i.test(sourceUrl) && { sourceUrl }),
     ...(state && {
       analysis: {
@@ -202,6 +205,7 @@ function summarizeAuthorizedFolders(ctx: ToolContext) {
     authorizedFolders: folders.map((f) => ({
       id: f.id,
       name: f.name,
+      ...(ctx.services.exposeLocalPaths ? { path: f.path } : {}),
       files: f.files,
       ...(f.truncated && { truncated: true }),
     })),

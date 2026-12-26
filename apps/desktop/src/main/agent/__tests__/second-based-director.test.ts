@@ -495,10 +495,10 @@ it('仅能读授权目录内文稿或图片，按文件名入库且不自动排�
   const imported = await f.call('inspect_media', input);
   expect(imported).toMatchObject({
     externalFileName: target.relativePath,
+    localPath: expect.stringMatching(/source[/\\]示意图\.png$/),
     kind: 'image',
     deduplicated: false,
   });
-  expect(JSON.stringify(imported)).not.toContain(folder);
   expect(await f.call('inspect_media', input)).toMatchObject({ deduplicated: true });
   expect(f.work().tracks.flatMap((t) => t.clips)).toEqual([]);
   await expect(

@@ -21,6 +21,8 @@ export interface ResolvedSubagentTarget {
   readonly target: string;
   readonly agentId: string;
   readonly label: string;
+  /** 仅本机外部 ACP 子智能体开放经核验素材 localPath，内置云端模型保持隐藏。 */
+  readonly exposeLocalPaths: boolean;
   readonly run: (
     input: SubagentRunInput,
     executor: SubagentReadOnlyExecutor,
@@ -193,6 +195,7 @@ function buildBuiltinRunner(
     target,
     agentId: BUILTIN_DIRECTOR.id,
     label: clean(model.accountName + ' / ' + model.name),
+    exposeLocalPaths: false,
     run: (input, executor) => {
       const worker =
         create?.(() => {}) ?? new BuiltinWorkerHost(bundle ? { entryPath: bundle.entryPath } : {});
@@ -219,6 +222,7 @@ function buildAcpRunner(
     target: 'acp:' + agent.id,
     agentId: agent.id,
     label: clean(label),
+    exposeLocalPaths: true,
     run: (input, executor) =>
       runAcpSubagent(input, {
         target: agent,

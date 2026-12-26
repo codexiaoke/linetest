@@ -83,9 +83,12 @@ it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG
   for (const input of [{}, { framesAtSec: [123], retryAnalysis: true }]) {
     const result = await f.media({ assetId: asset.id, ...input });
     expect(['queued', 'running', 'done']).toContain(result.analysis.status);
-    expect(result).toMatchObject({ path: '截图.png', external: true });
+    expect(result).toMatchObject({
+      path: '截图.png',
+      external: true,
+      localPath: asset.location.path,
+    });
     expect(result.sourceFrames).toBeUndefined();
-    expect(JSON.stringify(result)).not.toContain(asset.location.path);
     const compact = buildCompactMcpToolResult(result);
     expect(compact.structuredContent).toMatchObject({
       image: true,

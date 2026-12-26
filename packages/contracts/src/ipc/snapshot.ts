@@ -175,6 +175,7 @@ export const AssetBinarySchema = z.strictObject({
     'audio/mp4',
     'audio/aac',
     'audio/ogg',
+    'audio/flac',
   ]),
   bytes: z.instanceof(Uint8Array),
 });

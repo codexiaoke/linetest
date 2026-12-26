@@ -25,6 +25,43 @@ export function outlineReferenceFolder(output: unknown) {
   }
 }
 
+function addObjectArray(targets: Set<object>, value: unknown): void {
+  if (!Array.isArray(value)) return;
+  for (const item of value) {
+    if (item && typeof item === 'object') targets.add(item);
+  }
+}
+
+function addInspectWorkPathTargets(targets: Set<object>, output: object): void {
+  const reference = outlineReferenceFolder(output);
+  if (reference && typeof reference === 'object') targets.add(reference);
+  const outline = 'outline' in output ? output.outline : undefined;
+  if (!outline || typeof outline !== 'object' || !('inventory' in outline)) return;
+  const { inventory } = outline;
+  if (!inventory || typeof inventory !== 'object') return;
+  if ('assets' in inventory) addObjectArray(targets, inventory.assets);
+  if ('authorizedFolders' in inventory) addObjectArray(targets, inventory.authorizedFolders);
+}
+
+/**
+ * 为本机外接 ACP 工具桥收集允许原样透传 `path` / `localPath` 的核心回执对象身份。
+ * 仅覆盖经宿主核验的 `inspect_work` 与 `inspect_media` 输出对象，第三方插件与任意嵌套对象一律不放行。
+ */
+export function allowedAcpLocalPathObjects(toolName: string, output: unknown): ReadonlySet<object> {
+  const targets = new Set<object>();
+  if (!output || typeof output !== 'object') return targets;
+  if (toolName === 'inspect_work') {
+    addInspectWorkPathTargets(targets, output);
+    return targets;
+  }
+  if (toolName === 'inspect_media') {
+    targets.add(output);
+    if ('items' in output) addObjectArray(targets, output.items);
+    if ('matches' in output) addObjectArray(targets, output.matches);
+  }
+  return targets;
+}
+
 /** 透传业务错误，隐藏系统路径。主进程与 stdio 参数校验共用同一出口。 */
 export function publicToolError(error: unknown): string {
   const message = extractToolErrorMessage(error);

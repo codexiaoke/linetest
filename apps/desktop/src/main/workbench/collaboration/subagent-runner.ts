@@ -19,6 +19,7 @@ export type ReadOnlyVideoToolCall = (
   name: SubagentReadOnlyVideoToolName,
   input: unknown,
   signal: AbortSignal,
+  exposeLocalPaths?: boolean,
 ) => Promise<unknown>;
 
 const MAX_CONCURRENT_SUBAGENTS = 6;
@@ -28,10 +29,11 @@ const SUBAGENT_TIMEOUT_MS = 600_000;
 export function buildSubagentExecutor(
   ctx: WorkbenchHostContext,
   callReadOnlyTool: ReadOnlyVideoToolCall,
+  exposeLocalPaths = false,
 ): SubagentReadOnlyExecutor {
   return {
     webEnabled: ctx.preferences.webResearch.enabled,
-    callVideoTool: callReadOnlyTool,
+    callVideoTool: (name, input, signal) => callReadOnlyTool(name, input, signal, exposeLocalPaths),
     callWebTool: (name, input, signal) => {
       if (ctx.closed) throw new Error('工作台已关闭');
       return name === 'web_search'

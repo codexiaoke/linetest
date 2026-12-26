@@ -29,6 +29,7 @@ const mediaTypes = {
   m4a: 'audio/mp4',
   aac: 'audio/aac',
   ogg: 'audio/ogg',
+  flac: 'audio/flac',
   glb: 'model/gltf-binary',
   gltf: 'model/gltf+json',
 } as const;

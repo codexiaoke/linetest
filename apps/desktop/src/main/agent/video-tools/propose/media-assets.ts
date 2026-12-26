@@ -3,6 +3,7 @@ import { ticksToSec } from '@linetest/core';
 import type { PluginMedia } from '@linetest/plugin-sdk';
 import { encodeInspectionImage } from '../../../domains/export/index.js';
 import { ingestAsset, ingestGeneratedMedia } from '../../../domains/media/index.js';
+import { directorAssetLocalPath } from '../asset-local-path.js';
 import { directorAssetPath, type ToolContext } from '../tool-context.js';
 
 type ImportSource = NonNullable<VideoToolInput<'inspect_media'>['importFrom']>;
@@ -90,10 +91,12 @@ async function importOne(ctx: ToolContext, parsed: AddMediaInput) {
     if (commands.length) editor.command(commands);
     services.onMediaIngested?.(asset);
     const location = directorAssetPath(asset);
+    const localPath = directorAssetLocalPath(ctx, asset);
     return {
       assetId: asset.id,
       kind: asset.kind,
       ...('external' in location ? { externalFileName: location.path } : { path: location.path }),
+      ...(localPath ? { localPath } : {}),
       ...(asset.durationTicks && { durationSec: ticksToSec(asset.durationTicks) }),
       deduplicated: !commands.length,
       ...(thumbnail && { thumbnail }),

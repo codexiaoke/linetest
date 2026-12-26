@@ -92,6 +92,8 @@ export interface DirectorOrchestratorServices {
 export interface VideoToolServices {
   /** 课节片名归课程清单管理，宿主按本次调用所属作品判定。 */
   isCourseEpisode?: boolean;
+  /** 仅对本机外接 ACP 通道为 true；内置云端导演保持关闭，不向远端接口外发本机磁盘路径。 */
+  exposeLocalPaths?: boolean;
   templates?: DirectorTemplateServices;
   orchestrator?: DirectorOrchestratorServices;
   /** 导演只能提交请求，具体动作由创作者经工作台确认。 */

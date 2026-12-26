@@ -243,6 +243,7 @@ it('无法探测的视频仍以四秒落主轨，素材桥使用对应容器的 
       m4a: 'audio/mp4',
       aac: 'audio/aac',
       ogg: 'audio/ogg',
+      flac: 'audio/flac',
     }))
       expect(mediaMime('a.' + ext)).toBe(mime);
   });

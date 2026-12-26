@@ -54,7 +54,14 @@ it('逐份读取内置技能和全部参考文件，保留完整正文', async (
     expect.arrayContaining([
       join('custom-scene', 'SKILL.md'),
       join('custom-scene', 'references', 'styles.md'),
+      join('music-mv', 'SKILL.md'),
+      join('music-mv', 'references', 'craft.md'),
       join('ui-replica', 'references', 'recipes.md'),
+    ]),
+  );
+  expect(skills.getState().availableSkills).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'music-mv', label: '音乐 MV', category: 'genre' }),
     ]),
   );
   for (const path of files) {

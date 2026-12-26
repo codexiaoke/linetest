@@ -24,6 +24,7 @@ const BUILTIN_SKILL_META: Record<string, { label: string; category: 'genre' | 'c
   product: { label: '产品介绍', category: 'genre' },
   news: { label: '新闻快讯', category: 'genre' },
   course: { label: '课程录屏', category: 'genre' },
+  'music-mv': { label: '音乐 MV', category: 'genre' },
   portrait: { label: '9:16 竖屏重排', category: 'capability' },
   packaging: { label: '实拍包装与动效', category: 'capability' },
   'voice-audio': { label: '配音与混音', category: 'capability' },

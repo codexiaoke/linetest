@@ -237,7 +237,7 @@ export class WorkbenchHostController {
   }
 
   resolveMediaStream(
-    kind: 'asset' | 'proxy' | 'guide',
+    kind: 'asset' | 'proxy' | 'guide' | 'export',
     rawAssetId: string,
     signal?: AbortSignal,
   ): Promise<MediaStreamResolution> {

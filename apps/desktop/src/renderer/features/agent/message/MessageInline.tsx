@@ -1,22 +1,43 @@
-import { Fragment, useContext, type ReactNode } from 'react';
-import { MediaPreview } from './MediaPreview';
-import { Button } from '../../../shared/ui';
+import { Fragment, useContext, useState, type ReactNode } from 'react';
+import { Copy01Icon, PlayIcon } from '@hugeicons/core-free-icons';
+import { Button, Icon } from '../../../shared/ui';
+import { AssetPreviewDialog, ExportVideoDialog, MediaPreview } from './MediaPreview';
 import { copyText, MessageContext } from './context';
-import { referencePattern, timestampSeconds, type MessageTargets } from './targets';
 import { localPath } from './links';
+import { referencePattern, timestampSeconds, type MessageTargets } from './targets';
 import s from './MessageInline.module.css';
 
-function FileChip({ target, children }: { target: string; children: string }) {
+function copyPathAction(target: string, notify?: (text: string) => void) {
+  return async () => {
+    if (await copyText(target, notify)) notify?.('已复制路径');
+  };
+}
+
+function FileChip({
+  target,
+  onPlay,
+  playHint,
+  children,
+}: {
+  target: string;
+  onPlay?: (() => void) | undefined;
+  playHint?: string | undefined;
+  children: string;
+}) {
   const context = useContext(MessageContext);
   return (
     <Button
       className={s.path}
+      data-playable={onPlay ? 'true' : undefined}
       size="xs"
-      title={'点击复制路径：' + target}
-      onClick={async () => {
-        if (await copyText(target, context?.notify)) context?.notify('已复制路径');
-      }}
+      title={onPlay ? `${playHint ?? '点击播放'}：${target}` : '点击复制路径：' + target}
+      onClick={onPlay ?? copyPathAction(target, context?.notify)}
     >
+      {onPlay && (
+        <span className={s.playGlyph} aria-hidden="true">
+          <Icon icon={PlayIcon} size={11} />
+        </span>
+      )}
       {children}
     </Button>
   );
@@ -28,7 +49,49 @@ function fileLabel(path: string, name: string, label?: string) {
   return label + ' · ' + name;
 }
 
-/** 未登记路径也保留完整文件名和复制入口，绝不要求渲染器直接读取本机文件。 */
+const ASSET_PLAY_HINTS: Record<string, string> = {
+  audio: '点击试听音频',
+  image: '点击查看图片',
+  video: '点击播放视频',
+};
+
+function resolvePlayHint(
+  file: ReturnType<MessageTargets['file']>,
+  image?: boolean,
+): string | undefined {
+  if (file?.exportJobId) return '点击播放成片';
+  if (image || !file?.asset) return undefined;
+  return ASSET_PLAY_HINTS[file.asset.kind];
+}
+
+function FilePreviewDialog({
+  file,
+  title,
+  close,
+}: {
+  file: NonNullable<ReturnType<MessageTargets['file']>>;
+  title: string;
+  close: () => void;
+}) {
+  if (file.exportJobId) {
+    return (
+      <ExportVideoDialog
+        jobId={file.exportJobId}
+        title={title}
+        reveal={file.reveal}
+        close={close}
+      />
+    );
+  }
+  if (file.asset) {
+    return (
+      <AssetPreviewDialog asset={file.asset} title={title} reveal={file.reveal} close={close} />
+    );
+  }
+  return null;
+}
+
+/** 已导出成片和已登记音视频/图片点击直接在应用内弹窗播放；其余路径保留复制入口。 */
 export function MessageFile({
   path,
   label,
@@ -39,20 +102,44 @@ export function MessageFile({
   image?: boolean;
 }) {
   const context = useContext(MessageContext);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const file = context?.targets?.file(path);
   const target = file?.path ?? path;
-  const asset = file?.asset;
   const name = target.split(/[\\/]/).at(-1) || target;
+  const playHint = resolvePlayHint(file, image);
 
   return (
     <span className={image ? s.resource : s.inline} data-chat-path={target}>
-      <FileChip target={target}>{fileLabel(path, name, label)}</FileChip>
-      <MediaPreview asset={asset} inline={Boolean(image)} />
+      <FileChip
+        target={target}
+        onPlay={playHint ? () => setDialogOpen(true) : undefined}
+        playHint={playHint}
+      >
+        {fileLabel(path, name, label)}
+      </FileChip>
+      <MediaPreview asset={file?.asset} inline={Boolean(image)} />
       {file?.reveal ? (
         <Button size="xs" data-copy-skip="" onClick={file.reveal}>
           在文件夹中显示
         </Button>
       ) : null}
+      {playHint && (
+        <Button
+          size="xs"
+          iconOnly
+          variant="ghost"
+          className={s.copyPathBtn}
+          data-copy-skip=""
+          aria-label="复制文件路径"
+          title={'复制路径：' + target}
+          onClick={copyPathAction(target, context?.notify)}
+        >
+          <Icon icon={Copy01Icon} size={12} />
+        </Button>
+      )}
+      {dialogOpen && file && (
+        <FilePreviewDialog file={file} title={name} close={() => setDialogOpen(false)} />
+      )}
     </span>
   );
 }

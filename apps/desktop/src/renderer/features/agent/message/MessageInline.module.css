@@ -26,6 +26,53 @@
   font: 0.87em var(--ui-mono);
   padding: 0.14em 0.36em;
 }
+.path.path[data-playable='true'] {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0.16em 0.5em;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+.path.path[data-playable='true']:hover:enabled {
+  background: color-mix(in srgb, var(--ui-accent) 16%, var(--ui-raised));
+  color: var(--ui-text);
+}
+.playGlyph {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-end: 4px;
+  color: var(--ui-accent);
+  vertical-align: -1px;
+}
+.copyPathBtn {
+  color: var(--ui-muted);
+  margin-inline-start: 2px;
+  vertical-align: middle;
+}
+.dialogVideo {
+  display: block;
+  width: 100%;
+  max-height: 74vh;
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-bg);
+}
+.dialogAudio {
+  display: block;
+  width: 100%;
+  margin-block: 12px;
+}
+.dialogError {
+  margin: 12px 0;
+  font-size: 13px;
+  color: var(--ui-muted);
+}
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
 .jump.jump {
   color: var(--ui-accent);
   text-decoration: underline;

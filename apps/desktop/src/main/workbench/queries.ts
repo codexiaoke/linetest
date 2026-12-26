@@ -215,10 +215,10 @@ export async function readAssetMatte(ctx: WorkbenchHostContext, raw: unknown) {
   return { mimeType: result.mimeType, bytes: new Uint8Array(result.bytes) };
 }
 
-/** 模板预览与作品素材分开授权，首页没有打开作品时也可浏览本机模板。 */
+/** 模板预览、作品素材与已导出成片分开鉴权，首页没有打开作品时也可浏览本机模板。 */
 export async function resolveMediaStream(
   ctx: WorkbenchHostContext,
-  kind: 'asset' | 'proxy' | 'guide',
+  kind: 'asset' | 'proxy' | 'guide' | 'export',
   rawAssetId: string,
   signal?: AbortSignal,
 ): Promise<MediaStreamResolution> {
@@ -231,6 +231,12 @@ export async function resolveMediaStream(
   await ctx.waitLifecycle();
   const opened = ctx.current;
   if (!opened || ctx.closed) return { status: 'forbidden' };
+  if (kind === 'export') {
+    const job = opened.editor.repo.index.jobs().find((item) => item.id === parsedId.data);
+    if (!job || job.kind !== 'export' || job.state.status !== 'completed' || !job.state.outputPath)
+      return { status: 'not_found' };
+    return opened.mediaSession.resolveExportedStream(job.state.outputPath);
+  }
   return opened.mediaSession.resolveMediaStream(kind, parsedId.data, signal);
 }
 

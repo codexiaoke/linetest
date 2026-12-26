@@ -43,7 +43,7 @@ const CORS_HEADERS = {
  * 渲染层通过递增加载代数 `g` 绕过旧缓存；协议层仅校验其格式，不向后续解析逻辑透传）。
  */
 const MEDIA_URL_PATTERN = new RegExp(
-  `^${LINETEST_MEDIA_SCHEME}:\\/\\/(asset|proxy|guide)\\/([^/?#\\\\]+)(\\?[^#]*)?$`,
+  `^${LINETEST_MEDIA_SCHEME}:\\/\\/(asset|proxy|guide|export)\\/([^/?#\\\\]+)(\\?[^#]*)?$`,
   'i',
 );
 
@@ -52,7 +52,7 @@ const MEDIA_GENERATION_QUERY_PATTERN = /^\?g=\d{1,15}$/;
 
 /** 已解析的自定义媒体协议目标。 */
 export interface ParsedMediaProtocolUrl {
-  kind: 'asset' | 'proxy' | 'guide';
+  kind: 'asset' | 'proxy' | 'guide' | 'export';
   assetId: string;
 }
 
@@ -137,7 +137,10 @@ export function parseMediaProtocolUrl(rawUrl: string): ParsedMediaProtocolUrl | 
   const rawKind = match[1]?.toLowerCase();
   const rawSegment = match[2];
   const rawQuery = match[3];
-  if ((rawKind !== 'asset' && rawKind !== 'proxy' && rawKind !== 'guide') || !rawSegment)
+  if (
+    (rawKind !== 'asset' && rawKind !== 'proxy' && rawKind !== 'guide' && rawKind !== 'export') ||
+    !rawSegment
+  )
     return undefined;
   if (rawQuery !== undefined && !MEDIA_GENERATION_QUERY_PATTERN.test(rawQuery)) return undefined;
   const assetId = decodeSafeAssetId(rawSegment);

@@ -1,3 +1,5 @@
+import { constants, lstatSync } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import type {
   AssetRecord,
   VideoProxyIndex,
@@ -5,7 +7,7 @@ import type {
   WorkDocument,
 } from '@linetest/contracts';
 import { awaitWithAbort } from '../../../infra/abort.js';
-import type { FileIdentity } from './asset-ingest.js';
+import { mediaMime, type FileIdentity } from './asset-ingest.js';
 import type { MediaStreamResolution } from './media-protocol.js';
 import type { SourceIdentityVerificationResult } from './proxy-manager.js';
 import { resolveMediaStream } from './media-stream-resolver.js';
@@ -32,6 +34,20 @@ export {
   type WorkMediaSessionDeps,
   type WorkMediaSessionOptions,
 };
+
+function isValidOpenedExport(
+  stat: { isFile: () => boolean; dev: bigint; ino: bigint; size: bigint },
+  expected: { dev: bigint; ino: bigint },
+  sizeBytes: number,
+): boolean {
+  return (
+    stat.isFile() &&
+    stat.dev === expected.dev &&
+    stat.ino === expected.ino &&
+    Number.isSafeInteger(sizeBytes) &&
+    sizeBytes > 0
+  );
+}
 
 /**
  * 单个打开作品的媒体访问状态：720p 视频代理表、原件与代理的内容指纹身份缓存、在途哈希去重、
@@ -109,6 +125,53 @@ export class WorkMediaSession {
     signal?: AbortSignal,
   ): Promise<MediaStreamResolution> {
     return resolveMediaStream(this.state, kind, id, signal);
+  }
+
+  /** 以只读无跟随方式打开当前作品已完成的导出成片文件，供应用内弹窗按 Range 流式播放。 */
+  async resolveExportedStream(filePath: string): Promise<MediaStreamResolution> {
+    if (!this.state.isActive()) return { status: 'forbidden' };
+    const mimeType = mediaMime(filePath);
+    if (!mimeType?.startsWith('video/')) return { status: 'forbidden' };
+    const expected = lstatSync(filePath, { bigint: true, throwIfNoEntry: false });
+    if (!expected) return { status: 'not_found' };
+    if (!expected.isFile()) return { status: 'forbidden' };
+    const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+    let handle: FileHandle | undefined;
+    try {
+      const opened = await open(filePath, flags);
+      handle = opened;
+      const stat = await opened.stat({ bigint: true });
+      const sizeBytes = Number(stat.size);
+      if (!this.state.isActive() || !isValidOpenedExport(stat, expected, sizeBytes)) {
+        await opened.close().catch(() => {});
+        return { status: 'forbidden' };
+      }
+      const { size, mtimeNs, ctimeNs } = stat;
+      return {
+        status: 'ok',
+        handle: opened,
+        mimeType,
+        sizeBytes,
+        isStillValid: () => this.state.isActive(),
+        verifyFileUnchanged: async () => {
+          if (!this.state.isActive()) return false;
+          try {
+            const next = await opened.stat({ bigint: true });
+            return (
+              next.isFile() &&
+              next.size === size &&
+              next.mtimeNs === mtimeNs &&
+              next.ctimeNs === ctimeNs
+            );
+          } catch {
+            return false;
+          }
+        },
+      };
+    } catch {
+      await handle?.close().catch(() => {});
+      return { status: 'forbidden' };
+    }
   }
 
   readVideoProxyIndex(id: string): Promise<VideoProxyIndex> {

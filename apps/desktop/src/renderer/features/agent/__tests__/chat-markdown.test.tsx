@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Send } from '../../../shared/model';
+import { installReactDomShim, restoreReactDomShim } from '../../../shared/testing/mini-dom';
 import { reviewView } from './agent-panel-harness';
 import { MessageContext } from '../message/context';
 import { tableText } from '../message/MessageActions';
@@ -158,4 +161,131 @@ it('导演引用按当前作品身份定位，时间不越界，重名片段不�
   expect(html).toContain('定位片段');
   expect(html).toContain('查看图片');
   expect(html.match(/跳到此处/g)).toHaveLength(1);
+});
+
+afterEach(() => {
+  restoreReactDomShim();
+  vi.unstubAllGlobals();
+});
+
+interface RuntimeNode {
+  tagName?: string;
+  attributes?: unknown;
+  childNodes?: Iterable<RuntimeNode>;
+}
+
+function collectNodes(root: RuntimeNode): RuntimeNode[] {
+  const children = root.childNodes ? Array.from(root.childNodes) : [];
+  return [root, ...children.flatMap(collectNodes)];
+}
+
+function nodeAttr(node: RuntimeNode | undefined, name: string): string | undefined {
+  if (!node || !(node.attributes instanceof Map)) return undefined;
+  const value: unknown = node.attributes.get(name);
+  return typeof value === 'string' ? value : undefined;
+}
+
+function invokeReactClick(node: RuntimeNode | undefined) {
+  if (!node) throw new Error('缺少待点击节点');
+  const entry = Object.entries(node).find(([k]) => k.startsWith('__reactProps$'));
+  const props: unknown = entry?.[1];
+  if (typeof props !== 'object' || props === null || !('onClick' in props))
+    throw new Error('节点缺少 onClick 处理器');
+  const onClick = props.onClick;
+  if (typeof onClick !== 'function') throw new Error('onClick 不是函数');
+  return onClick();
+}
+
+it('已导出成片与已登记视频芯片支持应用内弹窗播放，同时保留文件夹定位和复制路径按钮', async () => {
+  const view = reviewView([['intro', '片头']]);
+  const send = vi.fn<Send>();
+  const model = { ...view, workDirectory: '/电影' };
+  const jobs = [
+    {
+      id: 'exp-1',
+      kind: 'export' as const,
+      title: '导出测试片',
+      createdAt: '2026-12-26T00:00:00.000Z',
+      state: { status: 'completed' as const, progress: 1, outputPath: '/电影/exports/新版.mp4' },
+    },
+    {
+      id: 'exp-2',
+      kind: 'export' as const,
+      title: '重新导出测试片',
+      createdAt: '2026-12-26T00:01:00.000Z',
+      state: { status: 'completed' as const, progress: 1, outputPath: '/电影/exports/新版.mp4' },
+    },
+    {
+      id: 'exp-3',
+      kind: 'export' as const,
+      title: '其他目录同名成片',
+      createdAt: '2026-12-26T00:02:00.000Z',
+      state: { status: 'completed' as const, progress: 1, outputPath: '/其他/新版.mp4' },
+    },
+  ];
+  const targets = messageTargets(model, jobs, send, {});
+  expect(targets?.file('/电影/exports/新版.mp4')?.exportJobId).toBe('exp-2');
+  expect(targets?.file('exports/新版.mp4')?.exportJobId).toBe('exp-2');
+  expect(targets?.file('/其他/新版.mp4')?.exportJobId).toBe('exp-3');
+  // 不同目录导出同名文件时，不猜测纯文件名，仍允许精确路径定位。
+  expect(targets?.file('新版.mp4')).toBeNull();
+  targets?.file('exports/新版.mp4')?.reveal?.();
+  expect(send).toHaveBeenCalledWith({ type: 'reveal_exported_file', jobId: 'exp-2' });
+
+  const notify = vi.fn();
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.stubGlobal('HTMLElement', class {});
+  const { container } = installReactDomShim();
+  const baseCreate = document.createElement.bind(document);
+  const workbench = Object.assign(baseCreate('div'), {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  });
+  document.body.appendChild(workbench);
+  Object.assign(document, {
+    getElementById: (id: string) => (id === 'workbench' ? workbench : null),
+    createElement: (tag: string) =>
+      Object.assign(baseCreate(tag), { querySelector: () => null, querySelectorAll: () => [] }),
+    createElementNS: (_: string, tag: string) => baseCreate(tag),
+  });
+  const root = createRoot(container);
+  act(() => {
+    root.render(
+      <MessageContext value={{ targets, quote: vi.fn(), notify }}>
+        <ChatMarkdown text={'[观看新版 MP4](exports/新版.mp4)\n[普通文件](/tmp/readme.md)'} />
+      </MessageContext>,
+    );
+  });
+
+  const nodes = (rootNode: RuntimeNode = container) => collectNodes(rootNode);
+  const playButton = nodes().find(
+    (n) => n.tagName === 'BUTTON' && nodeAttr(n, 'data-playable') === 'true',
+  );
+  expect(nodeAttr(playButton, 'title')).toBe('点击播放成片：/电影/exports/新版.mp4');
+  act(() => {
+    invokeReactClick(playButton);
+  });
+  const video = nodes(workbench).find((n) => n.tagName === 'VIDEO');
+  expect(nodeAttr(video, 'src')).toBe('linetest-media://export/exp-2');
+  expect(writeText).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+
+  const copyIcon = nodes().find(
+    (n) => n.tagName === 'BUTTON' && nodeAttr(n, 'aria-label') === '复制文件路径',
+  );
+  await act(async () => {
+    await invokeReactClick(copyIcon);
+  });
+  expect(writeText).toHaveBeenCalledWith('/电影/exports/新版.mp4');
+  expect(notify).toHaveBeenCalledWith('已复制路径');
+
+  const plainButton = nodes().find(
+    (n) => n.tagName === 'BUTTON' && nodeAttr(n, 'title') === '点击复制路径：/tmp/readme.md',
+  );
+  await act(async () => {
+    await invokeReactClick(plainButton);
+  });
+  expect(writeText).toHaveBeenCalledWith('/tmp/readme.md');
+  act(() => root.unmount());
 });

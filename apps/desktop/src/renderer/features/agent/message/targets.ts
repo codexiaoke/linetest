@@ -9,12 +9,56 @@ export interface MessageNavigation {
 export interface FileTarget {
   path: string;
   asset?: AssetRecord;
+  exportJobId?: string;
   reveal?: () => void;
 }
 const key = (path: string) => path.replace(/\\/g, '/').replace(/^\.\//, '').normalize('NFC');
 
 function addUnique<T>(map: Map<string, T | null>, name: string, item: T) {
   if (name) map.set(name, map.has(name) && map.get(name) !== item ? null : item);
+}
+
+function addExportAlias(
+  files: Map<string, FileTarget | null>,
+  alias: string,
+  entry: FileTarget,
+  normPath: string,
+) {
+  if (!alias) return;
+  if (!files.has(alias)) {
+    files.set(alias, entry);
+    return;
+  }
+  const existing = files.get(alias);
+  if (!existing?.exportJobId) return;
+  // 同一输出路径重复导出时以最新任务覆盖，仅在不同路径同名碰撞时置空防误选。
+  files.set(alias, key(existing.path) === normPath ? entry : null);
+}
+
+function addExportTargets(
+  files: Map<string, FileTarget | null>,
+  workDirectory: string | undefined,
+  jobs: WorkbenchSnapshot['jobs'],
+  send: Send,
+) {
+  const workPrefix = workDirectory ? key(workDirectory).replace(/\/+$/, '') + '/' : '';
+  for (const job of jobs) {
+    if (job.kind !== 'export' || job.state.status !== 'completed' || !job.state.outputPath)
+      continue;
+    const path = job.state.outputPath;
+    const normPath = key(path);
+    const rel =
+      workPrefix && normPath.startsWith(workPrefix) ? normPath.slice(workPrefix.length) : '';
+    const base = normPath.split('/').at(-1) ?? '';
+    const entry: FileTarget = {
+      path,
+      exportJobId: job.id,
+      reveal: () => void send({ type: 'reveal_exported_file', jobId: job.id }),
+    };
+    addExportAlias(files, normPath, entry, normPath);
+    addExportAlias(files, rel, entry, normPath);
+    addExportAlias(files, base, entry, normPath);
+  }
 }
 
 function fileTargets(view: WorkView, jobs: WorkbenchSnapshot['jobs'], send: Send) {
@@ -32,16 +76,7 @@ function fileTargets(view: WorkView, jobs: WorkbenchSnapshot['jobs'], send: Send
     for (const alias of [path, asset.location.path, asset.id, key(path).split('/').at(-1) ?? ''])
       addUnique(files, key(alias), entry);
   }
-  for (const job of jobs) {
-    if (job.kind !== 'export' || job.state.status !== 'completed' || !job.state.outputPath)
-      continue;
-    const path = job.state.outputPath;
-    if (!files.has(key(path)))
-      files.set(key(path), {
-        path,
-        reveal: () => void send({ type: 'reveal_exported_file', jobId: job.id }),
-      });
-  }
+  addExportTargets(files, view.workDirectory, jobs, send);
   return files;
 }
 

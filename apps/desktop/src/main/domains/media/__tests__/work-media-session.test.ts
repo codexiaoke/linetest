@@ -78,7 +78,7 @@ describe('WorkMediaSession 模块化直接单测', () => {
       reused: false,
       ...writeReadyProxy(dir, record.sha256, proxyBytes),
     }));
-    const { work, abort, broadcasts, session } = createSessionFixture(assetBytes, {
+    const { dir, work, abort, broadcasts, session } = createSessionFixture(assetBytes, {
       ensureVideoProxy,
       hashFileHandle: hashSpy,
       hashProxyFileHandle: proxyHashSpy,
@@ -99,7 +99,9 @@ describe('WorkMediaSession 模块化直接单测', () => {
     ]);
 
     const handler = createMediaProtocolHandler(async (kind, id, signal) =>
-      kind === 'guide' ? { status: 'not_found' } : session.resolveMediaStream(kind, id, signal),
+      kind === 'guide' || kind === 'export'
+        ? { status: 'not_found' }
+        : session.resolveMediaStream(kind, id, signal),
     );
     const assetRes = await handler(
       new Request('linetest-media://asset/video-1', { headers: { Range: 'bytes=0-9' } }),
@@ -118,6 +120,30 @@ describe('WorkMediaSession 模块化直接单测', () => {
     );
     expect(second.status).toBe(206);
     expect(await second.text()).toBe('BYTES');
+
+    // 导出成片流支持 Range 206，拒绝非视频或缺失文件
+    const exportedFile = join(dir, 'exports-demo.mp4');
+    writeFileSync(exportedFile, '0123456789EXPORT');
+    const txtFile = join(dir, 'notes.txt');
+    writeFileSync(txtFile, 'plain text');
+    const exportHandler = createMediaProtocolHandler((kind, id) =>
+      kind === 'export' && id === 'job-1'
+        ? session.resolveExportedStream(exportedFile)
+        : kind === 'export' && id === 'job-txt'
+          ? session.resolveExportedStream(txtFile)
+          : kind === 'export' && id === 'job-missing'
+            ? session.resolveExportedStream(join(dir, 'missing.mp4'))
+            : Promise.resolve({ status: 'not_found' as const }),
+    );
+    const expRes = await exportHandler(
+      new Request('linetest-media://export/job-1', { headers: { Range: 'bytes=10-15' } }),
+    );
+    expect(expRes.status).toBe(206);
+    expect(await expRes.text()).toBe('EXPORT');
+    expect((await exportHandler(new Request('linetest-media://export/job-txt'))).status).toBe(403);
+    expect((await exportHandler(new Request('linetest-media://export/job-missing'))).status).toBe(
+      404,
+    );
     // 第二次命中物理身份缓存，不重复哈希代理文件。
     expect(proxyHashSpy).toHaveBeenCalledTimes(1);
   });

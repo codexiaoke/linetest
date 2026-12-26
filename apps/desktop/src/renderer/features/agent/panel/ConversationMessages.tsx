@@ -4,7 +4,11 @@ import type { PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { Button, Icon } from '../../../shared/ui';
 import { AssistantRow } from '../collaboration/AssistantRow';
-import { withAssistants, type AssistantThreads } from '../collaboration/threads';
+import {
+  partitionTurnSubagents,
+  withAssistants,
+  type AssistantThreads,
+} from '../collaboration/threads';
 import { SelectionTools } from '../message/SelectionTools';
 import { DirectorStart } from '../composer/DirectorActions';
 import type { Card } from '../review/card-responses';
@@ -82,7 +86,8 @@ export function ConversationMessages(props: ConversationMessagesProps) {
   const { connection, messages } = props.snapshot.session;
   const view = props.snapshot.view;
   const hideAutoAccepted = props.snapshot.agentPermissionMode !== 'approval_required';
-  const rows = withAssistants(props.blocks, messages, props.assistants.threads);
+  const { byTurn, standalone } = partitionTurnSubagents(props.blocks, props.assistants.threads);
+  const rows = withAssistants(props.blocks, messages, standalone);
   const empty = messages.length + rows.length === 0;
   const showEmptyHero = empty && !props.busy && !props.isEmptyWork;
   const showDirectorStart =
@@ -106,10 +111,18 @@ export function ConversationMessages(props: ConversationMessagesProps) {
         )}
         {(!empty || props.busy) && (
           <div ref={props.timelineRef} className={s.timeline}>
-            {rows.map((block) =>
-              block.kind === 'assistant' ? (
-                <AssistantRow key={block.id} thread={block.thread} assistants={props.assistants} />
-              ) : (
+            {rows.map((block) => {
+              if (block.kind === 'assistant') {
+                return (
+                  <AssistantRow
+                    key={block.id}
+                    thread={block.thread}
+                    assistants={props.assistants}
+                  />
+                );
+              }
+              const turnSubagents = block.kind === 'agent_turn' ? byTurn.get(block.id) : undefined;
+              return (
                 <ConversationBlockRow
                   key={block.id}
                   block={block}
@@ -124,10 +137,12 @@ export function ConversationMessages(props: ConversationMessagesProps) {
                   onToggleDisclosure={props.onDisableFollow}
                   onFocusPermission={props.onFocusPermission}
                   onEditResend={props.onEditResend}
+                  assistants={turnSubagents ? props.assistants : undefined}
+                  turnSubagents={turnSubagents}
                   onOpenSubagentTaskId={props.assistants.selectByTaskId}
                 />
-              ),
-            )}
+              );
+            })}
             {props.busy && !props.tailHasLiveWork && (
               <div className={s.workingRow} role="status">
                 <span className={s.workingDot} aria-hidden="true" />

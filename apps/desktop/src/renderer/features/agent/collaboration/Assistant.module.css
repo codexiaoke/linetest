@@ -8,6 +8,26 @@
   gap: 4px;
   margin: -4px -6px;
 }
+.row[data-inline='true'] {
+  margin: 0 -4px;
+}
+.row[data-inline='true'] .entry {
+  min-height: 24px;
+  padding: 2px 4px;
+  gap: 7px;
+}
+.row[data-inline='true'] .avatar {
+  width: 16px;
+  height: 16px;
+}
+
+.pinnedSubagents {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0 4px;
+}
 
 .rowTriggerWrap {
   position: relative;

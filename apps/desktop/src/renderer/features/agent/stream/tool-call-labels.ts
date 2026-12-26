@@ -53,16 +53,18 @@ function failureSummary(line: string) {
   return text.length > 140 ? text.slice(0, 140) + '…' : text;
 }
 
-/** 解包 Codex ACP 对 MCP 工具参数的 `{ server, tool, arguments }` 外层信封。 */
+/** 解包 Codex / Antigravity ACP 对 MCP 工具参数的 `{ server/ServerName, tool/ToolName, arguments/Arguments }` 外层信封。 */
 export function unwrapToolArgs(input: ToolArgs): { wrappedToolName?: string; args: ToolArgs } {
   if (!input) return { args: undefined };
-  if (
-    typeof input.tool === 'string' &&
-    input.arguments &&
-    typeof input.arguments === 'object' &&
-    !Array.isArray(input.arguments)
-  ) {
-    return { wrappedToolName: input.tool, args: input.arguments as Record<string, unknown> };
+  const wrappedToolName =
+    typeof input.tool === 'string'
+      ? input.tool
+      : typeof input.ToolName === 'string'
+        ? input.ToolName
+        : undefined;
+  const inner = input.arguments ?? input.Arguments;
+  if (wrappedToolName && inner && typeof inner === 'object' && !Array.isArray(inner)) {
+    return { wrappedToolName, args: inner as Record<string, unknown> };
   }
   return { args: input };
 }

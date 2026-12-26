@@ -99,6 +99,8 @@ export type TimelineBlock =
   | {
       readonly id: string;
       readonly kind: 'agent_turn';
+      readonly messageIds: readonly string[];
+      readonly turnId?: string | undefined;
       readonly workEntries: readonly WorkLogEntry[];
       readonly workSections: readonly WorkLogSection[];
       readonly finalText: string;
@@ -145,9 +147,19 @@ export function singleLinePreview(text: string, fallback = '思考过程'): stri
   return firstLine || fallback;
 }
 
-/** 排除 Codex 自审：按完整标题或 Codex 为自审条目固定使用的 `guardian_assessment:` ID 前缀识别。 */
+const ANTIGRAVITY_MCP_SCHEMA_RE = /[\\/]antigravity-cli[\\/]mcp[\\/]linetest[\\/][^\\/]+\.json$/i;
+
+/** 排除 Codex 自审及 Antigravity 内部 MCP Schema 预读噪音，不污染用户可见的工作日志。 */
 export function isInternalNoiseTool(item: ToolCallView): boolean {
-  return item.title === 'Guardian Review' || item.toolCallId.startsWith('guardian_assessment:');
+  if (item.title === 'Guardian Review' || item.toolCallId.startsWith('guardian_assessment:')) {
+    return true;
+  }
+  const locations = item.locations;
+  return (
+    item.toolKind === 'read' &&
+    Boolean(locations?.length) &&
+    (locations?.every((loc) => ANTIGRAVITY_MCP_SCHEMA_RE.test(loc)) ?? false)
+  );
 }
 
 /** 计算两个 ISO 时间戳之间的非负毫秒差。 */

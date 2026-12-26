@@ -15,6 +15,8 @@ import { ChatMarkdown } from '../stream/ChatMarkdown';
 import { formatClockTime, type TimelineBlock } from '../stream/timeline-types';
 import { buildTurnCardSections } from '../stream/turn-card-sections';
 import { WorkLogGroup } from '../stream/WorkLogGroup';
+import { AssistantRow } from '../collaboration/AssistantRow';
+import type { AssistantThreads, Thread } from '../collaboration/threads';
 import collab from '../collaboration/Assistant.module.css';
 import cards from '../stream/ChatCards.module.css';
 
@@ -55,7 +57,36 @@ export interface ConversationBlockRowProps {
   readonly onToggleDisclosure: () => void;
   readonly onFocusPermission: () => void;
   readonly onEditResend: (text: string) => void;
+  readonly assistants?: AssistantThreads | undefined;
+  readonly turnSubagents?: readonly Thread[] | undefined;
   readonly onOpenSubagentTaskId?: ((taskId: string) => void) | undefined;
+}
+
+function buildTurnSubagentSlots(
+  assistants: AssistantThreads | undefined,
+  turnSubagents: readonly Thread[] | undefined,
+) {
+  if (!assistants || !turnSubagents?.length) {
+    return { hasSubagents: false, runningCount: 0, pinned: undefined, all: undefined };
+  }
+  const pinnedList = turnSubagents.filter(
+    (t) => t.latest.status === 'running' || t.latest.status === 'failed',
+  );
+  const runningCount = turnSubagents.filter((t) => t.latest.status === 'running').length;
+  return {
+    hasSubagents: true,
+    runningCount,
+    pinned: pinnedList.length ? (
+      <div className={collab.pinnedSubagents}>
+        {pinnedList.map((thread) => (
+          <AssistantRow key={thread.id} thread={thread} assistants={assistants} inline />
+        ))}
+      </div>
+    ) : undefined,
+    all: turnSubagents.map((thread) => (
+      <AssistantRow key={thread.id} thread={thread} assistants={assistants} inline />
+    )),
+  };
 }
 
 /** 渲染单条时间线块（用户气泡、系统提示、子智能体回执或导演回合与修改卡）。 */
@@ -72,6 +103,8 @@ export const ConversationBlockRow = memo(function ConversationBlockRow({
   onToggleDisclosure,
   onFocusPermission,
   onEditResend,
+  assistants,
+  turnSubagents,
   onOpenSubagentTaskId,
 }: ConversationBlockRowProps) {
   if (block.kind === 'user') {
@@ -135,11 +168,16 @@ export const ConversationBlockRow = memo(function ConversationBlockRow({
   const copyText = block.finalText.trim();
   // 按原创建顺序分段渲染：自动接受的修改卡默认静默不刷屏，只展示需要确认或人工审阅过的卡。
   const cardSections = buildTurnCardSections(block.cards, chains, plans, hideAutoAccepted);
+  const subagentSlots = buildTurnSubagentSlots(assistants, turnSubagents);
   return (
     <section className={cards.message} data-role="agent">
       <div className={cards.messageBody}>
         <WorkLogGroup
           turn={block}
+          hasSubagents={subagentSlots.hasSubagents}
+          runningSubagentCount={subagentSlots.runningCount}
+          pinnedSubagents={subagentSlots.pinned}
+          subagents={subagentSlots.all}
           onOpenLink={onOpenLink}
           onToggleDisclosure={onToggleDisclosure}
         />

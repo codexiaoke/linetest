@@ -18,9 +18,11 @@ import s from './Assistant.module.css';
 export function AssistantRow({
   thread,
   assistants,
+  inline = false,
 }: {
   thread: Thread;
   assistants: AssistantThreads;
+  inline?: boolean;
 }) {
   const { latest, id, title } = thread;
   const { status, label } = latest;
@@ -32,7 +34,12 @@ export function AssistantRow({
   );
 
   return (
-    <section className={s.row} data-status={status} data-open={open || undefined}>
+    <section
+      className={s.row}
+      data-inline={inline || undefined}
+      data-status={status}
+      data-open={open || undefined}
+    >
       <div className={s.rowTriggerWrap}>
         <Button
           variant="ghost"
@@ -41,7 +48,7 @@ export function AssistantRow({
           aria-label={`查看子智能体 · ${title} · ${label} · ${SUBAGENT_STATUS_LABELS[status]}`}
           onClick={() => (open ? assistants.close() : assistants.select(id))}
         >
-          <SubagentAvatar turn={latest} />
+          <SubagentAvatar turn={latest} showDot={false} />
           <span className={s.entryBody}>
             <span className={s.summary}>{title}</span>
             {showPreview && (

@@ -91,6 +91,16 @@ export function summarizeSubagentCounts(threads: ReadonlyMap<string, Thread>): s
   return parts.join(' · ');
 }
 
+function findThreadIdByTask(
+  threads: ReadonlyMap<string, Thread>,
+  taskId: string,
+): string | undefined {
+  for (const thread of threads.values()) {
+    if (thread.id === taskId || thread.turns.some((t) => t.id === taskId)) return thread.id;
+  }
+  return undefined;
+}
+
 export function useAssistantThreads(snapshot: WorkbenchSnapshot, send: Send) {
   const { activeConversationId: conversationId, assistantTasks } = snapshot.session;
   const workId = snapshot.view.status === 'empty' ? undefined : snapshot.view.work.metadata.id;
@@ -108,29 +118,21 @@ export function useAssistantThreads(snapshot: WorkbenchSnapshot, send: Send) {
     [threads],
   );
   const opened = selectedId ? threads.get(selectedId) : undefined;
-  const panelOpen = Boolean(opened || (overviewOpen && threads.size > 0));
+  const overview = !opened && overviewOpen && threads.size > 0;
+  const panelOpen = Boolean(opened || overview);
 
-  const select = useCallback((id: string) => {
-    setSelectedId(id);
-  }, []);
+  const select = useCallback((id: string) => setSelectedId(id), []);
   const selectByTaskId = useCallback(
     (taskId: string) => {
-      for (const thread of threads.values()) {
-        if (thread.id === taskId || thread.turns.some((t) => t.id === taskId)) {
-          setSelectedId(thread.id);
-          return;
-        }
-      }
+      const found = findThreadIdByTask(threads, taskId);
+      if (found) setSelectedId(found);
     },
     [threads],
   );
   const toggleOverview = useCallback(() => {
-    if (opened || overviewOpen) {
-      setSelectedId(undefined);
-      setOverviewOpen(false);
-    } else {
-      setOverviewOpen(true);
-    }
+    const openNow = Boolean(opened || overviewOpen);
+    setSelectedId(undefined);
+    setOverviewOpen(!openNow);
   }, [opened, overviewOpen]);
   const backToOverview = useCallback(() => {
     setSelectedId(undefined);
@@ -149,24 +151,81 @@ export function useAssistantThreads(snapshot: WorkbenchSnapshot, send: Send) {
     [workId, conversationId, send],
   );
 
-  return {
-    threads,
-    runningCount,
-    opened,
-    overviewOpen: !opened && overviewOpen && threads.size > 0,
-    panelOpen,
-    select,
-    selectByTaskId,
-    toggleOverview,
-    backToOverview,
-    close,
-    stop,
-  };
+  return useMemo(
+    () => ({
+      threads,
+      runningCount,
+      opened,
+      overviewOpen: overview,
+      panelOpen,
+      select,
+      selectByTaskId,
+      toggleOverview,
+      backToOverview,
+      close,
+      stop,
+    }),
+    [
+      threads,
+      runningCount,
+      opened,
+      overview,
+      panelOpen,
+      select,
+      selectByTaskId,
+      toggleOverview,
+      backToOverview,
+      close,
+      stop,
+    ],
+  );
 }
 
 export type AssistantThreads = ReturnType<typeof useAssistantThreads>;
 
-/** 子智能体行跟随其发起时的锚点消息插在主对话流中，不打断主导演流式正文。 */
+/** 将子智能体线程归属到发起它的主导演回合内（位于最终回复上方），仅无归属的孤立线程留在外层流。 */
+export function partitionTurnSubagents(
+  blocks: readonly TimelineBlock[],
+  threads: ReadonlyMap<string, Thread>,
+): {
+  readonly byTurn: ReadonlyMap<string, readonly Thread[]>;
+  readonly standalone: ReadonlyMap<string, Thread>;
+} {
+  if (!threads.size) return { byTurn: new Map(), standalone: threads };
+  const turnByMsgId = new Map<string, string>();
+  const turnByTurnId = new Map<string, string>();
+  const turnAfterUserId = new Map<string, string>();
+  blocks.forEach((block, index) => {
+    if (block.kind === 'agent_turn') {
+      for (const msgId of block.messageIds) turnByMsgId.set(msgId, block.id);
+      if (block.turnId) turnByTurnId.set(block.turnId, block.id);
+      return;
+    }
+    const next = blocks[index + 1];
+    if (block.kind === 'user' && next?.kind === 'agent_turn') {
+      turnAfterUserId.set(block.id, next.id);
+    }
+  });
+  const byTurn = new Map<string, Thread[]>();
+  const standalone = new Map<string, Thread>();
+  for (const thread of threads.values()) {
+    const { anchor, parentTurnId, origin } = thread.first;
+    const turnBlockId =
+      (anchor ? turnByMsgId.get(anchor) : undefined) ??
+      (parentTurnId ? turnByTurnId.get(parentTurnId) : undefined) ??
+      (origin === 'delegated' && anchor ? turnAfterUserId.get(anchor) : undefined);
+    if (!turnBlockId) {
+      standalone.set(thread.id, thread);
+      continue;
+    }
+    const list = byTurn.get(turnBlockId);
+    if (list) list.push(thread);
+    else byTurn.set(turnBlockId, [thread]);
+  }
+  return { byTurn, standalone };
+}
+
+/** 无回合归属的子智能体行按锚点插入主对话流；归属回合的子智能体已由 WorkLogGroup 统一承接。 */
 export function withAssistants(
   blocks: readonly TimelineBlock[],
   messages: Session['messages'],

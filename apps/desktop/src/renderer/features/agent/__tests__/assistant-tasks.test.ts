@@ -187,3 +187,145 @@ it('异步子智能体完成唤醒消息渲染为安静的生命周期行，不�
   expect(html).not.toContain('【子智能体委派结果回执】');
   expect(html).not.toContain('编辑重发');
 });
+
+it('对齐 T3 Code 启动与完成状态：回合内子智能体在启动/运行中与失败时显示在正文上方，完成后收进工作日志折叠区', () => {
+  const base = emptyDirector();
+  const userMsg = {
+    id: 'u-1',
+    role: 'user' as const,
+    items: [{ kind: 'text' as const, text: '让子智能体查一下标题' }],
+    createdAt: '2026-12-26T10:00:00.000Z',
+    turnId: 'turn-1',
+  };
+  const agentBase = {
+    id: 'a-1',
+    role: 'agent' as const,
+    createdAt: '2026-12-26T10:00:01.000Z',
+    turnId: 'turn-1',
+  };
+  const taskBase: Turn = {
+    id: 'sub-1',
+    threadId: 'sub-1',
+    parentTurnId: 'turn-1',
+    title: '读取作品标题和画幅',
+    origin: 'delegated',
+    target: 'acp:antigravity',
+    agentId: 'antigravity',
+    label: 'Antigravity / gemini-helium',
+    task: '调用 inspect_work 读取标题',
+    anchor: 'a-1',
+    status: 'running',
+    progress: '正在查看作品概况',
+    result: '',
+    startedAt: 1000,
+  };
+
+  // 1. 启动/运行中：展开在工作过程内、不带多余状态圆点
+  const launchingHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      prompting: true,
+      messages: [
+        userMsg,
+        {
+          ...agentBase,
+          status: 'running',
+          items: [
+            {
+              kind: 'tool_call',
+              toolCallId: 'tc-del',
+              name: 'delegate_task',
+              title: 'MCP Tool delegate_task',
+              status: 'in_progress',
+            },
+          ],
+        },
+      ],
+      assistantTasks: [taskBase],
+    },
+  });
+  expect(launchingHtml).toContain('读取作品标题和画幅');
+  expect(launchingHtml).toContain('正在查看作品概况');
+  expect(launchingHtml).toContain('停止子智能体');
+  expect(launchingHtml).not.toContain('statusDot');
+
+  // 2. 完成后：自动折叠进“工作了 X 秒 >”，绝不挂在最终回答正文下方
+  const settledHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      prompting: false,
+      messages: [
+        userMsg,
+        {
+          ...agentBase,
+          status: 'completed',
+          completedAt: '2026-12-26T10:00:16.000Z',
+          items: [
+            {
+              kind: 'tool_call',
+              toolCallId: 'tc-del',
+              name: 'delegate_task',
+              title: 'MCP Tool delegate_task',
+              status: 'completed',
+            },
+            { kind: 'text', text: '子智能体回报标题为测试作品。' },
+          ],
+        },
+      ],
+      assistantTasks: [
+        { ...taskBase, status: 'completed', finishedAt: 13000, result: '标题为测试作品' },
+      ],
+    },
+  });
+  expect(settledHtml).toContain('工作了 16 秒');
+  expect(settledHtml).toContain('子智能体回报标题为测试作品。');
+  expect(settledHtml).not.toContain('读取作品标题和画幅');
+  expect(settledHtml).toContain('子智能体（1）');
+
+  // 3. 异步运行中（主回合已结束但子智能体仍在后台跑）：折叠头提示运行数，子智能体钉在正文上方
+  const asyncHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      prompting: false,
+      messages: [
+        userMsg,
+        {
+          ...agentBase,
+          status: 'completed',
+          completedAt: '2026-12-26T10:00:05.000Z',
+          items: [{ kind: 'text', text: '已派发后台评审，完成后会自动汇总。' }],
+        },
+      ],
+      assistantTasks: [taskBase],
+    },
+  });
+  expect(asyncHtml).toContain('工作了 5 秒 · 1 个子智能体运行中');
+  expect(asyncHtml.indexOf('读取作品标题和画幅')).toBeLessThan(
+    asyncHtml.indexOf('已派发后台评审，完成后会自动汇总。'),
+  );
+
+  // 4. 失败的子智能体：折叠态下仍钉在正文上方可见，不静默隐藏
+  const failedHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      prompting: false,
+      messages: [
+        userMsg,
+        {
+          ...agentBase,
+          status: 'completed',
+          completedAt: '2026-12-26T10:00:08.000Z',
+          items: [{ kind: 'text', text: '子智能体未能读取作品。' }],
+        },
+      ],
+      assistantTasks: [{ ...taskBase, status: 'failed', finishedAt: 7000, result: '' }],
+    },
+  });
+  expect(failedHtml.indexOf('读取作品标题和画幅')).toBeLessThan(
+    failedHtml.indexOf('子智能体未能读取作品。'),
+  );
+});

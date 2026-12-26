@@ -31,11 +31,22 @@ it('自动探测按预设顺序选取已安装通道，显式指定的命令缺�
   const install = (name: string) => makeExe(bin, name);
   try {
     expect(detectInstalledAgents([bin])).toEqual([]);
+    install('agy');
+    expect(detectInstalledAgents([bin]).map((a) => a.id)).toEqual(['antigravity']);
+    expect(resolveAgent(null, [bin])).toMatchObject({
+      id: 'antigravity',
+      args: ['acp'],
+      adapterSource: 'native',
+    });
     install('gemini');
-    expect(detectInstalledAgents([bin]).map((a) => a.id)).toEqual(['gemini']);
+    expect(detectInstalledAgents([bin]).map((a) => a.id)).toEqual(['gemini', 'antigravity']);
     expect(resolveAgent(null, [bin])).toMatchObject({ id: 'gemini', args: ['--acp'] });
     install('opencode');
-    expect(detectInstalledAgents([bin]).map((a) => a.id)).toEqual(['opencode', 'gemini']);
+    expect(detectInstalledAgents([bin]).map((a) => a.id)).toEqual([
+      'opencode',
+      'gemini',
+      'antigravity',
+    ]);
     expect(resolveAgent(null, [bin])).toMatchObject({ id: 'opencode', args: ['acp'] });
     install('claude-agent-acp');
     expect(resolveAgent(null, [bin]).id).toBe('claude');

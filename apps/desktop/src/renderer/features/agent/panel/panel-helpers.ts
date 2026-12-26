@@ -16,6 +16,7 @@ export const AGENT_DISPLAY_NAMES: Record<string, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
   gemini: 'Gemini',
+  antigravity: 'Antigravity',
 };
 
 export function agentDisplayName(agentId: string | undefined): string {

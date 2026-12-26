@@ -54,6 +54,7 @@ export const AGENT_PRESETS = [
   { id: 'claude', command: 'claude-agent-acp', args: [] },
   { id: 'opencode', command: 'opencode', args: ['acp'] },
   { id: 'gemini', command: 'gemini', args: ['--acp'] },
+  { id: 'antigravity', command: 'agy', args: ['acp'] },
 ] satisfies PreferredAgent[];
 
 /** 内置通道只允许宿主解析到随包入口，不参与本机 PATH 搜索。 */
@@ -96,7 +97,7 @@ export type AgentAdapterSource = z.infer<typeof AgentAdapterSourceSchema>;
 export const AgentChannelAvailabilitySchema = z.strictObject({
   id: IdSchema,
   agent: PreferredAgentSchema,
-  /** 对应本机 CLI 命令名（如 codex / pi / claude / opencode / gemini）。 */
+  /** 对应本机 CLI 命令名（如 codex / pi / claude / opencode / gemini / agy）。 */
   cliCommand: IdSchema,
   /** 本机是否检测到该 CLI 本体。 */
   cliInstalled: z.boolean(),

@@ -44,6 +44,7 @@ const AGENT_LABELS: Record<string, string> = {
   claude: 'Claude',
   opencode: 'OpenCode',
   gemini: 'Gemini',
+  antigravity: 'Antigravity',
 };
 
 const agentLabel = (agent: PreferredAgent) => AGENT_LABELS[agent.id] ?? agent.id;
@@ -118,7 +119,14 @@ function collectAcpEntries(
         label: clean(opt.label),
       }));
       const label = clean(agentLabel(agent));
-      const aliases = [target, agent.id, label, ...(models?.flatMap((m) => [m.id, m.label]) ?? [])];
+      const extraAliases = agent.id === 'antigravity' ? ['agy'] : [];
+      const aliases = [
+        target,
+        agent.id,
+        label,
+        ...extraAliases,
+        ...(models?.flatMap((m) => [m.id, m.label]) ?? []),
+      ];
       return {
         spec: {
           target,

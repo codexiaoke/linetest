@@ -16,6 +16,7 @@ export const AGENT_NAMES: Record<string, string> = {
   codex: 'Codex',
   claude: 'Claude',
   gemini: 'Gemini',
+  antigravity: 'Antigravity',
   opencode: 'OpenCode',
   pi: 'Pi',
 };
@@ -27,6 +28,7 @@ export const AGENT_LONG_LABELS: Record<string, string> = {
   claude: 'Claude ACP',
   opencode: 'OpenCode ACP',
   gemini: 'Gemini ACP',
+  antigravity: 'Antigravity ACP (agy)',
 };
 
 export const CONNECTION_LABELS = {

@@ -41,6 +41,12 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
     detectedAgents: [{ id: 'gemini', command: 'gemini', args: ['--acp'] }],
   });
   expect(detectedHtml).toContain('自动探测 · Gemini');
+  const agyHtml = renderDirector({
+    ...base,
+    preferredAgent: { id: 'antigravity', command: 'agy', args: ['acp'] },
+    detectedAgents: [{ id: 'antigravity', command: 'agy', args: ['acp'] }],
+  });
+  expect(agyHtml).toContain('Antigravity ACP (agy)');
   const form = new FormData();
   form.set('id', ' local ');
   form.set('command', '/custom bin/adapter.mjs');

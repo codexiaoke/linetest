@@ -22,12 +22,17 @@ export interface ResolvedAgentProcess extends ResolvedExecutable {
 /** GUI 启动时继承的 PATH 可能很短；保留显式优先级并补齐登录环境和常用安装目录。 */
 export async function agentSearchDirs() {
   const login = process.platform === 'win32' ? '' : await shellPath().catch(() => '');
+  const winExtra =
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? [join(process.env.LOCALAPPDATA, 'agy', 'bin')]
+      : [];
   return [
     ...new Set(
       [
         ...(process.env.PATH ?? '').split(delimiter),
         ...login.split(delimiter),
         join(homedir(), '.local', 'bin'),
+        ...winExtra,
         dirname(process.execPath),
         ...(process.platform === 'win32' ? [] : ['/opt/homebrew/bin', '/usr/local/bin']),
       ].filter(isAbsolute),

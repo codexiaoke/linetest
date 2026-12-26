@@ -57,6 +57,28 @@ async function tryLoadSavedSession(input: {
   return { sessionId: savedSessionId, configOptions };
 }
 
+async function openNewAcpSession(
+  connection: ClientConnection,
+  agent: ResolvedAgentProcess,
+  sessionRequest: NewSessionRequest,
+  timeout: { cancellationSignal: AbortSignal; stopWaitingOnCancel: true },
+) {
+  try {
+    return await connection.agent.request('session/new', sessionRequest, timeout);
+  } catch (error) {
+    if (
+      agent.id === 'antigravity' &&
+      error instanceof Error &&
+      /authentication required/i.test(error.message)
+    ) {
+      throw new Error('Antigravity 尚未登录，请先在终端运行 agy login 完成登录后重连。', {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
 /** 完成 initialize 与 session/load（或回退 session/new）握手。 */
 async function negotiateAcpSession(input: {
   host: AcpHostOptions;
@@ -124,7 +146,7 @@ async function negotiateAcpSession(input: {
   }
 
   const sessionRequest: NewSessionRequest = { cwd, mcpServers: [mcp] };
-  const session = await connection.agent.request('session/new', sessionRequest, timeout);
+  const session = await openNewAcpSession(connection, agent, sessionRequest, timeout);
   lifetime.throwIfAborted();
   return {
     sessionId: session.sessionId,

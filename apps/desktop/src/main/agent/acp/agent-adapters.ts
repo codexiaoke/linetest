@@ -67,6 +67,13 @@ export const AGENT_PRESET_SPECS: readonly AgentPresetSpec[] = AGENT_PRESETS.map(
         cliCommand: 'gemini',
         nativeAcp: true,
       };
+    case 'antigravity':
+      return {
+        id: agent.id,
+        agent,
+        cliCommand: 'agy',
+        nativeAcp: true,
+      };
     default:
       return {
         id: agent.id,

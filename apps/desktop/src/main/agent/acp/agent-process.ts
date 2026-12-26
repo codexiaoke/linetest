@@ -232,6 +232,6 @@ export function resolveAgent(
     );
   }
   throw new Error(
-    '未找到可运行的 ACP 智能体（未检测到本机 codex / claude / gemini / opencode / pi CLI）',
+    '未找到可运行的 ACP 智能体（未检测到本机 codex / claude / gemini / agy / opencode / pi CLI）',
   );
 }

@@ -20,7 +20,7 @@
     "@dagrejs/dagre": "3.1.4",
     "@linetest/contracts": "workspace:*",
     "@shikijs/magic-move": "4.6.0",
-    "actrig": "file:vendor/actrig-0.4.0.tgz",
+    "actrig": "file:vendor/actrig-0.5.0.tgz",
     "d3-ease": "3.0.2",
     "flubber": "0.4.2",
     "katex": "0.19.1",

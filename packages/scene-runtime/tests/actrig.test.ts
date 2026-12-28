@@ -33,13 +33,18 @@ it('跑步与手掌贴球可在同一帧使用，回看时不污染动作或其�
   expect(rig.sample(action, 0.72, { scale: 1.04 })).toEqual(pose);
 });
 
-it('内置动作可逐一解析，整段采样未报告碰撞、滑步或不可达目标', () => {
-  expect(rig.names).toHaveLength(21);
+it('内置动作保留旧版轨道，仅旧封盖与转体提示腾空重心偏差', () => {
+  expect(rig.names).toHaveLength(23);
+  expect(rig.names).toContain('起跳封盖·重心版');
+  expect(rig.names).toContain('腾空转体·重心版');
   for (const name of rig.names) {
     const motion = rig.resolve(name);
     expect(motion.name).toBe(name);
     expect(Object.isFrozen(motion.tracks)).toBe(true);
-    expect(inspectActrigMotion(name), name).toEqual([]);
+    const legacy = name === '起跳封盖' || name === '腾空转体';
+    expect(inspectActrigMotion(name), name).toEqual(
+      legacy ? [{ code: 'FLIGHT_DRIFT', message: expect.stringContaining('动作提示') }] : [],
+    );
   }
 });
 
@@ -76,4 +81,19 @@ it('原创轨道与预设串联时保留独立副本，不会因编辑原始数�
   expect(inspectActrigMotion({ ...input, duration: 31, tracks: {} })).toMatchObject([
     { code: 'ACTRIG_SCAN_SKIPPED' },
   ]);
+});
+
+it('双脚起跳按世界重力生成，工作台乱序回看与正常播放共用重心', () => {
+  const actor = { scale: 1.1 };
+  const jump = rig.jump(rig.resolve({ name: '封盖', duration: 1.5, tracks: {} }), {
+    takeoff: 0.3,
+    landing: 1.1,
+    lead: 'left',
+    scale: actor.scale,
+  });
+  const center = (time: number) => rig.centerOfMass(rig.sample(jump, time, actor))[1];
+  const high = center(0.7);
+  expect(high - (center(0.3) + center(1.1)) / 2).toBeCloseTo(78.4, 1);
+  expect(rig.inspect(jump, { actor }).issues).toEqual([]);
+  expect(center(0.7)).toBe(high);
 });

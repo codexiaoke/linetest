@@ -1,4 +1,14 @@
-import { gripBall, inspect, locomotion, parseMotion, sample, sequence, type Motion } from 'actrig';
+import {
+  centerOfMass,
+  gripBall,
+  inspect,
+  jump,
+  locomotion,
+  parseMotion,
+  sample,
+  sequence,
+  type Motion,
+} from 'actrig';
 import presets from './actrig-motions.json' with { type: 'json' };
 
 // 作品只存动作名和自定义轨道。已发布的预设按名称保持语义稳定，避免重开作品时动作漂移。
@@ -22,6 +32,8 @@ export const actrig = Object.freeze({
   names: Object.freeze([...library.keys()]),
   resolve,
   locomotion,
+  jump,
+  centerOfMass,
   gripBall,
   sample,
   inspect,

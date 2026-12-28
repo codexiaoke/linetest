@@ -1,3 +1,4 @@
+import { actrig } from './actrig.js';
 import { createAudioReactive, dampedOscillator } from './audio-reactive.js';
 import { applyPose, exchangeSlot, fitPose, rowOffsets, textLineSlots } from './craft-primitives.js';
 import { measureSpring, spring } from './spring.js';
@@ -125,6 +126,7 @@ const interpolate: MotionToolkit['interpolate'] = (value, input, output, options
 
 /** 全局冻结的确定性动效工具集，安全暴露给 SVG / HTML / Canvas 2D / Three.js 自定义画面。 */
 export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
+  actrig,
   clamp,
   lerp: mix,
   smoothstep(edge0: number, edge1: number, x: number) {

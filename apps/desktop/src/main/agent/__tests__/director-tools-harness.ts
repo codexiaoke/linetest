@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { expect, onTestFinished, vi } from 'vitest';
+import { inspectActrigMotion } from '@linetest/scene-runtime';
 import type { OffscreenControls } from '../../../offscreen/protocol.js';
 import {
   ClipSchema,
@@ -86,6 +87,9 @@ export const baseRasterizer = () => {
   ): Promise<Awaited<ReturnType<OffscreenControls[Method]>>> => {
     if (method === 'measureHtmlLayout') {
       return { nodes: [], overflow: [] } as Awaited<ReturnType<OffscreenControls[Method]>>;
+    }
+    if (method === 'inspectActrigMotion') {
+      return inspectActrigMotion(args[0]) as Awaited<ReturnType<OffscreenControls[Method]>>;
     }
     if (method !== 'renderSurfaceFrame') throw Error('意外的表面渲染调用 ' + method);
     surface(...args);

@@ -44,7 +44,7 @@ async function collectSurfaceSmokeAssets(
 }
 
 /** 在隐藏离屏页中对 Canvas 2D / Three.js 源码做真实渲染冒烟（首帧与中点帧），及时拦截运行期错误。 */
-export async function runSurfaceSmokeRender(input: SurfaceSmokeRenderInput): Promise<void> {
+export async function runSurfaceSmokeRender(input: SurfaceSmokeRenderInput) {
   const { surface, compiledSource, work, workDirectory, signal, factory } = input;
   const viewport: FrameViewport = {
     aspectRatio: surface.height > surface.width ? '9:16' : '16:9',
@@ -52,11 +52,15 @@ export async function runSurfaceSmokeRender(input: SurfaceSmokeRenderInput): Pro
     heightPx: surface.height,
   };
   const assets = await collectSurfaceSmokeAssets(work, workDirectory, signal);
-  await withRasterizer(
+  return withRasterizer(
     viewport,
     signal,
     async (rasterizer) => {
       if (!rasterizer.callPage) return;
+      const diagnostics =
+        surface.runtime === 'canvas2d' && surface.props.actrig !== undefined
+          ? await rasterizer.callPage('inspectActrigMotion', surface.props.actrig)
+          : undefined;
       for (const item of assets) {
         await rasterizer.callPage('loadSurfaceAsset', item.id, item.mimeType, item.bytesBase64);
       }
@@ -72,6 +76,7 @@ export async function runSurfaceSmokeRender(input: SurfaceSmokeRenderInput): Pro
       if (!midPng.startsWith('data:image/')) {
         throw new Error('自定义画面中段帧试跑未返回有效图像');
       }
+      return diagnostics;
     },
     { factory },
   );

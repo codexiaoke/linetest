@@ -107,7 +107,9 @@ export async function proposeCustomSceneTool(
           clip,
         })
       : undefined;
-  if (!html) await smokeCheckCustomScene(ctx, { parsed: p, isTemplate, stagingPath, transpiled });
+  const diagnostics = html
+    ? html.diagnostics
+    : await smokeCheckCustomScene(ctx, { parsed: p, isTemplate, stagingPath, transpiled });
   transitionIn(draft, clipId, p.transitionIn);
   request.throwIfAborted();
   if (editor.repo.work !== ctx.base.accepted) throw new Error('画面校验期间作品已修改，请重试');
@@ -133,7 +135,7 @@ export async function proposeCustomSceneTool(
       stagingPath,
       startSec: ticksToSec(range.startTick),
       endSec: ticksToSec(range.endTick),
-      ...(html?.diagnostics.length && { diagnostics: html.diagnostics }),
+      ...(diagnostics?.length && { diagnostics }),
     };
   } catch (error) {
     discardUnownedStagingFiles(editor, [stagingPath], [fullPath]);

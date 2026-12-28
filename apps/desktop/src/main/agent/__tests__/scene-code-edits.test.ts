@@ -265,3 +265,31 @@ it('异步烟测期间作品变化时丢弃本轮局部修改', async () => {
   expect(after.scenes).toEqual(before.scenes);
   expect(after.cards).toEqual(before.cards);
 });
+
+it('ActRig 制卡回传动作问题，非法轨道不留下候选，按片段返修保留动作参数', async () => {
+  const f = await openWork();
+  const code = `export function setup(env) { return env.motion.actrig.resolve(env.props.actrig); }
+    export function renderFrame(ctx, action) {
+      ctx.drawActors([ctx.motion.actrig.sample(action, ctx.timeSec)], {heightCm:220});
+    }`;
+  const scene = { code, runtime: 'canvas2d', durationSec: 2 };
+  const before = savedState(f);
+  await expect(f.call('write_scene', { ...scene, props: { actrig: '不存在' } })).rejects.toThrow(
+    '未知动作',
+  );
+  expect(savedState(f)).toEqual(before);
+  const props = {
+    actrig: { name: '远伸', duration: 2, tracks: { rightWrist: [[0, [-250, 20, 40]]] } },
+  };
+  const result = await accept(f, { ...scene, props });
+  expect(result.diagnostics).toContainEqual({
+    code: 'OUT_OF_REACH',
+    message: expect.stringMatching(/0\.000 秒.*rightWrist/),
+  });
+  const updated = await f.call('write_scene', {
+    clipId: result.clipId,
+    edits: [{ find: '220', replace: '240' }],
+  });
+  expect(updated.diagnostics).toEqual(result.diagnostics);
+  expect(f.surface.mock.lastCall?.[0]).toMatchObject({ props });
+});

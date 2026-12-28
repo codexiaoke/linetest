@@ -113,7 +113,7 @@ function drawingEnvironment() {
       },
     },
   );
-  return { commands, ctx2d, clear: op('clear'), drawIcon: op('icon') };
+  return { commands, ctx2d, clear: op('clear'), drawIcon: op('icon'), drawActors: op('actors') };
 }
 
 // 三维预审仅记录场景树与变换，不加载模型、不创建 WebGL 上下文。未支持的构造器按异常拒绝。

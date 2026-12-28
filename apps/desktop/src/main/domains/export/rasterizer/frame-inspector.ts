@@ -315,7 +315,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
   /** 在隐藏离屏页中对 Canvas 2D / Three.js 源码做真实渲染冒烟（首帧与中点帧），及时拦截运行期错误。 */
   smokeRenderSurface(
     ...args: Parameters<NonNullable<FrameInspectorPort['smokeRenderSurface']>>
-  ): Promise<void> {
+  ): ReturnType<NonNullable<FrameInspectorPort['smokeRenderSurface']>> {
     const [request] = args;
     return runSurfaceSmokeRender({
       ...request,

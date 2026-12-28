@@ -153,6 +153,9 @@ importers:
       '@shikijs/magic-move':
         specifier: 4.6.0
         version: 4.6.0(react@19.3.1)(shiki@4.6.0)
+      actrig:
+        specifier: file:vendor/actrig-0.3.6.tgz
+        version: file:packages/scene-runtime/vendor/actrig-0.3.6.tgz
       d3-ease:
         specifier: 3.0.2
         version: 3.0.2
@@ -1171,6 +1174,10 @@ packages:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  actrig@file:packages/scene-runtime/vendor/actrig-0.3.6.tgz:
+    resolution: {integrity: sha512-ucGSZdKqTE+hU4+9Cil6JoQDHZqiKqTI28oHBb1EPgcD7JAa6v5BkQn1rx/196PowQJCOeYqW6Cbt3IY8LbZJg==, tarball: file:packages/scene-runtime/vendor/actrig-0.3.6.tgz}
+    version: 0.3.6
 
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
@@ -4255,6 +4262,8 @@ snapshots:
       acorn: 8.19.0
 
   acorn@8.19.0: {}
+
+  actrig@file:packages/scene-runtime/vendor/actrig-0.3.6.tgz: {}
 
   agent-base@7.1.4: {}
 

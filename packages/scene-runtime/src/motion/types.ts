@@ -1,3 +1,4 @@
+import type { actrig } from './actrig.js';
 import type { DampedOscillatorOptions } from './audio-reactive.js';
 import type {
   ExchangeSlotOptions,
@@ -176,6 +177,8 @@ export interface InterpolateOptions {
 
 /** 注入所有自定义画面运行时的冻结动效标准库，全部为无副作用纯函数。 */
 export interface MotionToolkit {
+  /** 人体动作在 setup 中解析，renderFrame 按本地秒数独立采样。 */
+  readonly actrig: typeof actrig;
   readonly clamp: (value: number, min?: number, max?: number) => number;
   readonly lerp: (a: number, b: number, t: number) => number;
   readonly smoothstep: (edge0: number, edge1: number, x: number) => number;

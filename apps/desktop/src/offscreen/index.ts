@@ -1,4 +1,5 @@
 import { ensureFilmFonts } from '../renderer/shared/media/film-fonts.js';
+import { inspectActrigMotion } from '@linetest/scene-runtime';
 import { measureHtmlLayout } from '@linetest/scene-runtime/browser';
 import { detectComposition, loadCompositionModels } from './composition.js';
 import {
@@ -82,6 +83,9 @@ window.__linetestOffscreen = {
   async renderSurfaceFrame(...args) {
     await ensureFilmFonts();
     return renderSurfaceFrame(...args);
+  },
+  async inspectActrigMotion(input) {
+    return inspectActrigMotion(input);
   },
   async inspectTransitionSurface(surface, compiledSource) {
     await ensureFilmFonts();

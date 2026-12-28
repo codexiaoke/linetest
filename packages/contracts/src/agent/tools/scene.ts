@@ -83,7 +83,7 @@ function validateSceneProps(
 /** 片段可在写入新候选时同时调整时间。缺省位置与时长由宿主按新建或更新分别解释。 */
 export const writeSceneTool = {
   description:
-    '传 code（导出 renderFrame(ctx) 的 JS/TS 模块：html 返回 {html,css}，svg 返回 SVG 串，canvas2d 用 ctx.ctx2d 绘帧，three 配 setup(env)）或传 templateId 套画件。改已有画面传 clipId 加 edits，只换几处，不必重发整段。新建默认顺接 main 轨 4 秒。',
+    '传 code（导出 renderFrame(ctx) 的 JS/TS 模块：html 返回 {html,css}，svg 返回 SVG 串，canvas2d 用 ctx.ctx2d 绘帧，three 配 setup(env)）或传 templateId 套画件。改已有画面传 clipId 加 edits，只换几处，不必重发整段。新建默认顺接 main 轨 4 秒。人体动作优先用 canvas2d 的 ActRig，先用 inspect_work 读 custom-scene 的 actrig.md。',
   input: sceneInput
     .refine(
       (v) => [v.code, v.templateId, v.edits].filter((value) => value !== undefined).length === 1,

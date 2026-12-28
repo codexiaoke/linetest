@@ -17,6 +17,7 @@ import {
   type MotionInspection,
   type ResolvedTimeline,
   type VideoToolInput,
+  type VideoToolOutput,
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -126,7 +127,9 @@ export interface FrameInspectorPort {
     signal: AbortSignal,
   ): Promise<{ width: number; height: number; data: string }>;
   /** 可选：在离屏浏览器中对 Canvas 2D / Three.js 暂存脚本做真实单帧冒烟渲染校验。 */
-  smokeRenderSurface?: (request: SmokeRenderSurfaceRequest) => Promise<void>;
+  smokeRenderSurface?: (
+    request: SmokeRenderSurfaceRequest,
+  ) => Promise<void | VideoToolOutput<'write_scene'>['diagnostics']>;
 }
 /** 未装配离屏渲染器时明确返回失败，避免伪造帧图。 */
 export const unavailableFrames: FrameInspectorPort = {

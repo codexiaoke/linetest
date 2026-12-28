@@ -1,3 +1,4 @@
+import type { DrawActors } from './actor-layer.js';
 import type * as THREE from 'three';
 import type { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -78,6 +79,8 @@ export interface Canvas2DSetupEnv {
 export interface Canvas2DFrameContext {
   readonly ctx2d: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   readonly clear: (fillColor?: string) => void;
+  /** 同一批人物共享深度，默认透明叠加到当前逻辑画布。 */
+  readonly drawActors: DrawActors;
   /** 在指定坐标与尺寸绘制内置 48 枚线性矢量图标，自动隔离画布状态。 */
   readonly drawIcon: (...args: DrawIconArgs) => void;
   /** 内置 48 枚线性矢量图标名称列表。 */

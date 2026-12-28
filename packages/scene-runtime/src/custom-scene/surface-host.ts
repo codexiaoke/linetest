@@ -1,3 +1,4 @@
+import { ActorLayer } from './actor-layer.js';
 import { FILM_FONT_STACKS, filmTheme } from '@linetest/contracts';
 import * as THREE from 'three';
 import type { FrameSurface } from '../core/frame-types.js';
@@ -55,6 +56,7 @@ interface MountSpec {
  */
 export class SurfaceHost {
   private readonly instances = new Map<string, MountedSurface>();
+  private readonly actors = new ActorLayer();
   private readonly maxInstances = 8;
   private canvas2dBacking: OffscreenCanvas | HTMLCanvasElement | undefined;
   private canvas2dCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | undefined;
@@ -285,6 +287,7 @@ export class SurfaceHost {
       ctx2d: ctx,
       clear,
       drawIcon,
+      drawActors: this.actors.composite(ctx, surface),
       icons: VECTOR_ICON_NAMES,
       ...buildCommonFrameFields(surface, meta, mounted.assets),
     });
@@ -368,6 +371,7 @@ export class SurfaceHost {
     this.webglRenderer?.dispose();
     this.webglRenderer = undefined;
     this.webglBacking = undefined;
+    this.actors.dispose();
     this.canvas2dBacking = undefined;
     this.canvas2dCtx = undefined;
     this.readoutCanvas = undefined;

@@ -186,14 +186,13 @@ export async function smokeCheckCustomScene(
     return;
   }
   if (inspector.smokeRenderSurface && (p.runtime === 'canvas2d' || p.runtime === 'three')) {
-    await inspector.smokeRenderSurface({
+    return inspector.smokeRenderSurface({
       surface: { ...surface, runtime: p.runtime },
       compiledSource: transpiled,
       work,
       workDirectory: editor.repo.directory,
       signal: request,
     });
-    return;
   }
   if (isTemplate) throw new Error('画面模板需要离屏渲染校验');
 }

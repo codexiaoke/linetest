@@ -39,7 +39,7 @@ const path = rig.resolve({
     ],
   },
 });
-const run = rig.locomotion(path, { gait: 'run', first: 'right' });
+const run = rig.locomotion(path, { gait: 'run', first: 'right', balance: true });
 ```
 
 - 原有手腕轨道默认保留，另一侧自动摆臂。用 `swing: 'both'` 接管双臂，`'none'` 保留原动作，也可指定 `'left'` 或 `'right'`。传 `start` 和 `end` 只处理连续移动的地面段，边界选在落脚点，跳跃段单独调用 `jump`。可选 `steps` 是区间内部交替落脚的绝对秒数数组，不含首尾，相邻时刻至少隔 0.12 秒。不指定时按路程和时间排步。用 `rig.inspect(run)` 复查。
@@ -48,7 +48,7 @@ const run = rig.locomotion(path, { gait: 'run', first: 'right' });
 
 ## 起跳、落地和变向
 
-- 在 `setup` 用 `rig.locomotion(path, { gait: 'run', balance: true })` 做变向，让重心朝支撑侧转移，脚尖跟随进路。横移防守可用 `shuffle`。原有动作不自动改写。
+- 突破时先压低髋部，蹬出后再拉开步幅。`balance: true` 根据每步的距离和速度调整抬脚、腾空、摆臂与承重，短步更贴地。反切时让 `yaw` 随跑动路线转髋，用 `twist` 和 `look` 保持胸口、视线跟球。横移防守可用 `shuffle`。
 - 双脚跳跃先编排落点与上肢，再在 `setup` 调用 `const action = rig.jump(rig.resolve({ name: '争球', duration: 1.6, tracks: {} }), { takeoff: 0.4, landing: 1.04, lead: 'right', scale: 1 })`。起落前后各留 0.32 秒，最少 0.15 秒。腾空 0.18 到 1.05 秒，等高起落时跳高约为 122.5 × 腾空秒数² 厘米。已有脚轨时两脚在起落点都要踩实。已有手腕动作保留，未指定的手自动摆臂。用相同体型采样和检查。
 - 在 `renderFrame` 中可用 `rig.centerOfMass(pose)` 查看全身估计重心。若 `rig.inspect(action, { actor: { scale: 1 } })` 提示 `FLIGHT_DRIFT`，检查起落时长。慢镜头应统一重映射人物、道具和音效。运动中的持球、碰撞与多人配合仍需检查实际画面。
 

@@ -3,7 +3,7 @@ import { inspectActrigMotion, MOTION_TOOLKIT } from '../src/index.js';
 
 const rig = MOTION_TOOLKIT.actrig;
 
-it('跑步与手掌贴球可在同一帧使用，回看时不污染动作或其他角色', () => {
+it.each([false, true])('跑动中贴球后回看不污染动作或其他角色，重心联动 %s', (balance) => {
   const action = rig.locomotion(
     rig.resolve({
       name: '运球',
@@ -16,7 +16,7 @@ it('跑步与手掌贴球可在同一帧使用，回看时不污染动作或其�
         rightWrist: [[0, [0, -23, 36]]],
       },
     }),
-    { gait: 'run' },
+    { gait: 'run', balance },
   );
   const pose = rig.sample(action, 0.72, { scale: 1.04 });
   const { palm, normal } = pose.right;

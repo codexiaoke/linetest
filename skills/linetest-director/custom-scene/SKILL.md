@@ -5,7 +5,7 @@ description: 当需要原创动态画面、实拍混排、可视化、遮罩转�
 
 # 代码画布
 
-涉及全身人物、走路、转身、手指和多人动作时，用 `inspect_work({skill:{name:"custom-scene",file:"actrig.md"}})` 读 ActRig 的预设、原创动作轨道和 Canvas 2D 绘制示例。
+涉及全身人物、走路、转身、手指和多人动作时，用 `inspect_work({skill:{name:"custom-scene",file:"actrig.md"}})` 读 ActRig 的预设、原创动作轨道和 Canvas 2D 绘制示例。用 defineCharacter 定义外观，sample 时传入角色，drawActors 一次绘制所有人物与篮球，共享遮挡。
 
 用 `write_scene` 提交 `runtime`、`code` 和可选 JSON `props`。`code` 是无外部导入的单文件 JS/TS 模块，须定义 `export function renderFrame(ctx)`。不要提交裸 `<!DOCTYPE html>` 页面或操作 `document`/`window`。把会改的文案、数据和素材 ID 放在 `props`。
 

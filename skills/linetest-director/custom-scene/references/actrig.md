@@ -1,6 +1,46 @@
 # 人物全身动作
 
-用 `write_scene` 的 `runtime: "canvas2d"`。ActRig 是宿主内置的人体骨架和运动服角色，能处理关节、手指、重心和前后遮挡。不需要 import、安装依赖或访问 DOM。角色造型固定，衣服、道具和环境请按需求区分。端盘等动作仅提供姿态。
+用 `write_scene` 的 `runtime: "canvas2d"`。ActRig 是宿主内置的人体骨架和运动服角色，能处理关节、手指、重心和前后遮挡。不需要 import、安装依赖或访问 DOM。ActRig 0.6.0 支持角色穿搭、俯角和多人深度遮挡。用内置角色绘制人体，按需求设计服装与环境。端盘等动作仅提供姿态。
+
+## 人物造型与球场
+
+新场景在 setup 里为每个人准备一次外观，保存到自己的角色数据。优先用 drawActors 一次画全部人物，保留肩臂和躯干连续的体积、随视角遮挡的五官和球衣号码。不要用分段描边、正对屏幕的号码或逐人叠图代替。用户只需说穿着、动作与场面。
+
+```js
+export function setup({ motion: { actrig: rig } }) {
+  const character = rig.defineCharacter({
+    top: 'jersey',
+    shirt: '#fff0d1',
+    shorts: '#fff0d1',
+    trim: '#dc521f',
+    number: 11,
+    numberColor: '#182637',
+    hairStyle: 'bun',
+    headband: '#ffffff',
+    sleeve: 'left',
+    kneePad: 'right',
+  });
+  const action = rig.resolve('转身回望');
+  return { character, action };
+}
+export function renderFrame(ctx, { character, action }) {
+  const rig = ctx.motion.actrig;
+  const pose = rig.sample(action, ctx.timeSec, { character, scale: 1.04 });
+  const view = { angle: 25, elevation: 10, heightCm: 232, center: [0, 94, 0] };
+  ctx.clear('#f2dec2');
+  const foot = rig.projectPoint(pose.left.foot, ctx, view);
+  ctx.ctx2d.fillStyle = '#67402144';
+  ctx.ctx2d.beginPath();
+  ctx.ctx2d.ellipse(foot.x, foot.y, 14 * foot.scale, 3 * foot.scale, 0, 0, Math.PI * 2);
+  ctx.ctx2d.fill();
+  ctx.drawActors([pose], { ...view, style: 'cel' });
+}
+```
+
+- top 选 jersey 背心、tee 短袖、long 长袖。bottom 选 shorts 或 pants。build 选 slim、regular、broad，headScale 为 0.86–1.15。hairStyle 选 short、bun、curls。skin、hair、shirt、shorts、trim、numberColor、shoes、headband、guard 用 #RRGGBB。number 是 0 到 99 的整数，不传就无号码。sleeve、kneePad 选 left、right、both、none，按角色自己的左右。长袖遮护臂，长裤遮护膝。只用这些已定义的属性。
+- 取景用同一份 view。angle 是水平角度，elevation 是俯角度数，指定俯角后 center 在画面正中。地面、阴影和篮筐用 rig.projectPoint([x,y,z],ctx,view) 投影，返回 x、y、depth、scale。style 可选 cel 描边或 shaded 柔光。球场自己画在背景，人物层保持透明。
+- 篮球优先用 ctx.drawActors(poses,{...view,ball:{center,radius:12,kind:'basketball',spin:ctx.timeSec*240}})，手部用同球心的 gripBall，球和手指自动按深度遮挡，不再另画球。spin 单位为度。
+- 手工上篮接自动跑动等换段，最终轨道在 setup 调一次 rig.plantFeet(action)，再用返回值采样。它尝试继承着地点或在离地时提前对齐，保留脚掌滚动。刻意滑行时跳过。多人注意传球、补防与回追的时差。首帧和中点试跑会收集实际 sample 的动作并返回检查结果，最多 8 组。按问题调整步幅、重心或接缝后重看连续帧。
 
 ## 先编排，再画
 
@@ -44,7 +84,7 @@ const run = rig.locomotion(path, { gait: 'run', first: 'right', balance: true })
 
 - 原有手腕轨道默认保留，另一侧自动摆臂。用 `swing: 'both'` 接管双臂，`'none'` 保留原动作，也可指定 `'left'` 或 `'right'`。传 `start` 和 `end` 只处理连续移动的地面段，边界选在落脚点，跳跃段单独调用 `jump`。可选 `steps` 是区间内部交替落脚的绝对秒数数组，不含首尾，相邻时刻至少隔 0.12 秒。不指定时按路程和时间排步。用 `rig.inspect(run)` 复查。
 - 篮球在每帧只有一个世界球心。先按原姿势和传球轨迹求出 `ball = { center: [x, y, z], radius: 12 }`，单位为世界厘米。让两手腕从球的两侧接近，再调用 `rig.gripBall(pose, { ...ball, left: 1, right: 1 })` 贴合肘腕和手指。权重从 0 到 1，运球只给触球手，接球渐入、传出渐退。快速接放球可用 `anchor` 指定随手移动的握姿参考球心，接触时让它与 `center` 重合。始终用真实球心做过渡避碰，松手后手腕不用追球。检查返回姿势的 `issues`。传球、避碰仍由镜头编排。
-- 先画球，再以相同球心、半径和镜头调用 `ctx.drawActors(poses, { heightCm, center, ball })`。球面会挡住远侧手指，近侧手指可见。不要再把球盖回人物上方。抽看换手、收球、出手与落脚前后连续数帧。
+- 仅自绘道具球时，先画球，再以相同球心、半径和镜头调用 `ctx.drawActors(poses, { heightCm, center, ball })`。球面会挡住远侧手指，近侧手指可见。不要再把球盖回人物上方。抽看换手、收球、出手与落脚前后连续数帧。
 
 ## 起跳、落地和变向
 

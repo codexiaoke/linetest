@@ -88,8 +88,13 @@ export const baseRasterizer = () => {
     if (method === 'measureHtmlLayout') {
       return { nodes: [], overflow: [] } as Awaited<ReturnType<OffscreenControls[Method]>>;
     }
-    if (method === 'inspectActrigMotion') {
-      return inspectActrigMotion(args[0]) as Awaited<ReturnType<OffscreenControls[Method]>>;
+    if (method === 'inspectActrigScene') {
+      surface(...args);
+      const [frame] = args as Parameters<OffscreenControls['inspectActrigScene']>;
+      const input = frame.props.actrig;
+      return (input === undefined ? [] : inspectActrigMotion(input)) as Awaited<
+        ReturnType<OffscreenControls[Method]>
+      >;
     }
     if (method !== 'renderSurfaceFrame') throw Error('意外的表面渲染调用 ' + method);
     surface(...args);

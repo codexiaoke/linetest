@@ -67,7 +67,11 @@ export class SurfaceHost {
   private queue: Promise<unknown> = Promise.resolve();
   private disposed = false;
 
-  constructor(private readonly assetLoader?: SurfaceAssetLoader) {}
+  // 只有制卡时注入带动作检查的工具集。setup 和逐帧函数必须共享同一实例。
+  constructor(
+    private readonly assetLoader?: SurfaceAssetLoader,
+    private readonly motion = MOTION_TOOLKIT,
+  ) {}
 
   /** 串行渲染单帧并生成图片，供预览和需要 DOM 合成的离屏逐帧渲染使用。 */
   renderFrame(
@@ -203,7 +207,7 @@ export class SurfaceHost {
       fonts: FILM_FONT_STACKS,
       theme: filmTheme(surface.theme),
       props: Object.freeze({ ...surface.props }),
-      motion: MOTION_TOOLKIT,
+      motion: this.motion,
       rand: createDeterministicRng(`setup:${surface.clipId}:${surface.path}`),
       assets,
     };
@@ -289,7 +293,7 @@ export class SurfaceHost {
       drawIcon,
       drawActors: this.actors.composite(ctx, surface),
       icons: VECTOR_ICON_NAMES,
-      ...buildCommonFrameFields(surface, meta, mounted.assets),
+      ...buildCommonFrameFields(surface, meta, mounted.assets, this.motion),
     });
     await mounted.mod.renderFrame(frameCtx, mounted.state);
     return backing;

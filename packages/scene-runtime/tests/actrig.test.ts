@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { inspectActrigMotion, MOTION_TOOLKIT } from '../src/index.js';
+import { createActrigScan, inspectActrigMotion, MOTION_TOOLKIT } from '../src/index.js';
 
 const rig = MOTION_TOOLKIT.actrig;
 
@@ -128,4 +128,50 @@ it('无球跑动随路线转髋，减速换成双支撑，冲刺收步后回看�
   expect(walk.some((p) => p.left.grounded && p.right.grounded)).toBe(true);
   expect(inspectActrigMotion(action)).toEqual([]);
   expect(rig.sample(action, action.duration)).toEqual(last);
+});
+
+it('临时编排的动作按实际采样收集，修正后的动作与回放相互隔离', () => {
+  const sliding = rig.resolve({
+    name: '接球换步',
+    duration: 1,
+    tracks: {
+      root: [[0, [0, -10, 0]]],
+      leftFoot: [
+        [0, [12, 0, 0]],
+        [1, [12, 0, 16]],
+      ],
+    },
+  });
+  const scan = createActrigScan(undefined);
+  const character = rig.defineCharacter({ top: 'long', number: 23, shirt: '#274475' });
+  const actor = { character, scale: 1.07 };
+  const pose = scan.toolkit.sample(sliding, 0, actor);
+  scan.toolkit.sample(rig.resolve(sliding), 0.5, actor);
+  expect(pose.character).toBe(character);
+  expect(scan.finish().filter((x) => x.code === 'FOOT_SLIDE')).toHaveLength(1);
+  const corrected = createActrigScan(sliding);
+  const fixed = corrected.toolkit.plantFeet(sliding);
+  corrected.toolkit.sample(fixed, 0.5, actor);
+  // 冲刺蹲姿的双手仍靠近大腿，锁脚只应移除滑步提示。
+  expect(corrected.finish().map((x) => x.code)).toEqual(['HAND_IN_LEG', 'HAND_IN_LEG']);
+  expect(
+    rig.projectPoint(
+      pose.pelvis,
+      { width: 640, height: 360 },
+      { center: pose.pelvis, angle: 42, elevation: 14 },
+    ),
+  ).toMatchObject({ x: 320, y: 180 });
+  expect(inspectActrigMotion(sliding).map((x) => x.code)).toContain('FOOT_SLIDE');
+});
+it('未触发采样时仍检查显式动作，超出动态扫描上限有提示', () => {
+  expect(() => createActrigScan('不存在')).toThrow('未知动作');
+  const scan = createActrigScan(undefined);
+  for (let index = 0; index < 8; index++) {
+    const m = rig.resolve({ name: '原地' + index, duration: 0.2, tracks: {} });
+    scan.toolkit.sample(m, 0.1);
+  }
+  scan.toolkit.sample(rig.resolve({ name: '原地0', duration: 0.2, tracks: {} }), 0.1);
+  expect(scan.finish().map((x) => x.code)).not.toContain('ACTRIG_SCAN_SKIPPED');
+  scan.toolkit.sample(rig.resolve('转身回望'), 0.1);
+  expect(scan.finish().map((x) => x.code)).toContain('ACTRIG_SCAN_SKIPPED');
 });

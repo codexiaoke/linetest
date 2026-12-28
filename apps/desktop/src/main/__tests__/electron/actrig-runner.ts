@@ -19,27 +19,42 @@ async function run() {
   await withRasterizer(viewport, new AbortController().signal, async ({ callPage }) => {
     assert(callPage);
     const actrig = ['挥手致意', '转身回望'];
-    assert.deepEqual(await callPage('inspectActrigMotion', actrig), []);
+
     const frame = async (index: number, portrait = false) => {
-      const url = await callPage(
-        'renderSurfaceFrame',
-        {
-          clipId: 'actor',
-          path: 'scenes/actor.ts',
-          runtime: 'canvas2d',
-          frameIndex: index,
-          localFrame: index,
-          totalFrames: 237,
-          progress: index / 236,
-          timeSec: index / 30,
-          width: portrait ? 360 : 640,
-          height: portrait ? 640 : 360,
-          fps: { numerator: 30, denominator: 1 },
-          theme: DEFAULT_WORK_VISUAL_THEME,
-          props: { actrig },
-        },
-        code,
-      );
+      const spec = {
+        clipId: 'actor',
+        path: 'scenes/actor.ts',
+        runtime: 'canvas2d',
+        frameIndex: index,
+        localFrame: index,
+        totalFrames: 237,
+        progress: index / 236,
+        timeSec: index / 30,
+        width: portrait ? 360 : 640,
+        height: portrait ? 640 : 360,
+        fps: { numerator: 30, denominator: 1 },
+        theme: DEFAULT_WORK_VISUAL_THEME,
+        props: { actrig },
+      } as const;
+      if (index === 45 && !portrait) {
+        assert.deepEqual(await callPage('inspectActrigScene', spec, code), []);
+        const dynamic = `export function setup(env){
+          const rig=env.motion.actrig
+          return rig.resolve({name:'接应',duration:1,tracks:{root:[[0,[0,-9,0]]],leftFoot:[[0,[12,0,0]],[1,[12,0,12]]]}})
+        }
+        export function renderFrame(ctx,m){
+          const rig=ctx.motion.actrig
+          const character=rig.defineCharacter({number:11,top:'long'})
+          ctx.drawActors([rig.sample(m,ctx.timeSec,{character})],{elevation:12})
+        }`;
+        const scene = { ...spec, props: {} };
+        const result = await callPage('inspectActrigScene', scene, dynamic);
+        assert(result.some((x) => x.code === 'FOOT_SLIDE' && x.message.includes('接应')));
+        const repaired = dynamic.replace('rig.sample(m,', 'rig.sample(rig.plantFeet(m),');
+        const after = await callPage('inspectActrigScene', scene, repaired);
+        assert(!after.some((x) => x.code === 'FOOT_SLIDE'));
+      }
+      const url = await callPage('renderSurfaceFrame', spec, code);
       const bitmap = nativeImage.createFromDataURL(url).toBitmap();
       // 宿主允许先画场景，人物层不能清掉背景，也不能只留下背景。
       const corner = bitmap.subarray(0, 4);

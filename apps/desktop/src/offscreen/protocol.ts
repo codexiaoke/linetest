@@ -86,7 +86,10 @@ export interface OffscreenControls {
   /** 在离屏页内复用持久化 SurfaceHost 渲染单帧 Canvas 2D / Three.js 无损 PNG。 */
   renderSurfaceFrame(surface: FrameSurface, compiledSource: string): Promise<string>;
   /** 将完整骨架扫描留在离屏页，避免逐帧求解阻塞桌面主进程。 */
-  inspectActrigMotion(input: unknown): Promise<{ code: string; message: string }[]>;
+  inspectActrigScene(
+    surface: FrameSurface,
+    compiledSource: string,
+  ): Promise<{ code: string; message: string }[]>;
   /** 抽帧需同时返回前镜是否回退到末帧，供导演定位越界的画面代码。 */
   inspectTransitionSurface(
     surface: FrameSurface,

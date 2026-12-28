@@ -24,7 +24,7 @@ export {
   sampleSpring,
   interpolateClosedPath,
 } from './motion/math-sampling.js';
-export { inspectActrigMotion } from './motion/actrig.js';
+export { createActrigScan, inspectActrigMotion } from './motion/actrig.js';
 export {
   MOTION_TOOLKIT,
   applyPose,

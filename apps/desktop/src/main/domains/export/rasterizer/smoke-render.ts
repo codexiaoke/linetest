@@ -57,12 +57,14 @@ export async function runSurfaceSmokeRender(input: SurfaceSmokeRenderInput) {
     signal,
     async (rasterizer) => {
       if (!rasterizer.callPage) return;
-      const diagnostics =
-        surface.runtime === 'canvas2d' && surface.props.actrig !== undefined
-          ? await rasterizer.callPage('inspectActrigMotion', surface.props.actrig)
-          : undefined;
       for (const item of assets) {
         await rasterizer.callPage('loadSurfaceAsset', item.id, item.mimeType, item.bytesBase64);
+      }
+      if (
+        surface.runtime === 'canvas2d' &&
+        (surface.props.actrig !== undefined || compiledSource.includes('actrig'))
+      ) {
+        return rasterizer.callPage('inspectActrigScene', surface, compiledSource);
       }
       const firstPng = await rasterizer.callPage(
         'renderSurfaceFrame',
@@ -76,7 +78,7 @@ export async function runSurfaceSmokeRender(input: SurfaceSmokeRenderInput) {
       if (!midPng.startsWith('data:image/')) {
         throw new Error('自定义画面中段帧试跑未返回有效图像');
       }
-      return diagnostics;
+      return undefined;
     },
     { factory },
   );

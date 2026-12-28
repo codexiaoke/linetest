@@ -31,6 +31,7 @@ export function buildCommonFrameFields(
   surface: FrameSurface,
   meta: FrozenFrameMeta,
   assets: SurfaceSceneAssets,
+  motion = MOTION_TOOLKIT,
 ) {
   return {
     frameIndex: surface.frameIndex,
@@ -44,7 +45,7 @@ export function buildCommonFrameFields(
     fonts: FILM_FONT_STACKS,
     theme: meta.theme,
     props: meta.props,
-    motion: MOTION_TOOLKIT,
+    motion,
     audio: createAudioReactive(surface.audioEnvelope, surface.clipStartSec ?? 0, surface.timeSec),
     rand: meta.frameRand,
     assets,

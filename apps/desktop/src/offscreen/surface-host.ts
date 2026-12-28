@@ -1,22 +1,37 @@
-import type { FrameSurface } from '@linetest/scene-runtime';
+import { createActrigScan, MOTION_TOOLKIT, type FrameSurface } from '@linetest/scene-runtime';
 import { SurfaceHost } from '@linetest/scene-runtime/browser';
 
 const compiledScenes = new Map<string, string>();
 const surfaceAssets = new Map<string, { mimeType: string; bytes: Uint8Array }>();
 let surfaceHost: SurfaceHost | undefined;
 
+const loader = {
+  async readBytes(assetId: string) {
+    const entry = surfaceAssets.get(assetId);
+    if (!entry) throw new Error('离屏自定义画面素材尚未加载：' + assetId);
+    return entry;
+  },
+};
 /** 获取离屏窗口内复用的持久化 SurfaceHost，按需加载预先注入的素材字节。 */
 export function ensureSurfaceHost(): SurfaceHost {
-  if (!surfaceHost) {
-    surfaceHost = new SurfaceHost({
-      async readBytes(assetId) {
-        const entry = surfaceAssets.get(assetId);
-        if (!entry) throw new Error('离屏自定义画面素材尚未加载：' + assetId);
-        return entry;
-      },
-    });
-  }
+  surfaceHost ??= new SurfaceHost(loader);
   return surfaceHost;
+}
+
+/** 复用首帧和中点试跑收集编排后的真实轨道，作品的预览与导出宿主不保留检查状态。 */
+export async function inspectActrigScene(surface: FrameSurface, compiledSource: string) {
+  const scan = createActrigScan(surface.props.actrig);
+  const host = new SurfaceHost(loader, Object.freeze({ ...MOTION_TOOLKIT, actrig: scan.toolkit }));
+  try {
+    const first = { ...surface, frameIndex: 0, localFrame: 0, progress: 0, timeSec: 0 };
+    for (const frame of [first, surface]) {
+      const png = await host.renderFrame(frame, compiledSource);
+      if (!png.startsWith('data:image/')) throw new Error('自定义画面试跑未返回有效图像');
+    }
+    return scan.finish();
+  } finally {
+    host.dispose();
+  }
 }
 
 /** 预先缓存主进程编译好的自定义画面源码，避免逐帧跨进程传输大段源码。 */

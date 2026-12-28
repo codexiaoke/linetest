@@ -24,6 +24,28 @@ export function renderFrame(ctx, action) {
 - `sample(action, 秒数, {origin:[x,y,z],heading:0,scale:1})` 可排多人站位。世界坐标单位为厘米，X 向画面右、Y 向上、Z 朝镜头。把所有姿势一次传给 `drawActors` 才能正确遮挡。可以读 `pose.right.wrist`、`pose.left.fingers` 等世界坐标自行绘制。
 - `drawActors` 默认透明，`heightCm` 越大人物越小，起跳留足头顶空间。`angle` 是镜头水平角度，`center:[0,90,0]` 指定取景中心，`background:'court'` 自带球场并覆盖底图。`bones:true` 只用于检查。用 `preview_canvas` 看关键姿势和接缝，确认手脚没出画、脚没有滑动。
 
+## 跑步、跟防和接球
+
+在 `setup` 里先用 `rig = env.motion.actrig` 解析骨盆路径，再调用 `rig.locomotion` 一次生成普通轨道。跑步需要前掌蹬地、短暂腾空和屈膝承重。不要在每帧平移人物原点。横移跟防用 `gait: 'shuffle'`，面向对手，保持至少一脚支撑。转弯要画出 yaw，直线跑默认朝路径方向。
+
+```js
+const path = rig.resolve({
+  name: '切入',
+  duration: 2,
+  tracks: {
+    root: [
+      [0, [0, 0, 0], 'linear'],
+      [2, [300, 0, 0]],
+    ],
+  },
+});
+const run = rig.locomotion(path, { gait: 'run', first: 'right' });
+```
+
+- 原有手腕轨道默认保留，另一侧自动摆臂。用 `swing: 'both'` 接管双臂，`'none'` 保留原动作，也可指定 `'left'` 或 `'right'`。传 `start` 和 `end` 只处理连续移动的地面段，边界选在落脚点，跳跃段另编。可选 `steps` 是区间内部交替落脚的绝对秒数数组，不含首尾，相邻时刻至少隔 0.12 秒。不指定时按路程和时间排步。用 `rig.inspect(run)` 复查。
+- 篮球在每帧只有一个世界球心。先按原姿势和传球轨迹求出 `ball = { center: [x, y, z], radius: 12 }`，单位为世界厘米。让两手腕从球的两侧接近，再调用 `rig.gripBall(pose, { ...ball, left: 1, right: 1 })` 贴合肘腕和手指。权重从 0 到 1，运球只给触球手，接球渐入、传出渐退。快速接放球可用 `anchor` 指定随手移动的握姿参考球心，接触时让它与 `center` 重合。始终用真实球心做过渡避碰，松手后手腕不用追球。检查返回姿势的 `issues`。传球、避碰仍由镜头编排。
+- 先画球，再以相同球心、半径和镜头调用 `ctx.drawActors(poses, { heightCm, center, ball })`。球面会挡住远侧手指，近侧手指可见。不要再把球盖回人物上方。抽看换手、收球、出手与落脚前后连续数帧。
+
 ## 原创动作
 
 动作库没有时，直接在 `props.actrig` 写下面这样的对象，或把对象混在动作名数组中。无需改绘制代码。每条轨道是按时间严格递增的 `[秒, 值, 可选插值]`。默认平滑，插值也可用 `linear`、`ease` 或 `hold`。

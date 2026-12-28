@@ -1,6 +1,6 @@
 # ActRig 本地快照
 
-`actrig-0.3.6.tgz` 来自自研 ActRig 的 `196754dcbb764c4a694fee9a6f4fe67814f5efdd`，由该项目构建后执行 `npm pack` 生成。通过本地文件依赖安装，完整性由 pnpm 锁文件校验，无需开发者电脑上的兄弟目录。
+`actrig-0.4.0.tgz` 来自自研 ActRig 的 `7f29c370f299471e5f3a7a28cba0afa2fd3f4479`，由该项目构建后执行 `npm pack` 生成。通过本地文件依赖安装，完整性由 pnpm 锁文件校验，无需开发者电脑上的兄弟目录。
 
 动作数据位于 `src/motion/actrig-motions.json`，取自 actrig-demo 的 `64090d4`，包含 dist/motions 中除全套训练外的单项动作以及 examples/过顶舒展.json。更新预设时保留旧名称对应的原始轨道，新版动作另取名。
 

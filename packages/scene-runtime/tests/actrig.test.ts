@@ -3,6 +3,36 @@ import { inspectActrigMotion, MOTION_TOOLKIT } from '../src/index.js';
 
 const rig = MOTION_TOOLKIT.actrig;
 
+it('跑步与手掌贴球可在同一帧使用，回看时不污染动作或其他角色', () => {
+  const action = rig.locomotion(
+    rig.resolve({
+      name: '运球',
+      duration: 2,
+      tracks: {
+        root: [
+          [0, [0, 0, 0]],
+          [2, [300, 0, 0]],
+        ],
+        rightWrist: [[0, [0, -23, 36]]],
+      },
+    }),
+    { gait: 'run' },
+  );
+  const pose = rig.sample(action, 0.72, { scale: 1.04 });
+  const { palm, normal } = pose.right;
+  const center: [number, number, number] = [
+    palm[0] + 12 * normal[0],
+    palm[1] + 12 * normal[1],
+    palm[2] + 12 * normal[2],
+  ];
+  const grip = rig.gripBall(pose, { center, radius: 12, right: 1 });
+  expect(grip.left).toEqual(pose.left);
+  expect(grip.right.fingers).not.toEqual(pose.right.fingers);
+  const [x, y, z] = grip.right.palm;
+  expect(Math.hypot(x - center[0], y - center[1], z - center[2])).toBeCloseTo(12);
+  expect(rig.sample(action, 0.72, { scale: 1.04 })).toEqual(pose);
+});
+
 it('内置动作可逐一解析，整段采样未报告碰撞、滑步或不可达目标', () => {
   expect(rig.names).toHaveLength(21);
   for (const name of rig.names) {

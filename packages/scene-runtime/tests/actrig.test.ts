@@ -97,3 +97,35 @@ it('双脚起跳按世界重力生成，工作台乱序回看与正常播放共�
   expect(rig.inspect(jump, { actor }).issues).toEqual([]);
   expect(center(0.7)).toBe(high);
 });
+
+it('无球跑动随路线转髋，减速换成双支撑，冲刺收步后回看不漂移', () => {
+  const action = rig.locomotion(
+    rig.resolve({
+      name: '绕出接应',
+      duration: 6.8,
+      tracks: {
+        root: [
+          [0, [0, 0, 0], 'linear'],
+          [1.95, [0, 0, 410], 'linear'],
+          [2.5, [0, 0, 486], 'linear'],
+          [3.5, [0, 0, 565], 'linear'],
+          [4.35, [0, 0, 626], 'linear'],
+          [4.95, [15, 0, 680], 'linear'],
+          [5.42, [65, 0, 735], 'linear'],
+          [6.03, [190, 0, 780], 'linear'],
+          [6.8, [360, 0, 780], 'linear'],
+        ],
+      },
+    }),
+    { gait: 'run', balance: true },
+  );
+  const last = rig.sample(action, action.duration);
+  expect(last.left.grounded && last.right.grounded).toBe(true);
+  expect(last.yaw).toBeCloseTo(Math.PI / 2);
+  expect(rig.sample(action, 1).yaw).toBeCloseTo(0);
+  const walk = Array.from({ length: 96 }, (_, i) => rig.sample(action, 2.6 + i / 60));
+  expect(walk.every((p) => p.left.grounded || p.right.grounded)).toBe(true);
+  expect(walk.some((p) => p.left.grounded && p.right.grounded)).toBe(true);
+  expect(inspectActrigMotion(action)).toEqual([]);
+  expect(rig.sample(action, action.duration)).toEqual(last);
+});

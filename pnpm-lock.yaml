@@ -1176,7 +1176,7 @@ packages:
     hasBin: true
 
   actrig@file:packages/scene-runtime/vendor/actrig-0.5.0.tgz:
-    resolution: {integrity: sha512-WYrc/qyMvWbJ3Qtu9gqnwjVe+haPyiJUthbQWagSZI/d91X85k7Pu/4wvlieew/tmAwYyfDd84h3U71ukcNWBg==, tarball: file:packages/scene-runtime/vendor/actrig-0.5.0.tgz}
+    resolution: {integrity: sha512-4Adqhzz9MySt6j3+bWQjAPeZzzDMYUcCiAwCHTXs/5A/RRv8IaDJKa22YvW0/5g8jaGUBMJ4BM9Ycu6MyqzqDA==, tarball: file:packages/scene-runtime/vendor/actrig-0.5.0.tgz}
     version: 0.5.0
 
   agent-base@7.1.4:

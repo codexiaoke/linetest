@@ -26,7 +26,7 @@ export function renderFrame(ctx, action) {
 
 ## 跑步、跟防和接球
 
-在 `setup` 里先用 `rig = env.motion.actrig` 解析骨盆路径，再调用 `rig.locomotion` 一次生成普通轨道。跑步需要前掌蹬地、短暂腾空和屈膝承重。不要在每帧平移人物原点。横移跟防用 `gait: 'shuffle'`，面向对手，保持至少一脚支撑。转弯要画出 yaw，直线跑默认朝路径方向。
+在 `setup` 里先用 `rig = env.motion.actrig` 解析骨盆路径，再调用 `rig.locomotion` 一次生成普通轨道。跑步需要前掌蹬地、短暂腾空和屈膝承重。不要在每帧平移人物原点。横移跟防用 `gait: 'shuffle'`，面向对手，保持至少一脚支撑。开启 `balance: true` 后，前进时省略 `yaw` 就会沿路径转髋。需要面向特定方向再手写 `yaw`。未开启时默认朝起终点连线方向。
 
 ```js
 const path = rig.resolve({
@@ -48,7 +48,8 @@ const run = rig.locomotion(path, { gait: 'run', first: 'right', balance: true })
 
 ## 起跳、落地和变向
 
-- 突破时先压低髋部，蹬出后再拉开步幅。`balance: true` 根据每步的距离和速度调整抬脚、腾空、摆臂与承重，短步更贴地。反切时让 `yaw` 随跑动路线转髋，用 `twist` 和 `look` 保持胸口、视线跟球。横移防守可用 `shuffle`。
+- 无球接应可沿一条路径从跑步减速到走步。用 `gait: 'run'` 和 `balance: true`，自动调整步频、双脚支撑、膝髋屈伸和摆臂，冲刺结束缩短末步。急转前给一小段减速距离，避免全速折直角。检查 `SUPPORT_OFFSET` 提示时先看落脚前后的连续帧。重新生成旧动作时，去掉原来叠加的手工抬髋补偿，防止腿被拉直或离地。
+- 整段自动生成且未指定手腕时，默认随速度前倾，省略 `look` 和 `twist` 可让目光和胸口提前转向。要盯球就手写这两条轨道。局部替换或手腕已编排时保留上身表演，横移防守用 `shuffle`。
 - 双脚跳跃先编排落点与上肢，再在 `setup` 调用 `const action = rig.jump(rig.resolve({ name: '争球', duration: 1.6, tracks: {} }), { takeoff: 0.4, landing: 1.04, lead: 'right', scale: 1 })`。起落前后各留 0.32 秒，最少 0.15 秒。腾空 0.18 到 1.05 秒，等高起落时跳高约为 122.5 × 腾空秒数² 厘米。已有脚轨时两脚在起落点都要踩实。已有手腕动作保留，未指定的手自动摆臂。用相同体型采样和检查。
 - 在 `renderFrame` 中可用 `rig.centerOfMass(pose)` 查看全身估计重心。若 `rig.inspect(action, { actor: { scale: 1 } })` 提示 `FLIGHT_DRIFT`，检查起落时长。慢镜头应统一重映射人物、道具和音效。运动中的持球、碰撞与多人配合仍需检查实际画面。
 

@@ -101,6 +101,7 @@ export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'
     return {
       ...inspected,
       mode: sheets ? 'batch' : 'frames',
+      aspectRatio: args.aspectRatio ?? targetWork.aspectRatio,
       cardId: args.cardId,
       planId: args.planId,
       frames: inspected.frames.map((frame) => ({

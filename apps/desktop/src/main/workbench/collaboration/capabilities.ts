@@ -161,10 +161,30 @@ function currentDirectorSummary(ctx: WorkbenchHostContext, work: OpenWork) {
   };
 }
 
+// 只返回发起对话的最近审片入口。失败、运行中或用户另有私下追问时不指向过期任务，也不带出正文。
+function latestReview(work: OpenWork, conversationId: string) {
+  const history = work.editor.repo.index.assistants.list(conversationId);
+  const last = history.findLast((t) => t.role === 'review' && t.origin === 'delegated');
+  if (
+    !last?.target ||
+    !last.threadId ||
+    last.status !== 'completed' ||
+    history.findLast((t) => t.threadId === last.threadId) !== last
+  )
+    return;
+  return {
+    taskId: last.id,
+    target: last.target,
+    label: last.label,
+    title: last.title || '独立审片',
+  };
+}
+
 /** 列出当前可委派的全部内置模型与本机外部 ACP 通道，供主导演调用 `orchestrator_capabilities`。 */
 export function listOrchestratorCapabilities(
   ctx: WorkbenchHostContext,
   work: OpenWork,
+  conversationId: string,
   input: VideoToolInput<'orchestrator_capabilities'>,
 ): VideoToolOutput<'orchestrator_capabilities'> {
   const query = input.search ? norm(input.search) : '';
@@ -180,6 +200,7 @@ export function listOrchestratorCapabilities(
   ];
   return {
     currentAgent: currentDirectorSummary(ctx, work),
+    latestReview: latestReview(work, conversationId),
     targets: entries.map((entry) => entry.spec),
     childTools,
   };

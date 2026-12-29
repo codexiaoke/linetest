@@ -223,7 +223,7 @@ export async function runAcpSubagent(
   signal.throwIfAborted();
   const agent = resolveAgent(opts.target, dirs, opts.resolution);
   const cwd = mkdtempSync(join(tmpdir(), 'linetest-subagent-'));
-  const tracker = new SubagentActivityTracker(clean);
+  const tracker = new SubagentActivityTracker(clean, input.onPreview);
   const reportedCalls = new Map<string, RequestPermissionRequest['toolCall']>();
   let supportsImages = false;
   let activeSessionId: string | undefined;

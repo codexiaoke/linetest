@@ -31,7 +31,7 @@ function fixture() {
 
 it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能体自带只读工具并直接交回结果', async () => {
   const { workers, options, at, receipt } = fixture();
-  await withMediaWork(async (host) => {
+  await withMediaWork(async (host, directory) => {
     await setup(host);
     await host.dispatch({
       type: 'save_builtin_provider',
@@ -53,6 +53,7 @@ it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能�
     expect(cap.text).toContain('builtin:deepseek/text');
     expect(cap.text).toContain('inspect_work');
     expect(cap.text).not.toContain(secret);
+    expect(JSON.parse(cap.text).latestReview).toBeUndefined();
 
     // 2. 主导演发起同步等待委派
     director.worker.emit({
@@ -153,6 +154,27 @@ it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能�
     ]);
     expect(tasks?.[0]?.items?.some((item) => item.kind === 'tool_call')).toBe(true);
     expect(tasks?.[0]?.items?.some((item) => item.kind === 'thought')).toBe(true);
+
+    // 重新打开时外接通道可能没有原工具回执，主导演必须能自己取回上轮审片编号。
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory });
+    const next = host.dispatch({ type: 'send_prompt', text: '续接上次审片' });
+    const resumed = await at(2);
+    resumed.worker.emit({
+      type: 'tool_call',
+      turnId: resumed.turn.turnId,
+      callId: 'resume',
+      name: 'orchestrator_capabilities',
+      args: {},
+    });
+    const restored = await receipt(resumed.worker, 'resume');
+    resumed.worker.finish(resumed.turn);
+    await next;
+    expect(JSON.parse(restored.text).latestReview).toMatchObject({
+      taskId: tasks?.[0]?.id,
+      target: 'builtin:deepseek/text',
+    });
+    expect(restored.text).not.toContain('整体节奏紧凑');
   }, options);
 });
 
@@ -380,9 +402,25 @@ it('wait 模式等待超时后返回 waitTimedOut，并无缝升级为完成后�
   }, options);
 });
 
-it.each(['auto', 'approval_required'] as const)(
-  '%s 只读审片分清已接受和待审画面，复查不继承旧图片',
-  async (mode) => {
+function expectRecheckResult(check: string, result: string) {
+  if (check === '撤回') expect(result).toContain('版本已变化或失效');
+  if (check === '完整') expect(result).toBe('动作已修复');
+  if (check === '普通' || check === '无图') expect(result).toContain('仅作结构审阅');
+  if (check === '漏看' || check === '无图') expect(result).toContain('复查证据不足');
+}
+
+const reviewCases = [
+  ['auto', '普通'],
+  ['approval_required', '普通'],
+  ['auto', '无图'],
+  ['approval_required', '漏看'],
+  ['approval_required', '完整'],
+  ['approval_required', '撤回'],
+] as const;
+
+it.each(reviewCases)(
+  '%s 只读审片分清已接受和待审画面，%s复查只以本次收到的图片核实覆盖范围',
+  async (mode, check) => {
     const visual = mode === 'approval_required';
     const { options, at, receipt } = fixture();
     await withMediaWork(
@@ -489,19 +527,50 @@ it.each(['auto', 'approval_required'] as const)(
           turnId: director.turn.turnId,
           callId: 'recheck',
           name: 'delegate_task',
-          args: { continueTaskId: review.taskId, mode: 'wait', task: '复查同一时间点' },
+          args: {
+            continueTaskId: review.taskId,
+            mode: 'wait',
+            task: '复查同一时间点',
+            ...(check !== '普通' && { recheck: { cardId: card.cardId, rangesSec: [[0.2, 0.7]] } }),
+          },
         });
         const recheck = await at(2);
         expect(recheck.turn.systemPrompt).toContain(reviewSkill);
         expect(recheck.turn.userMessage.text).toContain(JSON.stringify(review.summary));
+        if (check !== '普通') {
+          const text = recheck.turn.userMessage.text;
+          expect(text).toContain('【增量复查】');
+          expect(text.includes(card.cardId)).toBe(visual);
+          expect(text).not.toMatch(/YQ==|Yg==/u);
+          const args = JSON.parse(text.split('\n').at(-1) ?? '');
+          expect(args.batch[1].rangeSec).toEqual([0.2, 0.7]);
+          if (check === '漏看') args.batch = [{ atSec: [0] }, { atSec: [0.9] }];
+          recheck.worker.emit({
+            type: 'tool_call',
+            turnId: recheck.turn.turnId,
+            callId: 'fresh',
+            name: 'preview_canvas',
+            args,
+          });
+          const fresh = await receipt(recheck.worker, 'fresh');
+          expect(fresh.isError, fresh.text).toBe(false);
+          expect(fresh.content.filter((item) => item.type === 'image')).toHaveLength(
+            visual ? 2 : 0,
+          );
+        }
+        if (check === '撤回')
+          await host.dispatch({ type: 'review_card', action: 'reject', cardId: card.cardId });
         recheck.worker.emit({
           type: 'stream_event',
           event: 'text',
           turnId: recheck.turn.turnId,
-          delta: '未重新抽帧',
+          delta: check === '普通' ? '未重新抽帧' : '动作已修复',
         });
         recheck.worker.finish(recheck.turn);
-        expect((await receipt(director.worker, 'recheck')).text).toContain('仅作结构审阅');
+        const response = await receipt(director.worker, 'recheck');
+        // 自动接受提示是回执之后的独立文本块。
+        const result = JSON.parse(response.text.split('\n')[0] ?? '').summary;
+        expectRecheckResult(check, result);
         director.worker.finish(director.turn);
         await main;
       },
@@ -509,7 +578,8 @@ it.each(['auto', 'approval_required'] as const)(
         ...options,
         frames: {
           async inspect(_work, input) {
-            expect(input.sheets?.[0]?.region).toEqual([0.5, 0, 0.5, 1]);
+            if (input.frameIndices.length === 2 && input.frameIndices[1] === 0)
+              expect(input.sheets?.[0]?.region).toEqual([0.5, 0, 0.5, 1]);
             expect(input.cardId !== undefined).toBe(visual);
             return {
               frames: input.frameIndices.map((frameIndex) => ({ frameIndex, issues: [] })),

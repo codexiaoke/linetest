@@ -83,7 +83,11 @@ export function normalizeDirectorToolInput(
 ) {
   const input = parseVideoToolInput(name, args);
   const mutable: Record<string, unknown> = input;
-  const previewNote = omitAutoAcceptedPreview(name, mutable, lookup);
+  // 增量复查和实际取图按同一发起会话解析已自动接受的卡。
+  const previewNote =
+    name === 'delegate_task' && 'recheck' in input && input.recheck
+      ? omitAutoAcceptedPreview('preview_canvas', input.recheck, lookup)
+      : omitAutoAcceptedPreview(name, mutable, lookup);
   if (previewNote) return { input, note: previewNote };
   return { input, note: omitAutoAcceptedSupersede(name, mutable, lookup) };
 }

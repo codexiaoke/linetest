@@ -28,6 +28,8 @@ export interface SubagentRunInput {
   readonly task: string;
   readonly role?: SubagentRole | undefined;
   readonly reviewSkill?: string;
+  /** 仅在通道保留画布图像时记入本轮复查，不能按原始请求推断取图成功。 */
+  readonly onPreview?: (value: unknown) => void;
   readonly signal: AbortSignal;
   readonly clean: (text: string) => string;
   readonly onProgress: (update: SubagentLiveProgress) => void;
@@ -137,7 +139,7 @@ export async function runBuiltinSubagent(
 ): Promise<SubagentRunResult> {
   const { signal, id, task, role, clean, onProgress } = input;
   const { worker, config, executor } = opts;
-  const tracker = new SubagentActivityTracker(clean);
+  const tracker = new SubagentActivityTracker(clean, input.onPreview);
   const inFlight = new Set<Promise<void>>();
   const cancel = () => {
     void worker.cancelTurn(id).catch(() => {});

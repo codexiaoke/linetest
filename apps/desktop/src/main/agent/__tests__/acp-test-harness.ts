@@ -332,7 +332,7 @@ const app = agent()
       if (
         frames.content[0]?.type !== 'image' ||
         JSON.stringify(JSON.parse(frames.content.find((b) => b.type === 'text').text)) !==
-          JSON.stringify({mode:'frames',frames: [{frameIndex: 0,timeSec:0, issues: []}]}) ||
+          JSON.stringify({mode:'frames',aspectRatio:'16:9',frames: [{frameIndex: 0,timeSec:0, issues: []}]}) ||
         frames.structuredContent.frames[0].frameIndex !== 0 ||
         'image' in frames.structuredContent.frames[0]
       )

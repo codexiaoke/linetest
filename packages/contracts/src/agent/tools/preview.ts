@@ -88,12 +88,13 @@ const previewRegion = z
     'region 要落在画面内：[左, 上, 宽, 高]，宽高为正，左加宽、上加高都不超过 1。',
   );
 
-const rangeSec = z
+/** 预览和增量复查都以投影后的作品时间为准。 */
+export const previewRangeSec = z
   .tuple([sec, durationSec])
   .refine(([start, end]) => start < end, '预览起点必须早于终点');
 const batchGroup = z.union([
   z.strictObject({
-    rangeSec,
+    rangeSec: previewRangeSec,
     sampleCount: z.int().min(2).max(16).default(5),
     region: previewRegion.optional(),
   }),
@@ -227,7 +228,7 @@ export const previewCanvasTool = {
           '和截图对照，atSec 只传一个秒数。返回一张图：左上是作品画面，右上是截图，下方是两者半透明叠在一起，用来找错位。',
         ),
       clipId: IdSchema.optional(),
-      rangeSec: rangeSec.optional(),
+      rangeSec: previewRangeSec.optional(),
       sampleCount: z.int().min(2).default(defaults.sampleCount),
       strategy: z.enum(['uniform', 'review']).optional(),
       video: z.boolean().default(false),

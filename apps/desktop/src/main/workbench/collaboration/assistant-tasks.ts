@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { SubagentRoleSchema, type VideoToolInput, type VideoToolOutput } from '@linetest/contracts';
 import type { DirectorOrchestratorServices } from '../../agent/video-tools/tool-context.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
+import { prepareRecheck } from './film-recheck.js';
 import { listOrchestratorCapabilities, resolveSubagentTarget } from './capabilities.js';
 import {
   buildSubagentExecutor,
@@ -40,6 +41,7 @@ function findContinuation(work: OpenWork, conversationId: string, previousId: st
 
 function resolveDelegationDraft(
   work: OpenWork,
+  editor: OpenWork['editor'],
   conversationId: string,
   input: VideoToolInput<'delegate_task'>,
 ) {
@@ -53,9 +55,19 @@ function resolveDelegationDraft(
     };
   }
   const { previous, turns } = findContinuation(work, conversationId, input.continueTaskId);
+  if (
+    input.recheck &&
+    (previous.role !== 'review' || previous.status !== 'completed' || turns.at(-1) !== previous)
+  ) {
+    throw new Error('增量复查须追问当前线程最后一次已完成的审片任务');
+  }
+  const recheck = input.recheck && prepareRecheck(editor, input.recheck);
+  // 定向复查只带指定轮的任务和文字结论，普通追问继续保留完整问答。
+  const prompt = formatContinuationPrompt(recheck ? [previous] : turns, input.task);
   return {
     threadId: previous.threadId ?? previous.id,
-    promptText: formatContinuationPrompt(turns, input.task),
+    recheck,
+    promptText: recheck ? prompt + '\n\n' + recheck.prompt : prompt,
     // 复查只继承已知角色。旧任务可能未记录或使用了历史角色名。
     role: input.role ?? SubagentRoleSchema.safeParse(previous.role).data,
     targetRef: input.target ?? previous.target,
@@ -66,13 +78,14 @@ function resolveDelegationDraft(
 async function runDelegateTask(params: {
   ctx: WorkbenchHostContext;
   work: OpenWork;
+  editor: OpenWork['editor'];
   conversationId: string;
   input: VideoToolInput<'delegate_task'>;
   callSignal: AbortSignal;
   callReadOnlyTool: ReadOnlyVideoToolCall;
 }): Promise<VideoToolOutput<'delegate_task'>> {
   const { ctx, work, conversationId, input, callSignal, callReadOnlyTool } = params;
-  const draft = resolveDelegationDraft(work, conversationId, input);
+  const draft = resolveDelegationDraft(work, params.editor, conversationId, input);
   const resolved = resolveSubagentTarget(ctx, work, draft.targetRef, input.model);
   const mode = input.mode ?? 'async';
   const run = launchSubagent({
@@ -81,7 +94,13 @@ async function runDelegateTask(params: {
     conversationId,
     threadId: draft.threadId,
     resolved,
-    displayTask: input.task,
+    displayTask: input.recheck
+      ? '【增量复查】' +
+        input.recheck.rangesSec.map((r) => r.join('–') + ' 秒').join('、') +
+        '\n' +
+        input.task
+      : input.task,
+    recheck: draft.recheck,
     promptText: draft.promptText,
     title: draft.title,
     role: draft.role,
@@ -163,13 +182,13 @@ async function cancelDelegatedTask(work: OpenWork, conversationId: string, taskI
 export function createOrchestratorServices(
   ctx: WorkbenchHostContext,
   work: OpenWork,
-  conversationId: string,
+  { conversationId, editor }: { conversationId: string; editor: OpenWork['editor'] },
   callReadOnlyTool: ReadOnlyVideoToolCall,
 ): DirectorOrchestratorServices {
   return {
-    capabilities: (input) => listOrchestratorCapabilities(ctx, work, input),
+    capabilities: (input) => listOrchestratorCapabilities(ctx, work, conversationId, input),
     delegateTask: (input, callSignal) =>
-      runDelegateTask({ ctx, work, conversationId, input, callSignal, callReadOnlyTool }),
+      runDelegateTask({ ctx, work, editor, conversationId, input, callSignal, callReadOnlyTool }),
     taskStatus: (input) => readTaskStatus(work, conversationId, input.taskId),
     taskCancel: (input) => cancelDelegatedTask(work, conversationId, input.taskId),
   };

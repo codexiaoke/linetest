@@ -126,7 +126,7 @@ function buildVideoToolServices(
           orchestrator: createOrchestratorServices(
             ctx,
             current,
-            activeConversationId,
+            { conversationId: activeConversationId, editor },
             (name, input, signal, childLocalPaths) =>
               executeReadOnlySubagentTool(ctx, current, {
                 name,

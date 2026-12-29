@@ -168,8 +168,10 @@ export class SubagentActivityTracker {
       data?.contactSheet ||
       (Array.isArray(data?.sheets) && data.sheets.some((sheet) => asRecord(sheet)?.image)) ||
       (Array.isArray(data?.frames) && data.frames.some((frame) => asRecord(frame)?.image))
-    )
+    ) {
       this.receivedFrames = true;
+      this.onPreview?.(value);
+    }
   }
 
   /** 能看图的模型也可能一次图都没取到，主导演不能把这种评审当作画面验收。 */
@@ -180,7 +182,10 @@ export class SubagentActivityTracker {
     return { text, items };
   }
 
-  constructor(private readonly clean: (value: string) => string) {}
+  constructor(
+    private readonly clean: (value: string) => string,
+    private readonly onPreview?: (value: unknown) => void,
+  ) {}
 
   appendText(delta: string) {
     if (!delta) return;

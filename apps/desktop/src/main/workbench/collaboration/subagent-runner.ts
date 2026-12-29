@@ -13,6 +13,7 @@ import type { OpenWork, WorkbenchHostContext } from '../types.js';
 import type { LiveSubagentRun } from '../work-runtime-pool.js';
 import { notifyWork } from '../work-resources.js';
 import type { ResolvedSubagentTarget } from './capabilities.js';
+import type { prepareRecheck } from './film-recheck.js';
 import { scheduleParentWake } from './subagent-wake.js';
 
 export type ReadOnlyVideoToolCall = (
@@ -50,6 +51,7 @@ export interface LaunchSubagentParams {
   readonly threadId: string;
   readonly resolved: ResolvedSubagentTarget;
   readonly displayTask: string;
+  readonly recheck?: ReturnType<typeof prepareRecheck> | undefined;
   readonly promptText: string;
   readonly title: string;
   readonly role?: SubagentRole | undefined;
@@ -67,6 +69,7 @@ async function runAndPersistSubagent(params: {
   resolved: ResolvedSubagentTarget;
   promptText: string;
   role?: SubagentRole | undefined;
+  recheck: LaunchSubagentParams['recheck'];
   signal: AbortSignal;
   clean: (text: string) => string;
   onProgress: (update: SubagentLiveProgress) => void;
@@ -86,6 +89,7 @@ async function runAndPersistSubagent(params: {
         signal,
         clean,
         onProgress,
+        ...(params.recheck && { onPreview: params.recheck.observe }),
         // 两类通道都直接收到当前生效的审片技能，复查不需要再读创作对话。
         ...(role === 'review' && { reviewSkill: clean(ctx.skills.readSkill('film-review')) }),
       },
@@ -94,7 +98,11 @@ async function runAndPersistSubagent(params: {
     signal.throwIfAborted();
     result = clean(output.text.trim());
     items = output.items;
-    if (result) status = 'completed';
+    if (result) {
+      const notice = params.recheck?.notice();
+      if (notice) result = notice + '\n' + result;
+      status = 'completed';
+    }
   } catch {
     if (run.cancel.signal.aborted || work.media.signal.aborted || ctx.shutdown.signal.aborted) {
       status = 'interrupted';
@@ -204,6 +212,7 @@ export function launchSubagent(params: LaunchSubagentParams): LiveSubagentRun {
         run,
         resolved,
         promptText: params.promptText,
+        recheck: params.recheck,
         role: params.role,
         signal,
         clean,

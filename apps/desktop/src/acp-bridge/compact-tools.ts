@@ -4,6 +4,7 @@ import {
   variableAffectedClips,
   type FrameImage,
   type ModificationCard,
+  type VideoToolOutput,
 } from '@linetest/contracts';
 import { sanitizeExtraToolOutput } from './tool-schema.js';
 
@@ -104,7 +105,39 @@ function buildAssetAnalysisResult(parsed: Record<string, unknown>) {
   };
 }
 
+/** 按图片块顺序给出每组的实际帧号和时间。只列非空诊断，图片字节不进入文本或历史。 */
+function buildBatchResult(value: Extract<VideoToolOutput<'preview_canvas'>, { frames: unknown }>) {
+  const { frames, sheets = [], ...meta } = value;
+  let offset = 0;
+  const groups = sheets.map(({ frameCount, region }) => {
+    const part = frames.slice(offset, offset + frameCount);
+    offset += frameCount;
+    const issues = part
+      .filter((f) => f.issues.length)
+      .map(({ frameIndex, issues }) => ({ frameIndex, issues }));
+    return {
+      region,
+      frameIndices: part.map((f) => f.frameIndex),
+      timesSec: part.map((f) => Number(f.timeSec.toFixed(4))),
+      ...(issues.length && { issues }),
+    };
+  });
+  const summary = { ...meta, sheets: groups };
+  const images = sheets.flatMap(({ image }) =>
+    image ? [{ type: 'image' as const, ...image }] : [],
+  );
+  return {
+    structuredContent: summary,
+    content: [...images, { type: 'text' as const, text: JSON.stringify(summary) }],
+  };
+}
+
 function buildFramesResult(parsed: Record<string, unknown>) {
+  if (parsed.mode === 'batch')
+    return buildBatchResult(
+      parsed as Extract<VideoToolOutput<'preview_canvas'>, { frames: unknown }>,
+    );
+
   const frames = parsed.frames as { image?: { mimeType: string; data: string } }[];
   const contactSheet = parsed.contactSheet as { mimeType: string; data: string } | undefined;
   // 仅分离图片，保留每帧的采样角色与整段审片提醒。

@@ -34,6 +34,8 @@ interface DynamicContext {
 }
 
 function formatPreview({ name, args, view }: DynamicContext): ToolLabel {
+  if (Array.isArray(args.batch))
+    return { icon: 'frame', action: `抽检 ${args.batch.length} 组画面` };
   if (Array.isArray(args.atSec) && name === 'preview_canvas.frames') {
     return { icon: 'frame', action: `抽检 ${args.atSec.length} 帧画布画面` };
   }

@@ -166,6 +166,7 @@ export class SubagentActivityTracker {
     const data = asRecord(value);
     if (
       data?.contactSheet ||
+      (Array.isArray(data?.sheets) && data.sheets.some((sheet) => asRecord(sheet)?.image)) ||
       (Array.isArray(data?.frames) && data.frames.some((frame) => asRecord(frame)?.image))
     )
       this.receivedFrames = true;

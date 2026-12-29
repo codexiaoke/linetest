@@ -133,6 +133,31 @@ async function run() {
     assert(pair.contactSheet);
     for (const x of [0.25, 0.75]) checkPixels(pair.contactSheet.data, false, x, 0.41);
 
+    // 重复时刻在同一选区只抽一次，不同选区独立成图；待审原图上半透明，下半纯红。
+    const batch = crop.parse(
+      await call('preview_canvas', {
+        cardId: card.cardId,
+        batch: [
+          { atSec: [0, 0.001], region: [0, 0, 0.5, 1] },
+          { rangeSec: [0, 0.5], sampleCount: 2, region },
+          { rangeSec: [0.999, 1], sampleCount: 5, region },
+        ],
+      }),
+    );
+    assert.equal(batch.cardId, card.cardId);
+    assert.deepEqual(
+      batch.frames.map((f) => f.frameIndex),
+      [0, 0, 14, 29],
+    );
+    assert.deepEqual(
+      batch.sheets?.map((part) => part.frameCount),
+      [1, 2, 1],
+    );
+    const [left, bottom, end] = batch.sheets ?? [];
+    assert(left?.image && bottom?.image && end?.image);
+    assert.deepEqual(checkPixels(left.image.data, false), { width: 853, height: 960 });
+    for (const x of [0.25, 0.75]) checkPixels(bottom.image.data, false, x, 0.41);
+    checkPixels(end.image.data, false, 0.5, 0.15);
     await checkFrame(card.cardId);
     editor.review(card.cardId, 'accept');
     const board = VideoToolSchemas.preview_canvas.output.parse(

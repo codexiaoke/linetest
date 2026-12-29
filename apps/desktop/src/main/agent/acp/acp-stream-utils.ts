@@ -309,20 +309,23 @@ export function stripToolOutputImages(name: VideoToolName, result: unknown): unk
       message: [summary.message, IMAGE_INPUT_NOTICE, times?.join('。')].filter(Boolean).join(' '),
     };
   }
-  if (name === 'preview_canvas') {
-    const preview = VideoToolSchemas.preview_canvas.output.parse(result);
-    if (!('frames' in preview)) return result;
-    const { contactSheet, ...summary } = preview;
-    if (!contactSheet && !preview.frames.some((f) => 'image' in f && f.image)) return result;
-    return {
-      ...summary,
-      frames: preview.frames.map((frame) => {
-        const meta = { ...frame };
-        delete meta.image;
-        return meta;
-      }),
-      imageNotice: IMAGE_INPUT_NOTICE,
-    };
-  }
-  return result;
+  return name === 'preview_canvas' ? withoutPreviewImages(result) : result;
+}
+
+function withoutPreviewImages(result: unknown) {
+  const preview = VideoToolSchemas.preview_canvas.output.parse(result);
+  if (!('frames' in preview)) return result;
+  const { contactSheet, sheets, ...summary } = preview;
+  if (!contactSheet && !sheets && !preview.frames.some((f) => 'image' in f && f.image))
+    return result;
+  return {
+    ...summary,
+    ...(sheets && { sheets: sheets.map(({ frameCount, region }) => ({ frameCount, region })) }),
+    frames: preview.frames.map((frame) => {
+      const meta = { ...frame };
+      delete meta.image;
+      return meta;
+    }),
+    imageNotice: IMAGE_INPUT_NOTICE,
+  };
 }

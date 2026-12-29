@@ -81,9 +81,45 @@ const motionResult = z.strictObject({
 /** 事件秒数以变化后的首帧为准，变化面积按整幅画面的百分比表示。 */
 export type MotionInspection = z.infer<typeof motionResult>['motion'];
 
+const previewRegion = z
+  .tuple([z.number(), z.number(), z.number(), z.number()])
+  .refine(
+    ([x, y, w, h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1,
+    'region 要落在画面内：[左, 上, 宽, 高]，宽高为正，左加宽、上加高都不超过 1。',
+  );
+
+const rangeSec = z
+  .tuple([sec, durationSec])
+  .refine(([start, end]) => start < end, '预览起点必须早于终点');
+const batchGroup = z.union([
+  z.strictObject({
+    rangeSec,
+    sampleCount: z.int().min(2).max(16).default(5),
+    region: previewRegion.optional(),
+  }),
+  z.strictObject({ atSec: z.array(sec).min(1).max(16), region: previewRegion.optional() }),
+]);
+const batch = z
+  .array(batchGroup)
+  .min(2)
+  .max(4)
+  .refine(
+    (groups) =>
+      groups.reduce((n, g) => n + ('atSec' in g ? g.atSec.length : g.sampleCount), 0) <= 16,
+    '批量预览各组共用 16 帧，超出请拆批。',
+  );
+
+// 每张拼图对应 frames 中连续的一段，按实际采样量切分，不能用请求数量推断短片末尾的帧数。
+const sheet = z.strictObject({
+  frameCount: z.int().positive().max(16),
+  region: previewRegion.optional(),
+  image: FrameImageSchema.optional(),
+});
+
 const framesResult = z
   .strictObject({
-    mode: z.enum(['frames', 'storyboard', 'clip', 'range']).optional(),
+    mode: z.enum(['frames', 'storyboard', 'clip', 'range', 'batch']).optional(),
+    sheets: z.array(sheet).min(2).max(4).optional(),
     imageNotice: z.literal(IMAGE_INPUT_NOTICE).optional(),
     sampleNotice: z.string().min(1).optional(),
     // 只在抽帧时回传实际投影目标。缺省为正式时间轴，不能拿正式大纲解释待审画面。
@@ -118,6 +154,18 @@ const framesResult = z
       })
       .optional(),
   })
+  .refine((v) => {
+    if (v.mode !== 'batch') return !v.sheets;
+    return Boolean(
+      v.sheets &&
+      !v.contactSheet &&
+      !v.previewPath &&
+      v.frames.length <= 16 &&
+      v.frames.every((f) => !f.image) &&
+      v.sheets.reduce((n, g) => n + g.frameCount, 0) === v.frames.length &&
+      v.sheets.every((g) => Boolean(g.image) !== Boolean(v.imageNotice)),
+    );
+  }, '批量预览每组须对应一张图，且分组帧数要与实际帧数一致')
   .refine(
     (v) =>
       v.imageNotice
@@ -144,13 +192,6 @@ const videoResult = z.strictObject({
 // ACP 桥与宿主会重复解析同一请求，第二次解析可见第一次补齐的默认值。
 const defaults = { sampleCount: 9, maxEdge: 640, fps: 15 };
 
-const previewRegion = z
-  .tuple([z.number(), z.number(), z.number(), z.number()])
-  .refine(
-    ([x, y, w, h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1,
-    'region 要落在画面内：[左, 上, 宽, 高]，宽高为正，左加宽、上加高都不超过 1。',
-  );
-
 const compareWith = z.strictObject({
   assetId: IdSchema.describe('要对照的截图，填已导入的图片素材 ID。'),
   region: previewRegion
@@ -165,6 +206,11 @@ export const previewCanvasTool = {
     'atSec 按秒抽帧，只抽一帧时可加 compareWith 和截图对照。也可选 clipId、rangeSec [起秒,止秒] 看分镜。strategy=review 查切点，video=true 渲染最多 30 秒的 MP4 小样。motionCheck=true 配合 clipId 或 rangeSec 逐帧查跳变，HTML 画面还会查叠字、出画和光标丢失，需单独调用。',
   input: z
     .object({
+      batch: batch
+        .optional()
+        .describe(
+          '一次看 2–4 组，合计最多 16 帧。每组独立 region，选 atSec 或 rangeSec（默认 5 帧），按顺序各返回一张图。',
+        ),
       motionCheck: z
         .boolean()
         .optional()
@@ -181,10 +227,7 @@ export const previewCanvasTool = {
           '和截图对照，atSec 只传一个秒数。返回一张图：左上是作品画面，右上是截图，下方是两者半透明叠在一起，用来找错位。',
         ),
       clipId: IdSchema.optional(),
-      rangeSec: z
-        .tuple([sec, durationSec])
-        .refine(([start, end]) => start < end, '预览起点必须早于终点')
-        .optional(),
+      rangeSec: rangeSec.optional(),
       sampleCount: z.int().min(2).default(defaults.sampleCount),
       strategy: z.enum(['uniform', 'review']).optional(),
       video: z.boolean().default(false),
@@ -197,6 +240,27 @@ export const previewCanvasTool = {
       cardId: IdSchema.optional(),
       planId: IdSchema.optional(),
     })
+    .refine(
+      (v) =>
+        !v.batch ||
+        (v.sampleCount === defaults.sampleCount &&
+          v.includeAudio &&
+          v.maxEdge === defaults.maxEdge &&
+          v.fps === defaults.fps &&
+          ![
+            v.region,
+            v.clipId,
+            v.atSec,
+            v.rangeSec,
+            v.strategy,
+            v.cutId,
+            v.motionCheck,
+            v.video,
+            v.saveOnly,
+            v.compareWith,
+          ].some(Boolean)),
+      'batch 只与画幅和投影目标同用，时间、选区和帧数填在各组内。',
+    )
     .refine(
       (v) => !v.region || !(v.video || v.motionCheck || v.compareWith),
       'region 仅用于抽帧或分镜，不能与视频、体检或截图对照混用。',

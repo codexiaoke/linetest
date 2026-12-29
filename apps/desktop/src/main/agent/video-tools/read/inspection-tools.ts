@@ -30,6 +30,7 @@ const MAX_SAMPLE_COUNT = 16;
 
 /** 秒级预览在队列内按目标投影解析帧率，避免使用正式作品的旧时长截断待审片段。 */
 export async function previewCanvas(ctx: ToolContext, input: VideoToolInput<'preview_canvas'>) {
+  if (input.batch) return inspectFramesTool(ctx, input);
   if (input.motionCheck) return inspectMotionTool(ctx, input);
   if (input.video) return renderPreviewClipTool(ctx, input);
   // 桥接端会重复校验，保留原请求数量到宿主，在实际采样前才限制预算。
@@ -52,22 +53,31 @@ export async function previewCanvas(ctx: ToolContext, input: VideoToolInput<'pre
 
 /** 在任务队列中抽取指定帧（可投影待审卡），并附带落后模板提醒。 */
 export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'preview_canvas'>) {
-  const { editor, queue, inspector, work } = ctx;
+  const { editor, queue, inspector } = ctx;
 
   const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) => {
-    const preview = args.planId || args.cardId ? editor.previewProjection(args) : undefined;
-    const targetWork = preview?.work ?? work;
-    const lastFrame = editor.domain
-      .resolve(targetWork)
-      .clips.reduce((n, c) => Math.max(n, c.endFrame - 1), 0);
-    const frameIndices =
-      args.atSec?.map((sec) =>
-        Math.min(lastFrame, tickToFrameFloor(secToTicks(sec), targetWork.fps)),
-      ) ?? [];
+    const { preview, targetWork } = resolveTargetPreview(ctx, args);
+    const timeline = editor.domain.resolve(targetWork);
+    const lastFrame = timeline.clips.reduce((n, c) => Math.max(n, c.endFrame - 1), 0);
+    const at = (sec: number) =>
+      Math.min(lastFrame, tickToFrameFloor(secToTicks(sec), targetWork.fps));
+    const frameIndices = args.atSec?.map(at) ?? [];
+    // 短窗可能只剩一帧。按实际帧数分组；只在组内去重，跨选区的同帧必须保留。
+    const sheets = args.batch?.map((group) => {
+      const indices =
+        'atSec' in group
+          ? [...new Set(group.atSec.map(at))]
+          : planStoryboardSamples(targetWork, timeline, { ...args, ...group }).samples.map(
+              (s) => s.frameIndex,
+            );
+      frameIndices.push(...indices);
+      return { frameCount: indices.length, region: group.region };
+    });
     const inspected = await inspector.inspect(
       targetWork,
       {
         frameIndices,
+        sheets,
         region: args.region,
         ...(args.compareWith && { compareWith: args.compareWith }),
         cardId: args.cardId,
@@ -90,7 +100,7 @@ export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'
         : undefined;
     return {
       ...inspected,
-      mode: 'frames',
+      mode: sheets ? 'batch' : 'frames',
       cardId: args.cardId,
       planId: args.planId,
       frames: inspected.frames.map((frame) => ({

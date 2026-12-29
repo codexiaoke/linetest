@@ -120,6 +120,7 @@ const labelCases: [string, Record<string, unknown>, string, string?][] = [
   ['speak_narration', { clipIds: [clipId, 'private-other'] }, '为 2 段旁白合成配音'],
   ['preview_canvas.video', { video: true, rangeSec: [0, 28] }, '渲染 0:00–0:28 预览小样'],
   ['preview_canvas.frames', { atSec: [0, 1, 2] }, '抽检 3 帧画布画面'],
+  ['preview_canvas.storyboard', { batch: [{ atSec: [0] }, { rangeSec: [1, 2] }] }, '抽检 2 组画面'],
   ['preview_canvas.storyboard', {}, '预览全片分镜'],
   ['preview_canvas.storyboard', { rangeSec: [13, 20] }, '预览 0:13–0:20 的分镜'],
   ['ask_user.pick_files', { kind: 'pick_files' }, '请你选素材'],

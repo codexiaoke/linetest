@@ -69,6 +69,9 @@ export type FrameInspectionIssue = Omit<ReturnType<typeof LayoutIssueSchema.pars
 /** 离屏按帧号抽检入参。 */
 export interface FrameInspectionInput {
   frameIndices: FrameIndex[];
+  /** 各组选区依次消费 frameIndices 中的实际帧，同一帧可在不同组观察不同位置。 */
+  sheets?:
+    { frameCount: number; region?: VideoToolInput<'preview_canvas'>['region'] }[] | undefined;
   /** 裁切只影响发给模型的画面，诊断和时间码仍以原始帧为准。 */
   region?: VideoToolInput<'preview_canvas'>['region'];
   /** 只对指定的单帧生成截图对照图，截图必须来自同一作品投影。 */
@@ -97,6 +100,8 @@ export interface FrameInspectionResult {
   }[];
   imageNotice?: typeof IMAGE_INPUT_NOTICE | undefined;
   contactSheet?: FrameImage | undefined;
+  /** 批量预览与单张拼图互斥，顺序与请求中的分组一致。 */
+  sheets?: (NonNullable<FrameInspectionInput['sheets']>[number] & { image: FrameImage })[];
   templateNotice?: string | undefined;
 }
 

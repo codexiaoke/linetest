@@ -257,6 +257,30 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
       viewport,
       signal,
       async (rasterizer) => {
+        // 同批共用一次准备和一个离屏页。逐组压成拼图，避免同时持有全部原始位图。
+        if (input.sheets) {
+          const frames: InspectOutput['frames'] = [];
+          const sheets: NonNullable<InspectOutput['sheets']> = [];
+          for (const part of input.sheets) {
+            signal.throwIfAborted();
+            const frameIndices = input.frameIndices.slice(
+              frames.length,
+              frames.length + part.frameCount,
+            );
+            const captured = await captureInspectedFrames(
+              scenes,
+              audit,
+              { frameIndices, region: part.region },
+              rasterizer,
+            );
+            const group = await buildInspectionResponse(captured, work, viewport, rasterizer);
+            const image = group.contactSheet ?? group.frames[0]?.image;
+            if (!image) throw new Error('批量预览缺少画面');
+            sheets.push({ ...part, image });
+            for (const { frameIndex, issues } of group.frames) frames.push({ frameIndex, issues });
+          }
+          return { frames, sheets };
+        }
         const captured = await captureInspectedFrames(scenes, audit, input, rasterizer);
         const frame = captured[0];
         if (screenshot && frame) {

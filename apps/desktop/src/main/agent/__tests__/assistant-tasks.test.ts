@@ -449,11 +449,24 @@ it.each(['auto', 'approval_required'] as const)(
           turnId: child.turn.turnId,
           callId: 'frame',
           name: 'preview_canvas',
-          args: { cardId: card.cardId, atSec: [0], region: [0.5, 0, 0.5, 1] },
+          args: {
+            cardId: card.cardId,
+            batch: [
+              { atSec: [0], region: [0.5, 0, 0.5, 1] },
+              { atSec: [0], region: [0, 0, 0.5, 1] },
+            ],
+          },
         });
         const frame = await receipt(child.worker, 'frame');
         expect(frame.isError, frame.text).toBe(false);
-        expect(frame.content.some((x) => x.type === 'image')).toBe(visual);
+        expect(frame.content.filter((x) => x.type === 'image').map((x) => x.data)).toEqual(
+          visual ? ['YQ==', 'Yg=='] : [],
+        );
+        expect(frame.text).not.toMatch(/YQ==|Yg==/u);
+        expect(JSON.parse(frame.text).sheets).toEqual([
+          { frameIndices: [0], timesSec: [0], region: [0.5, 0, 0.5, 1] },
+          { frameIndices: [0], timesSec: [0], region: [0, 0, 0.5, 1] },
+        ]);
         if (visual) expect(frame.text).toContain(card.cardId);
         else {
           expect(frame.text).toContain('当前模型看不了图片');
@@ -496,12 +509,14 @@ it.each(['auto', 'approval_required'] as const)(
         ...options,
         frames: {
           async inspect(_work, input) {
-            expect(input.region).toEqual([0.5, 0, 0.5, 1]);
+            expect(input.sheets?.[0]?.region).toEqual([0.5, 0, 0.5, 1]);
             expect(input.cardId !== undefined).toBe(visual);
             return {
-              frames: [
-                { frameIndex: 0, image: { mimeType: 'image/jpeg', data: 'YQ==' }, issues: [] },
-              ],
+              frames: input.frameIndices.map((frameIndex) => ({ frameIndex, issues: [] })),
+              sheets: (input.sheets ?? []).map((g, i) => ({
+                ...g,
+                image: { mimeType: 'image/jpeg', data: i ? 'Yg==' : 'YQ==' },
+              })),
             };
           },
         },

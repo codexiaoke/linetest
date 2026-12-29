@@ -95,7 +95,7 @@ const recheck = z
 /** 由主导演主动拉起具备只读作品检查能力的子智能体。 */
 export const delegateTaskTool = {
   description:
-    '委派一个子智能体执行评审、审片、写稿、构思或并行调研任务。子智能体没有主对话历史，只会收到你写的 task，但具备只读作品检查工具（inspect_work / inspect_media / preview_canvas）可直接查看作品和画面。默认 mode="async"（完成后自动唤醒主导演，可同时并行派发多个，禁止轮询）；如果本轮就要直接拿到结论，可传 mode="wait"。传 continueTaskId 追问。局部修复后向原审片员追问时，加 recheck 指定新版时段，在 task 写检查对象和通过条件。',
+    '委派一个子智能体执行评审、审片、写稿、构思或并行调研任务。子智能体没有主对话历史，只会收到你写的 task，但具备只读作品检查工具（inspect_work / inspect_media / preview_canvas）可直接查看作品和画面。默认 mode="async"（完成后自动唤醒主导演，可同时并行派发多个，禁止轮询）；如果本轮就要直接拿到结论，可传 mode="wait"。首次看生效版全片时传 overview=true 随任务附全景。传 continueTaskId 追问。局部修复后向原审片员追问时，加 recheck 指定新版时段，在 task 写检查对象和通过条件。',
   input: z
     .strictObject({
       task: z.string().trim().min(1).max(64000),
@@ -106,8 +106,16 @@ export const delegateTaskTool = {
       mode: z.enum(['async', 'wait']).optional(),
       timeoutMs: z.number().int().min(1000).max(120000).optional(),
       continueTaskId: IdSchema.optional(),
+      overview: z
+        .boolean()
+        .optional()
+        .describe('仅首次审生效版全片画面时开启。局部、待审卡、整片方案卡或文字任务不传。'),
       recheck: recheck.optional(),
     })
+    .refine(
+      (v) => !v.overview || (v.role === 'review' && !v.continueTaskId && !v.recheck),
+      '全景只用于首次委派 review 查看生效版全片',
+    )
     .refine(
       (v) => !v.recheck || Boolean(v.continueTaskId && (!v.role || v.role === 'review')),
       '增量复查须用 continueTaskId 追问原 review 审片员',

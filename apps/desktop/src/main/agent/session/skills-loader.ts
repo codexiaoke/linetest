@@ -238,6 +238,18 @@ export class DirectorSkillsLoader {
     return skill.markdown + (files.length ? '\n\n参考文件\n' + files.join('\n') : '');
   }
 
+  /** 复查只需本轮的检查方法。用户覆盖的技能整篇生效，不拼入随包的另一套规则。 */
+  readFilmReview(recheck: boolean): string {
+    if (recheck && !this.state.overriddenTopics.includes('film-review')) {
+      try {
+        return this.readSkill('film-review', 'recheck.md');
+      } catch {
+        // 旧版技能目录或缺失参考文件仍能用正文审片。
+      }
+    }
+    return this.readSkill('film-review');
+  }
+
   /** 内置通道每次启动时使用最新技能目录展开系统提示。 */
   prompt(file: PromptFile): string {
     const template = this.prompts.get(file) ?? FALLBACK[file];

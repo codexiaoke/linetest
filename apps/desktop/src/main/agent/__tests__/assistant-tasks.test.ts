@@ -409,6 +409,36 @@ function expectRecheckResult(check: string, result: string) {
   if (check === '漏看' || check === '无图') expect(result).toContain('复查证据不足');
 }
 
+function expectReviewMessage(
+  turn: TestWorker['requests'][number],
+  check: string,
+  visual: boolean,
+  cardId: string,
+) {
+  const scoped = check !== '普通';
+  const skills = builtInDirectorSkills();
+  const reviewSkill = skills.readFilmReview(false);
+  const short = skills.readFilmReview(true);
+  expect(short.length).toBeLessThan(reviewSkill.length / 2);
+  expect(turn.systemPrompt).toContain(scoped ? short : reviewSkill);
+  expect(turn.systemPrompt.includes('初审从观众看到的内容开始')).toBe(!scoped);
+  const attached = visual && scoped && check !== '漏看';
+  expect(turn.userMessage.images?.map((i) => i.data) ?? []).toEqual(
+    attached ? ['Yw==', 'ZA=='] : [],
+  );
+
+  if (check !== '普通') {
+    const text = turn.userMessage.text;
+    expect(text).toContain('【增量复查】');
+    expect(text.includes(cardId)).toBe(visual);
+    expect(text).not.toMatch(/YQ==|Yg==|Yw==|ZA==/u);
+    if (attached) {
+      expect(text).toContain('对应区间（秒）[[0.2,0.7]]');
+      expect(text).toContain('frameIndices');
+    }
+  }
+}
+
 const motionTrace = {
   stepPx: 3,
   tracks: [{ atPct: [40, 50] as [number, number], dxPx: [-6, 0, 6], dyPx: [0, 0, 0] }],
@@ -427,6 +457,8 @@ it.each(reviewCases)(
   '%s 只读审片分清已接受和待审画面，%s复查只以本次收到的图片核实覆盖范围',
   async (mode, check) => {
     const visual = mode === 'approval_required';
+    const expectedPreviews = visual && check !== '普通' ? 2 : 1;
+    let previews = 0;
     const { options, at, receipt } = fixture();
     await withMediaWork(
       async (host) => {
@@ -545,13 +577,11 @@ it.each(reviewCases)(
           },
         });
         const recheck = await at(2);
-        expect(recheck.turn.systemPrompt).toContain(reviewSkill);
+        expectReviewMessage(recheck.turn, check, visual, card.cardId);
+        expect(previews).toBe(expectedPreviews);
         expect(recheck.turn.userMessage.text).toContain(JSON.stringify(review.summary));
-        if (check !== '普通') {
+        if (check === '漏看' || check === '无图') {
           const text = recheck.turn.userMessage.text;
-          expect(text).toContain('【增量复查】');
-          expect(text.includes(card.cardId)).toBe(visual);
-          expect(text).not.toMatch(/YQ==|Yg==/u);
           const args = JSON.parse(text.split('\n').at(-1) ?? '');
           expect(args.batch[1].rangeSec).toEqual([0.2, 0.7]);
           if (check === '漏看') args.batch = [{ atSec: [0] }, { atSec: [0.9] }];
@@ -588,6 +618,8 @@ it.each(reviewCases)(
         ...options,
         frames: {
           async inspect(_work, input) {
+            previews++;
+            if (check === '漏看' && previews === 2) throw new Error('首批画面不可用');
             if (input.frameIndices.length === 4 && input.frameIndices[3] === 0)
               expect(input.sheets?.[0]?.region).toEqual([0.5, 0, 0.5, 1]);
             expect(input.cardId !== undefined).toBe(visual);
@@ -596,7 +628,10 @@ it.each(reviewCases)(
               sheets: (input.sheets ?? []).map((g, i) => ({
                 ...g,
                 ...(g.frameCount === 3 && g.region && { motionTrace }),
-                image: { mimeType: 'image/jpeg', data: i ? 'Yg==' : 'YQ==' },
+                image: {
+                  mimeType: 'image/jpeg',
+                  data: previews === 1 ? (i ? 'Yg==' : 'YQ==') : i ? 'ZA==' : 'Yw==',
+                },
               })),
             };
           },

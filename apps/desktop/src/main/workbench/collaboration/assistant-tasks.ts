@@ -67,7 +67,7 @@ function resolveDelegationDraft(
   return {
     threadId: previous.threadId ?? previous.id,
     recheck,
-    promptText: recheck ? prompt + '\n\n' + recheck.prompt : prompt,
+    promptText: prompt,
     // 复查只继承已知角色。旧任务可能未记录或使用了历史角色名。
     role: input.role ?? SubagentRoleSchema.safeParse(previous.role).data,
     targetRef: input.target ?? previous.target,
@@ -101,6 +101,7 @@ async function runDelegateTask(params: {
         input.task
       : input.task,
     recheck: draft.recheck,
+    overview: input.overview,
     promptText: draft.promptText,
     title: draft.title,
     role: draft.role,

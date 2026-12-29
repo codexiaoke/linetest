@@ -7,6 +7,7 @@ import {
   ndJsonStream,
   PROTOCOL_VERSION,
   type ClientConnection,
+  type ContentBlock,
   type McpServerStdio,
   type RequestPermissionRequest,
   type SessionConfigOption,
@@ -33,11 +34,12 @@ import {
   type ResolvedAgentProcess,
 } from '../acp/agent-process.js';
 import { ToolBridgeServer } from '../acp/tool-bridge-server.js';
-import type {
-  SubagentReadOnlyExecutor,
-  SubagentRunInput,
-  SubagentRunResult,
-} from './subagent-builtin.js';
+import {
+  prepareSubagentMessage,
+  type SubagentReadOnlyExecutor,
+  type SubagentRunInput,
+  type SubagentRunResult,
+} from './subagent-input.js';
 import {
   SubagentActivityTracker,
   assertSubagentReadOnlyCall,
@@ -168,10 +170,12 @@ async function executeAcpChildTurn(params: {
   isCodex: boolean;
   model?: string | undefined;
   input: SubagentRunInput;
+  executor: SubagentReadOnlyExecutor;
+  tracker: SubagentActivityTracker;
   setActive: (info: { sessionId: string; supportsImages: boolean }) => void;
 }) {
   const { connection, agent, cwd, mcp, isCodex, model, input, setActive } = params;
-  const { signal, task, role } = input;
+  const { signal, role } = input;
   const handshakeSignal = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
   const handshakeOpts = { cancellationSignal: handshakeSignal, stopWaitingOnCancel: true as const };
   const init = await connection.agent.request(
@@ -200,13 +204,24 @@ async function executeAcpChildTurn(params: {
   });
   signal.throwIfAborted();
   setActive({ sessionId: session.sessionId, supportsImages });
+  const message = await prepareSubagentMessage(
+    input,
+    supportsImages,
+    params.executor,
+    params.tracker,
+  );
+  signal.throwIfAborted();
   const promptText =
     buildSubagentSystemPrompt(role, supportsImages, input.reviewSkill) +
     '\n\n【主导演委派任务】\n' +
-    task;
+    message.text;
+  const prompt: ContentBlock[] = [{ type: 'text', text: promptText }, ...message.images];
   const response = await connection.agent.request(
     'session/prompt',
-    { sessionId: session.sessionId, prompt: [{ type: 'text', text: promptText }] },
+    {
+      sessionId: session.sessionId,
+      prompt,
+    },
     { cancellationSignal: signal, stopWaitingOnCancel: true },
   );
   if (response.stopReason !== 'end_turn') throw new Error('子智能体任务未正常完成');
@@ -223,7 +238,7 @@ export async function runAcpSubagent(
   signal.throwIfAborted();
   const agent = resolveAgent(opts.target, dirs, opts.resolution);
   const cwd = mkdtempSync(join(tmpdir(), 'linetest-subagent-'));
-  const tracker = new SubagentActivityTracker(clean, input.onPreview);
+  const tracker = new SubagentActivityTracker(clean, input.recheck?.observe);
   const reportedCalls = new Map<string, RequestPermissionRequest['toolCall']>();
   let supportsImages = false;
   let activeSessionId: string | undefined;
@@ -273,6 +288,8 @@ export async function runAcpSubagent(
       isCodex,
       model: opts.model,
       input,
+      executor: opts.executor,
+      tracker,
       setActive: (info) => {
         activeSessionId = info.sessionId;
         supportsImages = info.supportsImages;

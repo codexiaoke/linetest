@@ -34,7 +34,7 @@ export function buildSubagentSystemPrompt(
     '- `inspect_work`：读取作品大纲、轨道片段、时间轴、字幕/旁白、画面源码（`path` 或 `includeSource: true`）与导演技能。',
     '- `inspect_media`：只读查看素材场记、台词与原片帧（禁止导入素材或写入场记）。',
     '- `preview_canvas`：查看当前分镜与画布抽帧。',
-    '只要任务涉及评价、审片、改稿、画面建议或核对当前视频，先用上述工具读取真实作品内容再回答，绝不要向用户索要原文或凭空猜测。',
+    '只要任务涉及评价、审片、改稿、画面建议或核对当前视频，先看本轮随附的实际预览或用上述工具取证再回答，绝不要向用户索要原文或凭空猜测。',
     ROLE_HINTS[role],
     ...(role === 'review'
       ? [

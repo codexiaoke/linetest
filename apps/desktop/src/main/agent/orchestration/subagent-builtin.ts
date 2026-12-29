@@ -1,9 +1,4 @@
-import type {
-  BuiltinDirectorToolName,
-  SubagentActivityItem,
-  SubagentReadOnlyVideoToolName,
-  SubagentRole,
-} from '@linetest/contracts';
+import type { BuiltinDirectorToolName, SubagentReadOnlyVideoToolName } from '@linetest/contracts';
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import { stripToolOutputImages } from '../acp/acp-stream-utils.js';
 import type { DirectorWorker } from '../builtin/engine/index.js';
@@ -20,39 +15,13 @@ import {
   buildSubagentSystemPrompt,
   buildSubagentTools,
   subagentToolProgressLabel,
-  type SubagentLiveProgress,
 } from './subagent-tools.js';
-
-export interface SubagentRunInput {
-  readonly id: string;
-  readonly task: string;
-  readonly role?: SubagentRole | undefined;
-  readonly reviewSkill?: string;
-  /** 仅在通道保留画布图像时记入本轮复查，不能按原始请求推断取图成功。 */
-  readonly onPreview?: (value: unknown) => void;
-  readonly signal: AbortSignal;
-  readonly clean: (text: string) => string;
-  readonly onProgress: (update: SubagentLiveProgress) => void;
-}
-
-export interface SubagentReadOnlyExecutor {
-  readonly webEnabled: boolean;
-  readonly callVideoTool: (
-    name: SubagentReadOnlyVideoToolName,
-    input: unknown,
-    signal: AbortSignal,
-  ) => Promise<unknown>;
-  readonly callWebTool?: (
-    name: Exclude<BuiltinDirectorToolName, 'update_plan'>,
-    input: unknown,
-    signal: AbortSignal,
-  ) => Promise<unknown>;
-}
-
-export interface SubagentRunResult {
-  readonly text: string;
-  readonly items: readonly SubagentActivityItem[];
-}
+import {
+  prepareSubagentMessage,
+  type SubagentReadOnlyExecutor,
+  type SubagentRunInput,
+  type SubagentRunResult,
+} from './subagent-input.js';
 
 export interface BuiltinSubagentOptions {
   readonly worker: DirectorWorker;
@@ -137,9 +106,9 @@ export async function runBuiltinSubagent(
   input: SubagentRunInput,
   opts: BuiltinSubagentOptions,
 ): Promise<SubagentRunResult> {
-  const { signal, id, task, role, clean, onProgress } = input;
+  const { signal, id, role, clean, onProgress } = input;
   const { worker, config, executor } = opts;
-  const tracker = new SubagentActivityTracker(clean, input.onPreview);
+  const tracker = new SubagentActivityTracker(clean, input.recheck?.observe);
   const inFlight = new Set<Promise<void>>();
   const cancel = () => {
     void worker.cancelTurn(id).catch(() => {});
@@ -169,6 +138,8 @@ export async function runBuiltinSubagent(
     signal.throwIfAborted();
     await worker.start();
     signal.throwIfAborted();
+    const userMessage = await prepareSubagentMessage(input, opts.supportsImages, executor, tracker);
+    signal.throwIfAborted();
     const reply = await worker.startTurn({
       turnId: id,
       conversationId: id,
@@ -176,7 +147,7 @@ export async function runBuiltinSubagent(
       systemPrompt: buildSubagentSystemPrompt(role, opts.supportsImages, input.reviewSkill),
       tools: buildSubagentTools(executor.webEnabled),
       transcript: [],
-      userMessage: { text: task },
+      userMessage,
     });
     await Promise.allSettled(inFlight);
     signal.throwIfAborted();

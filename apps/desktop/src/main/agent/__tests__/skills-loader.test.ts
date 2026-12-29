@@ -149,3 +149,17 @@ it('读取参考文件兼容 references/ 前缀，并在缺失时列出可用文
   expect(loader.readSkill('guide', 'references/recipes.md')).toBe('配方内容');
   expect(() => loader.readSkill('guide', 'missing.md')).toThrow(/recipes\.md/u);
 });
+
+it('复查短版只对内置技能生效，旧目录及用户覆盖沿用完整正文', () => {
+  const dir = writeSkill(builtinDir, 'film-review', '审片', '完整方法');
+  loader.reload();
+  expect(loader.readFilmReview(true)).toBe('完整方法');
+  mkdirSync(join(dir, 'references'));
+  writeFileSync(join(dir, 'references', 'recheck.md'), '复查方法');
+  loader.reload();
+  expect(loader.readFilmReview(true)).toBe('复查方法');
+  expect(loader.readFilmReview(false)).toContain('完整方法');
+  writeSkill(overridesDir, 'film-review', '用户审片', '我的方法');
+  loader.reload();
+  expect(loader.readFilmReview(true)).toBe('我的方法');
+});

@@ -104,10 +104,7 @@ export function prepareRecheck(editor: WorkEditor, scope: Scope) {
   const plan = planRecheck(target, work.fps, total);
   return {
     observe: plan.observe,
-    prompt: [
-      '【增量复查】只看新版指定时段和衔接。按下列参数调用 preview_canvas，每行一次，保留 atSec 全景，在 rangeSec 组按需补 region。无须重扫全片。',
-      ...plan.requests.map((request) => JSON.stringify(request)),
-    ].join('\n'),
+    requests: plan.requests,
     notice() {
       try {
         const after = projection();

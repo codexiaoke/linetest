@@ -30,12 +30,24 @@ function usage(value: unknown) {
   };
 }
 
+function images(blocks: unknown) {
+  return Array.isArray(blocks)
+    ? blocks.filter((block) => record(block).type === 'input_image').length
+    : 0;
+}
+
+function promptImageCount(payload: Record<string, unknown>) {
+  return payload.type === 'message' && payload.role === 'user' ? images(payload.content) : 0;
+}
+
 /** 每份记录对应一次独立审片会话。读取最终累计值，避免每次工具调用后重复累加前缀。 */
 export async function reviewCost(file: string) {
   const input = createReadStream(file);
   const lines = createInterface({ input, crlfDelay: Infinity });
   let tokens: ReturnType<typeof usage> | undefined;
-  let imageBlocks = 0;
+  let toolImages = 0;
+  let promptImages = 0;
+  const inputs = new Set<number>();
   let completed = false;
   let turns = 0;
   try {
@@ -43,16 +55,19 @@ export async function reviewCost(file: string) {
       if (!line.trim()) continue;
       const event = record(JSON.parse(line));
       const payload = record(event.payload);
-      if (event.type === 'response_item' && Array.isArray(payload.output))
-        imageBlocks += payload.output.filter(
-          (block) => record(block).type === 'input_image',
-        ).length;
+      if (event.type === 'response_item') {
+        toolImages += images(payload.output);
+        promptImages += promptImageCount(payload);
+      }
       if (event.type !== 'event_msg') continue;
       if (payload.type === 'task_started') turns++;
       if (payload.type === 'task_complete') completed = true;
       if (payload.type !== 'token_count') continue;
       const total = record(payload.info).total_token_usage;
-      if (total != null) tokens = usage(total);
+      if (total == null) continue;
+      tokens = usage(total);
+      // 单次模型请求可能重复上报累计用量。按不同的非零累计输入计步，不用工具数推断。
+      if (tokens.input > 0) inputs.add(tokens.input);
     }
   } catch {
     throw new Error('无法读取用量，请检查会话文件和 token 字段。');
@@ -62,7 +77,13 @@ export async function reviewCost(file: string) {
   }
   if (turns !== 1 || !completed) throw new Error('请选择仅含一轮已完成审片的独立会话。');
   if (!tokens) throw new Error('通道没有返回累计 token 用量。');
-  return { ...tokens, imageBlocks };
+  return {
+    ...tokens,
+    imageBlocks: promptImages + toolImages,
+    promptImages,
+    modelSteps: inputs.size,
+    firstInput: inputs.values().next().value,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

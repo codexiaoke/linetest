@@ -51,6 +51,7 @@ export interface LaunchSubagentParams {
   readonly threadId: string;
   readonly resolved: ResolvedSubagentTarget;
   readonly displayTask: string;
+  readonly overview?: boolean | undefined;
   readonly recheck?: ReturnType<typeof prepareRecheck> | undefined;
   readonly promptText: string;
   readonly title: string;
@@ -62,19 +63,15 @@ export interface LaunchSubagentParams {
 
 type RunOutcome = { status: 'completed' | 'failed' | 'interrupted'; result: string };
 
-async function runAndPersistSubagent(params: {
-  ctx: WorkbenchHostContext;
-  work: OpenWork;
-  run: LiveSubagentRun;
-  resolved: ResolvedSubagentTarget;
-  promptText: string;
-  role?: SubagentRole | undefined;
-  recheck: LaunchSubagentParams['recheck'];
-  signal: AbortSignal;
-  clean: (text: string) => string;
-  onProgress: (update: SubagentLiveProgress) => void;
-  executor: SubagentReadOnlyExecutor;
-}): Promise<RunOutcome> {
+async function runAndPersistSubagent(
+  params: LaunchSubagentParams & {
+    run: LiveSubagentRun;
+    signal: AbortSignal;
+    clean: (text: string) => string;
+    onProgress: (update: SubagentLiveProgress) => void;
+    executor: SubagentReadOnlyExecutor;
+  },
+): Promise<RunOutcome> {
   const { ctx, work, run, resolved, promptText, role, signal, clean, onProgress, executor } =
     params;
   let status: RunOutcome['status'] = 'failed';
@@ -89,9 +86,12 @@ async function runAndPersistSubagent(params: {
         signal,
         clean,
         onProgress,
-        ...(params.recheck && { onPreview: params.recheck.observe }),
-        // 两类通道都直接收到当前生效的审片技能，复查不需要再读创作对话。
-        ...(role === 'review' && { reviewSkill: clean(ctx.skills.readSkill('film-review')) }),
+        overview: params.overview,
+        ...(params.recheck && { recheck: params.recheck }),
+        // 初审保留完整方法，复查按技能当前来源选择短版，不能跳过用户覆盖。
+        ...(role === 'review' && {
+          reviewSkill: clean(ctx.skills.readFilmReview(Boolean(params.recheck))),
+        }),
       },
       executor,
     );
@@ -144,7 +144,7 @@ function createProgressForwarder(
 
 /** 登记并后台启动单个只读子智能体，受单作品并发上限与作品/应用退出信号约束。 */
 export function launchSubagent(params: LaunchSubagentParams): LiveSubagentRun {
-  const { ctx, work, conversationId, threadId, resolved, origin, wakePolicy, executor } = params;
+  const { ctx, work, conversationId, threadId, resolved, origin, wakePolicy } = params;
   const runs = (work.assistantRuns ??= new Map());
   if (runs.size >= MAX_CONCURRENT_SUBAGENTS) {
     throw new Error(
@@ -205,21 +205,7 @@ export function launchSubagent(params: LaunchSubagentParams): LiveSubagentRun {
   runs.set(id, run);
   notifyWork(ctx, work);
   void Promise.resolve()
-    .then(() =>
-      runAndPersistSubagent({
-        ctx,
-        work,
-        run,
-        resolved,
-        promptText: params.promptText,
-        recheck: params.recheck,
-        role: params.role,
-        signal,
-        clean,
-        onProgress,
-        executor,
-      }),
-    )
+    .then(() => runAndPersistSubagent({ ...params, run, signal, clean, onProgress }))
     .then(resolveDone);
   return run;
 }

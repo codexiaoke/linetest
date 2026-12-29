@@ -1,11 +1,10 @@
 export { runAcpSubagent, type AcpSubagentOptions } from './subagent-acp.js';
+export { runBuiltinSubagent, type BuiltinSubagentOptions } from './subagent-builtin.js';
 export {
-  runBuiltinSubagent,
-  type BuiltinSubagentOptions,
   type SubagentReadOnlyExecutor,
   type SubagentRunInput,
   type SubagentRunResult,
-} from './subagent-builtin.js';
+} from './subagent-input.js';
 export {
   SubagentActivityTracker,
   assertSubagentReadOnlyCall,

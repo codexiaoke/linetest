@@ -33,3 +33,12 @@ it('拒绝空区间、倒序、负时间和混合投影，不会悄悄退回全�
   ])
     expect(input.safeParse({ ...continuation, recheck: invalid }).success).toBe(false);
 });
+
+it('只有明确的首次生效版审片可请求全景，不给追问或其他角色自动看全片', () => {
+  const full = { task, role: 'review', overview: true };
+  expect(input.parse(input.parse(full))).toEqual(full);
+  expect(input.safeParse({ ...full, role: 'research' }).success).toBe(false);
+  expect(input.safeParse({ ...full, ...continuation }).success).toBe(false);
+  expect(input.safeParse({ ...full, ...continuation, recheck }).success).toBe(false);
+  expect(input.parse({ task, role: 'review' }).overview).toBeUndefined();
+});

@@ -37,6 +37,10 @@ it('只取最后累计用量，同一次调用的多张图独立计数，不重�
   ];
   const file = log(
     start,
+    {
+      type: 'response_item',
+      payload: { type: 'message', role: 'user', content: [{ type: 'input_image' }] },
+    },
     event({ input_tokens: 20, output_tokens: 3 }),
     { type: 'response_item', payload: { type: 'custom_tool_call_output', output } },
     tokens,
@@ -49,7 +53,10 @@ it('只取最后累计用量，同一次调用的多张图独立计数，不重�
     uncached: 50,
     output: 35,
     total: 265,
-    imageBlocks: 2,
+    imageBlocks: 3,
+    promptImages: 1,
+    modelSteps: 2,
+    firstInput: 20,
   });
 });
 it('缺少缓存口径时不估算，未完成、混合多轮和无效计数不得用于对比', async () => {

@@ -1,5 +1,10 @@
 import type { Tool } from '@modelcontextprotocol/server';
-import { VideoToolSchemas, type VideoToolInput, type VideoToolName } from '@linetest/contracts';
+import {
+  VideoToolSchemas,
+  type SubagentReadOnlyVideoToolName,
+  type VideoToolInput,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { z } from 'zod';
 import { richDirectorParameters } from './rich-schema.js';
 import { normalizeVideoToolInput } from './tool-normalize.js';
@@ -7,6 +12,31 @@ import { normalizeVideoToolInput } from './tool-normalize.js';
 /** 内置导演与外部 MCP 走同一投影，底层 commands 仅参与宿主校验。 */
 export function mcpInputSchemaFor(name: VideoToolName): Tool['inputSchema'] {
   return richDirectorParameters(VideoToolSchemas[name].input) as Tool['inputSchema'];
+}
+
+const READ_ONLY_TOOL_DESCRIPTIONS: Partial<Record<SubagentReadOnlyVideoToolName, string>> = {
+  inspect_work:
+    '只读查当前作品：{} 取大纲、片段与素材清单；clipId/clipIds 查片段详情，path 读源码，bgmClipId 查拍点，skill/skills 读导演技能，sfxQuery/templateQuery 查音效和模板。',
+  inspect_media:
+    '只读查素材：assetId 查分析、台词与抽原片帧；folderId + relativePath 读授权文稿或图片；query 搜台词和场记。',
+};
+
+const readOnlyInspectMediaInput = z
+  .object(VideoToolSchemas.inspect_media.input.shape)
+  .omit({ importFrom: true, visualNote: true, shotNotes: true, retryAnalysis: true });
+
+/** 子智能体只读工具清单隐藏被禁用的写入与导入字段，减少首轮 Schema 噪声，运行时仍由只读门禁兜底。 */
+export function readOnlyVideoToolSpec(name: SubagentReadOnlyVideoToolName): {
+  description: string;
+  parameters: ReturnType<typeof richDirectorParameters>;
+} {
+  return {
+    description: READ_ONLY_TOOL_DESCRIPTIONS[name] ?? VideoToolSchemas[name].description,
+    parameters:
+      name === 'inspect_media'
+        ? richDirectorParameters(readOnlyInspectMediaInput)
+        : richDirectorParameters(VideoToolSchemas[name].input),
+  };
 }
 
 const TOOL_FIX_HINTS: Record<VideoToolName, string> = {

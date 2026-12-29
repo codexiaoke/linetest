@@ -40,6 +40,7 @@ import {
   type SubagentRunInput,
   type SubagentRunResult,
 } from './subagent-input.js';
+import { prepareCodexSubagentConfig } from './subagent-codex.js';
 import {
   SubagentActivityTracker,
   assertSubagentReadOnlyCall,
@@ -81,11 +82,18 @@ function buildChildEnv(
     isClaude && !process.env.CLAUDE_CODE_EXECUTABLE
       ? resolveClaudeCli(dirs, dirname(agent.file))
       : undefined;
-  const env: NodeJS.ProcessEnv = codexCli
-    ? { CODEX_PATH: codexCli }
-    : claudeCli
-      ? { CLAUDE_CODE_EXECUTABLE: claudeCli }
-      : {};
+  if (isCodex) {
+    const codexConfig = prepareCodexSubagentConfig(cwd, {
+      codexHome: process.env.CODEX_HOME,
+      inheritedConfig: process.env.CODEX_CONFIG,
+    });
+    return {
+      env: { ...(codexCli ? { CODEX_PATH: codexCli } : {}), CODEX_CONFIG: codexConfig },
+      isPi,
+      isCodex,
+    };
+  }
+  const env: NodeJS.ProcessEnv = claudeCli ? { CLAUDE_CODE_EXECUTABLE: claudeCli } : {};
   return { env, isPi, isCodex };
 }
 
@@ -253,7 +261,7 @@ export async function runAcpSubagent(
     },
     [],
     () => signal,
-    SUBAGENT_READ_ONLY_VIDEO_TOOLS,
+    { allowedTools: SUBAGENT_READ_ONLY_VIDEO_TOOLS, readOnly: true },
   );
   let child: ReturnType<typeof launchAgent> | undefined;
   let connection: ClientConnection | undefined;

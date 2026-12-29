@@ -79,7 +79,7 @@ async function firstBatch(
     const mode = args.batch ? 'batch' : 'storyboard';
     if (!('frames' in result) || result.mode !== mode || result.imageNotice)
       throw new Error('缺少审片画面');
-    // 全景的每帧保留实际秒数、帧号和诊断。不把重复的片段标题、源标识和缓存路径塞进上下文。
+    // 全景的每帧保留实际秒数、帧号和非空诊断。不把重复的片段标题、源标识、空告警和缓存路径塞进上下文。
     const value =
       mode === 'storyboard'
         ? {
@@ -89,7 +89,7 @@ async function firstBatch(
             frames: result.frames.map(({ frameIndex, timeSec, issues }) => ({
               frameIndex,
               timeSec,
-              issues,
+              ...(issues.length ? { issues } : {}),
             })),
           }
         : result;

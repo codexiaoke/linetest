@@ -98,6 +98,7 @@ it('只有主动选择全片初审且通道支持图片时，才发送当前全�
   expect(msg.images.map((i) => i.data)).toEqual(['YQ==']);
   expect(msg.text).toContain('"frameIndex":3');
   expect(msg.text).toContain('"timeSec":0.1');
+  expect(msg.text).not.toContain('"issues":[]');
   expect(msg.text).not.toMatch(/YQ==|片段标题/u);
   tracker.appendText('已看全景');
   expect(tracker.result('review').text).toBe('已看全景');

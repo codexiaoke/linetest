@@ -3,13 +3,19 @@ import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { Server, ProtocolError, ProtocolErrorCode, type Tool } from '@modelcontextprotocol/server';
 import { SteerTransport } from './steer-transport.js';
-import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
+import {
+  SUBAGENT_READ_ONLY_VIDEO_TOOLS,
+  VideoToolSchemas,
+  type SubagentReadOnlyVideoToolName,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { z } from 'zod';
 import {
   buildCompactMcpToolResult,
   buildPluginMcpToolResult,
   parseVideoToolInput,
   mcpInputSchemaFor,
+  readOnlyVideoToolSpec,
   restoreExtraToolInputSchema,
 } from './compact-tools.js';
 import { receiveLines } from './socket-lines.js';
@@ -29,6 +35,7 @@ interface PendingCall {
 const READY_SCHEMA = z.strictObject({
   ready: z.literal(true),
   allowedTools: z.array(z.string().min(1)).optional(),
+  readOnly: z.literal(true).optional(),
   extraTools: z
     .array(
       z.strictObject({
@@ -42,6 +49,7 @@ const READY_SCHEMA = z.strictObject({
 
 interface BridgeReadyInfo {
   readonly allowedTools?: readonly string[] | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly extraTools: readonly ExtraToolDescriptor[];
 }
 
@@ -74,6 +82,7 @@ function connectHostSocket(
       if (readyMsg.success) {
         resolve({
           allowedTools: readyMsg.data.allowedTools,
+          readOnly: readyMsg.data.readOnly,
           extraTools: readyMsg.data.extraTools ?? [],
         });
         return;
@@ -87,7 +96,9 @@ function connectHostSocket(
   return { socket, ready };
 }
 
-function buildExposedTools({ allowedTools, extraTools }: BridgeReadyInfo) {
+const READ_ONLY_TOOL_NAMES = new Set<string>(SUBAGENT_READ_ONLY_VIDEO_TOOLS);
+
+function buildExposedTools({ allowedTools, readOnly, extraTools }: BridgeReadyInfo) {
   const allowed = allowedTools ? new Set(allowedTools) : undefined;
   const plugins = new Map(
     extraTools.map((tool) => [
@@ -97,11 +108,21 @@ function buildExposedTools({ allowedTools, extraTools }: BridgeReadyInfo) {
   );
   const tools: Tool[] = Object.entries(VideoToolSchemas)
     .filter(([name]) => !allowed || allowed.has(name))
-    .map(([name, { description }]) => ({
-      name,
-      description,
-      inputSchema: mcpInputSchemaFor(name as VideoToolName),
-    }));
+    .map(([name, { description }]) => {
+      if (readOnly && READ_ONLY_TOOL_NAMES.has(name)) {
+        const spec = readOnlyVideoToolSpec(name as SubagentReadOnlyVideoToolName);
+        return {
+          name,
+          description: spec.description,
+          inputSchema: spec.parameters as Tool['inputSchema'],
+        };
+      }
+      return {
+        name,
+        description,
+        inputSchema: mcpInputSchemaFor(name as VideoToolName),
+      };
+    });
   for (const { name, description, schema } of plugins.values()) {
     const json = z.toJSONSchema(schema, { io: 'input' });
     if (json.type !== undefined && json.type !== 'object')

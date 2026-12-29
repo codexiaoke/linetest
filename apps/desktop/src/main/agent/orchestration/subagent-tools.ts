@@ -2,12 +2,12 @@ import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 import {
   BuiltinDirectorToolSchemas,
   SUBAGENT_READ_ONLY_VIDEO_TOOLS,
-  VideoToolSchemas,
   type SubagentActivityItem,
   type SubagentReadOnlyVideoToolName,
   type SubagentRole,
   type ToolCallItem,
 } from '@linetest/contracts';
+import { readOnlyVideoToolSpec } from '../../../acp-bridge/compact-tools.js';
 import type { ToolCallPatch } from '../../domains/work/index.js';
 import { richDirectorParameters } from '../runtime/tool-schema-rich.js';
 import type { DirectorTool } from '../runtime/tool-content.js';
@@ -29,6 +29,17 @@ export function buildSubagentSystemPrompt(
   supportsImages = false,
   reviewSkill?: string,
 ): string {
+  if (role === 'review') {
+    return [
+      '你是 Linetest 的只读审片子智能体（无主对话历史，可用 `preview_canvas`、`inspect_work`、`inspect_media` 直接取证，勿向用户索要材料，勿改工程或导出）。',
+      reviewSkill
+        ? '【film-review】\n' + reviewSkill
+        : '请用 inspect_work({skill:"film-review"}) 读取审片方法。',
+      supportsImages
+        ? '只对实际收到的画面下结论，用简体中文直接交付。'
+        : '当前通道无法接收图片，仅作结构审阅。明确说明未看画面，不能据此判定画面通过。用简体中文直接交付。',
+    ].join('\n');
+  }
   return [
     '你是 Linetest 中由主导演委派的子智能体。你没有主对话上下文，但可以直接调用只读工具检查当前作品：',
     '- `inspect_work`：读取作品大纲、轨道片段、时间轴、字幕/旁白、画面源码（`path` 或 `includeSource: true`）与导演技能。',
@@ -36,27 +47,20 @@ export function buildSubagentSystemPrompt(
     '- `preview_canvas`：查看当前分镜与画布抽帧。',
     '只要任务涉及评价、审片、改稿、画面建议或核对当前视频，先看本轮随附的实际预览或用上述工具取证再回答，绝不要向用户索要原文或凭空猜测。',
     ROLE_HINTS[role],
-    ...(role === 'review'
-      ? [
-          reviewSkill
-            ? '【film-review】\n' + reviewSkill
-            : '请用 inspect_work({skill:"film-review"}) 读取审片方法。',
-          supportsImages
-            ? '只对实际收到的画面下结论。'
-            : '当前通道无法接收图片，仅作结构审阅。明确说明未看画面，不能据此判定画面通过。',
-        ]
-      : []),
     '你仅有只读权限，不要尝试修改工程、生成修改卡或声称已经改好了视频。用简体中文直接交付清晰结论。',
   ].join('\n');
 }
 
-/** 内置子智能体工具清单：只读作品工具 + 按配置开启的只读联网工具。 */
+/** 内置子智能体工具清单：只读作品工具（隐藏写入字段）+ 按配置开启的只读联网工具。 */
 export function buildSubagentTools(webEnabled: boolean): DirectorTool[] {
-  const tools: DirectorTool[] = SUBAGENT_READ_ONLY_VIDEO_TOOLS.map((name) => ({
-    name,
-    description: VideoToolSchemas[name].description,
-    parameters: richDirectorParameters(VideoToolSchemas[name].input),
-  }));
+  const tools: DirectorTool[] = SUBAGENT_READ_ONLY_VIDEO_TOOLS.map((name) => {
+    const spec = readOnlyVideoToolSpec(name);
+    return {
+      name,
+      description: spec.description,
+      parameters: spec.parameters,
+    };
+  });
   if (webEnabled) {
     for (const name of ['web_search', 'web_fetch'] as const) {
       tools.push({

@@ -1,6 +1,10 @@
-import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
+import {
+  SUBAGENT_READ_ONLY_VIDEO_TOOLS,
+  VideoToolSchemas,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { expect, it } from 'vitest';
-import { mcpInputSchemaFor } from '../compact-tools.js';
+import { mcpInputSchemaFor, readOnlyVideoToolSpec } from '../compact-tools.js';
 import { richDirectorParameters } from '../rich-schema.js';
 import { z } from 'zod';
 
@@ -73,4 +77,34 @@ it('12 个秒级与编排工具的完整 MCP 清单不超过 32000 字符，保�
   expect(richDirectorParameters(z.object({ commands: z.string() })).properties).toHaveProperty(
     'commands',
   );
+});
+
+it('只读子智能体工具清单隐藏写入与导入参数，显著压缩首轮工具 Schema 体量', () => {
+  const tools = SUBAGENT_READ_ONLY_VIDEO_TOOLS.map((name) => ({
+    name,
+    ...readOnlyVideoToolSpec(name),
+  }));
+  const serialized = JSON.stringify(tools);
+  expect(serialized.length).toBeLessThan(6_000);
+
+  const media = readOnlyVideoToolSpec('inspect_media');
+  const mediaProps = (media.parameters.properties ?? {}) as Record<string, unknown>;
+  for (const forbidden of ['importFrom', 'visualNote', 'shotNotes', 'retryAnalysis']) {
+    expect(mediaProps).not.toHaveProperty(forbidden);
+  }
+  expect(mediaProps).toHaveProperty('assetId');
+  expect(mediaProps).toHaveProperty('framesAtSec');
+  expect(mediaProps).toHaveProperty('query');
+
+  const work = readOnlyVideoToolSpec('inspect_work');
+  expect(work.description).not.toContain('importFrom');
+  expect(work.description).not.toContain('referenceFolder');
+
+  const preview = readOnlyVideoToolSpec('preview_canvas');
+  const previewProps = (preview.parameters.properties ?? {}) as Record<string, unknown>;
+  expect(previewProps).toHaveProperty('batch');
+  expect(previewProps).toHaveProperty('region');
+  expect(previewProps).toHaveProperty('rangeSec');
+  expect(previewProps).toHaveProperty('compareWith');
+  expect(previewProps).toHaveProperty('motionCheck');
 });

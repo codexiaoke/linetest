@@ -27,6 +27,17 @@ const callSchema = z.strictObject({
 const deliveredSchema = z.strictObject({ delivered: z.string() });
 const cancelSchema = z.strictObject({ cancel: z.string() });
 
+export interface ToolBridgeOptions {
+  readonly allowedTools?: readonly VideoToolName[];
+  readonly readOnly?: boolean;
+}
+
+function isBridgeOptions(
+  value: readonly VideoToolName[] | ToolBridgeOptions | undefined,
+): value is ToolBridgeOptions {
+  return Boolean(value) && !Array.isArray(value);
+}
+
 /** 每个会话只允许一条已认证连接；断线后凭同一密钥重连，会话关闭后密钥失效。 */
 export class ToolBridgeServer {
   readonly token = randomBytes(32).toString('hex');
@@ -44,6 +55,7 @@ export class ToolBridgeServer {
   private readonly server = createServer((socket) => this.attach(socket));
   private readonly extraTools = new Map<string, AgentToolDefinition>();
   private readonly allowedCoreTools: ReadonlySet<string> | undefined;
+  private readonly readOnly: boolean;
   constructor(
     private readonly call: (
       name: VideoToolName,
@@ -52,9 +64,14 @@ export class ToolBridgeServer {
     ) => Promise<unknown>,
     pluginTools: readonly AgentToolDefinition[] = [],
     private readonly turnSignal?: () => AbortSignal | undefined,
-    allowedTools?: readonly VideoToolName[],
+    allowedOrOptions?: readonly VideoToolName[] | ToolBridgeOptions,
   ) {
+    const options = isBridgeOptions(allowedOrOptions) ? allowedOrOptions : undefined;
+    const allowedTools = options
+      ? options.allowedTools
+      : (allowedOrOptions as readonly VideoToolName[] | undefined);
     this.allowedCoreTools = allowedTools ? new Set<string>(allowedTools) : undefined;
+    this.readOnly = Boolean(options?.readOnly);
     for (const tool of pluginTools) {
       if (!coreToolNames.has(tool.name) && !tool.requiresConfirmation) {
         this.extraTools.set(tool.name, tool);
@@ -101,6 +118,7 @@ export class ToolBridgeServer {
       JSON.stringify({
         ready: true,
         ...(this.allowedCoreTools ? { allowedTools: [...this.allowedCoreTools] } : {}),
+        ...(this.readOnly ? { readOnly: true } : {}),
         ...(extraTools.length ? { extraTools } : {}),
       }) + '\n',
     );

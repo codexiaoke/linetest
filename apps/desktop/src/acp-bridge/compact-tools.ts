@@ -12,6 +12,7 @@ export {
   formatToolInputError,
   mcpInputSchemaFor,
   parseVideoToolInput,
+  readOnlyVideoToolSpec,
   restoreExtraToolInputSchema,
   sanitizeExtraToolOutput,
 } from './tool-schema.js';

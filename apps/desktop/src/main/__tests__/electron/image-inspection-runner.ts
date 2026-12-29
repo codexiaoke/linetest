@@ -109,6 +109,30 @@ async function run() {
       assert(frames[0]?.image);
       checkPixels(frames[0].image.data, false);
     }
+    // 取下半幅红色区域。未裁切、先压缩再裁切或只裁切拼图中的一格都会失败。
+    const region = [0.25, 0.5, 0.5, 0.5];
+    const crop = VideoToolSchemas.preview_canvas.output.options[0];
+    const detail = crop.parse(
+      await call('preview_canvas', { cardId: card.cardId, atSec: [0], region }),
+    );
+    assert.equal(detail.cardId, card.cardId);
+    assert(detail.frames[0]?.image);
+    assert.deepEqual(checkPixels(detail.frames[0].image.data, false, 0.5, 0.15), {
+      width: 960,
+      height: 540,
+    });
+    const pair = crop.parse(
+      await call('preview_canvas', {
+        cardId: card.cardId,
+        rangeSec: [0, 0.5],
+        sampleCount: 2,
+        region,
+      }),
+    );
+    assert.equal(pair.cardId, card.cardId);
+    assert(pair.contactSheet);
+    for (const x of [0.25, 0.75]) checkPixels(pair.contactSheet.data, false, x, 0.41);
+
     await checkFrame(card.cardId);
     editor.review(card.cardId, 'accept');
     const board = VideoToolSchemas.preview_canvas.output.parse(

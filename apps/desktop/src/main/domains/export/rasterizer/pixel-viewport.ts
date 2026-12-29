@@ -1,4 +1,5 @@
 import type { BrowserWindow, NativeImage } from 'electron';
+import type { FrameInspectionInput } from '../../../infra/ports.js';
 
 // Windows 会在建窗时限制到桌面工作区，DIP 往返取整还会改变内容边缘。
 // 多留一圈合成空间，实际排版只使用左上角的目标像素，绝不缩放或补齐缺失的像素。
@@ -66,4 +67,21 @@ export function capturedViewport(image: NativeImage, width: number, height: numb
     if (!cropped.isEmpty() && actual.width === width && actual.height === height) return cropped;
   }
   throw new Error('离屏截图为空或像素尺寸错误');
+}
+
+/** 以实际合成画面为坐标系，向外对齐像素边界，亚像素选区至少保留一个像素。 */
+export function cropInspection(
+  image: NativeImage,
+  region: NonNullable<FrameInspectionInput['region']>,
+) {
+  const [left, top, w, h] = region;
+  const { width, height } = image.getSize();
+  const x = Math.min(width - 1, Math.floor(left * width));
+  const y = Math.min(height - 1, Math.floor(top * height));
+  return image.crop({
+    x,
+    y,
+    width: Math.max(1, Math.ceil((left + w) * width) - x),
+    height: Math.max(1, Math.ceil((top + h) * height) - y),
+  });
 }

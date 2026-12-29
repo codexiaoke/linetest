@@ -20,7 +20,7 @@
    - 旁白稿的主角、比方、重点、推进与口语：`script`
    - 主线、分段、逐拍表，以及几拍合成一段画面：`storyboard`
    - 画面代码的排版与避让：`custom-scene` 的「第一次就排对」
-   - 每段画面的检查：`motion`；全片检查、返工上限与交付说法：`review`
+   - 每段画面的检查：`motion`；全片检查、独立审片触发与交付由 `review` 负责。只读审片员按 `film-review` 看画面、查疑点、反馈和复核
    - 开场：`opening-hook`；收尾：`closing`
    - 原理图解手法：`concept-visual`
    - 字号、配色、信息量与安全区：`visual-design`

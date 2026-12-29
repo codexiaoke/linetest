@@ -6,6 +6,7 @@ import type { ExportTimingRecorder } from '../export-timing.js';
 import {
   captureSurface,
   capturedViewport,
+  cropInspection,
   readViewportImage,
   pinPixelViewport,
 } from './pixel-viewport.js';
@@ -331,9 +332,11 @@ export const createElectronRasterizer: RasterizerFactory = async (viewport, sign
     bitmapToPng: (bytes) =>
       nativeImage.createFromBitmap(bytes, { width: widthPx, height: heightPx }).toPNG(),
     pngToBitmap: (png) => nativeImage.createFromBuffer(png).toBitmap(),
-    async capture(html) {
+    async capture(html, region) {
       samples.clear();
       const { image, reused } = await captureSyncedImage(deps, html);
+      // 缓存键只认整帧。相同场景可在同一批次中先裁局部再抓整张拼图。
+      if (region) return cropInspection(image, region).toPNG({ scaleFactor: 1 });
       if (reused && cache.png) return cache.png;
       const png = await runMeasured(timing, 'imageEncodeMs', () => image.toPNG({ scaleFactor: 1 }));
       cache.png = png;

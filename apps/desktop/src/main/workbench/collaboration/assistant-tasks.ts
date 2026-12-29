@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { VideoToolInput, VideoToolOutput } from '@linetest/contracts';
+import { SubagentRoleSchema, type VideoToolInput, type VideoToolOutput } from '@linetest/contracts';
 import type { DirectorOrchestratorServices } from '../../agent/video-tools/tool-context.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { listOrchestratorCapabilities, resolveSubagentTarget } from './capabilities.js';
@@ -47,6 +47,7 @@ function resolveDelegationDraft(
     return {
       threadId: randomUUID() as string,
       promptText: input.task,
+      role: input.role,
       targetRef: input.target,
       title: deriveSubagentTitle(input.title, input.task),
     };
@@ -55,6 +56,8 @@ function resolveDelegationDraft(
   return {
     threadId: previous.threadId ?? previous.id,
     promptText: formatContinuationPrompt(turns, input.task),
+    // 复查只继承已知角色。旧任务可能未记录或使用了历史角色名。
+    role: input.role ?? SubagentRoleSchema.safeParse(previous.role).data,
     targetRef: input.target ?? previous.target,
     title: input.title?.trim() || previous.title || deriveSubagentTitle(undefined, previous.task),
   };
@@ -81,7 +84,7 @@ async function runDelegateTask(params: {
     displayTask: input.task,
     promptText: draft.promptText,
     title: draft.title,
-    role: input.role,
+    role: draft.role,
     origin: 'delegated',
     wakePolicy: mode === 'wait' ? 'settled_only' : 'always',
     executor: buildSubagentExecutor(ctx, callReadOnlyTool, resolved.exposeLocalPaths),
@@ -203,6 +206,7 @@ export function continueAssistant(
     displayTask: req.task,
     promptText: formatContinuationPrompt(turns, req.task),
     title: previous.title ?? deriveSubagentTitle(undefined, previous.task),
+    role: SubagentRoleSchema.safeParse(previous.role).data,
     origin: 'user',
     wakePolicy: 'none',
     executor: buildSubagentExecutor(ctx, callReadOnlyTool, resolved.exposeLocalPaths),

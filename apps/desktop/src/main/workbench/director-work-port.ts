@@ -233,17 +233,16 @@ async function runScheduledVideoTool(
   }
   const editor = conversationId ? conversationEditor(work.editor, conversationId) : work.editor;
   const activeConversationId = conversationId ?? work.editor.log.state.activeConversationId;
-  const normalizedInput =
-    allowOrchestrator && activeConversationId
-      ? normalizeDirectorToolInput(name, input, {
-          permissionMode: ctx.creativeGuides.permission(
-            editor.repo.work.templateContext?.guide,
-            ctx.preferences.agentPermissionMode,
-          ),
-          log: work.editor.log,
-          conversationId: activeConversationId,
-        }).input
-      : input;
+  const normalizedInput = activeConversationId
+    ? normalizeDirectorToolInput(name, input, {
+        permissionMode: ctx.creativeGuides.permission(
+          editor.repo.work.templateContext?.guide,
+          ctx.preferences.agentPermissionMode,
+        ),
+        log: work.editor.log,
+        conversationId: activeConversationId,
+      }).input
+    : input;
   const run = () =>
     videoTool({
       editor,

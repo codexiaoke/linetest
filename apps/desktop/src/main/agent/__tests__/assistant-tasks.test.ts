@@ -68,6 +68,8 @@ it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能�
       },
     });
     const child = await at(1);
+    expect(child.turn.systemPrompt).toContain('film-review');
+    expect(child.turn.systemPrompt).toContain('仅作结构审阅');
     const childToolNames = child.turn.tools.map((t) => t.name);
     expect(childToolNames).toEqual([
       'inspect_work',
@@ -129,7 +131,9 @@ it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能�
     expect(delegated.isError).toBe(false);
     const parsed = JSON.parse(delegated.text) as { status: string; summary: string };
     expect(parsed.status).toBe('completed');
-    expect(parsed.summary).toBe('整体节奏紧凑，建议加强开场 [已隐藏]');
+    expect(parsed.summary).toBe(
+      '【未收到成片画面，仅作结构审阅】\n整体节奏紧凑，建议加强开场 [已隐藏]',
+    );
 
     director.worker.finish(director.turn);
     await main;
@@ -143,7 +147,7 @@ it('主导演调用 orchestrator_capabilities + delegate_task(wait)，子智能�
         title: '评价当前作品',
         origin: 'delegated',
         status: 'completed',
-        result: '整体节奏紧凑，建议加强开场 [已隐藏]',
+        result: parsed.summary,
       },
     ]);
     expect(tasks?.[0]?.items?.some((item) => item.kind === 'tool_call')).toBe(true);
@@ -372,3 +376,131 @@ it('wait 模式等待超时后返回 waitTimedOut，并无缝升级为完成后�
     await vi.waitFor(() => expect(host.getSnapshot().session.prompting).toBe(false));
   }, options);
 });
+
+it.each(['auto', 'approval_required'] as const)(
+  '%s 只读审片分清已接受和待审画面，复查不继承旧图片',
+  async (mode) => {
+    const visual = mode === 'approval_required';
+    const { options, at, receipt } = fixture();
+    await withMediaWork(
+      async (host) => {
+        await setup(host);
+        if (visual)
+          await host.dispatch({
+            type: 'save_builtin_provider',
+            provider: {
+              ...provider,
+              id: 'vision',
+              name: '看图',
+              customModels: [
+                {
+                  ...provider.customModels[0],
+                  id: 'image',
+                  supportsImages: true,
+                  reasoning: false,
+                  contextWindow: 32000,
+                },
+              ],
+            },
+          });
+        await host.dispatch({ type: 'set_agent_permission_mode', mode });
+        const main = host.dispatch({ type: 'send_prompt', text: '直接做并审片' });
+        const director = await at(0);
+        director.worker.emit({
+          type: 'tool_call',
+          turnId: director.turn.turnId,
+          callId: 'write',
+          name: 'write_scene',
+          args: {
+            runtime: 'svg',
+            durationSec: 1,
+            code: 'export function renderFrame(){return "<svg></svg>"}',
+          },
+        });
+        const written = await receipt(director.worker, 'write');
+        expect(written.isError, written.text).toBe(false);
+        const card = host
+          .getSnapshot()
+          .session.messages.flatMap((m) => m.items)
+          .find((i) => i.kind === 'modification')?.card;
+        if (!card) throw new Error('缺少画面卡');
+        expect(card.status).toBe(visual ? 'pending' : 'accepted');
+        director.worker.emit({
+          type: 'tool_call',
+          turnId: director.turn.turnId,
+          callId: 'review',
+          name: 'delegate_task',
+          args: {
+            task: '复核画面',
+            role: 'review',
+            mode: 'wait',
+            target: visual ? 'builtin:vision/image' : 'builtin:one/text',
+          },
+        });
+        const child = await at(1);
+        expect(child.turn.systemPrompt).toContain('只追查影响观看的疑点');
+        child.worker.emit({
+          type: 'tool_call',
+          turnId: child.turn.turnId,
+          callId: 'frame',
+          name: 'preview_canvas',
+          args: { cardId: card.cardId, atSec: [0], region: [0.5, 0, 0.5, 1] },
+        });
+        const frame = await receipt(child.worker, 'frame');
+        expect(frame.isError, frame.text).toBe(false);
+        expect(frame.content.some((x) => x.type === 'image')).toBe(visual);
+        if (visual) expect(frame.text).toContain(card.cardId);
+        else {
+          expect(frame.text).toContain('当前模型看不了图片');
+          expect(frame.text).not.toContain(card.cardId);
+        }
+        child.worker.emit({
+          type: 'stream_event',
+          event: 'text',
+          turnId: child.turn.turnId,
+          delta: visual ? '已看片段' : '看不到画面',
+        });
+        child.worker.finish(child.turn);
+        const review = JSON.parse((await receipt(director.worker, 'review')).text) as {
+          taskId: string;
+          summary: string;
+        };
+        expect(review.summary.includes('仅作结构审阅')).toBe(!visual);
+        director.worker.emit({
+          type: 'tool_call',
+          turnId: director.turn.turnId,
+          callId: 'recheck',
+          name: 'delegate_task',
+          args: { continueTaskId: review.taskId, mode: 'wait', task: '复查同一时间点' },
+        });
+        const recheck = await at(2);
+        expect(recheck.turn.systemPrompt).toContain('film-review');
+        expect(recheck.turn.userMessage.text).toContain(JSON.stringify(review.summary));
+        recheck.worker.emit({
+          type: 'stream_event',
+          event: 'text',
+          turnId: recheck.turn.turnId,
+          delta: '未重新抽帧',
+        });
+        recheck.worker.finish(recheck.turn);
+        expect((await receipt(director.worker, 'recheck')).text).toContain('仅作结构审阅');
+        director.worker.finish(director.turn);
+        await main;
+      },
+      {
+        ...options,
+        frames: {
+          async inspect(_work, input) {
+            expect(input.region).toEqual([0.5, 0, 0.5, 1]);
+            expect(input.cardId !== undefined).toBe(visual);
+            return {
+              frames: [
+                { frameIndex: 0, image: { mimeType: 'image/jpeg', data: 'YQ==' }, issues: [] },
+              ],
+            };
+          },
+        },
+      },
+    );
+  },
+);

@@ -146,6 +146,17 @@ it.each(['16:9', '9:16'] as const)(
   },
 );
 
+it('密集动作拼图按真实帧号标百分秒', async () => {
+  const { root, work } = captureWork();
+  work.fps = { numerator: 60, denominator: 1 };
+  const capture = vi.fn<(html: string) => Promise<Buffer>>(async () => png);
+  const inspector = new OffscreenFrameInspector(() => ({ capture, dispose: vi.fn() }));
+  await inspector.inspect(work, { frameIndices: [0, 1, 2] }, new AbortController().signal, root);
+  const sheet = capture.mock.calls.at(-1)?.[0];
+  expect(sheet).toContain('00:00.02 · #1');
+  expect(sheet).toContain('00:00.03 · #2');
+});
+
 it('渲染页一直未返回时取消，立即销毁且只销毁一次', async () => {
   const abort = new AbortController();
   const dispose = vi.fn();

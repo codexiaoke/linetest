@@ -69,6 +69,8 @@ export type FrameInspectionIssue = Omit<ReturnType<typeof LayoutIssueSchema.pars
 /** 离屏按帧号抽检入参。 */
 export interface FrameInspectionInput {
   frameIndices: FrameIndex[];
+  /** 裁切只影响发给模型的画面，诊断和时间码仍以原始帧为准。 */
+  region?: VideoToolInput<'preview_canvas'>['region'];
   /** 只对指定的单帧生成截图对照图，截图必须来自同一作品投影。 */
   compareWith?: VideoToolInput<'preview_canvas'>['compareWith'];
   aspectRatio?: AspectRatio | undefined;

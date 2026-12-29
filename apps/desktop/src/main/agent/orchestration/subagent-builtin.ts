@@ -27,6 +27,7 @@ export interface SubagentRunInput {
   readonly id: string;
   readonly task: string;
   readonly role?: SubagentRole | undefined;
+  readonly reviewSkill?: string;
   readonly signal: AbortSignal;
   readonly clean: (text: string) => string;
   readonly onProgress: (update: SubagentLiveProgress) => void;
@@ -64,6 +65,7 @@ async function executeReadOnlyCall(
   call: ToolCallEvent,
   opts: BuiltinSubagentOptions,
   input: SubagentRunInput,
+  tracker: SubagentActivityTracker,
 ): Promise<{ content: ToolBlock[]; isError: boolean }> {
   const { clean, signal } = input;
   const { executor, supportsImages } = opts;
@@ -75,6 +77,7 @@ async function executeReadOnlyCall(
       const checked = parseVideoToolInput(name, call.args);
       const raw = await executor.callVideoTool(name, checked, signal);
       const value = supportsImages ? raw : stripToolOutputImages(name, raw);
+      tracker.observePreview(name, value);
       return { content: compactContent(value, clean, true, supportsImages), isError: false };
     }
     if (!executor.callWebTool) throw new Error('当前工作台未接入联网查资料');
@@ -108,7 +111,7 @@ async function handleToolCall(
   );
   onProgress(tracker.snapshot());
 
-  const { content, isError } = await executeReadOnlyCall(call, opts, input);
+  const { content, isError } = await executeReadOnlyCall(call, opts, input, tracker);
   if (signal.aborted) return;
   const outputText = content
     .flatMap((block) => (block.type === 'text' ? [block.text] : []))
@@ -168,7 +171,7 @@ export async function runBuiltinSubagent(
       turnId: id,
       conversationId: id,
       config,
-      systemPrompt: buildSubagentSystemPrompt(role),
+      systemPrompt: buildSubagentSystemPrompt(role, opts.supportsImages, input.reviewSkill),
       tools: buildSubagentTools(executor.webEnabled),
       transcript: [],
       userMessage: { text: task },
@@ -177,8 +180,7 @@ export async function runBuiltinSubagent(
     signal.throwIfAborted();
     if (reply.turnId !== id || reply.stopReason !== 'stop')
       throw new Error('子智能体任务未正常完成');
-    const final = tracker.snapshot();
-    return { text: final.text, items: final.items };
+    return tracker.result(role);
   } finally {
     off();
     signal.removeEventListener('abort', cancel);

@@ -79,7 +79,16 @@ async function runAndPersistSubagent(params: {
   let items = run.items;
   try {
     const output = await resolved.run(
-      { id: run.id, task: clean(promptText), role, signal, clean, onProgress },
+      {
+        id: run.id,
+        task: clean(promptText),
+        role,
+        signal,
+        clean,
+        onProgress,
+        // 两类通道都直接收到当前生效的审片技能，复查不需要再读创作对话。
+        ...(role === 'review' && { reviewSkill: clean(ctx.skills.readSkill('film-review')) }),
+      },
       executor,
     );
     signal.throwIfAborted();

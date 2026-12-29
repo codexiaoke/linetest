@@ -326,9 +326,10 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       queue,
       frames: { inspect: inspectMock },
       name: 'preview_canvas',
-      input: { clipId: 'scene-2', sampleCount: 6, saveOnly: true },
+      input: { clipId: 'scene-2', sampleCount: 6, saveOnly: true, region: [0, 0, 0.5, 1] },
       request: signal,
     })) as ReturnType<(typeof VideoToolSchemas.preview_canvas.output.options)[0]['parse']>;
+    expect(inspectMock.mock.lastCall?.[1].region).toEqual([0, 0, 0.5, 1]);
     expect(clipMotion.mode).toBe('clip');
     expect(clipMotion.frames.length).toBe(6);
     expect(clipMotion.frames.every((f) => f.clipId === 'scene-2')).toBe(true);

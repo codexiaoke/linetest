@@ -31,6 +31,7 @@ skills/linetest-director/
 ├── voice-audio/               # 能力技能：配音、底乐与微音效 + references/
 ├── portrait/                  # 能力技能：9:16 竖屏重排
 ├── screen-capture/            # 能力技能：录屏演示
+├── film-review/               # 能力技能：只读审片员的观察与复核方法
 └── review/                    # 能力技能：出片检查
 ```
 

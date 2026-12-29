@@ -86,6 +86,9 @@ const framesResult = z
     mode: z.enum(['frames', 'storyboard', 'clip', 'range']).optional(),
     imageNotice: z.literal(IMAGE_INPUT_NOTICE).optional(),
     sampleNotice: z.string().min(1).optional(),
+    // 只在抽帧时回传实际投影目标。缺省为正式时间轴，不能拿正式大纲解释待审画面。
+    cardId: IdSchema.optional(),
+    planId: IdSchema.optional(),
     templateNotice: z.string().min(1).optional(),
     aspectRatio: AspectRatioSchema.optional(),
     previewPath: previewPath.optional(),
@@ -141,18 +144,18 @@ const videoResult = z.strictObject({
 // ACP 桥与宿主会重复解析同一请求，第二次解析可见第一次补齐的默认值。
 const defaults = { sampleCount: 9, maxEdge: 640, fps: 15 };
 
+const previewRegion = z
+  .tuple([z.number(), z.number(), z.number(), z.number()])
+  .refine(
+    ([x, y, w, h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1,
+    'region 要落在画面内：[左, 上, 宽, 高]，宽高为正，左加宽、上加高都不超过 1。',
+  );
+
 const compareWith = z.strictObject({
   assetId: IdSchema.describe('要对照的截图，填已导入的图片素材 ID。'),
-  region: z
-    .tuple([z.number(), z.number(), z.number(), z.number()])
-    .refine(
-      ([x, y, w, h]) => x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 1 && y + h <= 1,
-      'region 要落在画面内：四个数都在 0 到 1 之间，宽高大于 0，左加宽、上加高都不超过 1。',
-    )
+  region: previewRegion
     .optional()
-    .describe(
-      '仿真界面在画面里的位置 [左, 上, 宽, 高]，按画面宽高的比例填。给了就把截图缩放到这一块再比，不给就和整帧比。',
-    ),
+    .describe('界面在整帧的位置比例 [左,上,宽,高]，对照截图按此缩放。'),
   ignoreCamera: z.boolean().optional().describe('true 时这次对照不推镜头，看界面全貌。'),
 });
 
@@ -169,6 +172,9 @@ export const previewCanvasTool = {
           '逐帧检查画面是否在一帧之内突然出现、消失或跳变。配合 clipId 或 rangeSec，按 clipId 检查时包含它和前后片段的两个接口，单次最多 30 秒，不与抽帧、分镜或视频参数同用。',
         ),
       atSec: z.array(sec).min(1).optional(),
+      region: previewRegion
+        .optional()
+        .describe('按整帧比例 [左,上,宽,高] 局部放大，单帧或拼图，先裁后缩。'),
       compareWith: compareWith
         .optional()
         .describe(
@@ -191,6 +197,10 @@ export const previewCanvasTool = {
       cardId: IdSchema.optional(),
       planId: IdSchema.optional(),
     })
+    .refine(
+      (v) => !v.region || !(v.video || v.motionCheck || v.compareWith),
+      'region 仅用于抽帧或分镜，不能与视频、体检或截图对照混用。',
+    )
     .refine(
       (v) => !v.compareWith || v.atSec?.length === 1,
       '截图对照一次只看一个时刻，atSec 只传一个秒数，例如 [1.5]。',

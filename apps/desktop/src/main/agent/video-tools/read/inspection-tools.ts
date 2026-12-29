@@ -68,6 +68,7 @@ export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'
       targetWork,
       {
         frameIndices,
+        region: args.region,
         ...(args.compareWith && { compareWith: args.compareWith }),
         cardId: args.cardId,
         planId: args.planId,
@@ -90,6 +91,8 @@ export async function inspectFramesTool(ctx: ToolContext, args: VideoToolInput<'
     return {
       ...inspected,
       mode: 'frames',
+      cardId: args.cardId,
+      planId: args.planId,
       frames: inspected.frames.map((frame) => ({
         ...frame,
         timeSec: frameToSeconds(frame.frameIndex, targetWork.fps),
@@ -201,9 +204,11 @@ async function runStoryboardInspection(
   const inspected = await inspector.inspect(
     targetWork,
     {
+      region: args.region,
       frameIndices: samples.map((s) => s.frameIndex),
       aspectRatio,
-      ...(args.cardId ? { cardId: args.cardId } : {}),
+      cardId: args.cardId,
+      planId: args.planId,
     },
     signal,
     editor.repo.directory,
@@ -222,6 +227,8 @@ async function runStoryboardInspection(
       : undefined;
   return {
     mode,
+    cardId: args.cardId,
+    planId: args.planId,
     aspectRatio,
     ...(previewPath ? { previewPath } : {}),
     frames: samples.map((sample) => formatStoryboardFrame(sample, issuesByFrame)),

@@ -61,6 +61,7 @@ it('逐份读取内置技能和全部参考文件，保留完整正文', async (
   );
   expect(skills.getState().availableSkills).toEqual(
     expect.arrayContaining([
+      expect.objectContaining({ id: 'film-review', label: '独立审片', category: 'capability' }),
       expect.objectContaining({ id: 'music-mv', label: '音乐 MV', category: 'genre' }),
     ]),
   );

@@ -200,7 +200,10 @@ async function executeAcpChildTurn(params: {
   });
   signal.throwIfAborted();
   setActive({ sessionId: session.sessionId, supportsImages });
-  const promptText = buildSubagentSystemPrompt(role) + '\n\n【主导演委派任务】\n' + task;
+  const promptText =
+    buildSubagentSystemPrompt(role, supportsImages, input.reviewSkill) +
+    '\n\n【主导演委派任务】\n' +
+    task;
   const response = await connection.agent.request(
     'session/prompt',
     { sessionId: session.sessionId, prompt: [{ type: 'text', text: promptText }] },
@@ -229,7 +232,9 @@ export async function runAcpSubagent(
       assertSubagentReadOnlyCall(name, rawInput, false);
       const readName = name as SubagentReadOnlyVideoToolName;
       const result = await opts.executor.callVideoTool(readName, rawInput, toolSignal);
-      return supportsImages ? result : stripToolOutputImages(readName, result);
+      const value = supportsImages ? result : stripToolOutputImages(readName, result);
+      tracker.observePreview(readName, value);
+      return value;
     },
     [],
     () => signal,
@@ -273,8 +278,7 @@ export async function runAcpSubagent(
         supportsImages = info.supportsImages;
       },
     });
-    const final = tracker.snapshot();
-    return { text: final.text, items: final.items };
+    return tracker.result(input.role);
   } finally {
     connection?.close();
     if (child) await terminateAgent(child).catch(() => {});

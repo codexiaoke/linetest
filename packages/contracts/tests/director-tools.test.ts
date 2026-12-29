@@ -369,6 +369,28 @@ it.each([
   );
 });
 
+it('局部审片只接受画面内的有效矩形，桥接二次解析保留裁切且不混用其他预览模式', () => {
+  const { input } = VideoToolSchemas.preview_canvas;
+  const region = [0.25, 0.5, 0.75, 0.5];
+  for (const source of [{ atSec: [1] }, { rangeSec: [1, 2] }, { clipId: 'clip' }]) {
+    const request = { ...source, region, cardId: 'pending' };
+    expect(input.parse(input.parse(request))).toMatchObject(request);
+  }
+  for (const bad of [
+    { region: [0, 0, 1] },
+    { region: [-0.1, 0, 1, 1] },
+    { region: [0, 0, 0, 1] },
+    { region: [0, 0.8, 1, 0.3] },
+    { region: [0.2, 0, 0.9, 1] },
+    { video: true },
+    { motionCheck: true },
+  ])
+    expect(input.safeParse({ region, rangeSec: [0, 1], ...bad }).success).toBe(false);
+  expect(input.safeParse({ region, atSec: [0], compareWith: { assetId: 'shot' } }).success).toBe(
+    false,
+  );
+});
+
 it('画布按秒抽帧可切换画幅和待审方案，视频区间最长三十秒', () => {
   const { input, output } = VideoToolSchemas.preview_canvas;
   expect(

@@ -81,7 +81,7 @@ async function resolveInspectorFfmpeg(work: WorkDocument, signal: AbortSignal) {
 async function captureInspectedFrames(
   scenes: Awaited<ReturnType<typeof prepareOffscreenFrames>>,
   audit: ReturnType<typeof compositionAudit>,
-  frameIndices: readonly number[],
+  { frameIndices, region }: InspectInput,
   rasterizer: FrameRasterizer,
 ): Promise<CapturedFrame[]> {
   const captured: CapturedFrame[] = [];
@@ -97,7 +97,7 @@ async function captureInspectedFrames(
         : frame;
       issues.push(...audit.inspect(visible, { compositionOnly: true }));
     }
-    const png = await rasterizer.capture(html);
+    const png = await rasterizer.capture(html, region);
     captured.push({ frameIndex, png, issues });
   }
   return captured;
@@ -257,12 +257,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
       viewport,
       signal,
       async (rasterizer) => {
-        const captured = await captureInspectedFrames(
-          scenes,
-          audit,
-          input.frameIndices,
-          rasterizer,
-        );
+        const captured = await captureInspectedFrames(scenes, audit, input, rasterizer);
         const frame = captured[0];
         if (screenshot && frame) {
           if (!rasterizer.callPage) throw new Error(COMPARISON_ERRORS.unavailable);

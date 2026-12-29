@@ -48,11 +48,11 @@ function escapeXmlText(text: string): string {
 }
 
 export function formatTileTime(frameIndex: number, fps: WorkDocument['fps']): string {
-  const rate = fps.denominator > 0 ? fps.numerator / fps.denominator : 30;
-  const seconds = rate > 0 ? frameIndex / rate : 0;
-  const mins = Math.floor(seconds / 60);
-  const rem = seconds - mins * 60;
-  return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')} · #${frameIndex}`;
+  // 先按绝对帧号舍入再分解分钟，密集动作仍用帧号区分相邻画面。
+  const hundredths = Math.round((frameIndex * fps.denominator * 100) / fps.numerator);
+  const mins = Math.floor(hundredths / 6000);
+  const rem = (hundredths % 6000) / 100;
+  return `${String(mins).padStart(2, '0')}:${rem.toFixed(2).padStart(5, '0')} · #${frameIndex}`;
 }
 
 /** 将多帧截图拼成单张带独立顶部时间码栏的 SVG 网格图，画面区完全位于时间码栏下方避免遮挡任何帧像素。 */

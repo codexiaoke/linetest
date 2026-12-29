@@ -16,8 +16,7 @@ const READ_ONLY_VIDEO_SET = new Set<string>(SUBAGENT_READ_ONLY_VIDEO_TOOLS);
 const READ_ONLY_WEB_SET = new Set<string>(['web_search', 'web_fetch']);
 
 const ROLE_HINTS: Record<SubagentRole, string> = {
-  review:
-    '重点从观众体验、叙事节奏、画面信息量、字幕排版与声音配合给出具体且可执行的改进建议，直接引用片段名与秒数。',
+  review: '独立审片时先看实际画面，再按需查工程。只审稿件或时间轴时直接核对相应内容。',
   research: '重点核实事实、梳理结构与背景资料，明确区分已核实信息与不确定项。',
   design: '重点聚焦视觉构图、配色层级、动效节奏与信息可视化表达，给出落地的设计方案。',
   script: '重点聚焦旁白稿、开场钩子、段落节奏与结尾收束，直接交付可配音的成稿或改写版。',
@@ -25,7 +24,11 @@ const ROLE_HINTS: Record<SubagentRole, string> = {
 };
 
 /** 生成子智能体系统提示：要求先用只读工具核实当前作品，禁止声称已修改工程。 */
-export function buildSubagentSystemPrompt(role: SubagentRole = 'general'): string {
+export function buildSubagentSystemPrompt(
+  role: SubagentRole = 'general',
+  supportsImages = false,
+  reviewSkill?: string,
+): string {
   return [
     '你是 Linetest 中由主导演委派的子智能体。你没有主对话上下文，但可以直接调用只读工具检查当前作品：',
     '- `inspect_work`：读取作品大纲、轨道片段、时间轴、字幕/旁白、画面源码（`path` 或 `includeSource: true`）与导演技能。',
@@ -33,6 +36,16 @@ export function buildSubagentSystemPrompt(role: SubagentRole = 'general'): strin
     '- `preview_canvas`：查看当前分镜与画布抽帧。',
     '只要任务涉及评价、审片、改稿、画面建议或核对当前视频，先用上述工具读取真实作品内容再回答，绝不要向用户索要原文或凭空猜测。',
     ROLE_HINTS[role],
+    ...(role === 'review'
+      ? [
+          reviewSkill
+            ? '【film-review】\n' + reviewSkill
+            : '请用 inspect_work({skill:"film-review"}) 读取审片方法。',
+          supportsImages
+            ? '只对实际收到的画面下结论。'
+            : '当前通道无法接收图片，仅作结构审阅。明确说明未看画面，不能据此判定画面通过。',
+        ]
+      : []),
     '你仅有只读权限，不要尝试修改工程、生成修改卡或声称已经改好了视频。用简体中文直接交付清晰结论。',
   ].join('\n');
 }
@@ -145,6 +158,26 @@ export class SubagentActivityTracker {
   private readonly list: SubagentActivityItem[] = [];
   private text = '';
   private progress = '';
+  private receivedFrames = false;
+
+  /** 只记录真正传给子智能体的画布图片。视频路径、素材图、灰度体检和纯文字回执均不算看片。 */
+  observePreview(name: string, value: unknown) {
+    if (name !== 'preview_canvas') return;
+    const data = asRecord(value);
+    if (
+      data?.contactSheet ||
+      (Array.isArray(data?.frames) && data.frames.some((frame) => asRecord(frame)?.image))
+    )
+      this.receivedFrames = true;
+  }
+
+  /** 能看图的模型也可能一次图都没取到，主导演不能把这种评审当作画面验收。 */
+  result(role: SubagentRole | undefined) {
+    const { text, items } = this.snapshot();
+    if (role === 'review' && !this.receivedFrames && text.trim())
+      return { text: '【未收到成片画面，仅作结构审阅】\n' + text, items };
+    return { text, items };
+  }
 
   constructor(private readonly clean: (value: string) => string) {}
 

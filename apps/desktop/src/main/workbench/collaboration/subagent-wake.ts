@@ -6,7 +6,7 @@ const WAKE_COALESCE_MS = 50;
 const WAKE_INLINE_BYTES = 16_000;
 
 export const RUNNING_TASK_NEXT =
-  '子智能体正在后台运行，完成后会自动唤醒本对话并送回结果。不要循环轮询 task_status；可继续其他工作或先结束本轮。';
+  '子智能体正在后台运行，完成后会自动唤醒本对话并送回结果。可以继续不依赖结果的工作。如果只剩等待，请立即结束本轮。不要调用 sleep、轮询 task_status 或重复委派。';
 
 export function deriveSubagentTitle(title: string | undefined, task: string): string {
   const raw = (title?.trim() || task.trim()).replace(/\s+/gu, ' ');

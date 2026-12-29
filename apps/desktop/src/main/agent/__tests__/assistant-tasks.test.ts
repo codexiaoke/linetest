@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
+import { builtInDirectorSkills } from '../session/skills-loader.js';
 import { TestWorker, secret, provider, setup } from './director-worker-fixture.js';
 
 function fixture() {
@@ -352,6 +353,8 @@ it('wait 模式等待超时后返回 waitTimedOut，并无缝升级为完成后�
     expect(timedOut.status).toBe('running');
     expect(timedOut.waitTimedOut).toBe(true);
     expect(timedOut.next).toContain('自动唤醒');
+    // 唤醒消息要到下一轮才能处理。实测外接导演会用 sleep 占住当前轮，拖延已完成的审片。
+    expect(timedOut.next).toContain('不要调用 sleep');
 
     // 主导演先结束首轮，子智能体稍后完成并自动唤醒主导演第 2 轮
     director.worker.finish(director.turn);
@@ -438,7 +441,9 @@ it.each(['auto', 'approval_required'] as const)(
           },
         });
         const child = await at(1);
-        expect(child.turn.systemPrompt).toContain('只追查影响观看的疑点');
+        // 逐人跟踪和复查都依赖完整正文，只有技能名或某个标题不能证明审片员收到了检查方法。
+        const reviewSkill = builtInDirectorSkills().readSkill('film-review');
+        expect(child.turn.systemPrompt).toContain(reviewSkill);
         child.worker.emit({
           type: 'tool_call',
           turnId: child.turn.turnId,
@@ -474,7 +479,7 @@ it.each(['auto', 'approval_required'] as const)(
           args: { continueTaskId: review.taskId, mode: 'wait', task: '复查同一时间点' },
         });
         const recheck = await at(2);
-        expect(recheck.turn.systemPrompt).toContain('film-review');
+        expect(recheck.turn.systemPrompt).toContain(reviewSkill);
         expect(recheck.turn.userMessage.text).toContain(JSON.stringify(review.summary));
         recheck.worker.emit({
           type: 'stream_event',

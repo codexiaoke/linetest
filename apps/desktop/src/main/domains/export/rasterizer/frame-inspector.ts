@@ -27,6 +27,7 @@ import {
 import { createElectronRasterizer, withRasterizer } from './electron-rasterizer.js';
 import { prepareOffscreenFrames } from './frame-loader.js';
 import { checkMotion, motionViewport } from './motion-check.js';
+import { measureMotion, sampleCrop, traceableWindow } from './motion-trace.js';
 import { runSurfaceSmokeRender } from './smoke-render.js';
 import type { FrameRasterizer, InspectionIssues, RasterizerFactory } from './types.js';
 
@@ -64,6 +65,7 @@ async function comparisonImage(
 interface CapturedFrame {
   readonly frameIndex: number;
   readonly png: Buffer;
+  readonly grid?: ReturnType<typeof sampleCrop>;
   readonly issues: InspectionIssues;
 }
 
@@ -85,6 +87,7 @@ async function captureInspectedFrames(
   rasterizer: FrameRasterizer,
 ): Promise<CapturedFrame[]> {
   const captured: CapturedFrame[] = [];
+  const trace = region && traceableWindow(frameIndices, scenes.prepared.fps);
   for (const frameIndex of frameIndices) {
     const { frame, html, issues } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);
     // 复用已经解码并按真实宽高合成的帧；占位层没有原片内容，不能据此报遮挡。
@@ -97,8 +100,18 @@ async function captureInspectedFrames(
         : frame;
       issues.push(...audit.inspect(visible, { compositionOnly: true }));
     }
-    const png = await rasterizer.capture(html, region);
-    captured.push({ frameIndex, png, issues });
+    let grid: ReturnType<typeof sampleCrop>;
+    const observe = trace && !issues.some((i) => i.kind === 'media_decode_failed');
+    const png = await rasterizer.capture(
+      html,
+      region,
+      observe
+        ? (image) => {
+            grid = sampleCrop(image);
+          }
+        : undefined,
+    );
+    captured.push({ frameIndex, png, issues, grid });
   }
   return captured;
 }
@@ -129,6 +142,7 @@ async function buildInspectionResponse(
   return {
     frames: captured.map(({ frameIndex, issues }) => ({ frameIndex, issues })),
     contactSheet,
+    motionTrace: measureMotion(captured.map((f) => f.grid)),
   };
 }
 
@@ -276,7 +290,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
             const group = await buildInspectionResponse(captured, work, viewport, rasterizer);
             const image = group.contactSheet ?? group.frames[0]?.image;
             if (!image) throw new Error('批量预览缺少画面');
-            sheets.push({ ...part, image });
+            sheets.push({ ...part, image, motionTrace: group.motionTrace });
             for (const { frameIndex, issues } of group.frames) frames.push({ frameIndex, issues });
           }
           return { frames, sheets };

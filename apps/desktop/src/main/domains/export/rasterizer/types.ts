@@ -1,3 +1,4 @@
+import type { NativeImage } from 'electron';
 import type { HtmlLayout } from '@linetest/contracts';
 import type { FrameViewport } from '@linetest/scene-runtime';
 import type { FrameInspectionInput, FrameInspectionIssue } from '../../../infra/ports.js';
@@ -26,7 +27,11 @@ export interface FrameRasterizer {
   bitmapToPng?(bytes: Buffer): Buffer;
   pngToBitmap?(png: Buffer): Buffer;
   /** 局部审片在合成之后、压缩和拼图之前裁切，不能污染复用的整帧。 */
-  capture(html: string, region?: FrameInspectionInput['region']): Promise<Buffer>;
+  capture(
+    html: string,
+    region?: FrameInspectionInput['region'],
+    onCrop?: (image: NativeImage) => void,
+  ): Promise<Buffer>;
   /** 可选原始 BGRA 像素抓帧接口，支持同时在离屏页内直接挂载 Canvas 2D / Three.js 表面槽位。 */
   captureRaw?(
     html: string,

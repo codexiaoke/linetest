@@ -110,12 +110,52 @@ const batch = z
     '批量预览各组共用 16 帧，超出请拆批。',
   );
 
-// 每张拼图对应 frames 中连续的一段，按实际采样量切分，不能用请求数量推断短片末尾的帧数。
-const sheet = z.strictObject({
-  frameCount: z.int().positive().max(16),
-  region: previewRegion.optional(),
-  image: FrameImageSchema.optional(),
+// 与实际样本一一对应，偶数个样本取中间靠后的一帧为原点。
+const offsets = z.array(z.int().nullable()).min(3).max(16);
+const pct = z.int().min(0).max(100);
+const motionTrace = z.strictObject({
+  stepPx: z.int().positive(),
+  tracks: z
+    .array(
+      z.strictObject({
+        atPct: z.tuple([pct, pct]),
+        dxPx: offsets,
+        dyPx: offsets,
+      }),
+    )
+    .min(1)
+    .max(2),
 });
+
+/** 选区内纹理相对中间样本的屏幕位移，右下为正。不能推断骨骼或接触状态。 */
+export type MotionTrace = z.infer<typeof motionTrace>;
+
+function aligned(trace: MotionTrace, count: number) {
+  const mid = Math.floor(count / 2);
+  return trace.tracks.every(({ dxPx, dyPx }) => {
+    if (dxPx.length !== count || dyPx.length !== count || dxPx[mid] !== 0 || dyPx[mid] !== 0)
+      return false;
+    // 只允许在两端留空，不能把遮挡前后的不同目标接成同一条轨迹。
+    const first = dxPx.findIndex((v) => v !== null);
+    const last = dxPx.findLastIndex((v) => v !== null);
+    if (first >= mid || last <= mid) return false;
+    return dxPx.every(
+      (x, i) => (x === null) === (dyPx[i] === null) && (x !== null || i < first || i > last),
+    );
+  });
+}
+
+// 每张拼图对应 frames 中连续的一段，按实际采样量切分，不能用请求数量推断短片末尾的帧数。
+const sheet = z
+  .strictObject({
+    frameCount: z.int().positive().max(16),
+    region: previewRegion.optional(),
+    image: FrameImageSchema.optional(),
+    motionTrace: motionTrace.optional(),
+  })
+  .refine(
+    (g) => !g.motionTrace || Boolean(g.region && g.image && aligned(g.motionTrace, g.frameCount)),
+  );
 
 const framesResult = z
   .strictObject({
@@ -145,6 +185,7 @@ const framesResult = z
       )
       .min(1),
     contactSheet: FrameImageSchema.optional(),
+    motionTrace: motionTrace.optional(),
     review: z
       .strictObject({
         longestStaticSec: z.number().nonnegative(),
@@ -156,7 +197,12 @@ const framesResult = z
       .optional(),
   })
   .refine((v) => {
-    if (v.mode !== 'batch') return !v.sheets;
+    if (v.mode !== 'batch')
+      return (
+        !v.sheets &&
+        (!v.motionTrace || Boolean(v.contactSheet && aligned(v.motionTrace, v.frames.length)))
+      );
+    if (v.motionTrace) return false;
     return Boolean(
       v.sheets &&
       !v.contactSheet &&
@@ -221,7 +267,9 @@ export const previewCanvasTool = {
       atSec: z.array(sec).min(1).optional(),
       region: previewRegion
         .optional()
-        .describe('按整帧比例 [左,上,宽,高] 局部放大，单帧或拼图，先裁后缩。'),
+        .describe(
+          '按整帧比例 [左,上,宽,高] 局部放大，先裁后缩。短时间密集取样可随图返回局部纹理位移 motionTrace。',
+        ),
       compareWith: compareWith
         .optional()
         .describe(

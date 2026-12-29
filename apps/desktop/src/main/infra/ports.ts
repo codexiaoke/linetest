@@ -15,6 +15,7 @@ import {
   type HtmlLayout,
   type ModificationCard,
   type MotionInspection,
+  type MotionTrace,
   type ResolvedTimeline,
   type VideoToolInput,
   type VideoToolOutput,
@@ -100,8 +101,12 @@ export interface FrameInspectionResult {
   }[];
   imageNotice?: typeof IMAGE_INPUT_NOTICE | undefined;
   contactSheet?: FrameImage | undefined;
+  motionTrace?: MotionTrace | undefined;
   /** 批量预览与单张拼图互斥，顺序与请求中的分组一致。 */
-  sheets?: (NonNullable<FrameInspectionInput['sheets']>[number] & { image: FrameImage })[];
+  sheets?: (NonNullable<FrameInspectionInput['sheets']>[number] & {
+    image: FrameImage;
+    motionTrace?: MotionTrace | undefined;
+  })[];
   templateNotice?: string | undefined;
 }
 

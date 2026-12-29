@@ -409,6 +409,11 @@ function expectRecheckResult(check: string, result: string) {
   if (check === '漏看' || check === '无图') expect(result).toContain('复查证据不足');
 }
 
+const motionTrace = {
+  stepPx: 3,
+  tracks: [{ atPct: [40, 50] as [number, number], dxPx: [-6, 0, 6], dyPx: [0, 0, 0] }],
+};
+
 const reviewCases = [
   ['auto', '普通'],
   ['approval_required', '普通'],
@@ -490,7 +495,7 @@ it.each(reviewCases)(
           args: {
             cardId: card.cardId,
             batch: [
-              { atSec: [0], region: [0.5, 0, 0.5, 1] },
+              { atSec: [0, 0.1, 0.2], region: [0.5, 0, 0.5, 1] },
               { atSec: [0], region: [0, 0, 0.5, 1] },
             ],
           },
@@ -502,7 +507,12 @@ it.each(reviewCases)(
         );
         expect(frame.text).not.toMatch(/YQ==|Yg==/u);
         expect(JSON.parse(frame.text).sheets).toEqual([
-          { frameIndices: [0], timesSec: [0], region: [0.5, 0, 0.5, 1] },
+          {
+            frameIndices: [0, 3, 6],
+            timesSec: [0, 0.1, 0.2],
+            region: [0.5, 0, 0.5, 1],
+            ...(visual && { motionTrace }),
+          },
           { frameIndices: [0], timesSec: [0], region: [0, 0, 0.5, 1] },
         ]);
         if (visual) expect(frame.text).toContain(card.cardId);
@@ -578,13 +588,14 @@ it.each(reviewCases)(
         ...options,
         frames: {
           async inspect(_work, input) {
-            if (input.frameIndices.length === 2 && input.frameIndices[1] === 0)
+            if (input.frameIndices.length === 4 && input.frameIndices[3] === 0)
               expect(input.sheets?.[0]?.region).toEqual([0.5, 0, 0.5, 1]);
             expect(input.cardId !== undefined).toBe(visual);
             return {
               frames: input.frameIndices.map((frameIndex) => ({ frameIndex, issues: [] })),
               sheets: (input.sheets ?? []).map((g, i) => ({
                 ...g,
+                ...(g.frameCount === 3 && g.region && { motionTrace }),
                 image: { mimeType: 'image/jpeg', data: i ? 'Yg==' : 'YQ==' },
               })),
             };

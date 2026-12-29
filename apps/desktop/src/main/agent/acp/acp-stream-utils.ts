@@ -316,6 +316,7 @@ function withoutPreviewImages(result: unknown) {
   const preview = VideoToolSchemas.preview_canvas.output.parse(result);
   if (!('frames' in preview)) return result;
   const { contactSheet, sheets, ...summary } = preview;
+  delete summary.motionTrace;
   if (!contactSheet && !sheets && !preview.frames.some((f) => 'image' in f && f.image))
     return result;
   return {

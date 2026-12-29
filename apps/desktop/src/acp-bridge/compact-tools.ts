@@ -109,7 +109,7 @@ function buildAssetAnalysisResult(parsed: Record<string, unknown>) {
 function buildBatchResult(value: Extract<VideoToolOutput<'preview_canvas'>, { frames: unknown }>) {
   const { frames, sheets = [], ...meta } = value;
   let offset = 0;
-  const groups = sheets.map(({ frameCount, region }) => {
+  const groups = sheets.map(({ frameCount, region, motionTrace }) => {
     const part = frames.slice(offset, offset + frameCount);
     offset += frameCount;
     const issues = part
@@ -117,6 +117,7 @@ function buildBatchResult(value: Extract<VideoToolOutput<'preview_canvas'>, { fr
       .map(({ frameIndex, issues }) => ({ frameIndex, issues }));
     return {
       region,
+      ...(motionTrace && { motionTrace }),
       frameIndices: part.map((f) => f.frameIndex),
       timesSec: part.map((f) => Number(f.timeSec.toFixed(4))),
       ...(issues.length && { issues }),

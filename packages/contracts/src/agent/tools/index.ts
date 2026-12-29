@@ -26,7 +26,7 @@ export {
   type SubagentRole,
 } from './orchestration.js';
 export { TemplateToolSchemas } from './templates.js';
-export { IMAGE_INPUT_NOTICE, type MotionInspection } from './preview.js';
+export { IMAGE_INPUT_NOTICE, type MotionInspection, type MotionTrace } from './preview.js';
 export {
   ExportPreflightIssueSchema,
   ExportPreflightSchema,

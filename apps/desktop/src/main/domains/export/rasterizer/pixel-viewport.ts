@@ -73,15 +73,19 @@ export function capturedViewport(image: NativeImage, width: number, height: numb
 export function cropInspection(
   image: NativeImage,
   region: NonNullable<FrameInspectionInput['region']>,
+  onCrop?: (image: NativeImage) => void,
 ) {
   const [left, top, w, h] = region;
   const { width, height } = image.getSize();
   const x = Math.min(width - 1, Math.floor(left * width));
   const y = Math.min(height - 1, Math.floor(top * height));
-  return image.crop({
+  const crop = image.crop({
     x,
     y,
     width: Math.max(1, Math.ceil((left + w) * width) - x),
     height: Math.max(1, Math.ceil((top + h) * height) - y),
   });
+  // 纹理采样与审片员拿到的图必须来自同一份裁切，不重新渲染。
+  onCrop?.(crop);
+  return crop.toPNG({ scaleFactor: 1 });
 }

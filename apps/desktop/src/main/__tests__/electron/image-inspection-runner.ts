@@ -186,6 +186,56 @@ async function run() {
     );
     await checkFrame(scene.card.cardId);
     editor.review(scene.card.cardId, 'reject');
+    async function checkMotionTrace() {
+      const movement = VideoToolSchemas.write_scene.output.parse(
+        await call('write_scene', {
+          summary: '移动图案',
+          label: '位移',
+          title: '测试移动',
+          durationSec: 1,
+          runtime: 'canvas2d',
+          code: `export function renderFrame(ctx) {
+          const c=ctx.ctx2d;
+          c.fillStyle='black'; c.fillRect(0,0,ctx.width,ctx.height);
+          c.fillStyle='white';
+          c.fillRect(100+ctx.localFrame*6,80,24,24);
+          c.fillRect(118+ctx.localFrame*6,71,12,12);
+        }`,
+        }),
+      );
+      const cardId = movement.card.cardId;
+      const focus = { rangeSec: [0, 5 / 30], sampleCount: 5, region: [0, 0, 0.2, 0.3] };
+      const local = VideoToolSchemas.preview_canvas.output.parse(
+        await call('preview_canvas', { cardId, ...focus }),
+      );
+      assert('frames' in local && local.motionTrace);
+      const { stepPx, tracks } = local.motionTrace;
+      const measured = tracks[0];
+      assert(measured);
+      assert.deepEqual(
+        local.frames.map((f) => f.frameIndex),
+        [0, 1, 2, 3, 4],
+      );
+      assert(measured.dxPx.every((v, i) => v !== null && Math.abs(v - (i - 2) * 6) <= stepPx));
+      assert(measured.dyPx.every((v) => v === 0));
+      const byTime = VideoToolSchemas.preview_canvas.output.parse(
+        await call('preview_canvas', {
+          cardId,
+          atSec: local.frames.map((f) => f.timeSec),
+          region: focus.region,
+        }),
+      );
+      assert('frames' in byTime);
+      assert.deepEqual(byTime.motionTrace, local.motionTrace);
+      const grouped = VideoToolSchemas.preview_canvas.output.parse(
+        await call('preview_canvas', { cardId, batch: [{ atSec: [0, 1 / 30, 2 / 30] }, focus] }),
+      );
+      assert('frames' in grouped && grouped.sheets);
+      assert.equal(grouped.sheets[0]?.motionTrace, undefined);
+      assert.deepEqual(grouped.sheets[1]?.motionTrace, local.motionTrace);
+      editor.review(cardId, 'reject');
+    }
+    await checkMotionTrace();
     const replica = VideoToolSchemas.write_scene.output.parse(
       await call('write_scene', {
         runtime: 'html',

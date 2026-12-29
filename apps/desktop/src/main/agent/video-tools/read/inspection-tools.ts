@@ -243,7 +243,9 @@ async function runStoryboardInspection(
     aspectRatio,
     ...(previewPath ? { previewPath } : {}),
     frames: samples.map((sample) => formatStoryboardFrame(sample, issuesByFrame)),
-    ...(!args.saveOnly && sheetImage ? { contactSheet: sheetImage } : {}),
+    ...(!args.saveOnly && sheetImage
+      ? { contactSheet: sheetImage, motionTrace: inspected.motionTrace }
+      : {}),
     ...(review ? { review } : {}),
   };
 }

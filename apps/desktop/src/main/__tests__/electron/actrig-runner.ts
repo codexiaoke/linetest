@@ -53,6 +53,44 @@ async function run() {
         const repaired = dynamic.replace('rig.sample(m,', 'rig.sample(rig.plantFeet(m),');
         const after = await callPage('inspectActrigScene', scene, repaired);
         assert(!after.some((x) => x.code === 'FOOT_SLIDE'));
+
+        // 验证 0.7.5 参数化人体 + 连续抓杯 + cups 遮挡在真实离屏页的诊断与渲染确定性。
+        const cupScene = `export function setup(env){
+          const rig=env.motion.actrig
+          const actor=rig.defineHuman({heightCm:192,weightKg:86,character:{top:'tee',bottom:'pants',shirt:'#216b63'}})
+          const action=rig.resolve({name:'端杯',duration:1,tracks:{rightWrist:[[0,[-18,-32,35]]]}})
+          return {actor,action}
+        }
+        export function renderFrame(ctx,{actor,action}){
+          const rig=ctx.motion.actrig
+          ctx.clear('#123456')
+          const base=rig.sample(action,ctx.timeSec,actor)
+          const sc=base.scale
+          const cup={center:[-22*sc,118*sc,34*sc],radius:4*sc,height:12*sc}
+          const held=rig.gripCup(base,{...cup,side:'right',weight:Math.min(1,ctx.progress*2)})
+          ctx.drawActors([held],{center:[0,115*sc,12*sc],heightCm:175,elevation:10,cups:[cup]})
+        }`;
+        const cupSpec = {
+          ...spec,
+          props: {},
+          localFrame: 15,
+          totalFrames: 30,
+          progress: 0.5,
+          timeSec: 0.5,
+        };
+        assert.deepEqual(await callPage('inspectActrigScene', cupSpec, cupScene), []);
+        const badCup = cupScene.replace('[-22*sc,118*sc,34*sc]', '[-220,120,30]');
+        const badCupDiag = await callPage('inspectActrigScene', cupSpec, badCup);
+        assert(badCupDiag.some((x) => x.code === 'OUT_OF_REACH' && x.message.includes('抓杯')));
+        const cupUrl = await callPage('renderSurfaceFrame', cupSpec, cupScene);
+        const cupBmp = nativeImage.createFromDataURL(cupUrl).toBitmap();
+        assert.deepEqual(cupBmp.subarray(0, 4), Buffer.from([0x56, 0x34, 0x12, 255]));
+        assert(!cupBmp.equals(Buffer.alloc(cupBmp.length, cupBmp.subarray(0, 4))));
+        await callPage('renderSurfaceFrame', { ...cupSpec, width: 360, height: 640 }, cupScene);
+        const cupAgain = nativeImage
+          .createFromDataURL(await callPage('renderSurfaceFrame', cupSpec, cupScene))
+          .toBitmap();
+        assert(cupBmp.equals(cupAgain), '抓杯场景切换画幅再跳回同一帧，像素应当一致');
       }
       const url = await callPage('renderSurfaceFrame', spec, code);
       const bitmap = nativeImage.createFromDataURL(url).toBitmap();

@@ -175,3 +175,196 @@ it('未触发采样时仍检查显式动作，超出动态扫描上限有提示'
   scan.toolkit.sample(rig.resolve('转身回望'), 0.1);
   expect(scan.finish().map((x) => x.code)).toContain('ACTRIG_SCAN_SKIPPED');
 });
+
+it('参数化人体、动作重定向与负重惯量按真实比例求值，resolve 支持按演员适配串联', () => {
+  const tall = rig.defineHuman({
+    heightCm: 205,
+    weightKg: 95,
+    proportions: { legRatio: 0.52 },
+    character: { top: 'tee', bottom: 'pants', shirt: '#1a6b63' },
+  });
+  const child = rig.defineHuman({
+    heightCm: 120,
+    weightKg: 26,
+    proportions: { legRatio: 0.42 },
+    character: { top: 'tee', bottom: 'shorts', shirt: '#34668c' },
+  });
+  const stride = rig.resolve({
+    name: '迈步',
+    duration: 1,
+    tracks: {
+      root: [
+        [0, [0, 0, 0]],
+        [1, [0, 0, 60]],
+      ],
+    },
+  });
+  const retargeted = rig.retargetMotion(stride, child, { from: tall, space: 'relative' });
+  const pose = rig.sample(retargeted, 0.5, child);
+  const cupCenter: [number, number, number] = [
+    pose.right.wrist[0],
+    pose.right.wrist[1] + 5,
+    pose.right.wrist[2] + 6,
+  ];
+  const emptyMass = rig.massProperties(pose);
+  const loadedMass = rig.massProperties(pose, { position: cupCenter, weightKg: 0.4 });
+  expect(emptyMass.weightKg).toBeCloseTo(26, 2);
+  expect(loadedMass.weightKg).toBeCloseTo(26.4, 2);
+  expect(rig.distanceCm(emptyMass.centerCm, loadedMass.centerCm)).toBeGreaterThan(0);
+  const combo = rig.resolve(['挥手致意', '转身回望'], { actor: child, transition: 0.3 });
+  expect(combo.duration).toBeCloseTo(7.9, 2);
+  expect(rig.sample(combo, 1.5, child).measurements?.heightCm).toBe(120);
+});
+
+it('动态扫描保留 human 比例区分不同身高，并汇总 gripCup 穿杯与不可达诊断', () => {
+  const tall = rig.defineHuman({ heightCm: 205, weightKg: 95, proportions: { legRatio: 0.52 } });
+  const child = rig.defineHuman({ heightCm: 120, weightKg: 26, proportions: { legRatio: 0.42 } });
+  // 固定脚锚点对 205 cm 可达，对 120 cm 短腿不可达，验证扫描不会因同一轨道被误去重。
+  const split = rig.resolve({
+    name: '大步跨站',
+    duration: 0.6,
+    tracks: {
+      leftFoot: [[0, [12, 0, 48]]],
+      rightFoot: [[0, [-12, 0, -48]]],
+    },
+  });
+  const scan = createActrigScan(undefined);
+  scan.toolkit.sample(split, 0.3, tall);
+  scan.toolkit.sample(split, 0.3, child);
+  expect(scan.finish().some((item) => item.code === 'OUT_OF_REACH')).toBe(true);
+
+  const cupBase = rig.resolve({
+    name: '取杯',
+    duration: 1,
+    tracks: { rightWrist: [[0, [-18, -32, 35]]] },
+  });
+  const cleanScan = createActrigScan(undefined);
+  const basePose = cleanScan.toolkit.sample(cupBase, 0.4, tall);
+  const sc = basePose.scale;
+  const held = cleanScan.toolkit.gripCup(basePose, {
+    center: [-22 * sc, 118 * sc, 34 * sc],
+    radius: 4 * sc,
+    height: 12 * sc,
+    side: 'right',
+    weight: 0.6,
+  });
+  expect(held.issues).toEqual([]);
+  expect(cleanScan.finish()).toEqual([]);
+
+  const badScan = createActrigScan(undefined);
+  const badPose = badScan.toolkit.sample(cupBase, 0.4, tall);
+  badScan.toolkit.gripCup(badPose, {
+    center: [-220, 120, 30],
+    radius: 4,
+    height: 12,
+    side: 'right',
+    weight: 1,
+  });
+  badScan.toolkit.gripCup(badPose, {
+    center: [...badPose.right.wrist],
+    radius: 5,
+    height: 14,
+    side: 'right',
+    weight: 0.05,
+  });
+  const badCodes = badScan.finish().map((item) => item.code);
+  expect(badCodes).toContain('OUT_OF_REACH');
+  expect(badCodes).toContain('CUP_PENETRATION');
+});
+
+it('0.7.5 平衡跑支持停顿转身、174° 发卡弯、长等待稳站高与快速原地转身', () => {
+  const std = rig.defineHuman({ heightCm: 175, weightKg: 68 });
+  const short = rig.defineHuman({ heightCm: 120, weightKg: 25, proportions: { legRatio: 0.42 } });
+
+  const pauseTurn = rig.locomotion(
+    rig.resolve({
+      name: '停顿折返',
+      duration: 3,
+      tracks: {
+        root: [
+          [0, [0, 0, 0]],
+          [1, [0, 0, 220]],
+          [2, [0, 0, 220]],
+          [3, [0, 0, 0]],
+        ],
+      },
+    }),
+    { actor: std, gait: 'run', balance: true },
+  );
+  expect(rig.inspect(pauseTurn, { actor: std }).ok).toBe(true);
+
+  const rad = (174 * Math.PI) / 180;
+  const hairpin = rig.locomotion(
+    rig.resolve({
+      name: '发卡弯',
+      duration: 2,
+      tracks: {
+        root: [
+          [0, [0, 0, 0]],
+          [1, [0, 0, 220]],
+          [2, [Math.sin(rad) * 220, 0, 220 + Math.cos(rad) * 220]],
+        ],
+      },
+    }),
+    { actor: short, gait: 'run', balance: true, first: 'left' },
+  );
+  expect(rig.inspect(hairpin, { actor: short }).ok).toBe(true);
+
+  const longWait = rig.locomotion(
+    rig.resolve({
+      name: '长等待',
+      duration: 7,
+      tracks: {
+        root: [
+          [0, [0, 0, 0]],
+          [3, [0, 0, 0]],
+          [4, [0, 0, 180]],
+          [7, [0, 0, 180]],
+        ],
+      },
+    }),
+    { actor: std, gait: 'run', balance: true },
+  );
+  const y0 = rig.sample(longWait, 0, std).pelvis[1];
+  expect(Math.abs(rig.sample(longWait, 2.4, std).pelvis[1] - y0)).toBeLessThan(0.01);
+  expect(Math.abs(rig.sample(longWait, 6.8, std).pelvis[1] - y0)).toBeLessThan(0.01);
+
+  const fastTurn = rig.locomotion(
+    rig.resolve({
+      name: '快转身',
+      duration: 0.5,
+      tracks: {
+        root: [
+          [0, [0, 0, 0], 'linear'],
+          [0.5, [0, 0, 0]],
+        ],
+        yaw: [
+          [0, 0, 'linear'],
+          [0.5, 180],
+        ],
+      },
+    }),
+    { actor: std, gait: 'run', balance: true },
+  );
+  expect(rig.inspect(fastTurn, { actor: std }).ok).toBe(true);
+
+  expect(() =>
+    rig.locomotion(
+      rig.resolve({
+        name: '超限转身',
+        duration: 0.25,
+        tracks: {
+          root: [
+            [0, [0, 0, 0], 'linear'],
+            [0.25, [0, 0, 0]],
+          ],
+          yaw: [
+            [0, 0, 'linear'],
+            [0.25, 180],
+          ],
+        },
+      }),
+      { actor: std, gait: 'run', balance: true },
+    ),
+  ).toThrow('原地转身过快');
+});

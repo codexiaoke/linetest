@@ -1,17 +1,24 @@
 import {
-  defineCharacter,
-  plantFeet,
-  projectPoint,
   centerOfMass,
+  defineCharacter,
+  defineHuman,
+  distanceCm,
   gripBall,
+  gripCup,
   inspect,
   jump,
   locomotion,
+  massProperties,
   parseMotion,
+  plantFeet,
+  projectPoint,
+  retargetMotion,
   sample,
   sequence,
   type Actor,
+  type Issue,
   type Motion,
+  type SequenceOptions,
 } from 'actrig';
 import presets from './actrig-motions.json' with { type: 'json' };
 
@@ -25,30 +32,40 @@ function resolveClip(input: unknown): Motion {
   return motion;
 }
 
-/** 在 setup 中解析一次。串联时继承上段落脚位置和朝向，避免每次切换动作都回到原点。 */
-function resolve(input: unknown): Motion {
+/** 在 setup 中解析一次。串联时默认继承上段落脚位置和朝向，可传 actor 适配自定义体型腿长。 */
+function resolve(input: unknown, options?: SequenceOptions): Motion {
   if (!Array.isArray(input)) return resolveClip(input);
-  return sequence('组合动作', input.map(resolveClip), { transition: 0.3, accumulate: true });
+  return sequence('组合动作', input.map(resolveClip), {
+    transition: 0.3,
+    accumulate: true,
+    ...options,
+  });
 }
 
 /** 只提供确定性的动作数据与绝对时间采样，绘图留在浏览器的 Canvas2D 宿主。 */
 export const actrig = Object.freeze({
   names: Object.freeze([...library.keys()]),
   resolve,
+  sequence,
   locomotion,
   jump,
   defineCharacter,
+  defineHuman,
+  retargetMotion,
   plantFeet,
   projectPoint,
   centerOfMass,
+  massProperties,
+  distanceCm,
   gripBall,
+  gripCup,
   sample,
   inspect,
 });
 
 /** 在离屏制卡阶段扫描一次原始动作。镜头、站位和时长重映射仍需导演看预览确认。 */
-export function inspectActrigMotion(input: unknown) {
-  return diagnose(resolve(input));
+export function inspectActrigMotion(input: unknown, actor?: Actor) {
+  return diagnose(resolve(input, actor ? { actor } : undefined), actor);
 }
 
 function diagnose(motion: Motion, actor?: Actor) {
@@ -69,19 +86,66 @@ function diagnose(motion: Motion, actor?: Actor) {
   }));
 }
 
-/** 每次制卡独立收集实际采样轨道。避免预览和导出重跑全段检查，不保留导演脚本的可变引用。 */
+// 站位和水平旋转不改变相对距离；人体尺寸、外观体型与缩放会改变可达性、重心和碰撞边界。
+function actorShape(actor: Actor): { shape: Actor; key: string } {
+  const scale = actor.scale ?? 1;
+  if (actor.human) {
+    const normalized = defineHuman({
+      ...actor.human,
+      ...(actor.character ? { character: actor.character } : {}),
+    });
+    return {
+      shape: { scale, human: normalized.human, character: normalized.character },
+      key: JSON.stringify([scale, normalized.human]),
+    };
+  }
+  const character = actor.character ? defineCharacter(actor.character) : undefined;
+  return {
+    shape: { scale, ...(character ? { character } : {}) },
+    key: JSON.stringify([scale, character?.build, character?.headScale]),
+  };
+}
+
+function issueMetric(issue: Issue): { value: number; text: string } {
+  if ('errorCm' in issue) {
+    return { value: issue.errorCm, text: `${issue.errorCm.toFixed(2)} cm` };
+  }
+  return { value: issue.angleDeg, text: `${issue.angleDeg.toFixed(1)}°` };
+}
+
+type PropIssueRecord = { code: string; value: number; message: string };
+
+function collectPropIssues(
+  bucket: Map<string, PropIssueRecord>,
+  label: string,
+  base: readonly Issue[],
+  next: readonly Issue[],
+) {
+  const existing = new Set(base.map((item) => `${item.code}:${item.target}`));
+  for (const item of next) {
+    const pair = `${item.code}:${item.target}`;
+    if (existing.has(pair)) continue;
+    const metric = issueMetric(item);
+    const key = `${label}:${pair}`;
+    const prev = bucket.get(key);
+    if (prev && prev.value >= metric.value) continue;
+    bucket.set(key, {
+      code: item.code,
+      value: metric.value,
+      message: `${label} · 动作错误 · ${item.time.toFixed(3)} 秒 · ${item.target} · ${metric.text}`,
+    });
+  }
+}
+
+/** 每次制卡独立收集实际采样轨道与道具抓取诊断。避免预览和导出重跑全段检查，不保留可变引用。 */
 export function createActrigScan(input: unknown) {
   const tracks = new Map<string, { motion: Motion; actor: Actor }>();
+  const propIssues = new Map<string, PropIssueRecord>();
   const seen = new WeakMap<Motion, Set<string>>();
   let skipped = false;
   function record(motion: Motion, actor: Actor = {}) {
-    // 站位和水平旋转不改变相对距离；体型与缩放会改变可达性与腾空高度。
     if (skipped) return;
-    const shape = {
-      scale: actor.scale ?? 1,
-      ...(actor.character ? { character: defineCharacter(actor.character) } : {}),
-    };
-    const key = JSON.stringify([shape.scale, shape.character?.build]);
+    const { shape, key } = actorShape(actor);
     const keys = seen.get(motion) ?? new Set<string>();
     if (keys.has(key)) return;
     keys.add(key);
@@ -103,6 +167,16 @@ export function createActrigScan(input: unknown) {
       record(motion, actor);
       return pose;
     }) satisfies typeof sample,
+    gripCup: ((pose, cup) => {
+      const next = gripCup(pose, cup);
+      collectPropIssues(propIssues, '抓杯', pose.issues, next.issues);
+      return next;
+    }) satisfies typeof gripCup,
+    gripBall: ((pose, ball) => {
+      const next = gripBall(pose, ball);
+      collectPropIssues(propIssues, '持球', pose.issues, next.issues);
+      return next;
+    }) satisfies typeof gripBall,
   });
   const declared = input === undefined ? undefined : resolve(input);
   function finish() {
@@ -113,6 +187,7 @@ export function createActrigScan(input: unknown) {
         message: motion.name + ' · ' + item.message,
       })),
     );
+    for (const { code, message } of propIssues.values()) result.push({ code, message });
     if (skipped)
       result.push({
         code: 'ACTRIG_SCAN_SKIPPED',

@@ -154,8 +154,8 @@ importers:
         specifier: 4.6.0
         version: 4.6.0(react@19.3.1)(shiki@4.6.0)
       actrig:
-        specifier: file:vendor/actrig-0.6.0.tgz
-        version: file:packages/scene-runtime/vendor/actrig-0.6.0.tgz
+        specifier: file:vendor/actrig-0.7.5.tgz
+        version: file:packages/scene-runtime/vendor/actrig-0.7.5.tgz
       d3-ease:
         specifier: 3.0.2
         version: 3.0.2
@@ -1175,9 +1175,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
-  actrig@file:packages/scene-runtime/vendor/actrig-0.6.0.tgz:
-    resolution: {integrity: sha512-tN+gKwS9nWayntQl3rYvV9N0ev9yKvnKiHz51SssR7O+hngjjjpZPRdwtgPE0C8gwJTig5Wvx/VIXvJVeC6IqA==, tarball: file:packages/scene-runtime/vendor/actrig-0.6.0.tgz}
-    version: 0.6.0
+  actrig@file:packages/scene-runtime/vendor/actrig-0.7.5.tgz:
+    resolution: {integrity: sha512-IyKToe1JaV9Ws93OvmjqWPkiiXd5bzI/Wg4J0/bw5p2+03IbIbygSrYmwHsq+NE7VrIbrMEYpijn5vFhPEZRsg==, tarball: file:packages/scene-runtime/vendor/actrig-0.7.5.tgz}
+    version: 0.7.5
 
   agent-base@7.1.4:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
@@ -4263,7 +4263,7 @@ snapshots:
 
   acorn@8.19.0: {}
 
-  actrig@file:packages/scene-runtime/vendor/actrig-0.6.0.tgz: {}
+  actrig@file:packages/scene-runtime/vendor/actrig-0.7.5.tgz: {}
 
   agent-base@7.1.4: {}
 

@@ -10,6 +10,7 @@ export {
 } from './shared/fields.js';
 export * from './shared/audio-mix-defaults.js';
 export * from './shared/variables-schema.js';
+export * from './shared/work-title.js';
 export * from './work/scene.js';
 export * from './work/payload.js';
 export * from './work/composition.js';

@@ -4,6 +4,8 @@ import {
   VideoToolSchemas,
   WorkCommandSchema,
   WorkDocumentSchema,
+  deriveWorkTitle,
+  isUntitledWorkDirName,
 } from '../src/index.js';
 import { work } from './fixtures.js';
 
@@ -47,4 +49,22 @@ it('导演不能单传 titleByUser，或通过底层命令自行指定标题来�
       'titleByUser 要和 title 一起传。',
     );
   expect(edit.safeParse({ commands: [rename] }).success).toBe(false);
+});
+
+it('deriveWorkTitle 去除成片风格与插话前缀，并准确识别占位目录名', () => {
+  expect(
+    deriveWorkTitle('', '[成片风格] {"label":"口播干货"}\n\n帮我做一条介绍 Linetest 架构的视频'),
+  ).toEqual({
+    title: '介绍 Linetest 架构的视频',
+    titleSource: 'prompt',
+  });
+  expect(deriveWorkTitle('', '[插话] 做一条《山海经》科普')).toEqual({
+    title: '山海经',
+    titleSource: 'user',
+  });
+  expect(isUntitledWorkDirName('未命名作品')).toBe(true);
+  expect(isUntitledWorkDirName('未命名作品-2')).toBe(true);
+  expect(isUntitledWorkDirName('未命名作品-12')).toBe(true);
+  expect(isUntitledWorkDirName('我的作品')).toBe(false);
+  expect(isUntitledWorkDirName('未命名作品-副本')).toBe(false);
 });

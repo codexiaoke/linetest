@@ -1,6 +1,8 @@
+import { deriveWorkTitle, UNTITLED_WORK_TITLE } from '@linetest/contracts';
 import { BuiltinDirectorHost } from '../../agent/builtin/engine/index.js';
 import { authorizeUserMessagePaths } from '../../domains/work/index.js';
 import { makeAcpHost } from '../acp-bridge.js';
+import { syncRecentTitle } from '../open-work.js';
 import { invalidateAuthorizedFolders } from '../snapshot-cache.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
@@ -81,6 +83,26 @@ function reconnect(ctx: WorkbenchHostContext, current: OpenWork) {
   current.editor.log.connect({ status: 'disconnected' });
 }
 
+/** 空白作品收到首条有效指令时先派生临时标题；仍保留 prompt 来源，方便导演定稿后升级为正式片名。 */
+function deriveInitialPromptTitle(ctx: WorkbenchHostContext, current: OpenWork, rawText: string) {
+  if (current.episodeId || current.disposed || current.editor.repo.requiresReopen) return;
+  const work = current.editor.repo.work;
+  if (work.metadata.title !== UNTITLED_WORK_TITLE || work.metadata.titleSource !== 'prompt') return;
+  const derived = deriveWorkTitle('', rawText);
+  if (derived.title === UNTITLED_WORK_TITLE) return;
+  try {
+    current.editor.repo.save({
+      ...work,
+      metadata: { ...work.metadata, title: derived.title, titleSource: derived.titleSource },
+    });
+    current.editor.refreshPlans();
+    syncRecentTitle(ctx, current);
+    ctx.broadcast();
+  } catch {
+    // 临时标题派生失败不阻断发送消息。
+  }
+}
+
 async function submit(
   ctx: WorkbenchHostContext,
   current: OpenWork,
@@ -90,6 +112,7 @@ async function submit(
   const { type, text, ...options } = req;
   if (options.voiceNote && options.voiceNote.conversationId !== log.state.activeConversationId)
     throw new Error('对话已切换，请重新录音');
+  deriveInitialPromptTitle(ctx, current, text);
   // 排队请求到达时回合可能刚结束，空闲且未暂停就直接发送，避免消息停在队列里没人取。
   const idle = !log.state.prompting && !current.acp.promptQueue?.paused;
   if (type === 'send_prompt' || idle) {

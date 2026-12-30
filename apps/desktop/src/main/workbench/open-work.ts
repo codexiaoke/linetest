@@ -70,7 +70,7 @@ export function recordRecentWork(ctx: WorkbenchHostContext, repo: WorkRepository
 }
 
 /** 改名不算重新访问。只更新正式作品对应的现有条目，保留访问时间和位置。 */
-function syncRecentTitle(ctx: WorkbenchHostContext, work: OpenWork) {
+export function syncRecentTitle(ctx: WorkbenchHostContext, work: OpenWork) {
   const { recentWorks } = ctx.preferences;
   const index = recentWorks.findIndex((item) => item.path === work.workDirectory);
   const entry = recentWorks[index];

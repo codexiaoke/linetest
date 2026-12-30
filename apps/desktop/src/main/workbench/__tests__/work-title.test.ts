@@ -1,6 +1,7 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { VideoToolSchemas } from '@linetest/contracts';
+import { UNTITLED_WORK_TITLE, VideoToolSchemas } from '@linetest/contracts';
 import {
   acceptCardRequest,
   callDirector,
@@ -192,5 +193,125 @@ it('以课节入口打开后，即使用户明确要求也不能经导演改课�
         '课节标题由系列课程统一管理，这里不能改。',
       );
     expect(currentWork(host).metadata.title).toBe('第一课');
+  });
+});
+
+function setLibrary(host: WorkbenchHostController, library: string) {
+  mkdirSync(library, { recursive: true });
+  host['ctx'].writeConfig({ ...host['ctx'].preferences, projectsDirectory: library });
+}
+
+it('空白作品在默认库中定名后关闭自动重命名目录，重名顺延并同步最近作品，重开内容完整', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const library = join(root, 'library');
+    setLibrary(host, library);
+    await host.dispatch({ type: 'set_agent_permission_mode', mode: 'auto_accept_edits' });
+
+    await host.dispatch({
+      type: 'create_work',
+      title: UNTITLED_WORK_TITLE,
+      titleSource: 'prompt',
+      useDefaultLibrary: true,
+    });
+    const placeholderDir = join(library, UNTITLED_WORK_TITLE);
+    expect(existsSync(placeholderDir)).toBe(true);
+
+    await setStyle(host, { title: '天台决胜局' });
+    expect(currentWork(host).metadata.title).toBe('天台决胜局');
+
+    // 预先制造同名目录，验证顺延编号不覆盖已有目录。
+    const occupiedDir = join(library, '天台决胜局');
+    mkdirSync(occupiedDir, { recursive: true });
+
+    await host.dispatch({ type: 'close_work' });
+    const renamedDir = join(library, '天台决胜局-2');
+    expect(existsSync(placeholderDir)).toBe(false);
+    expect(existsSync(renamedDir)).toBe(true);
+    expect(host.getSnapshot().recentWorks[0]).toMatchObject({
+      path: renamedDir,
+      title: '天台决胜局',
+    });
+
+    await host.dispatch({ type: 'open_work', directory: renamedDir });
+    expect(currentWork(host).metadata.title).toBe('天台决胜局');
+  });
+});
+
+it('默认库内未动过的空白占位目录关闭时自动清理；含手动文件或位于库外时保留不动', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const library = join(root, 'library');
+    setLibrary(host, library);
+
+    // 1. 全空占位作品关闭后自动删除目录并移出最近作品
+    await host.dispatch({
+      type: 'create_work',
+      title: UNTITLED_WORK_TITLE,
+      titleSource: 'prompt',
+      useDefaultLibrary: true,
+    });
+    const emptyDir = join(library, UNTITLED_WORK_TITLE);
+    expect(existsSync(emptyDir)).toBe(true);
+    await host.dispatch({ type: 'close_work' });
+    expect(existsSync(emptyDir)).toBe(false);
+    expect(host.getSnapshot().recentWorks.some((r) => r.path === emptyDir)).toBe(false);
+
+    // 2. 手动放了文件到占位目录时保守保留，绝不误删
+    await host.dispatch({
+      type: 'create_work',
+      title: UNTITLED_WORK_TITLE,
+      titleSource: 'prompt',
+      useDefaultLibrary: true,
+    });
+    const withUserFile = join(library, UNTITLED_WORK_TITLE);
+    writeFileSync(join(withUserFile, 'notes.txt'), 'keep me');
+    await host.dispatch({ type: 'close_work' });
+    expect(existsSync(withUserFile)).toBe(true);
+
+    // 3. 用户在库外手动指定的同名目录绝不自动重命名或删除
+    const customDir = join(root, UNTITLED_WORK_TITLE);
+    await host.dispatch({
+      type: 'create_work',
+      directory: customDir,
+      title: UNTITLED_WORK_TITLE,
+      titleSource: 'prompt',
+    });
+    await host.dispatch({ type: 'close_work' });
+    expect(existsSync(customDir)).toBe(true);
+  });
+});
+
+it('空白作品收到首条消息时自动派生临时标题且保留 prompt 来源，关闭后按派生名整理目录', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const library = join(root, 'library');
+    setLibrary(host, library);
+    await host.dispatch({
+      type: 'create_work',
+      title: UNTITLED_WORK_TITLE,
+      titleSource: 'prompt',
+      useDefaultLibrary: true,
+    });
+    const placeholderDir = join(library, UNTITLED_WORK_TITLE);
+
+    // 模拟已启动对话，以 queue_prompt 触发首条消息标题派生而不依赖外部 ACP 进程。
+    const work = host['current'];
+    if (!work) throw Error('缺少当前作品');
+    const conversationId = work.editor.log.createConversation();
+    work.editor.log.setConversationPrompting(conversationId, true);
+    await host.dispatch({
+      type: 'queue_prompt',
+      text: '[成片风格] {"label":"口播干货"}\n\n帮我做一条咖啡冲煮指南',
+    });
+    work.editor.log.setConversationPrompting(conversationId, false);
+
+    expect(currentWork(host).metadata).toMatchObject({
+      title: '咖啡冲煮指南',
+      titleSource: 'prompt',
+    });
+    expect(host.getSnapshot().undoCount).toBe(0);
+    expect(host.getSnapshot().recentWorks[0]?.title).toBe('咖啡冲煮指南');
+
+    await host.dispatch({ type: 'close_work' });
+    expect(existsSync(placeholderDir)).toBe(false);
+    expect(existsSync(join(library, '咖啡冲煮指南'))).toBe(true);
   });
 });

@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { FrameImageSchema } from '../acp.js';
 import { IdSchema } from '../../shared/fields.js';
 import { AspectRatioSchema, FrameIndexSchema } from '../../shared/time.js';
-import { LayoutIssueSchema, sec, durationSec } from './shared.js';
+import { LayoutIssueSchema, sec, durationSec, previewRangeSec } from './shared.js';
+
+export { previewRangeSec };
 
 // 抽帧时由宿主汇总解码、转场和浏览器栅格化风险，避免影响导出预检。
 const previewIssueSchema = LayoutIssueSchema.extend({
@@ -88,10 +90,6 @@ const previewRegion = z
     'region 要落在画面内：[左, 上, 宽, 高]，宽高为正，左加宽、上加高都不超过 1。',
   );
 
-/** 预览和增量复查都以投影后的作品时间为准。 */
-export const previewRangeSec = z
-  .tuple([sec, durationSec])
-  .refine(([start, end]) => start < end, '预览起点必须早于终点');
 const batchGroup = z.union([
   z.strictObject({
     rangeSec: previewRangeSec,

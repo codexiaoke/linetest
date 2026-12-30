@@ -85,7 +85,9 @@ const recheck = z
     rangesSec: z
       .array(previewRangeSec)
       .min(1)
-      .describe('新版受影响的时段，按作品秒数列出，如 [[2,2.6],[5,6]]。工作台另补两侧衔接帧。'),
+      .describe(
+        '新版受影响的时段（秒），可优先复用修改卡回执的 changedRangesSec。工作台另补两侧衔接帧。',
+      ),
     cardId: IdSchema.optional(),
     planId: IdSchema.optional(),
     aspectRatio: AspectRatioSchema.optional(),

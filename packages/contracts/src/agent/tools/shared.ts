@@ -81,12 +81,24 @@ export const LayoutIssueSchema = z.strictObject({
   region: NormalizedRectSchema.optional(),
 });
 
+/** 工具边界只收有限秒数，进入作品时由宿主统一换算成整数刻度。 */
+export const sec = z.number().nonnegative();
+export const durationSec = z.number().positive();
+export const nonblank = z.string().trim().min(1);
+
+/** 预览、改动回执与增量复查共用的作品秒数半开区间，起点严格早于终点。 */
+export const previewRangeSec = z
+  .tuple([sec, durationSec])
+  .refine(([start, end]) => start < end, '预览起点必须早于终点');
+
 export const proposedCard = z.strictObject({
   card: ModificationCardSchema.refine(
     (card) =>
       card.status === 'pending' || card.status === 'blocked_by_lock' || card.status === 'accepted',
     '工具只能产生待审、受锁阻挡或按创作者权限档位自动接受的卡',
   ),
+  /** 宿主按修改卡生效前后的整数时间轴算出的受影响新版时段，可直接或合并后传给增量复查。全局样式/画幅变化、受锁或无画面变更时省略。 */
+  changedRangesSec: z.array(previewRangeSec).min(1).optional(),
 });
 
 /** 面向智能体的素材源或图片生成插件公开状态摘要（严禁包含任何密钥或私密参数）。 */
@@ -138,11 +150,6 @@ export const publicLocation = z.discriminatedUnion('kind', [
     external: z.literal(true),
   }),
 ]);
-
-/** 工具边界只收有限秒数，进入作品时由宿主统一换算成整数刻度。 */
-export const sec = z.number().nonnegative();
-export const durationSec = z.number().positive();
-export const nonblank = z.string().trim().min(1);
 
 /** 画面与实拍切片共用入场转场，只有声画提前量允许负值。 */
 export const InlineTransitionSpecSchema = z.object({

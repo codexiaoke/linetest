@@ -1,7 +1,15 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { VideoToolSchemas, type RationalFps, type VideoToolInput } from '@linetest/contracts';
 import { secToTicks, tickToFrameFloor } from '@linetest/core';
-import { planRecheck } from '../collaboration/film-recheck.js';
+import { buildCompactMcpToolResult } from '../../../acp-bridge/compact-tools.js';
+import { videoTool } from '../../agent/video-tools/video-tools.js';
+import { SessionLog, WorkEditor, WorkRepository } from '../../domains/work/index.js';
+import { JobQueue } from '../../infra/job-queue.js';
+import { coreDomain, unavailableFrames } from '../../infra/ports.js';
+import { planRecheck, prepareRecheck } from '../collaboration/film-recheck.js';
 
 const fps = { numerator: 30, denominator: 1 };
 const scope = { rangesSec: [[1, 1.5]], aspectRatio: '16:9' } satisfies NonNullable<
@@ -93,4 +101,79 @@ it('有理帧率衔接帧逐帧回算，极短范围看全，过期时间不能�
     [1, 1.000001],
   ] as [number, number][])
     expect(() => planRecheck({ ...scope, rangesSec: [rangeSec] }, rate, 120)).toThrow(/复查/);
+});
+
+it('修改卡回执自动附带 changedRangesSec，经压缩后可直接喂给 prepareRecheck', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-changed-ranges-')));
+  let autoAccept = true;
+  try {
+    const repo = WorkRepository.create(join(root, 'work'), coreDomain.create('改动时段', '16:9'));
+    const log = new SessionLog(repo.index, () => {});
+    const editor = new WorkEditor({
+      repo,
+      log,
+      domain: coreDomain,
+      changed: () => {},
+      shouldAutoAccept: () => autoAccept,
+    });
+    const queue = new JobQueue();
+    const signal = new AbortController().signal;
+    const code = 'export function renderFrame() { return { html: "<div>ok</div>", css: "" }; }';
+
+    const first = (await videoTool({
+      editor,
+      queue,
+      frames: unavailableFrames,
+      name: 'write_scene',
+      input: { fileName: 'intro.ts', runtime: 'html', code, atSec: 0, durationSec: 4 },
+      request: signal,
+    })) as Record<string, unknown>;
+    expect(first.changedRangesSec).toEqual([[0, 4]]);
+    expect(buildCompactMcpToolResult(first).structuredContent).toMatchObject({
+      changedRangesSec: [[0, 4]],
+    });
+    expect(() =>
+      prepareRecheck(editor, { rangesSec: first.changedRangesSec as [number, number][] }),
+    ).not.toThrow();
+
+    autoAccept = false;
+    const pending = (await videoTool({
+      editor,
+      queue,
+      frames: unavailableFrames,
+      name: 'write_scene',
+      input: {
+        fileName: 'part2.ts',
+        runtime: 'html',
+        code,
+        atSec: 6,
+        durationSec: 3,
+        plan: '第二段方案',
+      },
+      request: signal,
+    })) as Record<string, unknown>;
+    expect(pending.changedRangesSec).toEqual([[6, 9]]);
+    const pendingCardId = (pending.card as { cardId: string }).cardId;
+    expect(() =>
+      prepareRecheck(editor, {
+        rangesSec: pending.changedRangesSec as [number, number][],
+        cardId: pendingCardId,
+      }),
+    ).not.toThrow();
+
+    const clipId = first.clipId as string;
+    editor.command({ type: 'lock_clip', clipId });
+    const blocked = (await videoTool({
+      editor,
+      queue,
+      frames: unavailableFrames,
+      name: 'edit_timeline',
+      input: { ops: [{ op: 'remove_clip', clipId }] },
+      request: signal,
+    })) as Record<string, unknown>;
+    expect((blocked.card as { status: string }).status).toBe('blocked_by_lock');
+    expect(blocked.changedRangesSec).toBeUndefined();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

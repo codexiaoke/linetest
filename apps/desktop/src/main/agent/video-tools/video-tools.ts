@@ -1,7 +1,12 @@
-import { VideoToolSchemas, type VideoToolInput, type VideoToolName } from '@linetest/contracts';
+import {
+  VideoToolSchemas,
+  type ModificationCard,
+  type VideoToolInput,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import type { JobQueue } from '../../infra/job-queue.js';
-import type { WorkEditor } from '../../domains/work/index.js';
+import { cardChangedRangesSec, type WorkEditor } from '../../domains/work/index.js';
 import { exportStatus } from './deliver/export-status.js';
 import { exportCoverTool } from './deliver/cover-tool.js';
 import { exportPublishTextTool } from './deliver/publish-tools.js';
@@ -90,7 +95,10 @@ const TOOL_HANDLERS: ToolHandlers = {
   },
 };
 
-function dispatchTool<Name extends VideoToolName>(name: Name, call: VideoToolCall): unknown {
+async function dispatchTool<Name extends VideoToolName>(
+  name: Name,
+  call: VideoToolCall,
+): Promise<unknown> {
   const { editor, queue, frames, input, request, services = {} } = call;
   const parsed = parseVideoToolInput(name, input);
   const ctx = createToolContext({
@@ -104,7 +112,13 @@ function dispatchTool<Name extends VideoToolName>(name: Name, call: VideoToolCal
       supersedesCardId: 'supersedesCardId' in parsed ? parsed.supersedesCardId : undefined,
     }),
   });
-  return TOOL_HANDLERS[name](ctx, parsed);
+  const result = await TOOL_HANDLERS[name](ctx, parsed);
+  if (result && typeof result === 'object' && 'card' in result) {
+    const card = (result as { card: ModificationCard }).card;
+    const changedRangesSec = cardChangedRangesSec(editor, ctx.base, card);
+    if (changedRangesSec?.length) return { ...result, changedRangesSec };
+  }
+  return result;
 }
 
 /** ACP 工具只通过本作品的读取、提案与受限导出入口，所有协议入参及出参在 socket 两端独立校验。 */

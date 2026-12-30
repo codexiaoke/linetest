@@ -23,7 +23,7 @@ it('只提供六套成片风格，缺少对应预设的字段不发送', () => {
     {
       label: '口播干货',
       subtitleStyle: 'kinetic_bold',
-      direction: '去掉气口和口误，用口播粗字逐词高亮，要点逐条亮出',
+      direction: '去掉气口和口误，用口播粗字突出关键词，要点逐条亮出',
     },
     {
       label: '纸稿知识讲解',
@@ -43,13 +43,24 @@ it('只提供六套成片风格，缺少对应预设的字段不发送', () => {
       label: '9:16 竖屏短视频',
       aspectRatio: '9:16',
       subtitleStyle: 'kinetic_bold',
-      direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字逐词高亮',
+      direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字突出关键词',
     },
   ]);
 });
 
-it('口播和竖屏预设升级后仍能识别旧会话的影院字幕前缀', () => {
+it('口播和竖屏预设升级后仍能识别旧会话的影院与逐词字幕前缀', () => {
   const old = [
+    {
+      label: '口播干货',
+      subtitleStyle: 'kinetic_bold',
+      direction: '去掉气口和口误，用口播粗字逐词高亮，要点逐条亮出',
+    },
+    {
+      label: '9:16 竖屏短视频',
+      aspectRatio: '9:16',
+      subtitleStyle: 'kinetic_bold',
+      direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字逐词高亮',
+    },
     {
       label: '口播干货',
       subtitleStyle: 'cinema',

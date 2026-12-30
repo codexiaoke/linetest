@@ -33,7 +33,7 @@ export const DIRECTOR_STYLE_PRESETS = [
   {
     label: '口播干货',
     subtitleStyle: 'kinetic_bold',
-    direction: '去掉气口和口误，用口播粗字逐词高亮，要点逐条亮出',
+    direction: '去掉气口和口误，用口播粗字突出关键词，要点逐条亮出',
   },
   {
     label: '纸稿知识讲解',
@@ -53,7 +53,7 @@ export const DIRECTOR_STYLE_PRESETS = [
     label: '9:16 竖屏短视频',
     aspectRatio: '9:16',
     subtitleStyle: 'kinetic_bold',
-    direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字逐词高亮',
+    direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字突出关键词',
   },
 ] as const satisfies readonly DirectorStyle[];
 
@@ -62,6 +62,17 @@ export type DirectorStylePreset = (typeof DIRECTOR_STYLE_PRESETS)[number];
 // 历史消息按完整前缀匹配，旧版字段和键序必须原样保留。
 const DISPLAY_STYLES = [
   ...DIRECTOR_STYLE_PRESETS,
+  {
+    label: '口播干货',
+    subtitleStyle: 'kinetic_bold',
+    direction: '去掉气口和口误，用口播粗字逐词高亮，要点逐条亮出',
+  },
+  {
+    label: '9:16 竖屏短视频',
+    aspectRatio: '9:16',
+    subtitleStyle: 'kinetic_bold',
+    direction: '按竖屏安全区构图，前三秒用强钩子切入，用口播粗字逐词高亮',
+  },
   {
     label: '口播干货',
     subtitleStyle: 'cinema',

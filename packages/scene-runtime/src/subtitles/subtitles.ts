@@ -1,4 +1,3 @@
-import type { NarrationWord } from '@linetest/contracts';
 import type {
   Box,
   EvaluatedFrame,
@@ -18,7 +17,7 @@ import {
   computeSubtitleOccupiedBounds,
   type SubtitleStyleKey,
 } from './bounds.js';
-import { buildLineRuns, type BuildLineRunsInput, type SubtitleRun } from './runs.js';
+import { buildLineRuns, type SubtitleRun } from './runs.js';
 import { SUBTITLE_MIN_FONT_RATIO, wrapSubtitleToTwoLines } from './subtitle-pagination.js';
 import type { SubtitlePage } from './types.js';
 
@@ -43,24 +42,13 @@ interface WrappedRunsInput {
   readonly rawText: string | undefined;
   readonly maxLineEm: number;
   readonly keywords: readonly string[];
-  readonly wordAccent: BuildLineRunsInput['wordAccent'];
-  readonly words: readonly NarrationWord[];
-  readonly relativeTick: number;
 }
 
 function buildWrappedRows(input: WrappedRunsInput): SubtitleRun[][] {
   if (!input.rawText?.trim()) return [];
-  const wordState = { index: 0 };
   const rows: SubtitleRun[][] = [];
   for (const lineText of wrapSubtitleToTwoLines(input.rawText, input.maxLineEm)) {
-    const lineRuns = buildLineRuns({
-      lineText,
-      keywords: input.keywords,
-      wordAccent: input.wordAccent,
-      words: input.words,
-      wordState,
-      relativeTick: input.relativeTick,
-    });
+    const lineRuns = buildLineRuns({ lineText, keywords: input.keywords });
     if (lineRuns.length) rows.push(lineRuns);
   }
   return rows;
@@ -92,28 +80,17 @@ function collectSubtitleRows(
   const page = lookupSubtitlePage(payload.pages[view.aspectRatio], tick);
   if (!page) return undefined;
   const keywords = payload.highlights ?? [];
-  const pageRelStart = page.startTick - clipStart;
-  const pageRelEnd = page.endTick - clipStart;
-  const pageWords = payload.words.filter(
-    (word) => word.endTick > pageRelStart && word.startTick < pageRelEnd,
-  );
   const { styleKey } = opts;
   const mainRows = buildWrappedRows({
     rawText: page.text,
     maxLineEm: opts.maxLineEmAtMinFont,
     keywords,
-    wordAccent: styleKey === 'bar' || styleKey === 'kinetic_bold' ? styleKey : undefined,
-    words: pageWords,
-    relativeTick,
   });
   const secRatioForWrap = mainRows.length ? SUBTITLE_STYLE_METRICS[styleKey].secondaryFontRatio : 1;
   const secondaryRows = buildWrappedRows({
     rawText: page.secondaryText,
     maxLineEm: opts.maxLineEmAtMinFont / secRatioForWrap,
     keywords,
-    wordAccent: undefined,
-    words: [],
-    relativeTick,
   });
   return { id: clip.id, mainRows, secondaryRows };
 }

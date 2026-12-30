@@ -56,7 +56,7 @@ function assertEvaluatedFrame48(frame: ReturnType<typeof evalFrame>) {
   expect(new Set(from.elements.flatMap((e) => e.actions.map((a) => a.kind))).size).toBe(8);
   expect(from.effects.map((e) => e.kind)).toEqual(['zoom', 'annotation', 'cursor']);
   expect(voice.elements[0]?.parts).toContainEqual(
-    expect.objectContaining({ text: '继续', ink: 'accent' }),
+    expect.objectContaining({ text: '入队，继续。', ink: 'foreground' }),
   );
   expect(renderFrameToHtml(frame)).toContain('，');
 }

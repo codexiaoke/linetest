@@ -413,7 +413,7 @@ describe('字幕分屏渲染、确定性与最小字号约束', () => {
     expect(html.match(/dominant-baseline="central" text-anchor="middle"/g)).toHaveLength(2);
   });
 
-  it('JSON 缓存回放与乱序抽帧在多屏边界保持严格确定性，bar 样式保留逐词高亮', async () => {
+  it('JSON 缓存回放与乱序抽帧在多屏边界保持严格确定性，bar 样式不再逐词变色高亮', async () => {
     const words: NarrationWord[] = [
       { id: 'w1', text: '第一屏介绍核心架构', startTick: 0, endTick: 120_000 },
       { id: 'w2', text: '第二屏展示', startTick: 120_000, endTick: 180_000 },
@@ -441,9 +441,10 @@ describe('字幕分屏渲染、确定性与最小字号约束', () => {
     const fScreen2 = evalFrame(prepared, 100, tall);
     expect(evalFrame(cached, 15, tall)).toStrictEqual(fScreen1);
     expect(evalFrame(cached, 100, tall)).toStrictEqual(fScreen2);
-    // 第 100 帧（3.33s = 200,000 ticks）落在“逐词高亮”词内，bar 样式仍应高亮该词。
+    // 第 100 帧（3.33s = 200,000 ticks）落在第二屏内，词戳仅用于分屏切分，不再触发逐词变色。
     const barParts = fScreen2.layers[0]?.elements[0]?.parts.filter((p) => p.kind === 'text') ?? [];
-    expect(barParts).toContainEqual(expect.objectContaining({ text: '逐词高亮', ink: 'accent' }));
+    expect(barParts.map((p) => p.text).join('')).toContain('逐词高亮');
+    expect(barParts.every((p) => p.ink === 'foreground')).toBe(true);
   });
 
   it('computeSubtitleOccupiedBounds 严格覆盖全部样式与横竖屏 2 行字幕的实际占用上沿且按分辨率等比不变', async () => {

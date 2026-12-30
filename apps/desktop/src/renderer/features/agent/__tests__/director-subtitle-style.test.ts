@@ -50,7 +50,7 @@ async function prepareSpeech(payload: NarrationPayload, subtitleHighlightColor?:
   );
 }
 
-it('口播粗字从风格契约到预览均无底板，按词戳切换颜色，回跳同帧的 SVG 完全一致', async () => {
+it('口播粗字从风格契约到预览均无底板，仅保留静态关键词高亮，不再随词戳逐词变色', async () => {
   expect(WorkSubtitleStyleSchema.parse('kinetic_bold')).toBe('kinetic_bold');
   const prepared = await prepareSpeech(
     {
@@ -72,7 +72,7 @@ it('口播粗字从风格契约到预览均无底板，按词戳切换颜色，�
       .heightPx,
   );
   expect(subtitle?.parts).toMatchObject([
-    { kind: 'text', text: '先看', colorHex: '#ffffff', fontWeight: 800, fontPx: font },
+    { kind: 'text', text: '先看', colorHex: '#ffd67f', fontWeight: 800, fontPx: font },
     { kind: 'text', text: '结果', colorHex: '#ffd67f', fontWeight: 800 },
   ]);
   const html = renderFrameToHtml(frame);
@@ -82,16 +82,15 @@ it('口播粗字从风格契约到预览均无底板，按词戳切换颜色，�
     `stroke="#080b12" stroke-width="${font * 0.125}" stroke-linejoin="round" paint-order="stroke fill"`,
   );
   expect(html).toContain('filter:drop-shadow');
-  expect(html).toContain('<tspan fill="#ffd67f">结果</tspan>');
+  expect(html).toContain('<tspan fill="#ffd67f">先看</tspan><tspan fill="#ffd67f">结果</tspan>');
   const render = (index: number) => renderFrameToHtml(evalFrame(prepared, index, portrait));
-  expect(render(60)).not.toContain('#ffd67f');
   expect(render(29)).toContain(
-    '<tspan fill="#ffd67f">先看</tspan><tspan fill="#ffffff">结果</tspan>',
+    '<tspan fill="#ffd67f">先看</tspan><tspan fill="#ffd67f">结果</tspan>',
   );
   expect(render(30)).toBe(html);
 });
 
-it('分屏后按原词戳点亮重复词，忽略识别结果中行首多余空格', async () => {
+it('有词戳但无关键词标记时整屏保持纯白粗字，不做逐词变色闪烁', async () => {
   const prepared = await prepareSpeech({
     kind: 'narration',
     text: '先把这一段的证据讲清楚。再看，再看结果。',
@@ -105,10 +104,7 @@ it('分屏后按原词戳点亮重复词，忽略识别结果中行首多余空�
   const frame = evalFrame(prepared, 75, portrait);
   const parts = frame.layers[0]?.elements[0]?.parts.filter((part) => part.kind === 'text') ?? [];
   expect(parts.map((part) => part.text).join('')).toBe('再看，再看结果。');
-  expect(parts.filter((part) => part.text === '再看').map((part) => part.colorHex)).toEqual([
-    '#ffffff',
-    prepared.theme.accent,
-  ]);
+  expect(parts.every((part) => part.colorHex === '#ffffff' && !part.subtitleHighlight)).toBe(true);
 });
 
 it.each([portrait, landscape])(

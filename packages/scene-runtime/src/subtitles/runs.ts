@@ -1,4 +1,3 @@
-import type { NarrationWord } from '@linetest/contracts';
 import type { Ink } from '../core/frame-types.js';
 import { parseHighlightMarkup } from './tokenize.js';
 
@@ -68,49 +67,15 @@ function applyHighlights(
 export interface BuildLineRunsInput {
   readonly lineText: string;
   readonly keywords: readonly string[];
-  readonly wordAccent: 'bar' | 'kinetic_bold' | undefined;
-  readonly words: readonly NarrationWord[];
-  readonly wordState: { index: number };
-  readonly relativeTick: number;
 }
 
-function timedWordRuns(plain: string, input: BuildLineRunsInput): SubtitleRun[] {
-  const { words, wordState, relativeTick, wordAccent } = input;
-  const runs: SubtitleRun[] = [];
-  let offset = 0;
-  while (wordState.index < words.length) {
-    const word = words[wordState.index];
-    if (!word) break;
-    // 分屏和折行会去掉首尾空格，识别词保留的前导空格不能阻断整行匹配。
-    const text = wordAccent === 'kinetic_bold' ? word.text.trim() : word.text;
-    if (!text) {
-      wordState.index++;
-      continue;
-    }
-    const i = plain.indexOf(text, offset);
-    if (i < 0) break;
-    if (i > offset) runs.push({ text: plain.slice(offset, i), ink: 'foreground' });
-    const active = relativeTick >= word.startTick && relativeTick < word.endTick;
-    runs.push({
-      text,
-      ink: active ? 'accent' : 'foreground',
-      ...(active && wordAccent === 'kinetic_bold' && { highlight: true }),
-    });
-    offset = i + text.length;
-    wordState.index++;
-  }
-  if (offset < plain.length) runs.push({ text: plain.slice(offset), ink: 'foreground' });
-  return runs;
-}
-
-/** 口播有词戳时只点亮当前词，经典底条保留静态关键词叠加。 */
+/** 字幕仅保留文本内 `**关键词**` 与词表静态高亮，所有样式均不做逐词变色闪烁。 */
 export function buildLineRuns(input: BuildLineRunsInput): SubtitleRun[] {
   const { plain, highlights } = parseHighlightMarkup(input.lineText);
   if (!plain) return [];
-  const timed = input.wordAccent && input.words.length > 0;
-  const runs: SubtitleRun[] = timed
-    ? timedWordRuns(plain, input)
-    : [{ text: plain, ink: 'foreground' }];
-  if (timed && input.wordAccent === 'kinetic_bold') return runs;
-  return applyHighlights(plain, runs, subtitleHighlights(plain, [...highlights], input.keywords));
+  return applyHighlights(
+    plain,
+    [{ text: plain, ink: 'foreground' }],
+    subtitleHighlights(plain, [...highlights], input.keywords),
+  );
 }
